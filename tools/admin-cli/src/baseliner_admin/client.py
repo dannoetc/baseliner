@@ -131,9 +131,7 @@ class BaselinerAdminClient:
         )
 
     def device_revoke_token_entry(self, device_id: str, token_id: str) -> Any:
-        return self.request(
-            "POST", f"/api/v1/admin/devices/{device_id}/tokens/{token_id}/revoke"
-        )
+        return self.request("POST", f"/api/v1/admin/devices/{device_id}/tokens/{token_id}/revoke")
 
     def device_assignments_list(self, device_id: str) -> Any:
         return self.request("GET", f"/api/v1/admin/devices/{device_id}/assignments")
@@ -184,9 +182,7 @@ class BaselinerAdminClient:
     def policies_upsert(self, payload: Mapping[str, Any]) -> Any:
         return self.request("POST", "/api/v1/admin/policies", json_body=dict(payload))
 
-    def runs_list(
-        self, *, limit: int = 50, offset: int = 0, device_id: str | None = None
-    ) -> Any:
+    def runs_list(self, *, limit: int = 50, offset: int = 0, device_id: str | None = None) -> Any:
         params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
         if device_id:
             params["device_id"] = device_id
@@ -264,6 +260,4 @@ class BaselinerAdminClient:
         return self.request("GET", "/api/v1/admin/enroll-tokens", params=params)
 
     def enroll_tokens_revoke(self, token_id: str) -> Any:
-        return self.request(
-            "POST", f"/api/v1/admin/enroll-tokens/{token_id}/revoke", json_body={}
-        )
+        return self.request("POST", f"/api/v1/admin/enroll-tokens/{token_id}/revoke", json_body={})

@@ -42,7 +42,12 @@ def upgrade() -> None:
         sa.Column("tenant_id", UUID_COL, nullable=False),
         sa.Column("key_hash", sa.String(length=255), nullable=False),
         sa.Column("scope", adminscope, nullable=False, server_default="tenant_admin"),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=created_at_default),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=created_at_default,
+        ),
         sa.Column("note", sa.Text(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),

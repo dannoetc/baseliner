@@ -71,6 +71,7 @@ app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 app.include_router(metrics_router)
 app.include_router(ops_router)
 
+
 @app.get("/health")
 def health():
     return {"status": "ok"}

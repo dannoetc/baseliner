@@ -81,7 +81,9 @@ def _revoke_active_device_tokens(
     return revoked_any
 
 
-def revoke_device_tokens(*, db: TenantScopedSession, device: Device, now: datetime | None = None) -> bool:
+def revoke_device_tokens(
+    *, db: TenantScopedSession, device: Device, now: datetime | None = None
+) -> bool:
     """Revoke any active tokens for a device without minting a replacement."""
 
     now = now or utcnow()

@@ -103,6 +103,7 @@ def client(db_engine) -> Generator[TestClient, None, None]:
             yield s
         finally:
             s.close()
+
     app.dependency_overrides[get_db] = _get_db_override
 
     def _get_readiness_session_override():

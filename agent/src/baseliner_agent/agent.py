@@ -307,7 +307,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "correlation_id": local_run_id,
             "mode": mode,
             "effective_policy_hash": effective_hash,
-        "run_kind": "apply",
+            "run_kind": "apply",
             "resources_count": len(resources),
             "no_policy_assigned": bool(no_policy_assigned),
             "policy_id": pol.get("policy_id"),
@@ -432,8 +432,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "status": status,
             "ok": ok,
             "items_total": items_total,
-        "duration_ms": duration_ms,
-        "run_kind": "apply",
+            "duration_ms": duration_ms,
+            "run_kind": "apply",
             "items_failed": items_failed,
             "items_changed": items_changed,
             "observed_state_hash": observed_state_hash,
@@ -453,7 +453,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "policy_id": pol.get("policy_id"),
             "policy_name": pol.get("policy_name"),
             "effective_policy_hash": effective_hash,
-        "run_kind": "apply",
+            "run_kind": "apply",
         },
         "summary": summary,
         "items": items,
@@ -535,7 +535,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "correlation_id": local_run_id,
                 "server_run_id": run_id,
                 "effective_policy_hash": effective_hash,
-        "run_kind": "apply",
+                "run_kind": "apply",
                 "request_id": report_request_id,
             },
         )
@@ -561,7 +561,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "error": str(e),
                 "queued_path": str(path),
                 "effective_policy_hash": effective_hash,
-        "run_kind": "apply",
+                "run_kind": "apply",
             },
         )
 
@@ -684,7 +684,6 @@ def _flush_queue(
             pass
 
 
-
 def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) -> dict[str, Any]:
     """Lightweight 'I'm alive' run.
 
@@ -729,7 +728,9 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             "error": err,
         }
 
-    client = ApiClient(server, device_token=device_token, correlation_id=local_run_id, timeout_s=timeout_s)
+    client = ApiClient(
+        server, device_token=device_token, correlation_id=local_run_id, timeout_s=timeout_s
+    )
 
     effective_hash: str | None = None
     mode: str | None = None

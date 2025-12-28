@@ -59,9 +59,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # ENROLL
-    p_enroll = sub.add_parser(
-        "enroll", help="Enroll this device using a one-time enrollment token"
-    )
+    p_enroll = sub.add_parser("enroll", help="Enroll this device using a one-time enrollment token")
     p_enroll.add_argument(
         "--server",
         required=(cfg.server_url is None),
@@ -261,7 +259,6 @@ def _run_loop(
         if startup > 0:
             print(f"[baseliner-agent] run-loop: startup_jitter_sleep={startup}s")
             time.sleep(startup)
-
 
     next_apply = time.time()
     next_hb: float | None = time.time() if heartbeat_interval > 0 else None

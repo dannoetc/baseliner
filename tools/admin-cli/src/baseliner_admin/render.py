@@ -120,7 +120,9 @@ def render_policy_detail(
                 console.print(str(r.get("remediate")))
 
 
-def render_devices_list(console: Console, payload: dict[str, Any], *, title: str = "Devices") -> None:
+def render_devices_list(
+    console: Console, payload: dict[str, Any], *, title: str = "Devices"
+) -> None:
     items = payload.get("items") or []
     t = Table(title=title)
     t.add_column("id", overflow="fold")
@@ -143,7 +145,6 @@ def render_devices_list(console: Console, payload: dict[str, Any], *, title: str
         )
 
     console.print(t)
-
 
 
 def render_device_tokens_list(
@@ -212,7 +213,6 @@ def render_enroll_tokens_list(
     )
 
 
-
 def render_assignments_list(
     console: Console,
     payload: dict[str, Any],
@@ -241,8 +241,6 @@ def render_assignments_list(
     console.print(t)
     if not items:
         console.print("(no assignments)")
-
-
 
 
 def render_assignments_plan(
@@ -277,9 +275,7 @@ def render_assignments_plan(
         console.print("(no changes)")
 
 
-def render_runs_list(
-    console: Console, payload: dict[str, Any], *, title: str = "Runs"
-) -> None:
+def render_runs_list(console: Console, payload: dict[str, Any], *, title: str = "Runs") -> None:
     items = payload.get("items") or []
     t = Table(title=title)
     t.add_column("id", overflow="fold")
@@ -377,7 +373,9 @@ def render_run_detail(
     console.print(t_logs)
 
 
-def render_tenants_list(console: Console, payload: dict[str, Any], *, title: str = "Tenants") -> None:
+def render_tenants_list(
+    console: Console, payload: dict[str, Any], *, title: str = "Tenants"
+) -> None:
     items = payload.get("items") or []
     t = Table(title=title)
     t.add_column("id", overflow="fold")

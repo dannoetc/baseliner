@@ -108,8 +108,7 @@ def _resolve_device_id(
     matches = [
         d
         for d in items
-        if q in str(d.get("device_key") or "").lower()
-        or q in str(d.get("hostname") or "").lower()
+        if q in str(d.get("device_key") or "").lower() or q in str(d.get("hostname") or "").lower()
     ]
 
     if len(matches) == 1:
@@ -168,7 +167,6 @@ def _resolve_policy_name(
     console.print(f"Ambiguous policy reference: {policy_ref}")
     render_policies_list(console, payload)
     raise typer.Exit(code=2)
-
 
 
 def _resolve_policy_id_and_name(
@@ -256,24 +254,12 @@ def _resolve_assignment_policy(
     u = try_parse_uuid(ref)
     if u:
         u_s = str(u).lower()
-        matches = [
-            a
-            for a in assignments
-            if str(a.get("policy_id") or "").strip().lower() == u_s
-        ]
+        matches = [a for a in assignments if str(a.get("policy_id") or "").strip().lower() == u_s]
     else:
         q = ref.lower()
-        matches = [
-            a
-            for a in assignments
-            if q in str(a.get("policy_name") or "").lower()
-        ]
+        matches = [a for a in assignments if q in str(a.get("policy_name") or "").lower()]
 
-        exact = [
-            a
-            for a in matches
-            if str(a.get("policy_name") or "").strip().lower() == q
-        ]
+        exact = [a for a in matches if str(a.get("policy_name") or "").strip().lower() == q]
         if len(exact) == 1:
             matches = exact
 
@@ -304,7 +290,6 @@ def _normalize_mode(v: str | None) -> str | None:
     if s not in ("enforce", "audit"):
         raise typer.BadParameter("--mode must be 'enforce' or 'audit'")
     return s
-
 
 
 def _assignment_key(a: dict[str, Any]) -> str:
@@ -783,9 +768,7 @@ def policies_upsert(
 @assignments_app.command("list")
 def assignments_list(
     ctx: typer.Context,
-    device: str = typer.Argument(
-        ..., help="Device UUID, device_key, or hostname substring"
-    ),
+    device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
 ) -> None:
     c = _client(ctx)
@@ -808,14 +791,14 @@ def assignments_list(
 @assignments_app.command("set")
 def assignments_set(
     ctx: typer.Context,
-    device: str = typer.Argument(
-        ..., help="Device UUID, device_key, or hostname substring"
-    ),
+    device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     policy: str = typer.Argument(..., help="Policy UUID or name (substring ok)"),
     priority: int = typer.Option(9999, "--priority"),
     mode: str = typer.Option("enforce", "--mode", help="enforce or audit"),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
-    include_inactive_policies: bool = typer.Option(True, "--include-inactive-policies/--active-only"),
+    include_inactive_policies: bool = typer.Option(
+        True, "--include-inactive-policies/--active-only"
+    ),
 ) -> None:
     c = _client(ctx)
     console = _console()
@@ -853,14 +836,14 @@ def assignments_set(
 @assignments_app.command("update")
 def assignments_update(
     ctx: typer.Context,
-    device: str = typer.Argument(
-        ..., help="Device UUID, device_key, or hostname substring"
-    ),
+    device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     policy: str = typer.Argument(..., help="Policy UUID or name (substring ok)"),
     priority: int | None = typer.Option(None, "--priority", help="New priority (lower wins)"),
     mode: str | None = typer.Option(None, "--mode", help="enforce or audit"),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
-    include_inactive_policies: bool = typer.Option(True, "--include-inactive-policies/--active-only"),
+    include_inactive_policies: bool = typer.Option(
+        True, "--include-inactive-policies/--active-only"
+    ),
 ) -> None:
     """Edit an existing assignment (update mode/priority).
 
@@ -917,8 +900,12 @@ def assignments_update(
 @assignments_app.command("apply")
 def assignments_apply(
     ctx: typer.Context,
-    device_ref: str = typer.Argument(..., help="device UUID or substring match on device_key/hostname"),
-    file: Path = typer.Argument(..., exists=True, dir_okay=False, readable=True, help="JSON assignments file"),
+    device_ref: str = typer.Argument(
+        ..., help="device UUID or substring match on device_key/hostname"
+    ),
+    file: Path = typer.Argument(
+        ..., exists=True, dir_okay=False, readable=True, help="JSON assignments file"
+    ),
     merge: bool = typer.Option(
         False,
         "--merge",
@@ -940,10 +927,7 @@ def assignments_apply(
     )
 
     specs = _load_assignments_file(file)
-    desired = [
-        _normalize_assignment_spec(client=c, console=console, spec=s)
-        for s in specs
-    ]
+    desired = [_normalize_assignment_spec(client=c, console=console, spec=s) for s in specs]
 
     current_payload = c.device_assignments_list(device_id)
     current = list(current_payload.get("assignments") or [])
@@ -1048,9 +1032,7 @@ def assignments_apply(
 @assignments_app.command("remove")
 def assignments_remove(
     ctx: typer.Context,
-    device: str = typer.Argument(
-        ..., help="Device UUID, device_key, or hostname substring"
-    ),
+    device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     policy: str = typer.Argument(
         ...,
         help="Policy UUID or name substring (must match an assigned policy)",
@@ -1098,21 +1080,29 @@ def assignments_remove(
 @assignments_app.command("clone")
 def assignments_clone(
     ctx: typer.Context,
-    source_device: str = typer.Argument(..., help="Source device UUID/device_key/hostname substring"),
-    dest_device: str = typer.Argument(..., help="Destination device UUID/device_key/hostname substring"),
+    source_device: str = typer.Argument(
+        ..., help="Source device UUID/device_key/hostname substring"
+    ),
+    dest_device: str = typer.Argument(
+        ..., help="Destination device UUID/device_key/hostname substring"
+    ),
     clear_first: bool = typer.Option(
         True,
         "--clear-first/--merge",
         help="If true, clear destination assignments before applying source assignments",
     ),
-    priority_offset: int = typer.Option(0, "--priority-offset", help="Add N to each source priority"),
+    priority_offset: int = typer.Option(
+        0, "--priority-offset", help="Add N to each source priority"
+    ),
     mode: str | None = typer.Option(
         None,
         "--mode",
         help="Override mode for all cloned assignments (enforce or audit)",
     ),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
-    dry_run: bool = typer.Option(False, "--dry-run", help="Show what would happen without changing anything"),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Show what would happen without changing anything"
+    ),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompt"),
 ) -> None:
     """Clone policy assignments from one device to another.
@@ -1267,13 +1257,10 @@ def assignments_clone(
     console.print(f"Applied assignments to {dst_id}.")
 
 
-
 @assignments_app.command("clear")
 def assignments_clear(
     ctx: typer.Context,
-    device: str = typer.Argument(
-        ..., help="Device UUID, device_key, or hostname substring"
-    ),
+    device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
     yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompt"),
 ) -> None:
@@ -1362,7 +1349,9 @@ def enroll_tokens_create_cmd(
         except Exception:
             raise typer.BadParameter("--expires-at must be ISO8601")
     try:
-        payload = c.enroll_tokens_create(note=note, expires_in=expires_in, expires_at=expires_at_str)
+        payload = c.enroll_tokens_create(
+            note=note, expires_in=expires_in, expires_at=expires_at_str
+        )
     except ApiError as e:
         _handle_api_error(e)
     if ctx.obj.get("json"):

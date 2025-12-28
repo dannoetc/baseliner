@@ -35,9 +35,7 @@ def run_tui(
 ) -> None:
     while True:
         console.clear()
-        console.print(
-            f"[bold]Baseliner Admin TUI[/bold] (tenant={client.cfg.tenant_id})"
-        )
+        console.print(f"[bold]Baseliner Admin TUI[/bold] (tenant={client.cfg.tenant_id})")
         choice = Prompt.ask(
             "Menu",
             choices=["devices", "policies", "runs", "enroll", "audit", "exit"],
@@ -305,16 +303,12 @@ def _device_assignments_menu(
 
             elif action == "remove":
                 policy_id = Prompt.ask("Policy UUID")
-                payload = client.device_assignment_remove(
-                    device_id=device_id, policy_id=policy_id
-                )
+                payload = client.device_assignment_remove(device_id=device_id, policy_id=policy_id)
                 console.print_json(data=payload)
                 _pause(console)
 
             elif action == "clear":
-                if not Confirm.ask(
-                    f"Clear all assignments for {device_key}?", default=False
-                ):
+                if not Confirm.ask(f"Clear all assignments for {device_key}?", default=False):
                     continue
                 payload = client.device_assignments_clear(device_id)
                 console.print_json(data=payload)
@@ -416,9 +410,7 @@ def _enroll_tokens_menu(*, client: BaselinerAdminClient, console: Console) -> No
             if choice == "list":
                 limit = IntPrompt.ask("Limit", default=25)
                 offset = IntPrompt.ask("Offset", default=0)
-                status = Prompt.ask(
-                    "Status (active|used|revoked|expired|all)", default="active"
-                )
+                status = Prompt.ask("Status (active|used|revoked|expired|all)", default="active")
                 payload = client.enroll_tokens_list(
                     limit=limit,
                     offset=offset,

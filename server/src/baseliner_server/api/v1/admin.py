@@ -248,7 +248,6 @@ def list_tenants(
     )
 
 
-
 @router.patch(
     "/admin/tenants/{tenant_id}",
     response_model=UpdateTenantResponse,
@@ -294,6 +293,8 @@ def update_tenant(
             is_active=tenant.is_active,
         )
     )
+
+
 @router.post(
     "/admin/tenants/{tenant_id}/admin-keys",
     response_model=IssueAdminKeyResponse,
@@ -373,7 +374,10 @@ def list_admin_keys(
         .offset(offset)
     )
     rows = db.scalars(rows_stmt).all()
-    total = int(db.scalar(select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == tenant_id)) or 0)
+    total = int(
+        db.scalar(select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == tenant_id))
+        or 0
+    )
 
     items: list[AdminKeySummary] = []
     for r in rows:
@@ -401,18 +405,17 @@ def list_admin_keys_scoped(
     offset: int = Query(0, ge=0),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AdminKeysListResponse:
-    rows = (
-        db.scalars(
-            select(AdminKey)
-            .where(AdminKey.tenant_id == db.tenant.id)
-            .order_by(desc(AdminKey.created_at))
-            .limit(limit)
-            .offset(offset)
-        )
-        .all()
-    )
+    rows = db.scalars(
+        select(AdminKey)
+        .where(AdminKey.tenant_id == db.tenant.id)
+        .order_by(desc(AdminKey.created_at))
+        .limit(limit)
+        .offset(offset)
+    ).all()
     total = int(
-        db.scalar(select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == db.tenant.id))
+        db.scalar(
+            select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == db.tenant.id)
+        )
         or 0
     )
 
@@ -465,7 +468,9 @@ def revoke_admin_key_scoped(
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AdminKeyResponse:
-    row = db.scalar(select(AdminKey).where(AdminKey.id == key_id, AdminKey.tenant_id == db.tenant.id))
+    row = db.scalar(
+        select(AdminKey).where(AdminKey.id == key_id, AdminKey.tenant_id == db.tenant.id)
+    )
     if row is None:
         raise HTTPException(status_code=404, detail="Admin key not found")
 
@@ -509,7 +514,9 @@ def create_admin_key(
 
     admin_scope_val = getattr(admin_key, "scope", AdminScope.tenant_admin)
     admin_scope = (
-        admin_scope_val if isinstance(admin_scope_val, AdminScope) else AdminScope(str(admin_scope_val))
+        admin_scope_val
+        if isinstance(admin_scope_val, AdminScope)
+        else AdminScope(str(admin_scope_val))
     )
 
     requested_tenant_id = None
@@ -526,7 +533,9 @@ def create_admin_key(
             raise HTTPException(status_code=403, detail="Tenant mismatch")
         target_tenant_id = getattr(admin_key, "tenant_id", None)
     else:
-        target_tenant_id = requested_tenant_id or getattr(tenant_ctx, "id", None) or admin_key.tenant_id
+        target_tenant_id = (
+            requested_tenant_id or getattr(tenant_ctx, "id", None) or admin_key.tenant_id
+        )
 
     tenant = db.get(Tenant, target_tenant_id)
     if tenant is None:
@@ -798,14 +807,18 @@ def assign_policy(
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AssignPolicyResponse:
-    device = db.scalar(select(Device).where(Device.id == payload.device_id, Device.tenant_id == tenant.id))
+    device = db.scalar(
+        select(Device).where(Device.id == payload.device_id, Device.tenant_id == tenant.id)
+    )
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
     if device.status != DeviceStatus.active:
         raise HTTPException(status_code=409, detail="Device is deactivated")
 
-    policy = db.scalar(select(Policy).where(Policy.name == payload.policy_name, Policy.tenant_id == tenant.id))
+    policy = db.scalar(
+        select(Policy).where(Policy.name == payload.policy_name, Policy.tenant_id == tenant.id)
+    )
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -882,7 +895,11 @@ def list_device_assignments(
     rows = (
         db.query(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(PolicyAssignment.device_id == device.id, PolicyAssignment.tenant_id == tenant.id, Policy.tenant_id == tenant.id)
+        .filter(
+            PolicyAssignment.device_id == device.id,
+            PolicyAssignment.tenant_id == tenant.id,
+            Policy.tenant_id == tenant.id,
+        )
         .order_by(
             PolicyAssignment.priority.asc(),
             PolicyAssignment.created_at.asc(),
@@ -1193,7 +1210,9 @@ def restore_device(
         raise HTTPException(status_code=409, detail="Device is already active")
 
     now = utcnow()
-    new_token, _ = rotate_device_token(db=db, device=device, now=now, reason="restore", actor=admin_actor)
+    new_token, _ = rotate_device_token(
+        db=db, device=device, now=now, reason="restore", actor=admin_actor
+    )
     device.status = DeviceStatus.active
     device.deleted_at = None
     device.deleted_reason = None
@@ -1254,7 +1273,10 @@ def rotate_device_token_admin(
         action="device.rotate_token",
         target_type="device",
         target_id=str(device.id),
-        data={"reason": getattr(payload, "reason", None), "metadata": getattr(payload, "metadata", None)},
+        data={
+            "reason": getattr(payload, "reason", None),
+            "metadata": getattr(payload, "metadata", None),
+        },
     )
 
     db.add(device)
@@ -1451,7 +1473,11 @@ def debug_device_bundle(
     rows = (
         db.query(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(PolicyAssignment.device_id == device.id, PolicyAssignment.tenant_id == tenant.id, Policy.tenant_id == tenant.id)
+        .filter(
+            PolicyAssignment.device_id == device.id,
+            PolicyAssignment.tenant_id == tenant.id,
+            Policy.tenant_id == tenant.id,
+        )
         .order_by(
             PolicyAssignment.priority.asc(),
             PolicyAssignment.created_at.asc(),
@@ -1609,7 +1635,11 @@ def list_device_runs(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    base = select(Run).where(Run.tenant_id == tenant.id).where(Run.device_id == device.id, Run.tenant_id == tenant.id)
+    base = (
+        select(Run)
+        .where(Run.tenant_id == tenant.id)
+        .where(Run.device_id == device.id, Run.tenant_id == tenant.id)
+    )
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
     stmt = base.order_by(desc(Run.started_at), desc(Run.id)).offset(offset).limit(limit)
@@ -1789,7 +1819,9 @@ def upsert_policy(
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> UpsertPolicyResponse:
-    existing = db.scalar(select(Policy).where(Policy.name == payload.name, Policy.tenant_id == tenant.id))
+    existing = db.scalar(
+        select(Policy).where(Policy.name == payload.name, Policy.tenant_id == tenant.id)
+    )
 
     try:
         normalized_doc = validate_and_normalize_document(payload.document)
@@ -1975,8 +2007,7 @@ def list_devices(
             func.row_number()
             .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
             .label("rn"),
-        )
-        .where(Run.tenant_id == tenant.id)
+        ).where(Run.tenant_id == tenant.id)
     ).subquery()
 
     runs_apply_ranked = (
@@ -1991,8 +2022,7 @@ def list_devices(
             func.row_number()
             .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
             .label("apply_rn"),
-        )
-        .where(Run.tenant_id == tenant.id)
+        ).where(Run.tenant_id == tenant.id)
     ).subquery()
 
     stmt = select(Device, runs_any_ranked, runs_apply_ranked).where(Device.tenant_id == tenant.id)
@@ -2181,12 +2211,16 @@ def get_run_detail(
 
     items = list(
         db.scalars(
-            select(RunItem).where(RunItem.run_id == run.id, RunItem.tenant_id == tenant.id).order_by(RunItem.ordinal.asc())
+            select(RunItem)
+            .where(RunItem.run_id == run.id, RunItem.tenant_id == tenant.id)
+            .order_by(RunItem.ordinal.asc())
         ).all()
     )
     logs = list(
         db.scalars(
-            select(LogEvent).where(LogEvent.run_id == run.id, LogEvent.tenant_id == tenant.id).order_by(LogEvent.ts.asc())
+            select(LogEvent)
+            .where(LogEvent.run_id == run.id, LogEvent.tenant_id == tenant.id)
+            .order_by(LogEvent.ts.asc())
         ).all()
     )
 
@@ -2305,8 +2339,7 @@ def prune_runs(
                 order_by=(Run.started_at.desc(), Run.id.desc()),
             )
             .label("rn"),
-        )
-        .where(Run.tenant_id == tenant.id)
+        ).where(Run.tenant_id == tenant.id)
     ).subquery()
 
     # rank condition: delete anything beyond the per-device keep limit.
@@ -2331,12 +2364,18 @@ def prune_runs(
 
     if run_ids:
         counts_items = int(
-            db.scalar(select(func.count()).select_from(RunItem).where(RunItem.run_id.in_(run_ids), RunItem.tenant_id == tenant.id))
+            db.scalar(
+                select(func.count())
+                .select_from(RunItem)
+                .where(RunItem.run_id.in_(run_ids), RunItem.tenant_id == tenant.id)
+            )
             or 0
         )
         counts_logs = int(
             db.scalar(
-                select(func.count()).select_from(LogEvent).where(LogEvent.run_id.in_(run_ids), LogEvent.tenant_id == tenant.id)
+                select(func.count())
+                .select_from(LogEvent)
+                .where(LogEvent.run_id.in_(run_ids), LogEvent.tenant_id == tenant.id)
             )
             or 0
         )
@@ -2379,15 +2418,22 @@ def prune_runs(
             continue
 
         deleted_logs += int(
-            db.query(LogEvent).filter(LogEvent.run_id.in_(chunk), LogEvent.tenant_id == tenant.id).delete(synchronize_session=False)
+            db.query(LogEvent)
+            .filter(LogEvent.run_id.in_(chunk), LogEvent.tenant_id == tenant.id)
+            .delete(synchronize_session=False)
             or 0
         )
         deleted_items += int(
-            db.query(RunItem).filter(RunItem.run_id.in_(chunk), RunItem.tenant_id == tenant.id).delete(synchronize_session=False)
+            db.query(RunItem)
+            .filter(RunItem.run_id.in_(chunk), RunItem.tenant_id == tenant.id)
+            .delete(synchronize_session=False)
             or 0
         )
         deleted_runs += int(
-            db.query(Run).filter(Run.id.in_(chunk), Run.tenant_id == tenant.id).delete(synchronize_session=False) or 0
+            db.query(Run)
+            .filter(Run.id.in_(chunk), Run.tenant_id == tenant.id)
+            .delete(synchronize_session=False)
+            or 0
         )
 
     emit_admin_audit(
@@ -2420,6 +2466,7 @@ def prune_runs(
         counts=PruneCounts(runs=deleted_runs, run_items=deleted_items, log_events=deleted_logs),
         notes={"mode": "deleted"},
     )
+
 
 @router.get("/admin/whoami", response_model=WhoAmIResponse)
 def whoami(

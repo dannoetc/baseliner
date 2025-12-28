@@ -4,6 +4,7 @@ Revision ID: 1b2c3d4e5f6a
 Revises: 0f3f5d9b8d1a
 Create Date: 2025-01-01 00:00:00
 """
+
 from __future__ import annotations
 
 from typing import Sequence, Union

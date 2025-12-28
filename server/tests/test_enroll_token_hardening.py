@@ -51,9 +51,7 @@ def test_tenant_admin_issue_and_list_tokens(client, db):
     token_resp = created.json()
     assert token_resp["tenant_id"] == str(tenant.id)
 
-    listed = client.get(
-        "/api/v1/admin/enroll-tokens", headers=headers, params={"status": "all"}
-    )
+    listed = client.get("/api/v1/admin/enroll-tokens", headers=headers, params={"status": "all"})
     assert listed.status_code == 200, listed.text
     items = listed.json()["items"]
     assert len(items) == 1
@@ -79,9 +77,7 @@ def test_tenant_admin_cannot_mutate_other_tenant_tokens(client, db):
     default_token_id = tok_default.json()["token_id"]
 
     headers = {"X-Admin-Key": admin_key_raw, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
-    listed = client.get(
-        "/api/v1/admin/enroll-tokens", headers=headers, params={"status": "all"}
-    )
+    listed = client.get("/api/v1/admin/enroll-tokens", headers=headers, params={"status": "all"})
     assert listed.status_code == 200
     assert listed.json()["total"] == 0
 
@@ -100,16 +96,12 @@ def test_superadmin_issues_for_specific_tenant(client, db):
         "X-Tenant-ID": str(tenant.id),
     }
 
-    created = client.post(
-        "/api/v1/admin/enroll-tokens", headers=headers, json={"note": "scoped"}
-    )
+    created = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={"note": "scoped"})
     assert created.status_code == 200, created.text
     body = created.json()
     assert body["tenant_id"] == str(tenant.id)
 
-    listed = client.get(
-        "/api/v1/admin/enroll-tokens", headers=headers, params={"status": "active"}
-    )
+    listed = client.get("/api/v1/admin/enroll-tokens", headers=headers, params={"status": "active"})
     assert listed.status_code == 200
     assert listed.json()["total"] == 1
 
@@ -141,13 +133,13 @@ def test_enroll_token_single_use_and_used_state(client, db):
 
 def test_expired_token_rejected(client):
     expires_at = (utcnow() - timedelta(days=1)).isoformat()
-    created = client.post(
-        "/api/v1/admin/enroll-tokens", json={"expires_at": expires_at}
-    )
+    created = client.post("/api/v1/admin/enroll-tokens", json={"expires_at": expires_at})
     token = created.json()["token"]
 
     attempt = client.post(
-        "/api/v1/enroll", json=_make_enroll_payload(token, device_key="EXPIRED1"), headers={"X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+        "/api/v1/enroll",
+        json=_make_enroll_payload(token, device_key="EXPIRED1"),
+        headers={"X-Tenant-ID": str(DEFAULT_TENANT_ID)},
     )
     assert attempt.status_code == 403
 
