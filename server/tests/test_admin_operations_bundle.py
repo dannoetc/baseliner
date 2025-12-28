@@ -52,9 +52,7 @@ def test_admin_key_list_respects_effective_tenant(client):
         json={"tenant_id": tenant_b, "scope": "tenant_admin", "note": "B"},
     ).json()
 
-    list_a = client.get(
-        "/api/v1/admin/admin-keys", headers={"X-Tenant-ID": tenant_a}
-    ).json()
+    list_a = client.get("/api/v1/admin/admin-keys", headers={"X-Tenant-ID": tenant_a}).json()
     assert all(it["tenant_id"] == tenant_a for it in list_a["items"])
     assert any(it["id"] == key_a["key_id"] for it in list_a["items"])
     assert all(it["tenant_id"] != tenant_b for it in list_a["items"])
@@ -67,9 +65,7 @@ def test_admin_key_list_respects_effective_tenant(client):
     assert any(it["id"] == key_a["key_id"] for it in body["items"])
     assert all(it["tenant_id"] != tenant_b for it in body["items"])
 
-    list_b = client.get(
-        "/api/v1/admin/admin-keys", headers={"X-Tenant-ID": tenant_b}
-    ).json()
+    list_b = client.get("/api/v1/admin/admin-keys", headers={"X-Tenant-ID": tenant_b}).json()
     assert any(it["id"] == key_b["key_id"] for it in list_b["items"])
     assert all(it["tenant_id"] == tenant_b for it in list_b["items"])
 
@@ -93,8 +89,6 @@ def test_device_token_history_and_revoke(client, db):
     assert enroll_resp.status_code == 200, enroll_resp.text
     device = enroll_resp.json()
     device_id = device["device_id"]
-    token1 = device["device_token"]
-
     rotate_resp = client.post(f"/api/v1/admin/devices/{device_id}/revoke-token")
     assert rotate_resp.status_code == 200, rotate_resp.text
     token2 = rotate_resp.json()["device_token"]
@@ -105,9 +99,7 @@ def test_device_token_history_and_revoke(client, db):
     assert list_body["total"] >= 2
     token_ids = [uuid.UUID(it["id"]) for it in list_body["items"]]
 
-    revoke_resp = client.post(
-        f"/api/v1/admin/devices/{device_id}/tokens/{token_ids[0]}/revoke"
-    )
+    revoke_resp = client.post(f"/api/v1/admin/devices/{device_id}/tokens/{token_ids[0]}/revoke")
     assert revoke_resp.status_code == 200, revoke_resp.text
 
     report_payload = {
@@ -222,9 +214,9 @@ def test_enroll_token_list_defaults_to_active(client, db):
 
 
 def test_enroll_token_list_status_all_includes_all_states(client):
-    active = client.post(
-        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
-    ).json()["token_id"]
+    active = client.post("/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}).json()[
+        "token_id"
+    ]
 
     used_token = client.post(
         "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
@@ -247,9 +239,9 @@ def test_enroll_token_list_status_all_includes_all_states(client):
         json={"expires_at": (_utcnow() - timedelta(minutes=10)).isoformat()},
     ).json()["token_id"]
 
-    revoked = client.post(
-        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
-    ).json()["token_id"]
+    revoked = client.post("/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}).json()[
+        "token_id"
+    ]
     revoked_resp = client.post(
         f"/api/v1/admin/enroll-tokens/{revoked}/revoke",
         json={},

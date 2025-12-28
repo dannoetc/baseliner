@@ -22,7 +22,9 @@ def _format_labels(label_pairs: Tuple[Tuple[str, str], ...]) -> str:
 
 
 class _LabeledSample:
-    def __init__(self, storage: Dict[Tuple[Tuple[str, str], ...], float], labels: Tuple[Tuple[str, str], ...]):
+    def __init__(
+        self, storage: Dict[Tuple[Tuple[str, str], ...], float], labels: Tuple[Tuple[str, str], ...]
+    ):
         self.storage = storage
         self.labels = labels
 

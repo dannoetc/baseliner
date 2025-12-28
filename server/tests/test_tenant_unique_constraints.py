@@ -1,14 +1,13 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-
 from baseliner_server.api.deps import hash_admin_key
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import AdminKey, AdminScope, Device, Policy, Tenant
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 
 def _utcnow() -> datetime:
@@ -93,13 +92,19 @@ def test_tenant_scoped_uniques_allow_collisions(client: TestClient, db: Session)
     assert enroll_b.status_code == 200, enroll_b.text
 
     policy_name = "baseline"
-    pol_a = client.post("/api/v1/admin/policies", headers=headers_a, json=_make_policy_payload(policy_name))
-    pol_b = client.post("/api/v1/admin/policies", headers=headers_b, json=_make_policy_payload(policy_name))
+    pol_a = client.post(
+        "/api/v1/admin/policies", headers=headers_a, json=_make_policy_payload(policy_name)
+    )
+    pol_b = client.post(
+        "/api/v1/admin/policies", headers=headers_b, json=_make_policy_payload(policy_name)
+    )
     assert pol_a.status_code == 200, pol_a.text
     assert pol_b.status_code == 200, pol_b.text
 
     admin_key_collisions = list(
-        db.scalars(select(AdminKey).where(AdminKey.key_hash == collision_hash).order_by(AdminKey.tenant_id)).all()
+        db.scalars(
+            select(AdminKey).where(AdminKey.key_hash == collision_hash).order_by(AdminKey.tenant_id)
+        ).all()
     )
     assert len(admin_key_collisions) == 2
     assert admin_key_collisions[0].tenant_id != admin_key_collisions[1].tenant_id
@@ -132,4 +137,3 @@ def test_tenant_scoped_uniques_allow_collisions(client: TestClient, db: Session)
     policy_ids = [uuid.UUID(pol_a.json()["policy_id"]), uuid.UUID(pol_b.json()["policy_id"])]
     refreshed_policies = list(db.scalars(select(Policy).where(Policy.id.in_(policy_ids))).all())
     assert {p.tenant_id for p in refreshed_policies} == {DEFAULT_TENANT_ID, tenant_b.id}
-

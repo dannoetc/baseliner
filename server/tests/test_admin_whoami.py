@@ -11,7 +11,6 @@ def test_admin_whoami_superadmin(client):
     assert admin_key.get("scope") == "superadmin"
 
 
-
 def test_admin_whoami_tenant_admin(client):
     # 1) superadmin creates a tenant
     r = client.post("/api/v1/admin/tenants", json={"name": "acme-whoami", "is_active": True})

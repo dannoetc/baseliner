@@ -1,12 +1,11 @@
-from datetime import datetime, timezone
 import uuid
-
-from fastapi.testclient import TestClient
-from sqlalchemy import select
+from datetime import datetime, timezone
 
 from baseliner_server.api.deps import hash_admin_key
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import AdminKey, AdminScope, AuditLog, Device, DeviceStatus, Tenant
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 
 def _utcnow() -> datetime:
@@ -61,7 +60,11 @@ def test_tenant_admin_deactivate_blocks_device(client: TestClient, db) -> None:
     ok = client.get("/api/v1/device/policy", headers=device_headers)
     assert ok.status_code == 200, ok.text
 
-    resp = client.post(f"/api/v1/admin/devices/{device['device_id']}/deactivate", headers=headers, json={"reason": "offboard"})
+    resp = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/deactivate",
+        headers=headers,
+        json={"reason": "offboard"},
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert (body.get("status") or "").lower() == DeviceStatus.deactivated.value
@@ -145,10 +148,14 @@ def test_tenant_admin_cannot_target_other_tenant_device(client: TestClient, db) 
     device = _enroll_device(client, headers=headers_two, device_key="ISOLATE1")
 
     headers_one = {"X-Admin-Key": "tenant-one-key", "X-Tenant-ID": str(tenant_one.id)}
-    resp = client.post(f"/api/v1/admin/devices/{device['device_id']}/deactivate", headers=headers_one)
+    resp = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/deactivate", headers=headers_one
+    )
     assert resp.status_code in (403, 404)
 
-    rotate = client.post(f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers_one)
+    rotate = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers_one
+    )
     assert rotate.status_code in (403, 404)
 
 
@@ -158,10 +165,14 @@ def test_reactivate_keeps_token_revocation_until_rotated(client: TestClient, db)
     device = _enroll_device(client, headers=headers, device_key="REACTDEV1")
     device_headers = _device_headers(device["device_token"])
 
-    deactivate = client.post(f"/api/v1/admin/devices/{device['device_id']}/deactivate", headers=headers)
+    deactivate = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/deactivate", headers=headers
+    )
     assert deactivate.status_code == 200, deactivate.text
 
-    reactivate = client.post(f"/api/v1/admin/devices/{device['device_id']}/reactivate", headers=headers)
+    reactivate = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/reactivate", headers=headers
+    )
     assert reactivate.status_code == 200, reactivate.text
     body = reactivate.json()
     assert (body.get("status") or "").lower() == DeviceStatus.active.value
@@ -169,7 +180,9 @@ def test_reactivate_keeps_token_revocation_until_rotated(client: TestClient, db)
     blocked = client.get("/api/v1/device/policy", headers=device_headers)
     assert blocked.status_code == 403
 
-    rotate = client.post(f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers)
+    rotate = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers
+    )
     assert rotate.status_code == 200, rotate.text
     new_token = rotate.json()["token"]
 

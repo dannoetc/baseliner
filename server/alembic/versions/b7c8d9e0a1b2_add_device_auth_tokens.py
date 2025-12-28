@@ -13,8 +13,8 @@ from datetime import datetime, timezone
 from typing import Sequence, Union
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b7c8d9e0a1b2"
@@ -63,12 +63,16 @@ def upgrade() -> None:
 
     # Backfill from legacy device fields (best-effort).
     bind = op.get_bind()
-    rows = bind.execute(
-        sa.text(
-            "SELECT id, auth_token_hash, revoked_auth_token_hash, enrolled_at, last_seen_at, token_revoked_at "
-            "FROM devices"
+    rows = (
+        bind.execute(
+            sa.text(
+                "SELECT id, auth_token_hash, revoked_auth_token_hash, enrolled_at, last_seen_at, token_revoked_at "
+                "FROM devices"
+            )
         )
-    ).mappings().all()
+        .mappings()
+        .all()
+    )
 
     now = _utcnow()
     for r in rows:

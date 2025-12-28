@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import uuid
 
-from alembic import op
 import sqlalchemy as sa
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "c9d0e1f2a3b4"
@@ -60,7 +60,9 @@ def upgrade() -> None:
                 "created_at",
                 sa.DateTime(timezone=True),
                 nullable=False,
-                server_default=sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()"),
+                server_default=sa.text("CURRENT_TIMESTAMP")
+                if dialect == "sqlite"
+                else sa.text("now()"),
             ),
             sa.UniqueConstraint("name", name="uq_tenants_name"),
         )
@@ -113,9 +115,9 @@ def upgrade() -> None:
         # Backfill existing rows to default tenant.
         try:
             op.execute(
-                sa.text(f"UPDATE {table_name} SET tenant_id = :tid WHERE tenant_id IS NULL").bindparams(
-                    tid=str(DEFAULT_TENANT_ID)
-                )
+                sa.text(
+                    f"UPDATE {table_name} SET tenant_id = :tid WHERE tenant_id IS NULL"
+                ).bindparams(tid=str(DEFAULT_TENANT_ID))
             )
         except Exception:
             # Some SQLite edge cases can hit tables without rows / peculiar states during test runs.

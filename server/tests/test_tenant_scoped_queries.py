@@ -25,7 +25,9 @@ def test_scoped_session_filters_cross_tenant_rows(db):
     db.add(other_tenant)
     db.flush()
 
-    foreign_token = EnrollToken(tenant_id=other_tenant.id, token_hash="other-hash", created_at=utcnow())
+    foreign_token = EnrollToken(
+        tenant_id=other_tenant.id, token_hash="other-hash", created_at=utcnow()
+    )
     db.add(foreign_token)
     db.commit()
 

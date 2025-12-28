@@ -8,8 +8,9 @@ Create Date: 2025-12-30
 
 from __future__ import annotations
 
-from alembic import op
 import sqlalchemy as sa
+
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "2c7b6c4f2ad1"
@@ -72,7 +73,9 @@ def _swap_unique_constraint(
     if not insp.has_table(table_name):
         return
 
-    existing_uniques = {uc.get("name") for uc in insp.get_unique_constraints(table_name) if uc.get("name")}
+    existing_uniques = {
+        uc.get("name") for uc in insp.get_unique_constraints(table_name) if uc.get("name")
+    }
 
     if dialect_name == "sqlite":
         old_kind, old_found = _find_unique_by_cols(table_name, old_columns)
@@ -100,7 +103,9 @@ def _swap_unique_constraint(
         op.drop_constraint(old_name, table_name=table_name, type_="unique")
 
     # If the new one already exists, avoid re-adding it.
-    existing_uniques = {uc.get("name") for uc in insp.get_unique_constraints(table_name) if uc.get("name")}
+    existing_uniques = {
+        uc.get("name") for uc in insp.get_unique_constraints(table_name) if uc.get("name")
+    }
     if new_name not in existing_uniques:
         op.create_unique_constraint(new_name, table_name=table_name, columns=new_columns)
 

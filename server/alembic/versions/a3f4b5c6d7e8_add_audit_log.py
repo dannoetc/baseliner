@@ -11,12 +11,12 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
+from alembic import op
 
 JSON_COL = sa.JSON().with_variant(
     postgresql.JSONB(astext_type=sa.Text()),
     "postgresql",
 )
-from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "a3f4b5c6d7e8"

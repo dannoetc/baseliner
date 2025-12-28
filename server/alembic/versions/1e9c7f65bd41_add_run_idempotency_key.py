@@ -6,6 +6,7 @@ Create Date: 2025-02-20
 """
 
 import sqlalchemy as sa
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -39,8 +40,6 @@ def downgrade() -> None:
     if bind.dialect.name == "sqlite":
         op.drop_index("uq_runs_device_id_idempotency_key", table_name="runs")
     else:
-        op.drop_constraint(
-            "uq_runs_device_id_idempotency_key", table_name="runs", type_="unique"
-        )
+        op.drop_constraint("uq_runs_device_id_idempotency_key", table_name="runs", type_="unique")
 
     op.drop_column("runs", "idempotency_key")

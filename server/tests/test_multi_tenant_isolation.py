@@ -1,13 +1,12 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from baseliner_server.api.deps import hash_admin_key
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import AdminKey, AdminScope, Device, EnrollToken, Run, Tenant
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 
 def _utcnow() -> datetime:
@@ -92,8 +91,12 @@ def test_two_tenants_isolated_end_to_end(client: TestClient, db):
     assert device_b_row is not None
     assert device_b_row.tenant_id == tenant_b.id
 
-    pol_a = client.post("/api/v1/admin/policies", headers=headers_a, json=_make_policy_payload("policy-a"))
-    pol_b = client.post("/api/v1/admin/policies", headers=headers_b, json=_make_policy_payload("policy-b"))
+    pol_a = client.post(
+        "/api/v1/admin/policies", headers=headers_a, json=_make_policy_payload("policy-a")
+    )
+    pol_b = client.post(
+        "/api/v1/admin/policies", headers=headers_b, json=_make_policy_payload("policy-b")
+    )
     assert pol_a.status_code == 200, pol_a.text
     assert pol_b.status_code == 200, pol_b.text
 
@@ -150,5 +153,9 @@ def test_two_tenants_isolated_end_to_end(client: TestClient, db):
     assert "TENANT-B" in devices_b
     assert "TENANT-A" not in devices_b
 
-    cross_run = db.scalar(select(Run).where(Run.tenant_id == tenant_b.id, Run.device_id == uuid.UUID(device_a["device_id"])))
+    cross_run = db.scalar(
+        select(Run).where(
+            Run.tenant_id == tenant_b.id, Run.device_id == uuid.UUID(device_a["device_id"])
+        )
+    )
     assert cross_run is None

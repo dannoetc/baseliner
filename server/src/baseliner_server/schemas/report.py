@@ -58,7 +58,6 @@ class SubmitReportRequest(BaseModel):
     items: list[ReportRunItem] = Field(default_factory=list)
     logs: list[ReportLogEvent] = Field(default_factory=list)
 
-
     model_config = ConfigDict(populate_by_name=True)
 
 

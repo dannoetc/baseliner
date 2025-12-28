@@ -149,6 +149,7 @@ class HttpMetricsMiddleware:
 
         start_time = time.perf_counter()
         status_code = 500
+
         async def send_wrapper(message):
             nonlocal status_code
             if message.get("type") == "http.response.start":

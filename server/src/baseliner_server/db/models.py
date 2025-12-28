@@ -20,9 +20,9 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
-from .base import Base
-
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
+
+from .base import Base
 
 
 def utcnow() -> datetime:
@@ -107,7 +107,6 @@ class DeviceStatus(str, enum.Enum):
     deleted = "deleted"
 
 
-
 class AdminScope(str, enum.Enum):
     superadmin = "superadmin"
     tenant_admin = "tenant_admin"
@@ -142,11 +141,13 @@ class Device(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="devices")
-
 
     # Agent-provided stable key (e.g., hash of SMBIOS UUID + serial, etc.)
     device_key: Mapped[str] = mapped_column(String(128), nullable=False)
@@ -203,11 +204,13 @@ class DeviceAuthToken(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="auth_tokens")
-
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
@@ -245,11 +248,13 @@ class EnrollToken(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="enroll_tokens")
-
 
     token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
 
@@ -284,15 +289,22 @@ class AdminKey(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship()
 
     key_hash: Mapped[str] = mapped_column(String(255), nullable=False)
-    scope: Mapped[AdminScope] = mapped_column(Enum(AdminScope), nullable=False, default=AdminScope.tenant_admin)
+    scope: Mapped[AdminScope] = mapped_column(
+        Enum(AdminScope), nullable=False, default=AdminScope.tenant_admin
+    )
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -308,7 +320,10 @@ class AuditLog(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="audit_logs")
@@ -345,11 +360,13 @@ class Policy(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="policies")
-
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -382,11 +399,13 @@ class PolicyAssignment(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="assignments")
-
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("devices.id", ondelete="CASCADE")
@@ -420,11 +439,13 @@ class Run(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="runs")
-
 
     device_id: Mapped[uuid.UUID] = mapped_column(
         GUID(), ForeignKey("devices.id", ondelete="CASCADE")
@@ -437,9 +458,7 @@ class Run(Base):
 
     effective_policy_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
-    kind: Mapped[RunKind] = mapped_column(
-        Enum(RunKind), nullable=False, default=RunKind.apply
-    )
+    kind: Mapped[RunKind] = mapped_column(Enum(RunKind), nullable=False, default=RunKind.apply)
 
     status: Mapped[RunStatus] = mapped_column(
         Enum(RunStatus), nullable=False, default=RunStatus.running
@@ -470,9 +489,7 @@ class Run(Base):
         Index("ix_runs_device_id_started_at", "device_id", "started_at"),
         Index("ix_runs_device_id_kind_started_at", "device_id", "kind", "started_at"),
         Index("ix_runs_correlation_id", "correlation_id"),
-        UniqueConstraint(
-            "device_id", "idempotency_key", name="uq_runs_device_id_idempotency_key"
-        ),
+        UniqueConstraint("device_id", "idempotency_key", name="uq_runs_device_id_idempotency_key"),
     )
 
 
@@ -481,11 +498,13 @@ class RunItem(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="run_items")
-
 
     run_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("runs.id", ondelete="CASCADE"))
 
@@ -537,11 +556,13 @@ class LogEvent(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False, default=DEFAULT_TENANT_ID
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
     )
 
     tenant: Mapped["Tenant"] = relationship(back_populates="log_events")
-
 
     run_id: Mapped[uuid.UUID] = mapped_column(GUID(), ForeignKey("runs.id", ondelete="CASCADE"))
     run_item_id: Mapped[uuid.UUID | None] = mapped_column(

@@ -8,8 +8,8 @@ from baseliner_server.api.ops import router as ops_router
 from baseliner_server.api.v1.router import router as v1_router
 from baseliner_server.core.config import settings
 from baseliner_server.middleware.correlation import CorrelationIdMiddleware
-from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.rate_limit import InMemoryRateLimiter, RateLimitConfig
+from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
 
@@ -70,6 +70,7 @@ app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 
 app.include_router(metrics_router)
 app.include_router(ops_router)
+
 
 @app.get("/health")
 def health():

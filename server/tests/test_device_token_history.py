@@ -1,11 +1,10 @@
 import uuid
 from datetime import datetime, timezone
 
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from baseliner_server.api.deps import hash_token
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 
 def _utcnow() -> datetime:
@@ -47,7 +46,9 @@ def _post_empty_report(client: TestClient, token: str):
 
 
 def _mint_enroll_token(client: TestClient) -> str:
-    resp = client.post("/api/v1/admin/enroll-tokens", json={"ttl_seconds": 3600, "single_use": True})
+    resp = client.post(
+        "/api/v1/admin/enroll-tokens", json={"ttl_seconds": 3600, "single_use": True}
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
     return body["token"]
@@ -72,7 +73,9 @@ def test_reenroll_writes_history_and_revokes_previous_token(client, db):
     device_id = uuid.UUID(body1["device_id"])
     old_token = body1["device_token"]
 
-    initial_rows = db.scalars(select(DeviceAuthToken).where(DeviceAuthToken.device_id == device_id)).all()
+    initial_rows = db.scalars(
+        select(DeviceAuthToken).where(DeviceAuthToken.device_id == device_id)
+    ).all()
     assert len(initial_rows) == 1
 
     payload["enroll_token"] = _mint_enroll_token(client)

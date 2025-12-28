@@ -165,9 +165,7 @@ def test_list_devices_excludes_deleted_by_default(client, db, admin_headers):
     assert "ACTIVE1" in keys
     assert "ACTIVE2" not in keys
 
-    r2 = client.get(
-        f"{list_path}?include_health=false&include_deleted=true", headers=admin_headers
-    )
+    r2 = client.get(f"{list_path}?include_health=false&include_deleted=true", headers=admin_headers)
     assert r2.status_code == 200, r2.text
     keys2 = [x["device_key"] for x in r2.json()["items"]]
     assert "ACTIVE2" in keys2

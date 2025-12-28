@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant
-from baseliner_server.api.deps import get_db, hash_token
+from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken
@@ -16,6 +15,7 @@ from baseliner_server.services.device_tokens import rotate_device_token
 
 router = APIRouter(tags=["enroll"])
 
+
 @router.post("/enroll", response_model=EnrollResponse)
 def enroll(
     request: Request, payload: EnrollRequest, db: Session = Depends(get_db)
@@ -24,7 +24,9 @@ def enroll(
     try:
         tenant_id = uuid.UUID(str(raw_tenant)) if raw_tenant else DEFAULT_TENANT_ID
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid tenant: {e}") from e
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid tenant: {e}"
+        ) from e
 
     tenant = _get_tenant(db, tenant_id)
     _enforce_tenant_active(tenant, admin_scope="device")
@@ -47,7 +49,9 @@ def enroll(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
     if enroll_token.used_at is not None:
         record_enroll_attempt(outcome="fail", reason="used")
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used"
+        )
     if enroll_token.expires_at is not None and enroll_token.expires_at <= now:
         record_enroll_attempt(outcome="fail", reason="expired")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
@@ -138,7 +142,9 @@ def enroll(
     if update_result.rowcount != 1:
         scoped_db.rollback()
         record_enroll_attempt(outcome="fail", reason="used")
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used"
+        )
 
     scoped_db.commit()
     record_enroll_attempt(outcome="success", reason="other")

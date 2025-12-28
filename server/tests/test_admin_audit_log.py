@@ -2,12 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi.testclient import TestClient
-from sqlalchemy import select
-
 from baseliner_server.api.deps import hash_admin_key, hash_token
 from baseliner_server.core.config import settings
 from baseliner_server.db.models import Device, DeviceStatus
+from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 
 def _utcnow() -> datetime:

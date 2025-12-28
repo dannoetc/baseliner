@@ -26,6 +26,7 @@ class CreateTenantResponse(BaseModel):
 class TenantsListResponse(BaseModel):
     items: list[TenantSummary]
 
+
 class UpdateTenantRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     is_active: bool | None = None
@@ -33,7 +34,6 @@ class UpdateTenantRequest(BaseModel):
 
 class UpdateTenantResponse(BaseModel):
     tenant: TenantSummary
-
 
 
 class AdminKeySummary(BaseModel):
@@ -72,6 +72,7 @@ class AdminKeysListResponse(BaseModel):
 class AdminKeyResponse(BaseModel):
     admin_key: AdminKeySummary
 
+
 class WhoAmIResponse(BaseModel):
     """Identity/tenancy debugging endpoint.
 
@@ -83,4 +84,3 @@ class WhoAmIResponse(BaseModel):
     requested_tenant_id: str | None = None
     tenant_mismatch: bool = False
     admin_key: AdminKeySummary
-

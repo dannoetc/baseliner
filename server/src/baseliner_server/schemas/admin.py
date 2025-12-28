@@ -48,7 +48,7 @@ class CreateEnrollTokenResponse(BaseModel):
     tenant_id: str
     created_at: datetime
     expires_at: datetime | None = None
-    
+
 
 class EnrollTokenSummary(BaseModel):
     id: str
@@ -155,7 +155,6 @@ class ReactivateDeviceResponse(BaseModel):
     tenant_id: str
     status: str
     reactivated_at: datetime
-
 
 
 class DeviceAuthTokenSummary(BaseModel):

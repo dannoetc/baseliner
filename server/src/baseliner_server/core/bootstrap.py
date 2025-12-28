@@ -47,7 +47,9 @@ def ensure_bootstrap_admin_key(db) -> None:
 
     key_hash = _hash_admin_key(raw)
     existing = db.scalar(
-        select(AdminKey).where(AdminKey.tenant_id == DEFAULT_TENANT_ID, AdminKey.key_hash == key_hash)
+        select(AdminKey).where(
+            AdminKey.tenant_id == DEFAULT_TENANT_ID, AdminKey.key_hash == key_hash
+        )
     )
     if existing is not None:
         return
