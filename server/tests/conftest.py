@@ -14,6 +14,7 @@ if str(_SERVER_SRC) not in sys.path:
     sys.path.insert(0, str(_SERVER_SRC))
 
 from baseliner_server.api.deps import get_db, hash_admin_key
+from baseliner_server.api.ops import get_readiness_session
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
 from baseliner_server.db.base import Base
@@ -103,6 +104,15 @@ def client(db_engine) -> Generator[TestClient, None, None]:
         finally:
             s.close()
     app.dependency_overrides[get_db] = _get_db_override
+
+    def _get_readiness_session_override():
+        s = SessionLocal()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_readiness_session] = _get_readiness_session_override
 
     try:
         default_headers = {
