@@ -4,8 +4,11 @@ set -eu
 : "${BASELINER_UI_DOMAIN:?Missing BASELINER_UI_DOMAIN}"
 : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
 
-TEMPLATE="/etc/nginx/templates/baseliner.conf.template"
-OUT="/etc/nginx/conf.d/default.conf"
+TEMPLATE="/etc/baseliner-nginx/templates/baseliner.conf.template"
+OUT="/etc/nginx/conf.d/baseliner.conf"
+
+# Remove the packaged default to avoid stale configs
+rm -f /etc/nginx/conf.d/default.conf
 
 LE_DIR="/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}"
 LE_CERT="${LE_DIR}/fullchain.pem"
@@ -25,14 +28,14 @@ else
   mkdir -p "$BOOT_DIR"
   if [ ! -f "$BOOT_CERT" ] || [ ! -f "$BOOT_KEY" ]; then
     echo "[INFO] Generating bootstrap self-signed cert for ${BASELINER_UI_DOMAIN}"
-    openssl req -x509 -nodes -newkey rsa:2048 -days 7       -subj "/CN=${BASELINER_UI_DOMAIN}"       -keyout "$BOOT_KEY"       -out "$BOOT_CERT"
+    openssl req       -x509 -nodes -newkey rsa:2048 -days 7       -subj "/CN=${BASELINER_UI_DOMAIN}"       -keyout "$BOOT_KEY"       -out "$BOOT_CERT"
   fi
   SSL_CERT_PATH="$BOOT_CERT"
   SSL_KEY_PATH="$BOOT_KEY"
   echo "[WARN] Let's Encrypt cert not found yet; using bootstrap self-signed cert for ${BASELINER_UI_DOMAIN}"
 fi
 
-export BASELINER_DOMAIN BASELINER_UI_DOMAIN SSL_CERT_PATH SSL_KEY_PATH
+# Render nginx config with concrete file paths (not nginx variables)
+BASELINER_DOMAIN="$BASELINER_DOMAIN" BASELINER_UI_DOMAIN="$BASELINER_UI_DOMAIN" SSL_CERT_PATH="$SSL_CERT_PATH" SSL_KEY_PATH="$SSL_KEY_PATH" envsubst '${BASELINER_DOMAIN} ${BASELINER_UI_DOMAIN} ${SSL_CERT_PATH} ${SSL_KEY_PATH}' < "$TEMPLATE" > "$OUT"
 
-envsubst '${BASELINER_DOMAIN} ${BASELINER_UI_DOMAIN} ${SSL_CERT_PATH} ${SSL_KEY_PATH}' < "$TEMPLATE" > "$OUT"
 echo "[OK] Rendered nginx site config for BASELINER_DOMAIN=${BASELINER_DOMAIN} BASELINER_UI_DOMAIN=${BASELINER_UI_DOMAIN}"

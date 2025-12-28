@@ -1,7 +1,5 @@
 services:
   nginx:
-    # Edge reverse proxy (TLS termination + routing UI/API)
-    # NOTE: This service is defined here (not in docker-compose.yml) in many Baseliner setups.
     build:
       context: ./deploy/nginx
     image: baseliner-nginx:latest
@@ -9,7 +7,6 @@ services:
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
-      # Optional knobs (match your existing behavior)
       NGINX_LIMITS_ENABLED: ${NGINX_LIMITS_ENABLED:-false}
       NGINX_REALIP_ENABLED: ${NGINX_REALIP_ENABLED:-false}
     ports:
@@ -19,14 +16,14 @@ services:
       - api
       - ui
     volumes:
-      # ACME webroot (HTTP-01)
       - certbot-www:/var/www/certbot
-      # Let's Encrypt cert storage
       - certbot-etc:/etc/letsencrypt
 
   certbot:
     image: certbot/certbot:latest
     restart: unless-stopped
+    depends_on:
+      - nginx
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
@@ -43,12 +40,14 @@ services:
       : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
       : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
 
+      echo "[INFO] Certbot starting for UI=${BASELINER_UI_DOMAIN} API=${BASELINER_DOMAIN}"
+
       if [ ! -f "/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/fullchain.pem" ]; then
-        echo "[INFO] Requesting initial Let's Encrypt cert for ${BASELINER_UI_DOMAIN} (SAN: ${BASELINER_DOMAIN})"
+        echo "[INFO] Requesting initial Let's Encrypt cert..."
         certbot certonly --webroot -w /var/www/certbot           -d "${BASELINER_UI_DOMAIN}" -d "${BASELINER_DOMAIN}"           --email "${CERTBOT_EMAIL}"           --agree-tos --non-interactive --no-eff-email
         echo "[INFO] Initial certificate obtained."
       else
-        echo "[INFO] Existing certificate found for ${BASELINER_UI_DOMAIN}; skipping initial issuance."
+        echo "[INFO] Existing certificate found; skipping initial issuance."
       fi
 
       echo "[INFO] Entering renewal loop (every 12h)."
