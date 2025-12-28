@@ -1,0 +1,19 @@
+services:
+  api:
+    image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
+    pull_policy: always
+    build: null
+    volumes: []
+    command: ["bash", "-lc", "uvicorn baseliner_server.main:app --host 0.0.0.0 --port 8000"]
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz').read()\""]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 20s
+
+  ui:
+    image: ghcr.io/dannoetc/baseliner-ui:${IMAGE_TAG:-main}
+    pull_policy: always
+    build: null
+    volumes: []
