@@ -7,26 +7,25 @@ dependency in constrained environments.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Generic, Iterable, Protocol, Tuple, TypeVar
+from typing import Any, Dict, Iterable, Protocol, Tuple
 
 CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
 
 Labels = Tuple[Tuple[str, str], ...]
 CounterSample = float
 HistogramSample = tuple[float, float]
-Sample = TypeVar("Sample", CounterSample, HistogramSample)
 
 
-class Metric(Protocol, Generic[Sample]):
+class Metric(Protocol):
     name: str
     documentation: str
     labelnames: Tuple[str, ...]
-    samples: Dict[Labels, Sample]
+    samples: Dict[Labels, Any]
 
-    def labels(self, **kwargs) -> "_LabeledSample[Sample]": ...
+    def labels(self, **kwargs) -> "_BaseLabeledSample": ...
 
 
-_METRICS: list[Metric[Any]] = []
+_METRICS: list[Metric] = []
 
 
 def _format_labels(label_pairs: Labels) -> str:
@@ -36,21 +35,31 @@ def _format_labels(label_pairs: Labels) -> str:
     return f"{{{inner}}}"
 
 
-class _LabeledSample(Generic[Sample]):
-    def __init__(self, storage: Dict[Labels, Sample], labels: Labels):
-        self.storage: Dict[Labels, Sample] = storage
+class _BaseLabeledSample:
+    def __init__(self, labels: Labels):
         self.labels = labels
+
+
+class _CounterLabeledSample(_BaseLabeledSample):
+    def __init__(self, storage: Dict[Labels, CounterSample], labels: Labels):
+        super().__init__(labels)
+        self.storage = storage
 
     def inc(self, amount: float = 1.0) -> None:
         current = self.storage.get(self.labels, 0.0)
-        base = float(current if isinstance(current, (int, float)) else current[0])
-        self.storage[self.labels] = base + float(amount)  # type: ignore[assignment]
+        base = float(current)
+        self.storage[self.labels] = base + float(amount)
+
+
+class _HistogramLabeledSample(_BaseLabeledSample):
+    def __init__(self, storage: Dict[Labels, HistogramSample], labels: Labels):
+        super().__init__(labels)
+        self.storage = storage
 
     def observe(self, value: float) -> None:
         # For histograms we treat observe as count+sum only (no buckets).
-        current = self.storage.get(self.labels, (0.0, 0.0))
-        count, total = current if isinstance(current, tuple) else (0.0, float(current))
-        self.storage[self.labels] = (count + 1.0, total + float(value))  # type: ignore[assignment]
+        count, total = self.storage.get(self.labels, (0.0, 0.0))
+        self.storage[self.labels] = (count + 1.0, total + float(value))
 
 
 class Counter:
@@ -61,9 +70,9 @@ class Counter:
         self.samples: Dict[Labels, CounterSample] = {}
         _METRICS.append(self)
 
-    def labels(self, **kwargs) -> _LabeledSample:
+    def labels(self, **kwargs) -> _CounterLabeledSample:
         labels = tuple((ln, str(kwargs.get(ln, ""))) for ln in self.labelnames)
-        return _LabeledSample(self.samples, labels)
+        return _CounterLabeledSample(self.samples, labels)
 
 
 class Histogram:
@@ -75,9 +84,9 @@ class Histogram:
         self.samples: Dict[Labels, HistogramSample] = {}
         _METRICS.append(self)
 
-    def labels(self, **kwargs) -> _LabeledSample:
+    def labels(self, **kwargs) -> _HistogramLabeledSample:
         labels = tuple((ln, str(kwargs.get(ln, ""))) for ln in self.labelnames)
-        return _LabeledSample(self.samples, labels)
+        return _HistogramLabeledSample(self.samples, labels)
 
 
 def generate_latest() -> bytes:
