@@ -10,6 +10,7 @@ exclude = [
   "build",
   "dist",
   "agent/out",
+  "server/src/baseliner-server",
 ]
 
 [tool.ruff.format]
