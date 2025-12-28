@@ -592,7 +592,10 @@ def devices_tokens(
 def devices_revoke_token(
     ctx: typer.Context,
     device_id: str,
-    token_id: str | None = typer.Argument(None, help="Token UUID (omit to rotate current token)"),
+    token_id: str | None = typer.Argument(
+        None,
+        help="Token UUID from history to revoke without rotation; omit to rotate current token",
+    ),
 ) -> None:
     c = _client(ctx)
     payload = (

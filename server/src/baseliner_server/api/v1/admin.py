@@ -20,6 +20,7 @@ from baseliner_server.api.deps import (
     require_admin_actor,
 )
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
+from baseliner_server.core.time import utcnow
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -104,12 +105,6 @@ from baseliner_server.services.policy_compiler import compile_effective_policy
 
 
 router = APIRouter(tags=["admin"])
-
-
-def utcnow() -> datetime:
-    # Return a timezone-naive UTC datetime.
-    # (SQLite + tests are using naive datetimes, so keep it consistent.)
-    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _compute_enroll_token_expires_at(payload: CreateEnrollTokenRequest) -> datetime | None:
@@ -631,6 +626,7 @@ def create_enroll_token(
     dependencies=[Depends(require_admin)],
 )
 def list_enroll_tokens(
+    request: Request,
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
     status: str | None = Query(
@@ -646,38 +642,45 @@ def list_enroll_tokens(
     now = utcnow()
     clauses = [EnrollToken.tenant_id == db.tenant.id]
 
-    normalized_status = (status or "active").lower()
-    if status is None:
-        # Legacy flags for backward compatibility.
-        if not include_used:
-            clauses.append(EnrollToken.used_at.is_(None))
-        if not include_expired:
-            clauses.append(or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now))
-    elif normalized_status == "active":
-        clauses.extend(
-            [
+    def _status_clauses(value: str) -> list[Any]:
+        normalized_status = (value or "").lower()
+        if normalized_status == "active":
+            return [
                 EnrollToken.revoked_at.is_(None),
                 EnrollToken.used_at.is_(None),
                 or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now),
             ]
-        )
-    elif normalized_status == "used":
-        clauses.append(EnrollToken.used_at.is_not(None))
-    elif normalized_status == "revoked":
-        clauses.append(EnrollToken.revoked_at.is_not(None))
-    elif normalized_status == "expired":
-        clauses.extend(
-            [
+        if normalized_status == "used":
+            return [EnrollToken.used_at.is_not(None)]
+        if normalized_status == "revoked":
+            return [EnrollToken.revoked_at.is_not(None)]
+        if normalized_status == "expired":
+            return [
                 EnrollToken.revoked_at.is_(None),
                 EnrollToken.used_at.is_(None),
                 EnrollToken.expires_at.is_not(None),
                 EnrollToken.expires_at <= now,
             ]
-        )
-    elif normalized_status == "all":
-        pass
-    else:
+        if normalized_status == "all":
+            return []
         raise HTTPException(status_code=400, detail="Invalid status filter")
+
+    normalized_status = (status or "active").lower()
+    include_used_specified = "include_used" in request.query_params
+    include_expired_specified = "include_expired" in request.query_params
+
+    if status is None:
+        if include_used_specified or include_expired_specified:
+            disjuncts = [and_(*_status_clauses("active"))]
+            if include_used and include_used_specified:
+                disjuncts.append(EnrollToken.used_at.is_not(None))
+            if include_expired and include_expired_specified:
+                disjuncts.append(and_(*_status_clauses("expired")))
+            clauses.append(or_(*disjuncts))
+        else:
+            clauses.extend(_status_clauses("active"))
+    else:
+        clauses.extend(_status_clauses(normalized_status))
 
     where = and_(*clauses) if clauses else None
 
