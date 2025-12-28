@@ -1,9 +1,24 @@
 services:
   api:
     image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
-    # Important: prevent local build on server
-    build: null
+    # Ensure we never build on the server
+    pull_policy: always
+    # keep the same runtime wiring as base compose:
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://baseliner:baseliner@db:5432/baseliner
+      LOG_LEVEL: INFO
+      PYTHONPATH: /app/server/src
+      BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
+      BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
+    working_dir: /app/server
+    command: [ "bash", "-lc", "alembic upgrade head && uvicorn baseliner_server.main:app --host 0.0.0.0 --port 8000" ]
+    # IMPORTANT: do NOT bind-mount /home/dn/baseliner/server in deploy
+    volumes: []
 
   ui:
     image: ghcr.io/dannoetc/baseliner-ui:${IMAGE_TAG:-main}
-    build: null
+    pull_policy: always
+    volumes: []
