@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from baseliner_server.api.deps import hash_token
 from baseliner_server.db.models import DeviceAuthToken
+from sqlalchemy import select
 
 
 def _utcnow():
@@ -121,9 +122,9 @@ def test_device_token_history_and_revoke(client, db):
     )
     assert denied.status_code == 403
     db.expire_all()
-    row = db.scalar(
-        db.query(DeviceAuthToken).filter(DeviceAuthToken.token_hash == hash_token(token2))
-    )
+    row = db.scalars(
+        select(DeviceAuthToken).where(DeviceAuthToken.token_hash == hash_token(token2))
+    ).first()
     assert row is not None and row.revoked_at is not None
 
 
@@ -164,7 +165,7 @@ def test_enroll_token_expiry_and_single_use(client, db):
 
     db.expire_all()
     rows = db.scalars(
-        db.query(DeviceAuthToken).filter(DeviceAuthToken.token_hash == hash_token(token_value))
+        select(DeviceAuthToken).where(DeviceAuthToken.token_hash == hash_token(token_value))
     ).all()
     assert rows
 
