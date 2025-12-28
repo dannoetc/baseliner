@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from baseliner_server import __version__
+from baseliner_server.api.ops import router as ops_router
 from baseliner_server.api.v1.router import router as v1_router
 from baseliner_server.core.config import settings
 from baseliner_server.middleware.correlation import CorrelationIdMiddleware
@@ -61,6 +62,8 @@ app.add_middleware(RequestSizeLimitMiddleware)
 # Added last so it wraps all other middleware and echoes the header on 413/429 responses.
 app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 
+
+app.include_router(ops_router)
 
 @app.get("/health")
 def health():
