@@ -7,8 +7,8 @@ from ctypes import wintypes
 CRYPTPROTECT_UI_FORBIDDEN = 0x01
 CRYPTPROTECT_LOCAL_MACHINE = 0x04
 
-crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)  # type: ignore[attr-defined]
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
 
 
 class DATA_BLOB(ctypes.Structure):
@@ -19,7 +19,7 @@ class DATA_BLOB(ctypes.Structure):
 
 
 def _raise_last_winerror(msg: str) -> None:
-    err = ctypes.get_last_error()
+    err = ctypes.get_last_error()  # type: ignore[attr-defined]
     raise OSError(err, f"{msg} (winerror={err})")
 
 

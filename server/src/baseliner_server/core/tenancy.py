@@ -140,7 +140,7 @@ def ensure_default_tenant(db: "Session") -> None:
     """
 
     # Import inside the function to avoid import cycles (models import DEFAULT_TENANT_ID).
-    from baseliner_server.db.models import Tenant  # noqa: WPS433
+    from baseliner_server.db.models import Tenant
 
     try:
         existing = db.get(Tenant, DEFAULT_TENANT_ID)

@@ -7,34 +7,55 @@ dependency in constrained environments.
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, Tuple
+from typing import Any, Dict, Iterable, Protocol, Tuple, cast
 
 CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
 
-_METRICS = []
+Labels = Tuple[Tuple[str, str], ...]
+CounterSample = float
+HistogramSample = tuple[float, float]
 
 
-def _format_labels(label_pairs: Tuple[Tuple[str, str], ...]) -> str:
+class Metric(Protocol):
+    name: str
+    documentation: str
+    labelnames: Tuple[str, ...]
+    samples: Dict[Labels, Any]
+
+    def labels(self, **kwargs) -> "_BaseLabeledSample": ...
+
+
+def _format_labels(label_pairs: Labels) -> str:
     if not label_pairs:
         return ""
     inner = ",".join(f'{k}="{v}"' for k, v in label_pairs)
     return f"{{{inner}}}"
 
 
-class _LabeledSample:
-    def __init__(
-        self, storage: Dict[Tuple[Tuple[str, str], ...], float], labels: Tuple[Tuple[str, str], ...]
-    ):
-        self.storage = storage
+class _BaseLabeledSample:
+    def __init__(self, labels: Labels):
         self.labels = labels
 
+
+class _CounterLabeledSample(_BaseLabeledSample):
+    def __init__(self, storage: Dict[Labels, CounterSample], labels: Labels):
+        super().__init__(labels)
+        self.storage = storage
+
     def inc(self, amount: float = 1.0) -> None:
-        self.storage[self.labels] = self.storage.get(self.labels, 0.0) + float(amount)
+        current = self.storage.get(self.labels, 0.0)
+        base = float(current)
+        self.storage[self.labels] = base + float(amount)
+
+
+class _HistogramLabeledSample(_BaseLabeledSample):
+    def __init__(self, storage: Dict[Labels, HistogramSample], labels: Labels):
+        super().__init__(labels)
+        self.storage = storage
 
     def observe(self, value: float) -> None:
         # For histograms we treat observe as count+sum only (no buckets).
-        current = self.storage.get(self.labels, (0.0, 0.0))
-        count, total = current if isinstance(current, tuple) else (0.0, float(current))
+        count, total = self.storage.get(self.labels, (0.0, 0.0))
         self.storage[self.labels] = (count + 1.0, total + float(value))
 
 
@@ -43,12 +64,12 @@ class Counter:
         self.name = name
         self.documentation = documentation
         self.labelnames = tuple(labelnames or [])
-        self.samples: Dict[Tuple[Tuple[str, str], ...], float] = {}
+        self.samples: Dict[Labels, CounterSample] = {}
         _METRICS.append(self)
 
-    def labels(self, **kwargs) -> _LabeledSample:
+    def labels(self, **kwargs) -> _CounterLabeledSample:
         labels = tuple((ln, str(kwargs.get(ln, ""))) for ln in self.labelnames)
-        return _LabeledSample(self.samples, labels)
+        return _CounterLabeledSample(self.samples, labels)
 
 
 class Histogram:
@@ -57,12 +78,15 @@ class Histogram:
         self.documentation = documentation
         self.labelnames = tuple(labelnames or [])
         # map labels -> (count, sum)
-        self.samples: Dict[Tuple[Tuple[str, str], ...], tuple[float, float]] = {}
+        self.samples: Dict[Labels, HistogramSample] = {}
         _METRICS.append(self)
 
-    def labels(self, **kwargs) -> _LabeledSample:
+    def labels(self, **kwargs) -> _HistogramLabeledSample:
         labels = tuple((ln, str(kwargs.get(ln, ""))) for ln in self.labelnames)
-        return _LabeledSample(self.samples, labels)
+        return _HistogramLabeledSample(self.samples, labels)
+
+
+_METRICS: list[Counter | Histogram] = []
 
 
 def generate_latest() -> bytes:
@@ -75,8 +99,8 @@ def generate_latest() -> bytes:
             for labels, value in metric.samples.items():
                 lines.append(f"{metric.name}{_format_labels(labels)} {value}")
         else:  # Histogram
-            for labels, value in metric.samples.items():
-                count, total = value
+            hist_metric = cast(Histogram, metric)
+            for labels, (count, total) in hist_metric.samples.items():
                 lines.append(f"{metric.name}_count{_format_labels(labels)} {count}")
                 lines.append(f"{metric.name}_sum{_format_labels(labels)} {total}")
         lines.append("")

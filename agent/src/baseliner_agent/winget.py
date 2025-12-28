@@ -176,7 +176,7 @@ _MSSTORE_GEO_ERROR_RE = re.compile(
     r"msstore.*requires.*2-letter geographic region", re.IGNORECASE | re.DOTALL
 )
 
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
 _GetUserGeoName = getattr(_kernel32, "GetUserGeoName", None)
 _SetUserGeoName = getattr(_kernel32, "SetUserGeoName", None)
 

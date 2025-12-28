@@ -2,7 +2,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-import requests
+import requests  # type: ignore[import-untyped]
 
 LogFn = Callable[[dict[str, Any]], None]
 
@@ -135,9 +135,14 @@ class ApiClient:
                 if attempt < retries:
                     time.sleep(2**attempt)
                     continue
-                raise last_exc
 
-        raise last_exc  # pragma: no cover
+                if last_exc is not None:
+                    raise last_exc
+
+        if last_exc is not None:  # pragma: no cover
+            raise last_exc
+
+        raise RuntimeError("HTTP request failed without exception")  # pragma: no cover
 
     def post_json(
         self,

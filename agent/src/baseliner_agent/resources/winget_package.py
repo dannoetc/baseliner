@@ -7,6 +7,7 @@ from typing import Any
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.reporting import truncate, utcnow_iso
 from baseliner_agent.winget import (
+    WingetResult,
     install_package,
     list_package,
     package_id_exists_ex,
@@ -174,7 +175,7 @@ class WingetPackageHandler:
                     "message": "winget.package missing package_id",
                 },
             }
-            logs = [
+            error_logs = [
                 {
                     "ts": ended_at,
                     "level": "error",
@@ -183,7 +184,7 @@ class WingetPackageHandler:
                     "run_item_ordinal": ordinal,
                 }
             ]
-            return ItemResult(item=item, logs=logs, success=False)
+            return ItemResult(item=item, logs=error_logs, success=False)
 
         ensure = (res.get("ensure") or "present").lower().strip()
         if ensure not in ("present", "absent"):
@@ -210,7 +211,7 @@ class WingetPackageHandler:
             else:
                 source = src or "winget"
 
-        logs: list[dict[str, Any]] = []
+        log_entries: list[dict[str, Any]] = []
         started_at = utcnow_iso()
 
         remediate_timeout_s = _get_timeout_seconds(res)
@@ -295,7 +296,7 @@ class WingetPackageHandler:
                 "evidence": evidence,
                 "error": error,
             }
-            logs.append(
+            log_entries.append(
                 {
                     "ts": utcnow_iso(),
                     "level": "error",
@@ -311,7 +312,7 @@ class WingetPackageHandler:
                     "run_item_ordinal": ordinal,
                 }
             )
-            return ItemResult(item=item, logs=logs, success=False)
+            return ItemResult(item=item, logs=log_entries, success=False)
 
         def need_remediate_present() -> tuple[bool, str | None]:
             if not installed:
@@ -337,7 +338,7 @@ class WingetPackageHandler:
         need, action = need_remediate_present() if ensure == "present" else need_remediate_absent()
 
         if mode == "audit":
-            logs.append(
+            log_entries.append(
                 {
                     "ts": utcnow_iso(),
                     "level": "info",
@@ -353,6 +354,8 @@ class WingetPackageHandler:
             )
             status_remediate = "skipped"
         else:
+            rem: WingetResult | None = None
+
             if need and action:
                 if action == "install":
                     rem = install_package(package_id, source=source, timeout_s=remediate_timeout_s)
@@ -378,24 +381,23 @@ class WingetPackageHandler:
                         timeout_s=remediate_timeout_s,
                     )
 
-                    class _Combo:
-                        exit_code = (
+                    rem = WingetResult(
+                        exit_code=(
                             0
                             if (rem1.exit_code == 0 and rem2.exit_code == 0)
                             else (rem2.exit_code or rem1.exit_code or 1)
-                        )
-                        stdout = (
+                        ),
+                        stdout=(
                             (rem1.stdout or "")
                             + ("\n---\n" if (rem1.stdout and rem2.stdout) else "")
                             + (rem2.stdout or "")
-                        )
-                        stderr = (
+                        ),
+                        stderr=(
                             (rem1.stderr or "")
                             + ("\n---\n" if (rem1.stderr and rem2.stderr) else "")
                             + (rem2.stderr or "")
-                        )
-
-                    rem = _Combo()
+                        ),
+                    )
                     evidence["remediate_steps"] = [
                         {
                             "requested_package_id": package_id,
@@ -551,7 +553,7 @@ class WingetPackageHandler:
             "error": error,
         }
 
-        logs.append(
+        log_entries.append(
             {
                 "ts": utcnow_iso(),
                 "level": "info" if success else "error",
@@ -571,4 +573,4 @@ class WingetPackageHandler:
             }
         )
 
-        return ItemResult(item=item, logs=logs, success=success)
+        return ItemResult(item=item, logs=log_entries, success=success)

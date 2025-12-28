@@ -710,7 +710,7 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
         device_token = state.load_device_token(state_dir)
     except Exception as e:
         # Not enrolled yet.
-        err = str(e)
+        enroll_err = str(e)
         state.last_heartbeat_at = utcnow_iso()
         state.last_heartbeat_status = "failed"
         state.save(state_dir)
@@ -719,13 +719,13 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
         except Exception:
             pass
         if log_console:
-            print(f"[heartbeat] not enrolled: {err}")
+            print(f"[heartbeat] not enrolled: {enroll_err}")
         return {
             "ok": False,
             "post_ok": False,
             "policy_changed": False,
             "effective_policy_hash": None,
-            "error": err,
+            "error": enroll_err,
         }
 
     client = ApiClient(

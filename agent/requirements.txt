@@ -2,3 +2,4 @@
 # The agent is src-layout, so install the package in editable mode.
 -e .
 pytest==9.0.2
+types-requests==2.32.0.20241016
