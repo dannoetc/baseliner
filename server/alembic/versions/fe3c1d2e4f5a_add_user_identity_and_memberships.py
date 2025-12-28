@@ -30,7 +30,17 @@ def upgrade() -> None:
 
     membershiprole = sa.Enum("owner", "admin", "member", name="membershiprole")
     if dialect == "postgresql":
+        # Pre-create the ENUM type with checkfirst and then reuse a non-creating
+        # copy for table definitions to avoid duplicate type errors when the
+        # migration is re-run or the type already exists.
         membershiprole.create(bind, checkfirst=True)
+        membershiprole = sa.Enum(
+            "owner",
+            "admin",
+            "member",
+            name="membershiprole",
+            create_type=False,
+        )
 
     op.create_table(
         "users",
