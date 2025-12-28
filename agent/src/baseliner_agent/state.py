@@ -44,6 +44,12 @@ class AgentState:
     # Last time we successfully talked to the server (report POST or queue flush).
     last_http_ok_at: str | None = None
 
+    # Heartbeat metadata (best-effort)
+    last_heartbeat_at: str | None = None
+    last_heartbeat_status: str | None = None
+    last_policy_poll_at: str | None = None
+    last_polled_policy_hash: str | None = None
+
     # Most recent run status/exit (best-effort; useful for debugging)
     last_run_status: str | None = None  # "succeeded"/"failed" etc
     last_run_exit: int | None = None
@@ -89,6 +95,10 @@ class AgentState:
         except Exception:
             st.consecutive_failures = 0
         st.last_http_ok_at = data.get("last_http_ok_at")
+        st.last_heartbeat_at = data.get("last_heartbeat_at")
+        st.last_heartbeat_status = data.get("last_heartbeat_status")
+        st.last_policy_poll_at = data.get("last_policy_poll_at")
+        st.last_polled_policy_hash = data.get("last_polled_policy_hash")
         st.last_run_status = data.get("last_run_status")
         st.last_run_exit = data.get("last_run_exit")
         st.last_server_url = data.get("last_server_url")

@@ -111,7 +111,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     # No assignments => empty effective policy
     if not rows:
         policy_doc: dict[str, Any] = {"resources": []}
-        sources: list[dict[str, Any]] = []
+        assignment_sources: list[dict[str, Any]] = []
         mode = "enforce"
         effective_hash = compute_effective_policy_hash(
             policy_id=None,
@@ -119,7 +119,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             schema_version=None,
             mode=mode,
             document=policy_doc,
-            sources=sources,
+            sources=assignment_sources,
         )
         return PolicySnapshot(
             mode=mode,
@@ -128,7 +128,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 "device_id": str(device_id),
                 "device_key": device_key,
                 "assignments": 0,
-                "sources": sources,
+                "sources": assignment_sources,
                 "effective_hash": effective_hash,
                 "compile": {
                     "merge": {

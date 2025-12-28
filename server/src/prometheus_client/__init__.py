@@ -7,35 +7,51 @@ dependency in constrained environments.
 
 from __future__ import annotations
 
-from typing import Dict, Iterable, Tuple
+from typing import Any, Dict, Generic, Iterable, Protocol, Tuple, TypeVar
 
 CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
 
-_METRICS = []
+Labels = Tuple[Tuple[str, str], ...]
+CounterSample = float
+HistogramSample = tuple[float, float]
+Sample = TypeVar("Sample", CounterSample, HistogramSample)
 
 
-def _format_labels(label_pairs: Tuple[Tuple[str, str], ...]) -> str:
+class Metric(Protocol, Generic[Sample]):
+    name: str
+    documentation: str
+    labelnames: Tuple[str, ...]
+    samples: Dict[Labels, Sample]
+
+    def labels(self, **kwargs) -> "_LabeledSample[Sample]":
+        ...
+
+
+_METRICS: list[Metric[Any]] = []
+
+
+def _format_labels(label_pairs: Labels) -> str:
     if not label_pairs:
         return ""
     inner = ",".join(f'{k}="{v}"' for k, v in label_pairs)
     return f"{{{inner}}}"
 
 
-class _LabeledSample:
-    def __init__(
-        self, storage: Dict[Tuple[Tuple[str, str], ...], float], labels: Tuple[Tuple[str, str], ...]
-    ):
-        self.storage = storage
+class _LabeledSample(Generic[Sample]):
+    def __init__(self, storage: Dict[Labels, Sample], labels: Labels):
+        self.storage: Dict[Labels, Sample] = storage
         self.labels = labels
 
     def inc(self, amount: float = 1.0) -> None:
-        self.storage[self.labels] = self.storage.get(self.labels, 0.0) + float(amount)
+        current = self.storage.get(self.labels, 0.0)
+        base = float(current if isinstance(current, (int, float)) else current[0])
+        self.storage[self.labels] = base + float(amount)  # type: ignore[assignment]
 
     def observe(self, value: float) -> None:
         # For histograms we treat observe as count+sum only (no buckets).
         current = self.storage.get(self.labels, (0.0, 0.0))
         count, total = current if isinstance(current, tuple) else (0.0, float(current))
-        self.storage[self.labels] = (count + 1.0, total + float(value))
+        self.storage[self.labels] = (count + 1.0, total + float(value))  # type: ignore[assignment]
 
 
 class Counter:
@@ -43,7 +59,7 @@ class Counter:
         self.name = name
         self.documentation = documentation
         self.labelnames = tuple(labelnames or [])
-        self.samples: Dict[Tuple[Tuple[str, str], ...], float] = {}
+        self.samples: Dict[Labels, CounterSample] = {}
         _METRICS.append(self)
 
     def labels(self, **kwargs) -> _LabeledSample:
@@ -57,7 +73,7 @@ class Histogram:
         self.documentation = documentation
         self.labelnames = tuple(labelnames or [])
         # map labels -> (count, sum)
-        self.samples: Dict[Tuple[Tuple[str, str], ...], tuple[float, float]] = {}
+        self.samples: Dict[Labels, HistogramSample] = {}
         _METRICS.append(self)
 
     def labels(self, **kwargs) -> _LabeledSample:

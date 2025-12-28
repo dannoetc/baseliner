@@ -276,7 +276,7 @@ def update_tenant(
         db,
         request,
         tenant_id=tenant.id,
-        actor_id=admin_actor,
+        actor_id=str(admin_actor),
         action="tenant.update",
         target_type="tenant",
         target_id=str(tenant.id),
