@@ -171,6 +171,9 @@ class DeviceAuthTokenSummary(BaseModel):
 class DeviceTokensListResponse(BaseModel):
     device_id: str
     items: list[DeviceAuthTokenSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
 
 
 class RevokeDeviceTokenResponse(BaseModel):

@@ -293,11 +293,13 @@ class AdminKey(Base):
     scope: Mapped[AdminScope] = mapped_column(Enum(AdminScope), nullable=False, default=AdminScope.tenant_admin)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "key_hash", name="uq_admin_keys_tenant_id_key_hash"),
         Index("ix_admin_keys_tenant_id", "tenant_id"),
+        Index("ix_admin_keys_revoked_at", "revoked_at"),
     )
 
 

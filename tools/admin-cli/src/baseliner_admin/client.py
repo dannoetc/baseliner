@@ -7,9 +7,6 @@ from typing import Any, Mapping
 import httpx
 
 
-DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
-
-
 class ApiError(RuntimeError):
     def __init__(self, status_code: int, detail: Any):
         self.status_code = status_code
@@ -21,8 +18,8 @@ class ApiError(RuntimeError):
 class ClientConfig:
     server: str
     admin_key: str
-    tenant_id: str
     timeout_s: float = 15.0
+    tenant_id: str | None = None
 
 
 class BaselinerAdminClient:
@@ -33,15 +30,15 @@ class BaselinerAdminClient:
         # Back-compat for older call sites.
         base_url: str | None = None,
         admin_key: str | None = None,
-        tenant_id: str | None = None,
         timeout_s: float = 15.0,
+        tenant_id: str | None = None,
     ):
         if cfg is None:
             cfg = ClientConfig(
                 server=str(base_url or ""),
                 admin_key=str(admin_key or ""),
-                tenant_id=str(tenant_id or DEFAULT_TENANT_ID),
                 timeout_s=float(timeout_s),
+                tenant_id=tenant_id,
             )
 
         server = (cfg.server or "").rstrip("/")
@@ -49,19 +46,20 @@ class BaselinerAdminClient:
             raise ValueError("server is required")
         if not cfg.admin_key:
             raise ValueError("admin_key is required")
-        if not cfg.tenant_id:
-            raise ValueError("tenant_id is required")
 
         self.cfg = cfg
+        headers = {
+            "X-Admin-Key": cfg.admin_key,
+            "Accept": "application/json",
+            "User-Agent": "baseliner-admin-cli",
+        }
+        if cfg.tenant_id:
+            headers["X-Tenant-ID"] = cfg.tenant_id
+
         self._client = httpx.Client(
             base_url=server,
             timeout=cfg.timeout_s,
-            headers={
-                "X-Admin-Key": cfg.admin_key,
-                "X-Tenant-ID": cfg.tenant_id,
-                "Accept": "application/json",
-                "User-Agent": "baseliner-admin-cli",
-            },
+            headers=headers,
         )
 
     def close(self) -> None:
@@ -95,11 +93,6 @@ class BaselinerAdminClient:
     def pretty_json(obj: Any) -> str:
         return json.dumps(obj, indent=2, sort_keys=True, default=str)
 
-    
-    def whoami(self) -> Any:
-        return self.request("GET", "/api/v1/admin/whoami")
-
-
     # ---- Admin helpers ----
 
     def devices_list(
@@ -118,27 +111,11 @@ class BaselinerAdminClient:
     def devices_debug(self, device_id: str) -> Any:
         return self.request("GET", f"/api/v1/admin/devices/{device_id}/debug")
 
-    def devices_tokens(self, device_id: str) -> Any:
-        return self.request("GET", f"/api/v1/admin/devices/{device_id}/tokens")
-
     def devices_delete(self, device_id: str, *, reason: str | None = None) -> Any:
         params: dict[str, Any] = {}
         if reason:
             params["reason"] = reason
         return self.request("DELETE", f"/api/v1/admin/devices/{device_id}", params=params)
-
-    def devices_deactivate(self, device_id: str, *, reason: str | None = None) -> Any:
-        payload: dict[str, Any] = {}
-        if reason:
-            payload["reason"] = reason
-        return self.request(
-            "POST",
-            f"/api/v1/admin/devices/{device_id}/deactivate",
-            json_body=payload or None,
-        )
-
-    def devices_reactivate(self, device_id: str) -> Any:
-        return self.request("POST", f"/api/v1/admin/devices/{device_id}/reactivate")
 
     def devices_restore(self, device_id: str) -> Any:
         return self.request("POST", f"/api/v1/admin/devices/{device_id}/restore")
@@ -146,14 +123,16 @@ class BaselinerAdminClient:
     def devices_revoke_token(self, device_id: str) -> Any:
         return self.request("POST", f"/api/v1/admin/devices/{device_id}/revoke-token")
 
-    def devices_rotate_token(self, device_id: str, *, reason: str | None = None) -> Any:
-        payload: dict[str, Any] = {}
-        if reason:
-            payload["reason"] = reason
+    def device_tokens(self, device_id: str, *, limit: int = 50, offset: int = 0) -> Any:
         return self.request(
-            "POST",
-            f"/api/v1/admin/devices/{device_id}/rotate-token",
-            json_body=payload or None,
+            "GET",
+            f"/api/v1/admin/devices/{device_id}/tokens",
+            params={"limit": int(limit), "offset": int(offset)},
+        )
+
+    def device_revoke_token_entry(self, device_id: str, token_id: str) -> Any:
+        return self.request(
+            "POST", f"/api/v1/admin/devices/{device_id}/tokens/{token_id}/revoke"
         )
 
     def device_assignments_list(self, device_id: str) -> Any:
@@ -236,95 +215,55 @@ class BaselinerAdminClient:
             params["target_id"] = target_id
         return self.request("GET", "/api/v1/admin/audit", params=params)
 
-    # ---- Tenant lifecycle (superadmin-only) ----
+    # ---- Admin key helpers ----
 
-    def tenants_list(self) -> Any:
-        return self.request("GET", "/api/v1/admin/tenants")
-
-    def tenants_create(self, *, name: str, is_active: bool = True) -> Any:
+    def admin_keys_list(self, *, limit: int = 50, offset: int = 0) -> Any:
         return self.request(
-            "POST",
-            "/api/v1/admin/tenants",
-            json_body={"name": str(name), "is_active": bool(is_active)},
+            "GET",
+            "/api/v1/admin/admin-keys",
+            params={"limit": int(limit), "offset": int(offset)},
         )
 
+    def admin_keys_revoke(self, key_id: str) -> Any:
+        return self.request("POST", f"/api/v1/admin/admin-keys/{key_id}/revoke")
 
-def tenants_update(
-    self,
-    *,
-    tenant_id: str,
-    name: str | None = None,
-    is_active: bool | None = None,
-) -> Any:
-    payload: dict[str, Any] = {}
-    if name is not None:
-        payload["name"] = str(name)
-    if is_active is not None:
-        payload["is_active"] = bool(is_active)
-    return self.request("PATCH", f"/api/v1/admin/tenants/{tenant_id}", json_body=payload)
-
-
-    def admin_keys_issue(
+    def admin_keys_create(
         self,
         *,
-        tenant_id: str,
+        tenant_id: str | None = None,
         scope: str = "tenant_admin",
         note: str | None = None,
     ) -> Any:
-        payload: dict[str, Any] = {"scope": scope}
-        if note:
-            payload["note"] = note
-        return self.request("POST", f"/api/v1/admin/tenants/{tenant_id}/admin-keys", json_body=payload)
+        payload: dict[str, Any] = {"scope": scope, "note": note}
+        if tenant_id:
+            payload["tenant_id"] = tenant_id
+        return self.request("POST", "/api/v1/admin/admin-keys", json_body=payload)
 
-    def admin_keys_list(self, *, tenant_id: str) -> Any:
-        return self.request("GET", f"/api/v1/admin/tenants/{tenant_id}/admin-keys")
+    # ---- Enroll token helpers ----
 
-    def admin_keys_revoke(self, *, tenant_id: str, key_id: str) -> Any:
-        return self.request("DELETE", f"/api/v1/admin/tenants/{tenant_id}/admin-keys/{key_id}")
-
-
-    def enroll_token_create(
+    def enroll_tokens_create(
         self,
         *,
-        expires_in_seconds: int | None = None,
-        ttl_seconds: int | None = None,
-        expires_at: str | None = None,
         note: str | None = None,
+        expires_in: int | None = None,
+        expires_at: str | None = None,
     ) -> Any:
-        payload: dict[str, Any] = {}
-        if expires_in_seconds is not None:
-            payload["expires_in_seconds"] = int(expires_in_seconds)
-        elif ttl_seconds is not None:
-            payload["ttl_seconds"] = int(ttl_seconds)
-        if expires_at:
+        payload: dict[str, Any] = {"note": note}
+        if expires_in is not None:
+            payload["expires_in_seconds"] = expires_in
+        if expires_at is not None:
             payload["expires_at"] = expires_at
-        if note:
-            payload["note"] = note
         return self.request("POST", "/api/v1/admin/enroll-tokens", json_body=payload)
 
     def enroll_tokens_list(
-        self,
-        *,
-        limit: int = 50,
-        offset: int = 0,
-        status: str | None = None,
+        self, *, status: str | None = None, limit: int = 50, offset: int = 0
     ) -> Any:
-        return self.request(
-            "GET",
-            "/api/v1/admin/enroll-tokens",
-            params={
-                "limit": int(limit),
-                "offset": int(offset),
-                **({"status": status} if status else {}),
-            },
-        )
+        params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
+        if status:
+            params["status"] = status
+        return self.request("GET", "/api/v1/admin/enroll-tokens", params=params)
 
-    def enroll_token_revoke(self, token_id: str, *, reason: str | None = None) -> Any:
-        payload: dict[str, Any] = {}
-        if reason:
-            payload["reason"] = reason
+    def enroll_tokens_revoke(self, token_id: str) -> Any:
         return self.request(
-            "POST",
-            f"/api/v1/admin/enroll-tokens/{token_id}/revoke",
-            json_body=payload,
+            "POST", f"/api/v1/admin/enroll-tokens/{token_id}/revoke", json_body={}
         )
