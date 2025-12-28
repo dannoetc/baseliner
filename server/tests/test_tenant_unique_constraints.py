@@ -79,8 +79,16 @@ def test_tenant_scoped_uniques_allow_collisions(client: TestClient, db: Session)
     assert tok_b.status_code == 200, tok_b.text
 
     device_key = "DUP-DEVICE"
-    enroll_a = client.post("/api/v1/enroll", json=_make_enroll_payload(tok_a.json()["token"], device_key=device_key))
-    enroll_b = client.post("/api/v1/enroll", json=_make_enroll_payload(tok_b.json()["token"], device_key=device_key))
+    enroll_a = client.post(
+        "/api/v1/enroll",
+        json=_make_enroll_payload(tok_a.json()["token"], device_key=device_key),
+        headers=headers_a,
+    )
+    enroll_b = client.post(
+        "/api/v1/enroll",
+        json=_make_enroll_payload(tok_b.json()["token"], device_key=device_key),
+        headers=headers_b,
+    )
     assert enroll_a.status_code == 200, enroll_a.text
     assert enroll_b.status_code == 200, enroll_b.text
 

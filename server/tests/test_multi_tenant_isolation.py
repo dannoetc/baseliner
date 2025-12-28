@@ -71,8 +71,16 @@ def test_two_tenants_isolated_end_to_end(client: TestClient, db):
     assert tok_b_row is not None
     assert tok_b_row.tenant_id == tenant_b.id
 
-    enroll_a = client.post("/api/v1/enroll", json=_make_enroll_payload(tok_a.json()["token"], device_key="TENANT-A"))
-    enroll_b = client.post("/api/v1/enroll", json=_make_enroll_payload(tok_b.json()["token"], device_key="TENANT-B"))
+    enroll_a = client.post(
+        "/api/v1/enroll",
+        json=_make_enroll_payload(tok_a.json()["token"], device_key="TENANT-A"),
+        headers=headers_a,
+    )
+    enroll_b = client.post(
+        "/api/v1/enroll",
+        json=_make_enroll_payload(tok_b.json()["token"], device_key="TENANT-B"),
+        headers=headers_b,
+    )
     assert enroll_a.status_code == 200, enroll_a.text
     assert enroll_b.status_code == 200, enroll_b.text
 

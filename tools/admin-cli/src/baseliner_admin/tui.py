@@ -416,23 +416,23 @@ def _enroll_tokens_menu(*, client: BaselinerAdminClient, console: Console) -> No
             if choice == "list":
                 limit = IntPrompt.ask("Limit", default=25)
                 offset = IntPrompt.ask("Offset", default=0)
-                include_used = Confirm.ask("Include used?", default=True)
-                include_expired = Confirm.ask("Include expired?", default=True)
+                status = Prompt.ask(
+                    "Status (active|used|revoked|expired|all)", default="active"
+                )
                 payload = client.enroll_tokens_list(
                     limit=limit,
                     offset=offset,
-                    include_used=include_used,
-                    include_expired=include_expired,
+                    status=status,
                 )
                 console.clear()
                 render_enroll_tokens_list(console, payload)
                 _pause(console)
 
             elif choice == "create":
-                ttl = IntPrompt.ask("TTL seconds (0 = none)", default=3600)
+                ttl = IntPrompt.ask("Expires in seconds (0 = none)", default=86400)
                 note = Prompt.ask("Note (optional)", default="")
                 payload = client.enroll_token_create(
-                    ttl_seconds=ttl if ttl > 0 else None, note=note or None
+                    expires_in_seconds=ttl if ttl > 0 else None, note=note or None
                 )
                 console.print_json(data=payload)
                 _pause(console)
