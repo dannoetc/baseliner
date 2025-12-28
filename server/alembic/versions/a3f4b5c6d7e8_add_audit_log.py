@@ -9,9 +9,8 @@ Create Date: 2025-12-21 00:00:00
 from typing import Sequence, Union
 
 import sqlalchemy as sa
-from sqlalchemy.dialects import postgresql
-
 from alembic import op
+from sqlalchemy.dialects import postgresql
 
 JSON_COL = sa.JSON().with_variant(
     postgresql.JSONB(astext_type=sa.Text()),

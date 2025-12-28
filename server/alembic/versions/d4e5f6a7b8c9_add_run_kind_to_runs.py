@@ -6,7 +6,6 @@ Create Date: 2025-12-22
 """
 
 import sqlalchemy as sa
-
 from alembic import op
 
 # revision identifiers, used by Alembic.
