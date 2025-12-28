@@ -23,6 +23,7 @@ MarkupSafe==3.0.3
 mdurl==0.1.2
 nodeenv==1.10.0
 packaging==25.0
+prometheus-client==0.21.1
 platformdirs==4.5.1
 pluggy==1.6.0
 pre_commit==4.5.1

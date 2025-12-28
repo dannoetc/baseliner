@@ -17,6 +17,14 @@ def _get_correlation_id(request: Request) -> str | None:
         return None
 
 
+def _get_request_id(request: Request) -> str | None:
+    try:
+        v = getattr(request.state, "request_id", None)
+        return str(v) if v else None
+    except Exception:
+        return None
+
+
 def _get_remote_addr(request: Request) -> str | None:
     # Prefer what the ASGI server thinks the remote addr is.
     try:
@@ -53,6 +61,11 @@ def emit_admin_audit(
     transaction as the admin mutation they are performing.
     """
 
+    payload = data or {}
+    rid = _get_request_id(request)
+    if rid:
+        payload = {**payload, "request_id": rid}
+
     row = AuditLog(
         tenant_id=(tenant_id or DEFAULT_TENANT_ID),
         actor_type="admin_key",
@@ -64,7 +77,7 @@ def emit_admin_audit(
         request_path=request.url.path,
         correlation_id=_get_correlation_id(request),
         remote_addr=_get_remote_addr(request),
-        data=data or {},
+        data=payload,
     )
 
     db.add(row)

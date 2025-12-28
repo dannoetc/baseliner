@@ -25,6 +25,7 @@ from baseliner_server.db.models import (
     Tenant,
 )
 from baseliner_server.db.session import SessionLocal
+from baseliner_server.observability.metrics import record_device_auth_attempt
 
 
 def utcnow() -> datetime:
@@ -327,12 +328,14 @@ def get_current_device(
             )
         )
         if not device:
+            record_device_auth_attempt(outcome="fail", reason="unknown")
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid device token"
             )
 
         if device.revoked_auth_token_hash == token_h:
             # Revoked token presented (deny, but don't mutate device state).
+            record_device_auth_attempt(outcome="fail", reason="revoked")
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Device token revoked"
             )
@@ -349,9 +352,11 @@ def get_current_device(
 
     # Lifecycle gates
     if getattr(device, "status", None) != DeviceStatus.active:
+        record_device_auth_attempt(outcome="fail", reason="other")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device deactivated")
 
     if tok is not None and tok.revoked_at is not None:
+        record_device_auth_attempt(outcome="fail", reason="revoked")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Device token revoked")
 
     now = utcnow()
@@ -371,5 +376,7 @@ def get_current_device(
 
     db.add(device)
     db.commit()
+
+    record_device_auth_attempt(outcome="success", reason="other")
 
     return device
