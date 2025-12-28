@@ -20,6 +20,7 @@ class UserMembership:
     tenant_id: uuid.UUID
     role: MembershipRole
     created_at: datetime
+    tenant_name: str | None = None
 
 
 @dataclass
@@ -49,6 +50,7 @@ class UserPrincipal:
                     tenant_id=m.tenant_id,
                     role=m.role,
                     created_at=m.created_at,
+                    tenant_name=getattr(getattr(m, "tenant", None), "name", None),
                 )
                 for m in memberships
             ],

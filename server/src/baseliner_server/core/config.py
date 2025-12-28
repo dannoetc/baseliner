@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
+    oidc_discovery_url: str | None = None
+    oidc_clock_skew_seconds: int = 60
 
 
 settings = Settings()

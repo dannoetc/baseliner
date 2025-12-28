@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from baseliner_server.core.config import settings
-from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
+from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, DEFAULT_TENANT_NAME
 from baseliner_server.db.models import MembershipRole, Tenant, TenantMembership
 
 RSA_KID = "test-kid"
@@ -73,12 +73,12 @@ def _load_modulus_b64() -> str:
 RSA_N_B64 = _load_modulus_b64()
 
 
-def build_jwks() -> dict:
+def build_jwks(kid: str = RSA_KID) -> dict:
     return {
         "keys": [
             {
                 "kty": "RSA",
-                "kid": RSA_KID,
+                "kid": kid,
                 "alg": "RS256",
                 "use": "sig",
                 "n": RSA_N_B64,
@@ -116,7 +116,15 @@ def _rs256_sign(signing_input: bytes) -> bytes:
                 pass
 
 
-def make_token(*, issuer: str, audience: str, subject: str, email: str | None = None) -> str:
+def make_token(
+    *,
+    issuer: str,
+    audience: str,
+    subject: str,
+    email: str | None = None,
+    kid: str = RSA_KID,
+    extra_claims: dict | None = None,
+) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "iss": issuer,
@@ -127,8 +135,10 @@ def make_token(*, issuer: str, audience: str, subject: str, email: str | None = 
     }
     if email:
         payload["email"] = email
+    if extra_claims:
+        payload.update(extra_claims)
 
-    header = {"alg": "RS256", "typ": "JWT", "kid": RSA_KID}
+    header = {"alg": "RS256", "typ": "JWT", "kid": kid}
     header_b64 = _b64url(json.dumps(header, separators=(",", ":")).encode())
     payload_b64 = _b64url(json.dumps(payload, separators=(",", ":")).encode())
     signing_input = f"{header_b64}.{payload_b64}".encode()
@@ -146,6 +156,8 @@ def configure_oidc(monkeypatch):
     monkeypatch.setattr(settings, "oidc_issuer", issuer)
     monkeypatch.setattr(settings, "oidc_audience", audience)
     monkeypatch.setattr(settings, "oidc_jwks_url", jwks_url)
+    monkeypatch.setattr(settings, "oidc_discovery_url", None)
+    monkeypatch.setattr(settings, "oidc_clock_skew_seconds", 60)
 
     import baseliner_server.core.oidc as oidc
 
@@ -216,7 +228,17 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 400
-    assert "X-Baseliner-Tenant" in resp.json()["detail"]
+    detail = resp.json()["detail"]
+    assert detail["required_header"] == "X-Baseliner-Tenant"
+    assert len(detail["available_tenants"]) == 2
+    names = {t["name"] for t in detail["available_tenants"]}
+    assert names == {DEFAULT_TENANT_NAME, "extra"}
+
+    # Tenant endpoint also requires selection
+    resp_missing = user_client.get(
+        "/api/v1/auth/tenant", headers={"Authorization": f"Bearer {token}"}
+    )
+    assert resp_missing.status_code == 400
 
     # Invalid tenant for user
     resp = user_client.get(
@@ -225,6 +247,14 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
             "Authorization": f"Bearer {token}",
             "X-Baseliner-Tenant": str(uuid.uuid4()),
         },
+    )
+    assert resp.status_code == 403
+
+    # Negative selection via query param
+    resp = user_client.get(
+        "/api/v1/auth/whoami",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"select_tenant": str(uuid.uuid4())},
     )
     assert resp.status_code == 403
 
@@ -239,6 +269,80 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
     assert resp.status_code == 200
     body = resp.json()
     assert body["user"]["selected_tenant_id"] == str(other_tenant.id)
+
+    # Query param override
+    resp = user_client.get(
+        "/api/v1/auth/whoami",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Baseliner-Tenant": str(other_tenant.id),
+        },
+        params={"select_tenant": str(DEFAULT_TENANT_ID)},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["user"]["selected_tenant_id"] == str(DEFAULT_TENANT_ID)
+
+    # Tenant endpoint returns the selected tenant payload
+    resp = user_client.get(
+        "/api/v1/auth/tenant",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Baseliner-Tenant": str(other_tenant.id),
+        },
+    )
+    assert resp.status_code == 200
+    tenant_body = resp.json()
+    assert tenant_body["tenant"]["id"] == str(other_tenant.id)
+    assert tenant_body["tenant"]["name"] == "extra"
+
+
+def test_jwks_rotation(monkeypatch, user_client):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+
+    kid1 = "kid1"
+    kid2 = "kid2"
+    first = build_jwks(kid=kid1)
+    rotated = {"keys": [*first["keys"], *build_jwks(kid=kid2)["keys"]]}
+
+    fetch_calls = {"count": 0}
+
+    def _fetch(_url: str):
+        fetch_calls["count"] += 1
+        return first if fetch_calls["count"] == 1 else rotated
+
+    import baseliner_server.core.oidc as oidc
+
+    monkeypatch.setattr(oidc, "_http_fetcher", _fetch)
+    import baseliner_server.api.deps as deps
+
+    deps._OIDC_JWKS_CACHE.clear()
+
+    token = make_token(issuer=issuer, audience=audience, subject="rotate", kid=kid2)
+
+    resp = user_client.get(
+        "/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert resp.status_code == 200
+    assert fetch_calls["count"] == 2
+
+
+def test_clock_skew_allows_future_nbf(monkeypatch, user_client):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+
+    future_nbf = int((datetime.now(timezone.utc) + timedelta(seconds=30)).timestamp())
+    token = make_token(
+        issuer=issuer,
+        audience=audience,
+        subject="skew-user",
+        extra_claims={"nbf": future_nbf},
+    )
+
+    resp = user_client.get(
+        "/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert resp.status_code == 200
 
 
 def test_admin_key_still_supported(client):
