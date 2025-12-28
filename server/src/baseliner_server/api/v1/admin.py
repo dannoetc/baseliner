@@ -14,6 +14,7 @@ from baseliner_server.api.deps import (
     get_db,
     hash_admin_key,
     hash_token,
+    _enforce_tenant_active,
     require_admin,
     require_admin_scope,
     require_admin_actor,
@@ -86,6 +87,7 @@ from baseliner_server.schemas.policy_admin import (
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
 from baseliner_server.schemas.tenancy_admin import (
     AdminKeySummary,
+    AdminKeyResponse,
     AdminKeysListResponse,
     CreateTenantRequest,
     CreateTenantResponse,
@@ -160,6 +162,18 @@ def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
             continue
 
     return None
+
+
+def _admin_key_summary(row: AdminKey) -> AdminKeySummary:
+    scope_val = getattr(row.scope, "value", str(row.scope))
+    return AdminKeySummary(
+        id=str(row.id),
+        tenant_id=str(row.tenant_id),
+        scope=str(scope_val),
+        created_at=row.created_at,
+        revoked_at=row.revoked_at,
+        note=row.note,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -349,15 +363,23 @@ def issue_admin_key(
 )
 def list_admin_keys(
     tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db=Depends(get_db),
 ) -> AdminKeysListResponse:
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=404, detail="Tenant not found")
 
-    rows = db.scalars(
-        select(AdminKey).where(AdminKey.tenant_id == tenant_id).order_by(AdminKey.created_at.desc())
-    ).all()
+    rows_stmt = (
+        select(AdminKey)
+        .where(AdminKey.tenant_id == tenant_id)
+        .order_by(AdminKey.created_at.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    rows = db.scalars(rows_stmt).all()
+    total = int(db.scalar(select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == tenant_id)) or 0)
 
     items: list[AdminKeySummary] = []
     for r in rows:
@@ -368,10 +390,41 @@ def list_admin_keys(
                 tenant_id=str(r.tenant_id),
                 scope=str(scope_val),
                 created_at=r.created_at,
+                revoked_at=r.revoked_at,
                 note=r.note,
             )
         )
-    return AdminKeysListResponse(items=items)
+    return AdminKeysListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+@router.get(
+    "/admin/admin-keys",
+    response_model=AdminKeysListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_admin_keys_scoped(
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> AdminKeysListResponse:
+    rows = (
+        db.scalars(
+            select(AdminKey)
+            .where(AdminKey.tenant_id == db.tenant.id)
+            .order_by(desc(AdminKey.created_at))
+            .limit(limit)
+            .offset(offset)
+        )
+        .all()
+    )
+    total = int(
+        db.scalar(select(func.count()).select_from(AdminKey).where(AdminKey.tenant_id == db.tenant.id))
+        or 0
+    )
+
+    return AdminKeysListResponse(
+        items=[_admin_key_summary(r) for r in rows], total=total, limit=limit, offset=offset
+    )
 
 
 @router.delete(
@@ -390,7 +443,10 @@ def revoke_admin_key(
     if row is None:
         raise HTTPException(status_code=404, detail="Admin key not found")
 
-    db.delete(row)
+    if row.revoked_at is None:
+        row.revoked_at = utcnow()
+        db.add(row)
+
     emit_admin_audit(
         db,
         request,
@@ -403,6 +459,118 @@ def revoke_admin_key(
     )
     db.commit()
     return None
+
+
+@router.post(
+    "/admin/admin-keys/{key_id}/revoke",
+    response_model=AdminKeyResponse,
+)
+def revoke_admin_key_scoped(
+    request: Request,
+    key_id: uuid.UUID = Path(..., description="Admin key UUID"),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> AdminKeyResponse:
+    row = db.scalar(select(AdminKey).where(AdminKey.id == key_id, AdminKey.tenant_id == db.tenant.id))
+    if row is None:
+        raise HTTPException(status_code=404, detail="Admin key not found")
+
+    if row.revoked_at is None:
+        row.revoked_at = utcnow()
+        db.add(row)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=db.tenant.id,
+        actor_id=admin_actor,
+        action="admin_key.revoke",
+        target_type="admin_key",
+        target_id=str(key_id),
+        data={},
+    )
+
+    db.commit()
+
+    return AdminKeyResponse(admin_key=_admin_key_summary(row))
+
+
+@router.post(
+    "/admin/admin-keys",
+    response_model=IssueAdminKeyResponse,
+)
+def create_admin_key(
+    request: Request,
+    payload: IssueAdminKeyRequest,
+    admin_actor: str = Depends(require_admin_actor),
+    admin_key: AdminKey = Depends(get_admin_key),
+    tenant_ctx: TenantContext = Depends(get_tenant_context),
+    db=Depends(get_db),
+) -> IssueAdminKeyResponse:
+    raw_scope = (payload.scope or "tenant_admin").strip().lower()
+    try:
+        scope = AdminScope(raw_scope)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid scope")
+
+    admin_scope_val = getattr(admin_key, "scope", AdminScope.tenant_admin)
+    admin_scope = (
+        admin_scope_val if isinstance(admin_scope_val, AdminScope) else AdminScope(str(admin_scope_val))
+    )
+
+    requested_tenant_id = None
+    if payload.tenant_id:
+        try:
+            requested_tenant_id = uuid.UUID(str(payload.tenant_id))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid tenant_id: {e}") from e
+
+    if admin_scope == AdminScope.tenant_admin:
+        if scope == AdminScope.superadmin:
+            raise HTTPException(status_code=403, detail="Insufficient admin scope")
+        if requested_tenant_id and requested_tenant_id != getattr(admin_key, "tenant_id", None):
+            raise HTTPException(status_code=403, detail="Tenant mismatch")
+        target_tenant_id = getattr(admin_key, "tenant_id", None)
+    else:
+        target_tenant_id = requested_tenant_id or getattr(tenant_ctx, "id", None) or admin_key.tenant_id
+
+    tenant = db.get(Tenant, target_tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    _enforce_tenant_active(tenant, admin_scope=admin_scope.value)
+
+    raw = secrets.token_urlsafe(32)
+    key_row = AdminKey(
+        tenant_id=tenant.id,
+        key_hash=hash_admin_key(raw),
+        scope=scope,
+        created_at=utcnow(),
+        note=(payload.note or None),
+    )
+    db.add(key_row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="admin_key.issue",
+        target_type="admin_key",
+        target_id=str(key_row.id),
+        data={"scope": scope.value, "note": payload.note},
+    )
+    db.commit()
+
+    return IssueAdminKeyResponse(
+        key_id=str(key_row.id),
+        tenant_id=str(tenant.id),
+        scope=scope.value,
+        created_at=key_row.created_at,
+        note=key_row.note,
+        admin_key=raw,
+    )
 
 
 @router.post(
@@ -1153,6 +1321,8 @@ def revoke_device_token(
 def list_device_tokens(
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceTokensListResponse:
     """List device auth token history (hash prefixes + timestamps only)."""
@@ -1161,11 +1331,22 @@ def list_device_tokens(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    toks = db.scalars(
+    stmt = (
         select(DeviceAuthToken)
         .where(DeviceAuthToken.device_id == device.id, DeviceAuthToken.tenant_id == tenant.id)
         .order_by(DeviceAuthToken.created_at.desc())
-    ).all()
+        .limit(limit)
+        .offset(offset)
+    )
+    toks = db.scalars(stmt).all()
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(DeviceAuthToken)
+            .where(DeviceAuthToken.device_id == device.id, DeviceAuthToken.tenant_id == tenant.id)
+        )
+        or 0
+    )
 
     items: list[DeviceAuthTokenSummary] = []
     for t in toks:
@@ -1183,7 +1364,62 @@ def list_device_tokens(
             )
         )
 
-    return DeviceTokensListResponse(device_id=str(device.id), items=items)
+    return DeviceTokensListResponse(
+        device_id=str(device.id), items=items, total=total, limit=limit, offset=offset
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/tokens/{token_id}/revoke",
+    response_model=DeviceAuthTokenSummary,
+)
+def revoke_device_token_entry(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    token_id: uuid.UUID = Path(..., description="Device auth token UUID"),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceAuthTokenSummary:
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    tok = db.scalar(
+        select(DeviceAuthToken).where(
+            DeviceAuthToken.id == token_id,
+            DeviceAuthToken.device_id == device.id,
+            DeviceAuthToken.tenant_id == tenant.id,
+        )
+    )
+    if tok is None:
+        raise HTTPException(status_code=404, detail="Device token not found")
+
+    if tok.revoked_at is None:
+        tok.revoked_at = utcnow()
+        db.add(tok)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device_token.revoke",
+        target_type="device",
+        target_id=str(device.id),
+        data={"token_id": str(tok.id)},
+    )
+    db.commit()
+
+    return DeviceAuthTokenSummary(
+        id=str(tok.id),
+        token_hash_prefix=(tok.token_hash or "")[:12] if getattr(tok, "token_hash", None) else None,
+        created_at=tok.created_at,
+        revoked_at=tok.revoked_at,
+        last_used_at=tok.last_used_at,
+        replaced_by_id=str(tok.replaced_by_id) if tok.replaced_by_id else None,
+        is_active=(tok.revoked_at is None),
+    )
 
 
 @router.get(
@@ -2207,6 +2443,7 @@ def whoami(
             "tenant_id": str(admin_key.tenant_id),
             "scope": admin_key.scope,
             "created_at": admin_key.created_at,
+            "revoked_at": admin_key.revoked_at,
             "note": admin_key.note,
         },
     )

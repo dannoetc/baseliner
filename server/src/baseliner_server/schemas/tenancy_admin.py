@@ -41,10 +41,12 @@ class AdminKeySummary(BaseModel):
     tenant_id: str
     scope: str
     created_at: datetime
+    revoked_at: datetime | None = None
     note: str | None = None
 
 
 class IssueAdminKeyRequest(BaseModel):
+    tenant_id: str | None = None
     scope: str = Field("tenant_admin", description="superadmin or tenant_admin")
     note: str | None = None
 
@@ -62,6 +64,13 @@ class IssueAdminKeyResponse(BaseModel):
 
 class AdminKeysListResponse(BaseModel):
     items: list[AdminKeySummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class AdminKeyResponse(BaseModel):
+    admin_key: AdminKeySummary
 
 class WhoAmIResponse(BaseModel):
     """Identity/tenancy debugging endpoint.

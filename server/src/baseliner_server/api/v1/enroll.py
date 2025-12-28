@@ -49,7 +49,7 @@ def enroll(
     if enroll_token.used_at is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
     if enroll_token.expires_at is not None and enroll_token.expires_at <= now:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Enroll token expired")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
 
     # Create or update device
     device = scoped_db.scalar(select(Device).where(Device.device_key == payload.device_key))
