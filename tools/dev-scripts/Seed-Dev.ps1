@@ -1,4 +1,4 @@
-<# 
+<#
 .SYNOPSIS
   Dev helper for Baseliner (Issue #27).
 

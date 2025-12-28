@@ -9,19 +9,19 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 
 ### Required
 
-- `DATABASE_URL`  
-  SQLAlchemy DB URL. Example (docker compose):  
+- `DATABASE_URL`
+  SQLAlchemy DB URL. Example (docker compose):
   `postgresql+psycopg://baseliner:baseliner@db:5432/baseliner`
 
-- `BASELINER_ADMIN_KEY`  
+- `BASELINER_ADMIN_KEY`
   Admin API key. Sent as the `X-Admin-Key` header for all `/api/v1/admin/*` routes.
 
-- `BASELINER_TOKEN_PEPPER`  
+- `BASELINER_TOKEN_PEPPER`
   Secret “pepper” used when hashing tokens (enroll tokens + device tokens). **Treat like a password**.
 
 ### Tooling convenience
 
-- `BASELINER_SERVER_URL`  
+- `BASELINER_SERVER_URL`
   Used by helper scripts like `server/scripts/seed_dev.py` and some PowerShell wrappers.
   Defaults to `http://localhost:8000` if not set.
 
@@ -117,10 +117,10 @@ When using `docker-compose.nginx-certbot.yml`:
 
 ### Required
 
-- `BASELINER_DOMAIN`  
+- `BASELINER_DOMAIN`
   Public DNS name (e.g. `api.example.com`).
 
-- `CERTBOT_EMAIL`  
+- `CERTBOT_EMAIL`
   Email for Let’s Encrypt registration / expiry notices.
 
 See `docs/operations/nginx-certbot.md` for full deployment and verification steps.
