@@ -23,8 +23,7 @@ class Metric(Protocol, Generic[Sample]):
     labelnames: Tuple[str, ...]
     samples: Dict[Labels, Sample]
 
-    def labels(self, **kwargs) -> "_LabeledSample[Sample]":
-        ...
+    def labels(self, **kwargs) -> "_LabeledSample[Sample]": ...
 
 
 _METRICS: list[Metric[Any]] = []
