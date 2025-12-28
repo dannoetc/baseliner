@@ -5,13 +5,14 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import and_, desc, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
     _enforce_tenant_active,
     get_admin_key,
     get_db,
+    get_principal,
     get_scoped_session,
     hash_admin_key,
     hash_token,
@@ -23,6 +24,8 @@ from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
 )
+from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
+from baseliner_server.core.rbac import assert_tenant_admin_or_owner
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -35,11 +38,14 @@ from baseliner_server.db.models import (
     DeviceStatus,
     EnrollToken,
     LogEvent,
+    MembershipRole,
     Policy,
     PolicyAssignment,
     Run,
     RunItem,
     Tenant,
+    TenantMembership,
+    User,
 )
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
@@ -76,6 +82,14 @@ from baseliner_server.schemas.admin_list import (
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
+from baseliner_server.schemas.membership_admin import (
+    RemoveTenantMemberResponse,
+    TenantMember,
+    TenantMembershipResponse,
+    TenantMembersListResponse,
+    UpdateTenantMemberRoleRequest,
+    UpsertTenantMemberRequest,
+)
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
@@ -101,6 +115,11 @@ from baseliner_server.schemas.tenancy_admin import (
 )
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
+from baseliner_server.services.identity import (
+    MultipleUsersFound,
+    find_user_by_email,
+    find_user_by_identity,
+)
 from baseliner_server.services.policy_compiler import compile_effective_policy
 
 router = APIRouter(tags=["admin"])
@@ -168,6 +187,94 @@ def _admin_key_summary(row: AdminKey) -> AdminKeySummary:
         revoked_at=row.revoked_at,
         note=row.note,
     )
+
+
+def _audit_actor(principal: AdminPrincipal | UserPrincipal) -> tuple[str, str]:
+    if isinstance(principal, AdminPrincipal):
+        actor_id = getattr(principal.admin_key, "key_hash", "admin")
+        return "admin", str(actor_id)
+    return "user", str(principal.user_id)
+
+
+def _membership_owner_count(
+    db: Session, tenant_id: uuid.UUID, *, exclude_user_id: uuid.UUID | None = None
+) -> int:
+    stmt = (
+        select(func.count())
+        .select_from(TenantMembership)
+        .where(
+            TenantMembership.tenant_id == tenant_id, TenantMembership.role == MembershipRole.owner
+        )
+    )
+    if exclude_user_id:
+        stmt = stmt.where(TenantMembership.user_id != exclude_user_id)
+    return int(db.scalar(stmt) or 0)
+
+
+def _membership_summary(membership: TenantMembership) -> TenantMember:
+    user = getattr(membership, "user", None)
+    identities = getattr(user, "oidc_identities", None) or []
+    identity = identities[0] if identities else None
+    return TenantMember(
+        user_id=str(membership.user_id),
+        email=getattr(user, "email", None),
+        display_name=getattr(user, "display_name", None),
+        role=membership.role,
+        created_at=membership.created_at,
+        issuer=getattr(identity, "issuer", None),
+        subject=getattr(identity, "subject", None),
+    )
+
+
+def _admin_scope_for_principal(principal: AdminPrincipal | UserPrincipal) -> str:
+    if isinstance(principal, AdminPrincipal):
+        scope_val = getattr(principal.admin_key, "scope", AdminScope.tenant_admin)
+        scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
+        return scope.value
+    return "user"
+
+
+def _get_tenant_or_404(
+    db: Session, tenant_id: uuid.UUID, principal: AdminPrincipal | UserPrincipal
+) -> Tenant:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    assert_tenant_admin_or_owner(principal, tenant.id)
+    _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
+    return tenant
+
+
+def _resolve_user_for_membership(
+    db: Session, payload: UpsertTenantMemberRequest
+) -> tuple[User, str]:
+    if payload.user_id:
+        try:
+            user_id = uuid.UUID(str(payload.user_id))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"Invalid user_id: {e}") from e
+        user = db.get(User, user_id)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return user, "user_id"
+
+    if payload.email:
+        try:
+            user = find_user_by_email(db, payload.email)
+        except MultipleUsersFound as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return user, "email"
+
+    if payload.issuer and payload.subject:
+        user = find_user_by_identity(db, issuer=payload.issuer, subject=payload.subject)
+        if user is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return user, "oidc"
+
+    raise HTTPException(status_code=400, detail="Invalid request")
 
 
 # ---------------------------------------------------------------------------
@@ -458,6 +565,199 @@ def revoke_admin_key(
     return None
 
 
+# ---------------------------------------------------------------------------
+# Tenant memberships (tenant scoped)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/members",
+    response_model=TenantMembersListResponse,
+)
+def list_tenant_members(
+    tenant_id: uuid.UUID,
+    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> TenantMembersListResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    memberships = db.scalars(
+        select(TenantMembership)
+        .where(TenantMembership.tenant_id == tenant.id)
+        .options(selectinload(TenantMembership.user).selectinload(User.oidc_identities))
+        .order_by(TenantMembership.created_at.asc())
+    ).all()
+
+    return TenantMembersListResponse(items=[_membership_summary(m) for m in memberships])
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/members",
+    response_model=TenantMembershipResponse,
+)
+def upsert_tenant_member(
+    request: Request,
+    tenant_id: uuid.UUID,
+    payload: UpsertTenantMemberRequest,
+    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> TenantMembershipResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    user, lookup_method = _resolve_user_for_membership(db, payload)
+
+    role = (
+        payload.role if isinstance(payload.role, MembershipRole) else MembershipRole(payload.role)
+    )
+    membership = db.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user.id
+        )
+    )
+
+    created = membership is None
+    if membership is None:
+        membership = TenantMembership(
+            id=uuid.uuid4(),
+            tenant_id=tenant.id,
+            user_id=user.id,
+            role=role,
+            created_at=utcnow(),
+        )
+        db.add(membership)
+    else:
+        if membership.role == MembershipRole.owner and role != MembershipRole.owner:
+            if _membership_owner_count(db, tenant.id, exclude_user_id=membership.user_id) == 0:
+                raise HTTPException(status_code=409, detail="Cannot remove last owner")
+        membership.role = role
+        db.add(membership)
+
+    db.flush()
+    actor_type, actor_id = _audit_actor(principal)
+    membership_row = db.scalar(
+        select(TenantMembership)
+        .where(TenantMembership.id == membership.id)
+        .options(selectinload(TenantMembership.user).selectinload(User.oidc_identities))
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="tenant_membership.created" if created else "tenant_membership.updated",
+        target_type="tenant_membership",
+        target_id=str(membership.id),
+        data={
+            "target_user_id": str(user.id),
+            "role": role.value,
+            "lookup": lookup_method,
+        },
+    )
+    db.commit()
+
+    return TenantMembershipResponse(member=_membership_summary(membership_row or membership))
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/members/{user_id}/role",
+    response_model=TenantMembershipResponse,
+)
+def update_tenant_member_role(
+    request: Request,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    payload: UpdateTenantMemberRoleRequest,
+    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> TenantMembershipResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    membership = db.scalar(
+        select(TenantMembership)
+        .where(TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id)
+        .options(selectinload(TenantMembership.user).selectinload(User.oidc_identities))
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Membership not found")
+
+    new_role = (
+        payload.role if isinstance(payload.role, MembershipRole) else MembershipRole(payload.role)
+    )
+    if membership.role == MembershipRole.owner and new_role != MembershipRole.owner:
+        if _membership_owner_count(db, tenant.id, exclude_user_id=membership.user_id) == 0:
+            raise HTTPException(status_code=409, detail="Cannot remove last owner")
+
+    membership.role = new_role
+    db.add(membership)
+    actor_type, actor_id = _audit_actor(principal)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="tenant_membership.updated",
+        target_type="tenant_membership",
+        target_id=str(membership.id),
+        data={
+            "target_user_id": str(membership.user_id),
+            "role": new_role.value,
+            "operation": "set_role",
+        },
+    )
+    db.commit()
+
+    membership_row = db.scalar(
+        select(TenantMembership)
+        .where(TenantMembership.id == membership.id)
+        .options(selectinload(TenantMembership.user).selectinload(User.oidc_identities))
+    )
+    return TenantMembershipResponse(member=_membership_summary(membership_row or membership))
+
+
+@router.delete(
+    "/admin/tenants/{tenant_id}/members/{user_id}",
+    response_model=RemoveTenantMemberResponse,
+)
+def remove_tenant_member(
+    request: Request,
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> RemoveTenantMemberResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    membership = db.scalar(
+        select(TenantMembership).where(
+            TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Membership not found")
+
+    if membership.role == MembershipRole.owner:
+        if _membership_owner_count(db, tenant.id, exclude_user_id=membership.user_id) == 0:
+            raise HTTPException(status_code=409, detail="Cannot remove last owner")
+
+    db.delete(membership)
+    actor_type, actor_id = _audit_actor(principal)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="tenant_membership.removed",
+        target_type="tenant_membership",
+        target_id=str(membership.id),
+        data={"target_user_id": str(membership.user_id), "role": membership.role.value},
+    )
+    db.commit()
+
+    return RemoveTenantMemberResponse(removed=True, user_id=user_id, tenant_id=tenant.id)
+
+
+# ---------------------------------------------------------------------------
 @router.post(
     "/admin/admin-keys/{key_id}/revoke",
     response_model=AdminKeyResponse,

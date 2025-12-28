@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -88,3 +88,27 @@ def list_memberships(db: Session, user_id: uuid.UUID) -> list[TenantMembership]:
         .unique()
         .all()
     )
+
+
+class MultipleUsersFound(Exception):
+    pass
+
+
+def find_user_by_email(db: Session, email: str) -> User | None:
+    normalized = email.strip().lower()
+    matches = db.scalars(
+        select(User).where(func.lower(User.email) == normalized).order_by(User.created_at)
+    ).all()
+
+    if not matches:
+        return None
+    if len(matches) > 1:
+        raise MultipleUsersFound(f"Multiple users found for email {email}")
+    return matches[0]
+
+
+def find_user_by_identity(db: Session, *, issuer: str, subject: str) -> User | None:
+    identity = db.scalar(
+        select(OIDCIdentity).where(OIDCIdentity.issuer == issuer, OIDCIdentity.subject == subject)
+    )
+    return identity.user if identity else None
