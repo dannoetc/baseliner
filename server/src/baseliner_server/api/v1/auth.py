@@ -53,7 +53,9 @@ def whoami(principal=Depends(get_principal)) -> WhoAmIResponse:
             ),
         )
 
-    raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unknown principal")
+    raise HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Unknown principal"
+    )
 
 
 @router.get("/tenants", response_model=TenantMembershipsResponse)

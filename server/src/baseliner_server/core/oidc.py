@@ -25,7 +25,9 @@ def _verify_rs256(signing_input: bytes, signature: bytes, key_dict: dict[str, An
         n_b = _b64url_decode(key_dict["n"])
         e_b = _b64url_decode(key_dict["e"])
     except Exception as e:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWKS key") from e
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWKS key"
+        ) from e
 
     n_int = int.from_bytes(n_b, "big")
     e_int = int.from_bytes(e_b, "big")
@@ -47,7 +49,9 @@ def _verify_rs256(signing_input: bytes, signature: bytes, key_dict: dict[str, An
     try:
         sep_idx = em.index(b"\x00", 2)
     except ValueError as e:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature") from e
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature"
+        ) from e
 
     if any(x != 0xFF for x in em[2:sep_idx]):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid signature")
@@ -101,14 +105,20 @@ class OIDCValidator:
 
     def _get_jwks(self) -> dict[str, Any]:
         if not self.cfg.jwks_url:
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="JWKS URL unset")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="JWKS URL unset"
+            )
 
         try:
             return self.cache.get(self.cfg.jwks_url, _http_fetcher)
         except httpx.HTTPStatusError as e:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed") from e
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed"
+            ) from e
         except Exception as e:  # pragma: no cover - defensive guard
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed") from e
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed"
+            ) from e
 
     def _select_key(self, jwks: dict[str, Any], kid: str) -> dict[str, Any]:
         keys = jwks.get("keys", []) if isinstance(jwks, dict) else []
@@ -128,9 +138,13 @@ class OIDCValidator:
         if self.cfg.audience:
             if isinstance(aud, list):
                 if self.cfg.audience not in aud:
-                    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid audience")
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid audience"
+                    )
             elif aud != self.cfg.audience:
-                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid audience")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid audience"
+                )
 
         now = datetime.now(timezone.utc).timestamp()
         exp = payload.get("exp")
@@ -139,7 +153,9 @@ class OIDCValidator:
 
         nbf = payload.get("nbf")
         if nbf is not None and float(nbf) > now:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token not yet valid")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Token not yet valid"
+            )
 
     def validate(self, token: str) -> dict[str, Any]:
         if not self.cfg.enabled:
@@ -148,21 +164,29 @@ class OIDCValidator:
         try:
             header_b64, payload_b64, signature_b64 = token.split(".")
         except ValueError as e:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed token") from e
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed token"
+            ) from e
 
         try:
             header = json.loads(_b64url_decode(header_b64))
             payload = json.loads(_b64url_decode(payload_b64))
         except Exception as e:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token") from e
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token"
+            ) from e
 
         kid = header.get("kid")
         if not kid:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing token kid")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing token kid"
+            )
 
         alg = header.get("alg")
         if alg not in ALLOWED_ALGS:
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unsupported signing alg")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED, detail="Unsupported signing alg"
+            )
 
         jwks = self._get_jwks()
         key_dict = self._select_key(jwks, kid)

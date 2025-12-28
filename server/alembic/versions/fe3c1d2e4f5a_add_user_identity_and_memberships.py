@@ -11,6 +11,7 @@ SQLite compatibility notes:
 from __future__ import annotations
 
 import sqlalchemy as sa
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -82,7 +83,9 @@ def upgrade() -> None:
         sa.UniqueConstraint("user_id", "tenant_id", name="uq_tenant_memberships_user_tenant"),
     )
 
-    op.create_index("ix_tenant_memberships_user_id", "tenant_memberships", ["user_id"], unique=False)
+    op.create_index(
+        "ix_tenant_memberships_user_id", "tenant_memberships", ["user_id"], unique=False
+    )
     op.create_index(
         "ix_tenant_memberships_tenant_id", "tenant_memberships", ["tenant_id"], unique=False
     )

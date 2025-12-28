@@ -24,8 +24,8 @@ from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
     DeviceStatus,
-    TenantMembership,
     Tenant,
+    TenantMembership,
 )
 from baseliner_server.db.session import SessionLocal
 from baseliner_server.observability.metrics import record_device_auth_attempt
@@ -301,7 +301,9 @@ def get_scoped_session(
         tenant_id = tenant.id
 
     if principal_type == "user" and tenant_id is None:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User has no tenant memberships")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="User has no tenant memberships"
+        )
 
     tenant_id = tenant_id or DEFAULT_TENANT_ID
 
@@ -422,7 +424,9 @@ def get_principal(
         )
 
     try:
-        admin_key = get_admin_key(request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db)
+        admin_key = get_admin_key(
+            request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db
+        )
         return _build_admin_principal(request, admin_key)
     except HTTPException:
         if bearer and settings.oidc_enabled:

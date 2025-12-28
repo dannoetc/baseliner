@@ -159,7 +159,9 @@ def configure_oidc(monkeypatch):
 def test_oidc_provisions_user(monkeypatch, user_client, db):
     issuer, audience, _ = configure_oidc(monkeypatch)
 
-    token = make_token(issuer=issuer, audience=audience, subject="user-123", email="user@example.com")
+    token = make_token(
+        issuer=issuer, audience=audience, subject="user-123", email="user@example.com"
+    )
 
     resp = user_client.get(
         "/api/v1/auth/whoami",
