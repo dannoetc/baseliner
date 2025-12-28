@@ -59,10 +59,9 @@ jobs:
           python -m pip install --upgrade pip
           pip install mypy==1.11.2
 
-            
       - name: MyPy
         run: |
-          mypy
+          python -m mypy --config-file pyproject.toml server agent
 
       - name: Server tests
         working-directory: server

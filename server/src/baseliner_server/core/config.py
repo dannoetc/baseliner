@@ -25,5 +25,12 @@ class Settings(BaseSettings):
     rate_limit_reports_ip_per_minute: int = 60
     rate_limit_reports_ip_burst: int = 10
 
+    # --- OIDC user authentication ---
+    oidc_enabled: bool = False
+    oidc_required_for_admin: bool = False
+    oidc_issuer: str | None = None
+    oidc_audience: str | None = None
+    oidc_jwks_url: str | None = None
+
 
 settings = Settings()

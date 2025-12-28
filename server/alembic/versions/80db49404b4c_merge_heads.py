@@ -10,7 +10,7 @@ from typing import Sequence, Union
 
 # revision identifiers, used by Alembic.
 revision: str = "80db49404b4c"
-down_revision: Union[str, None] = ("b7c8d9e0a1b2", "c9d0e1f2a3b4")
+down_revision: Union[str, Sequence[str], None] = ("b7c8d9e0a1b2", "c9d0e1f2a3b4")
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
