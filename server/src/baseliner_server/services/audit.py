@@ -50,6 +50,7 @@ def emit_admin_audit(
     *,
     tenant_id: object | None = None,
     actor_id: str,
+    actor_type: str = "admin_key",
     action: str,
     target_type: str | None = None,
     target_id: str | None = None,
@@ -68,7 +69,7 @@ def emit_admin_audit(
 
     row = AuditLog(
         tenant_id=(tenant_id or DEFAULT_TENANT_ID),
-        actor_type="admin_key",
+        actor_type=actor_type,
         actor_id=actor_id,
         action=action,
         target_type=target_type,

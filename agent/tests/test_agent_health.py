@@ -11,10 +11,10 @@ SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
 
 # Stub Windows-only DPAPI bindings so imports succeed on non-Windows test hosts.
-sys.modules.setdefault(
-    "baseliner_agent.security.dpapi",
-    types.SimpleNamespace(protect_bytes=lambda b: b, unprotect_bytes=lambda b: b),
-)
+dpapi_stub = types.ModuleType("baseliner_agent.security.dpapi")
+dpapi_stub.protect_bytes = lambda b: b  # type: ignore[attr-defined]
+dpapi_stub.unprotect_bytes = lambda b: b  # type: ignore[attr-defined]
+sys.modules.setdefault("baseliner_agent.security.dpapi", dpapi_stub)
 
 from baseliner_agent.agent_health import _latest_run_log  # noqa: E402
 

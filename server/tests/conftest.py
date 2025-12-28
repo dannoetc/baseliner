@@ -74,11 +74,7 @@ def db(db_engine) -> Generator[Session, None, None]:
         s.close()
 
 
-@pytest.fixture()
-def client(db_engine) -> Generator[TestClient, None, None]:
-    """
-    TestClient fixture (generator): overrides deps and clears overrides after test.
-    """
+def _build_client(db_engine, default_headers: dict[str, str]) -> Generator[TestClient, None, None]:
     SessionLocal = sessionmaker(bind=db_engine, autoflush=False, autocommit=False, future=True)
 
     seed_session = SessionLocal()
@@ -116,12 +112,26 @@ def client(db_engine) -> Generator[TestClient, None, None]:
     app.dependency_overrides[get_readiness_session] = _get_readiness_session_override
 
     try:
-        default_headers = {
-            "X-Admin-Key": settings.baseliner_admin_key,
-        }
         yield TestClient(app, headers=default_headers)
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture()
+def client(db_engine) -> Generator[TestClient, None, None]:
+    """
+    TestClient fixture (generator): overrides deps and clears overrides after test.
+    """
+
+    default_headers = {"X-Admin-Key": settings.baseliner_admin_key}
+    yield from _build_client(db_engine, default_headers)
+
+
+@pytest.fixture()
+def user_client(db_engine) -> Generator[TestClient, None, None]:
+    """TestClient without default admin headers (for OIDC flows)."""
+
+    yield from _build_client(db_engine, {})
 
 
 @pytest.fixture()

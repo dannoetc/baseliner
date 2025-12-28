@@ -445,6 +445,8 @@ def build_parser() -> argparse.ArgumentParser:
     au.add_argument("--target-id", default="", help="Filter by target_id (UUID or string id)")
     au.set_defaults(func=cmd_audit)
 
+    return p
+
 
 _GLOBAL_FLAGS_WITH_VALUE = {"--server", "--admin-key", "--timeout"}
 
