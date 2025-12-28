@@ -32,26 +32,25 @@ services:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/lib/letsencrypt
-    entrypoint: ["/bin/sh", "-lc"]
+    entrypoint: ["/bin/sh", "-c"]
     command: |
       set -eu
 
       : "${BASELINER_UI_DOMAIN:?Missing BASELINER_UI_DOMAIN}"
       : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
-      : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
 
-      echo "[INFO] Certbot starting for UI=${BASELINER_UI_DOMAIN} API=${BASELINER_DOMAIN}"
-
+      # CERTBOT_EMAIL is only needed for initial issuance; renew doesn't need it.
       if [ ! -f "/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/fullchain.pem" ]; then
-        echo "[INFO] Requesting initial Let's Encrypt cert..."
+        : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
+        echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for UI=${BASELINER_UI_DOMAIN} (SAN: ${BASELINER_DOMAIN})"
         certbot certonly --webroot -w /var/www/certbot           -d "${BASELINER_UI_DOMAIN}" -d "${BASELINER_DOMAIN}"           --email "${CERTBOT_EMAIL}"           --agree-tos --non-interactive --no-eff-email
-        echo "[INFO] Initial certificate obtained."
+        echo "[OK] Initial certificate obtained."
       else
-        echo "[INFO] Existing certificate found; skipping initial issuance."
+        echo "[OK] Existing certificate present for ${BASELINER_UI_DOMAIN}; skipping initial issuance."
       fi
 
-      echo "[INFO] Entering renewal loop (every 12h)."
-      while :; do
+      echo "[INFO] Starting renewal loop (every 12h)."
+      while true; do
         certbot renew --webroot -w /var/www/certbot --quiet || true
         sleep 12h
       done
