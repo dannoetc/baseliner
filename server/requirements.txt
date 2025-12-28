@@ -1,7 +1,6 @@
 alembic==1.14.0
 annotated-types==0.7.0
 anyio==4.12.0
--e git+https://github.com/dannoetc/baseliner.git@80bdeab94c400ee353c51c0b077f40c98691c2e9#egg=baseliner_server&subdirectory=server
 certifi==2025.11.12
 cfgv==3.5.0
 click==8.3.1
