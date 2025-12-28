@@ -9,6 +9,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
+from baseliner_server.core.oidc import JWKSCache, OIDCConfig, OIDCValidator
+from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
 from baseliner_server.core.tenancy import (
     DEFAULT_TENANT_ID,
     TenantContext,
@@ -22,10 +24,12 @@ from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
     DeviceStatus,
+    TenantMembership,
     Tenant,
 )
 from baseliner_server.db.session import SessionLocal
 from baseliner_server.observability.metrics import record_device_auth_attempt
+from baseliner_server.services.identity import get_or_create_user, list_memberships
 
 
 def utcnow() -> datetime:
@@ -55,6 +59,126 @@ def hash_admin_key(admin_key: str) -> str:
 
     msg = (settings.baseliner_token_pepper + "admin:" + admin_key).encode("utf-8")
     return hashlib.sha256(msg).hexdigest()
+
+
+def _resolve_jwks_url() -> str:
+    if settings.oidc_jwks_url:
+        return settings.oidc_jwks_url
+    if settings.oidc_issuer:
+        return settings.oidc_issuer.rstrip("/") + "/.well-known/jwks.json"
+    raise HTTPException(status_code=500, detail="OIDC issuer not configured")
+
+
+def _get_oidc_validator() -> OIDCValidator:
+    if not settings.oidc_enabled:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="OIDC disabled")
+
+    if not settings.oidc_issuer or not settings.oidc_audience:
+        raise HTTPException(status_code=500, detail="OIDC configuration incomplete")
+
+    cfg = OIDCConfig(
+        issuer=settings.oidc_issuer,
+        audience=settings.oidc_audience,
+        jwks_url=_resolve_jwks_url(),
+        enabled=settings.oidc_enabled,
+    )
+    return OIDCValidator(cfg, cache=_OIDC_JWKS_CACHE)
+
+
+def _select_user_tenant(
+    memberships: list[TenantMembership], header_value: Optional[str]
+) -> uuid.UUID | None:
+    if not memberships:
+        return None
+
+    if len(memberships) == 1:
+        return memberships[0].tenant_id
+
+    if not header_value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Multiple tenants available; provide X-Baseliner-Tenant",
+        )
+
+    try:
+        requested = uuid.UUID(str(header_value))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid X-Baseliner-Tenant header")
+
+    match = next((m for m in memberships if m.tenant_id == requested), None)
+    if match is None:
+        raise HTTPException(status_code=403, detail="Tenant not accessible for user")
+    return requested
+
+
+def _build_admin_principal(request: Request, admin_key: AdminKey) -> AdminPrincipal:
+    ctx = get_tenant_context(request)
+    requested = getattr(request.state, "requested_tenant_id", None)
+    effective = str(getattr(request.state, "effective_tenant_id", ctx.id))
+    mismatch = bool(getattr(request.state, "tenant_mismatch", False))
+
+    if requested and not mismatch:
+        mismatch = requested != effective
+
+    request.state.principal_type = "admin"
+    return AdminPrincipal(
+        admin_key=admin_key,
+        requested_tenant_id=requested,
+        effective_tenant_id=effective,
+        tenant_mismatch=mismatch,
+    )
+
+
+def _build_user_principal(
+    request: Request,
+    db: Session,
+    *,
+    token: str,
+    x_baseliner_tenant: Optional[str],
+) -> UserPrincipal:
+    validator = _get_oidc_validator()
+    claims = validator.validate(token)
+
+    issuer = claims.get("iss")
+    subject = claims.get("sub")
+    if not issuer or not subject:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing iss/sub")
+
+    email = claims.get("email")
+    display_name = claims.get("name") or claims.get("preferred_username")
+
+    user = get_or_create_user(
+        db,
+        issuer=str(issuer),
+        subject=str(subject),
+        email=email,
+        display_name=display_name,
+    )
+    db.flush()
+
+    memberships = list_memberships(db, user.id)
+    selected_tenant_id = _select_user_tenant(memberships, x_baseliner_tenant)
+
+    db.commit()
+
+    if selected_tenant_id is not None:
+        tenant = _get_tenant(db, selected_tenant_id)
+        _enforce_tenant_active(tenant, admin_scope="user")
+        request.state.tenant_context = TenantContext(id=selected_tenant_id, admin_scope="user")
+
+    request.state.principal_type = "user"
+    request.state.user_id = str(user.id)
+
+    return UserPrincipal.from_memberships(
+        user_id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        memberships=memberships,
+        selected_tenant_id=selected_tenant_id,
+    )
+
+
+_OIDC_JWKS_CACHE = JWKSCache()
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -150,9 +274,10 @@ def get_scoped_session(
     else:
         ctx = state_ctx
     tenant_id: uuid.UUID | None = getattr(ctx, "id", None)
+    principal_type = getattr(getattr(request, "state", None), "principal_type", None)
 
     # Device bearer tokens have the highest priority: they deterministically pick a tenant.
-    if authorization and authorization.lower().startswith("bearer "):
+    if authorization and authorization.lower().startswith("bearer ") and principal_type != "user":
         token = authorization.split(" ", 1)[1].strip()
         token_h = hash_token(token)
         tok = db.scalar(select(DeviceAuthToken).where(DeviceAuthToken.token_hash == token_h))
@@ -175,6 +300,9 @@ def get_scoped_session(
         tenant = _get_tenant(db, _parse_tenant_id(x_tenant_id))
         tenant_id = tenant.id
 
+    if principal_type == "user" and tenant_id is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User has no tenant memberships")
+
     tenant_id = tenant_id or DEFAULT_TENANT_ID
 
     scope = getattr(ctx, "admin_scope", "superadmin")
@@ -182,6 +310,7 @@ def get_scoped_session(
         authorization
         and authorization.lower().startswith("bearer ")
         and not (x_admin_key or "").strip()
+        and principal_type != "user"
     ):
         # Authenticated device request.
         scope = "device"
@@ -264,6 +393,45 @@ def get_admin_key(
 
 def require_admin(_: AdminKey = Depends(get_admin_key)) -> None:
     return None
+
+
+def get_principal(
+    request: Request,
+    db: Session = Depends(get_db),
+    authorization: Optional[str] = Header(default=None, alias="Authorization"),
+    x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
+    x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+    x_baseliner_tenant: Optional[str] = Header(default=None, alias="X-Baseliner-Tenant"),
+) -> AdminPrincipal | UserPrincipal:
+    bearer: str | None = None
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization.split(" ", 1)[1].strip()
+
+    if x_admin_key:
+        admin_key = get_admin_key(
+            request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db
+        )
+        return _build_admin_principal(request, admin_key)
+
+    if bearer and settings.oidc_enabled:
+        return _build_user_principal(
+            request,
+            db,
+            token=bearer,
+            x_baseliner_tenant=x_baseliner_tenant,
+        )
+
+    try:
+        admin_key = get_admin_key(request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db)
+        return _build_admin_principal(request, admin_key)
+    except HTTPException:
+        if bearer and settings.oidc_enabled:
+            raise
+
+    if bearer and not settings.oidc_enabled:
+        raise HTTPException(status_code=401, detail="OIDC disabled")
+
+    raise HTTPException(status_code=401, detail="Unauthorized")
 
 
 def require_admin_scope(required: AdminScope):

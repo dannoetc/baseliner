@@ -112,6 +112,12 @@ class AdminScope(str, enum.Enum):
     tenant_admin = "tenant_admin"
 
 
+class MembershipRole(str, enum.Enum):
+    owner = "owner"
+    admin = "admin"
+    member = "member"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -312,6 +318,72 @@ class AdminKey(Base):
         UniqueConstraint("tenant_id", "key_hash", name="uq_admin_keys_tenant_id_key_hash"),
         Index("ix_admin_keys_tenant_id", "tenant_id"),
         Index("ix_admin_keys_revoked_at", "revoked_at"),
+    )
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True, unique=True)
+    display_name: Mapped[str | None] = mapped_column(String(320), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    oidc_identities: Mapped[list["OIDCIdentity"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+    memberships: Mapped[list["TenantMembership"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
+
+
+class OIDCIdentity(Base):
+    __tablename__ = "oidc_identities"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    issuer: Mapped[str] = mapped_column(Text, nullable=False)
+    subject: Mapped[str] = mapped_column(Text, nullable=False)
+    email: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    user: Mapped[User] = relationship(back_populates="oidc_identities")
+
+    __table_args__ = (UniqueConstraint("issuer", "subject", name="uq_oidc_issuer_subject"),)
+
+
+class TenantMembership(Base):
+    __tablename__ = "tenant_memberships"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+    role: Mapped[MembershipRole] = mapped_column(
+        Enum(MembershipRole), nullable=False, default=MembershipRole.member
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    user: Mapped[User] = relationship(back_populates="memberships")
+    tenant: Mapped[Tenant] = relationship(backref="memberships")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "tenant_id", name="uq_tenant_memberships_user_tenant"),
+        Index("ix_tenant_memberships_user_id", "user_id"),
+        Index("ix_tenant_memberships_tenant_id", "tenant_id"),
     )
 
 
