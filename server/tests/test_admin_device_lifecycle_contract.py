@@ -46,7 +46,7 @@ def _enroll_device(client: TestClient, *, headers: dict[str, str], device_key: s
         "agent_version": "1.0.0",
         "tags": {},
     }
-    dev = client.post("/api/v1/enroll", json=payload)
+    dev = client.post("/api/v1/enroll", json=payload, headers=headers)
     assert dev.status_code == 200, dev.text
     return dev.json()
 
@@ -103,6 +103,38 @@ def test_rotate_token_blocks_old_allows_new(client: TestClient, db) -> None:
     audit = db.scalar(select(AuditLog).where(AuditLog.action == "device.rotate_token"))
     assert audit is not None
     assert audit.target_id == device["device_id"]
+
+
+def test_rotate_token_twice_revokes_previous_tokens(client: TestClient, db) -> None:
+    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    device = _enroll_device(client, headers=headers, device_key="ROTATION2")
+
+    token_one = device["device_token"]
+    rotate_one = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers
+    )
+    assert rotate_one.status_code == 200, rotate_one.text
+    token_two = rotate_one.json()["token"]
+
+    # First token should now be blocked; second should work.
+    blocked_one = client.get("/api/v1/device/policy", headers=_device_headers(token_one))
+    assert blocked_one.status_code == 403
+    ok_two = client.get("/api/v1/device/policy", headers=_device_headers(token_two))
+    assert ok_two.status_code == 200
+
+    rotate_two = client.post(
+        f"/api/v1/admin/devices/{device['device_id']}/rotate-token", headers=headers
+    )
+    assert rotate_two.status_code == 200, rotate_two.text
+    token_three = rotate_two.json()["token"]
+
+    # Second token now revoked, third works.
+    blocked_two = client.get("/api/v1/device/policy", headers=_device_headers(token_two))
+    assert blocked_two.status_code == 403
+    ok_three = client.get("/api/v1/device/policy", headers=_device_headers(token_three))
+    assert ok_three.status_code == 200
+
+    assert token_one != token_two != token_three
 
 
 def test_tenant_admin_cannot_target_other_tenant_device(client: TestClient, db) -> None:

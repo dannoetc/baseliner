@@ -46,7 +46,6 @@ from baseliner_server.schemas.admin import (
     ClearAssignmentsResponse,
     CreateEnrollTokenRequest,
     CreateEnrollTokenResponse,
-    DeleteDeviceRequest,
     RevokeEnrollTokenResponse,
     RevokeEnrollTokenRequest,
     EnrollTokensListResponse,
@@ -100,7 +99,6 @@ from baseliner_server.schemas.tenancy_admin import (
 )
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
-from baseliner_server.core.tenancy import get_tenant_context
 
 
 router = APIRouter(tags=["admin"])
@@ -116,10 +114,16 @@ def _compute_enroll_token_expires_at(payload: CreateEnrollTokenRequest) -> datet
     # expires_at wins if explicitly provided.
     if payload.expires_at is not None:
         return payload.expires_at
-    if payload.ttl_seconds is None:
-        return None
+    ttl_val = (
+        payload.expires_in_seconds
+        if payload.expires_in_seconds is not None
+        else payload.ttl_seconds
+    )
+    # Default TTL if nothing provided.
+    if ttl_val is None:
+        ttl_val = 86400
     try:
-        ttl = int(payload.ttl_seconds)
+        ttl = int(ttl_val)
     except Exception:
         return None
     if ttl <= 0:
@@ -408,18 +412,20 @@ def revoke_admin_key(
 def create_enroll_token(
     request: Request,
     payload: CreateEnrollTokenRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
     admin_actor: str = Depends(require_admin_actor),
+    admin_key: AdminKey = Depends(get_admin_key),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> CreateEnrollTokenResponse:
     raw = secrets.token_urlsafe(24)
     tok = EnrollToken(
-        tenant_id=tenant.id,
+        tenant_id=db.tenant.id,
         token_hash=hash_token(raw),
         created_at=utcnow(),
         expires_at=_compute_enroll_token_expires_at(payload),
         used_at=None,
         note=payload.note,
+        revoked_at=None,
+        issued_by_admin_key_id=getattr(admin_key, "id", None),
     )
     db.add(tok)
     db.flush()
@@ -427,21 +433,27 @@ def create_enroll_token(
     emit_admin_audit(
         db,
         request,
-        tenant_id=tenant.id,
+        tenant_id=db.tenant.id,
         actor_id=admin_actor,
-        action="enroll_token.create",
+        action="enroll_token.issue",
         target_type="enroll_token",
         target_id=str(tok.id),
         data={
             "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
             "ttl_seconds": payload.ttl_seconds,
+            "expires_in_seconds": payload.expires_in_seconds,
             "note": payload.note,
         },
     )
 
     db.commit()
     return CreateEnrollTokenResponse(
-        token_id=str(tok.id), token=raw, enroll_token=raw, expires_at=tok.expires_at
+        token_id=str(tok.id),
+        token=raw,
+        enroll_token=raw,
+        tenant_id=str(tok.tenant_id),
+        created_at=tok.created_at,
+        expires_at=tok.expires_at,
     )
 
 
@@ -451,55 +463,91 @@ def create_enroll_token(
     dependencies=[Depends(require_admin)],
 )
 def list_enroll_tokens(
-    tenant: TenantContext = Depends(get_tenant_context),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    status: str | None = Query(
+        None,
+        description="Filter by token status: active, used, revoked, expired, all (default: active)",
+    ),
     include_used: bool = Query(False),
     include_expired: bool = Query(True),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> EnrollTokensListResponse:
     """List enroll tokens (metadata only; never returns raw token)."""
 
-    clauses = []
-    if not include_used:
-        clauses.append(EnrollToken.used_at.is_(None))
-    if not include_expired:
-        now = utcnow()
-        clauses.append(or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now))
+    now = utcnow()
+    clauses = [EnrollToken.tenant_id == db.tenant.id]
+
+    normalized_status = (status or "active").lower()
+    if status is None:
+        # Legacy flags for backward compatibility.
+        if not include_used:
+            clauses.append(EnrollToken.used_at.is_(None))
+        if not include_expired:
+            clauses.append(or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now))
+    elif normalized_status == "active":
+        clauses.extend(
+            [
+                EnrollToken.revoked_at.is_(None),
+                EnrollToken.used_at.is_(None),
+                or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now),
+            ]
+        )
+    elif normalized_status == "used":
+        clauses.append(EnrollToken.used_at.is_not(None))
+    elif normalized_status == "revoked":
+        clauses.append(EnrollToken.revoked_at.is_not(None))
+    elif normalized_status == "expired":
+        clauses.extend(
+            [
+                EnrollToken.revoked_at.is_(None),
+                EnrollToken.used_at.is_(None),
+                EnrollToken.expires_at.is_not(None),
+                EnrollToken.expires_at <= now,
+            ]
+        )
+    elif normalized_status == "all":
+        pass
+    else:
+        raise HTTPException(status_code=400, detail="Invalid status filter")
 
     where = and_(*clauses) if clauses else None
 
-    total_stmt = select(func.count()).select_from(EnrollToken).where(EnrollToken.tenant_id == tenant.id)
-    if where is not None:
-        total_stmt = total_stmt.where(where)
+    total_stmt = select(func.count()).select_from(EnrollToken).where(where)
     total = int(db.scalar(total_stmt) or 0)
 
     stmt = (
         select(EnrollToken)
-        .where(EnrollToken.tenant_id == tenant.id)
+        .where(where)
         .order_by(desc(EnrollToken.created_at))
         .limit(limit)
         .offset(offset)
     )
-    if where is not None:
-        stmt = stmt.where(where)
 
     rows = db.scalars(stmt).all()
-    now = utcnow()
+
+    def _status_for(t: EnrollToken) -> str:
+        if t.revoked_at is not None:
+            return "revoked"
+        if t.used_at is not None:
+            return "used"
+        if t.expires_at is not None and t.expires_at <= now:
+            return "expired"
+        return "active"
+
     items: list[EnrollTokenSummary] = []
     for t in rows:
-        is_used = t.used_at is not None
-        is_expired = t.expires_at is not None and t.expires_at <= now
         items.append(
             EnrollTokenSummary(
                 id=str(t.id),
+                tenant_id=str(t.tenant_id),
                 created_at=t.created_at,
                 expires_at=t.expires_at,
                 used_at=t.used_at,
+                revoked_at=t.revoked_at,
                 used_by_device_id=str(t.used_by_device_id) if t.used_by_device_id else None,
                 note=t.note,
-                is_used=is_used,
-                is_expired=is_expired,
+                status=_status_for(t),
             )
         )
 
@@ -507,36 +555,50 @@ def list_enroll_tokens(
 
 
 @router.post(
-    "/admin/enroll-tokens/{token_id}/revoke",
+    "/admin/enroll-tokens/{token_ref}/revoke",
     response_model=RevokeEnrollTokenResponse,
 )
 def revoke_enroll_token(
     request: Request,
     payload: RevokeEnrollTokenRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
-    token_id: uuid.UUID = Path(..., description="Enroll token UUID"),
+    token_ref: str = Path(..., description="Enroll token UUID or token hash"),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RevokeEnrollTokenResponse:
-    """Revoke an enroll token (implemented by expiring it immediately)."""
+    """Revoke an enroll token (implemented by marking revoked_at)."""
 
-    tok = db.scalar(select(EnrollToken).where(EnrollToken.id == token_id, EnrollToken.tenant_id == tenant.id))
+    try:
+        token_uuid = uuid.UUID(str(token_ref))
+    except Exception:
+        token_uuid = None
+
+    clauses = [EnrollToken.tenant_id == db.tenant.id]
+    if token_uuid:
+        clauses.append(EnrollToken.id == token_uuid)
+    else:
+        clauses.append(EnrollToken.token_hash == str(token_ref))
+
+    tok = db.scalar(select(EnrollToken).where(and_(*clauses)))
     if not tok:
         raise HTTPException(status_code=404, detail="Enroll token not found")
 
+    if tok.used_at is not None:
+        raise HTTPException(status_code=409, detail="Enroll token already used")
+
     now = utcnow()
-    tok.expires_at = now
+    if tok.revoked_at is None:
+        tok.revoked_at = now
 
     reason = (payload.reason or "").strip()
     if reason:
         tok.note = ((tok.note or "").rstrip() + f"\nrevoked: {reason}").strip()
-    else:
+    elif tok.revoked_at == now:
         tok.note = ((tok.note or "").rstrip() + "\nrevoked").strip()
 
     emit_admin_audit(
         db,
         request,
-        tenant_id=tenant.id,
+        tenant_id=db.tenant.id,
         actor_id=admin_actor,
         action="enroll_token.revoke",
         target_type="enroll_token",
@@ -549,7 +611,7 @@ def revoke_enroll_token(
 
     return RevokeEnrollTokenResponse(
         token_id=str(tok.id),
-        revoked_at=now,
+        revoked_at=tok.revoked_at or now,
         expires_at=tok.expires_at,
         note=tok.note,
     )
@@ -941,34 +1003,6 @@ def delete_device(
 
 
 @router.post(
-    "/admin/devices/{device_id}/deactivate",
-    response_model=DeleteDeviceResponse,
-)
-def deactivate_device(
-    request: Request,
-    device_id: uuid.UUID,
-    payload: DeleteDeviceRequest,
-    db: TenantScopedSession = Depends(get_scoped_session),
-    _: AdminKey = Depends(require_admin),
-    admin_actor: str = Depends(require_admin_actor),
-) -> DeleteDeviceResponse:
-    """Alias for "delete" semantics.
-
-    Historically we used "delete" for device deactivation (soft-delete) in the MVP.
-    This endpoint exists for clearer operator intent / client ergonomics.
-    """
-
-    return delete_device(
-        request=request,
-        device_id=device_id,
-        payload=payload,
-        db=db,
-        _=_,
-        admin_actor=admin_actor,
-    )
-
-
-@router.post(
     "/admin/devices/{device_id}/restore",
     response_model=RestoreDeviceResponse,
 )
@@ -1085,7 +1119,9 @@ def revoke_device_token(
         raise HTTPException(status_code=409, detail="Device is deactivated")
 
     now = utcnow()
-    new_token, _ = rotate_device_token(db=db, device=device, now=now, reason="admin-revoke", actor=admin_actor)
+    new_token, _ = rotate_device_token(
+        db=db, device=device, now=now, reason="admin-revoke", actor=admin_actor
+    )
 
     emit_admin_audit(
         db,
@@ -1106,33 +1142,6 @@ def revoke_device_token(
         status=device.status.value if hasattr(device.status, "value") else str(device.status),
         token_revoked_at=now,
         device_token=new_token,
-    )
-
-
-@router.post(
-    "/admin/devices/{device_id}/rotate-token",
-    response_model=RevokeDeviceTokenResponse,
-    dependencies=[Depends(require_admin)],
-)
-def rotate_device_token_endpoint(
-    request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
-    device_id: uuid.UUID = Path(..., description="Device UUID"),
-    db: TenantScopedSession = Depends(get_scoped_session),
-    admin_actor: str = Depends(require_admin_actor),
-) -> RevokeDeviceTokenResponse:
-    """Alias for /admin/devices/{id}/revoke-token.
-
-    The underlying behavior is a token **rotation**: revoke the current token(s) and
-    mint a new device token.
-    """
-
-    return revoke_device_token(
-        request=request,
-        tenant=tenant,
-        device_id=device_id,
-        db=db,
-        admin_actor=admin_actor,
     )
 
 

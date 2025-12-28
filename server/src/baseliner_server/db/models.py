@@ -258,15 +258,25 @@ class EnrollToken(Base):
     )
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     used_by_device_id: Mapped[uuid.UUID | None] = mapped_column(
         GUID(), ForeignKey("devices.id", ondelete="SET NULL"), nullable=True
     )
 
+    issued_by_admin_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("admin_keys.id", ondelete="SET NULL"), nullable=True
+    )
+
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     __table_args__ = (
-        Index("ix_enroll_tokens_tenant_id", "tenant_id"),Index("ix_enroll_tokens_expires_at", "expires_at"),)
+        Index("ix_enroll_tokens_tenant_id", "tenant_id"),
+        Index("ix_enroll_tokens_created_at", "created_at"),
+        Index("ix_enroll_tokens_used_at", "used_at"),
+        Index("ix_enroll_tokens_revoked_at", "revoked_at"),
+        Index("ix_enroll_tokens_expires_at", "expires_at"),
+    )
 
 
 class AdminKey(Base):

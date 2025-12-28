@@ -184,23 +184,25 @@ def render_enroll_tokens_list(
     items = payload.get("items") or []
     t = Table(title=title)
     t.add_column("id", overflow="fold")
+    t.add_column("tenant_id", overflow="fold")
     t.add_column("created_at", overflow="fold")
     t.add_column("expires_at", overflow="fold")
     t.add_column("used_at", overflow="fold")
+    t.add_column("revoked_at", overflow="fold")
     t.add_column("used_by_device_id", overflow="fold")
-    t.add_column("used")
-    t.add_column("expired")
+    t.add_column("status")
     t.add_column("note", overflow="fold")
 
     for tok in items:
         t.add_row(
             str(tok.get("id") or ""),
+            str(tok.get("tenant_id") or ""),
             str(tok.get("created_at") or ""),
             str(tok.get("expires_at") or ""),
             str(tok.get("used_at") or ""),
+            str(tok.get("revoked_at") or ""),
             str(tok.get("used_by_device_id") or ""),
-            "yes" if tok.get("is_used") else "no",
-            "yes" if tok.get("is_expired") else "no",
+            str(tok.get("status") or ""),
             _trunc(str(tok.get("note") or ""), 80),
         )
 
