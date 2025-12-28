@@ -2,24 +2,31 @@
 set -eu
 
 : "${BASELINER_UI_DOMAIN:=}"
-: "${BASELINER_DOMAIN:=}"
 
-(
-  while true; do
-    sleep 60
+CONF="/etc/nginx/conf.d/baseliner.conf"
+LE_CERT="/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/fullchain.pem"
 
-    if [ -n "${BASELINER_UI_DOMAIN}" ] && [ -f "/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/fullchain.pem" ]; then
-      if grep -q "/etc/nginx/bootstrap-certs" /etc/nginx/conf.d/default.conf 2>/dev/null; then
-        echo "[INFO] Let's Encrypt cert detected; switching from bootstrap cert"
-        /docker-entrypoint.d/10-render-template.sh || true
-        nginx -s reload || true
-      fi
+INTERVAL=60
+RELOAD_EVERY=21600  # 6 hours
+elapsed=0
+
+while true; do
+  sleep "${INTERVAL}"
+  elapsed=$((elapsed + INTERVAL))
+
+  # If LE cert shows up and config still points at bootstrap certs, re-render + reload once.
+  if [ -n "${BASELINER_UI_DOMAIN}" ] && [ -f "${LE_CERT}" ]; then
+    if [ -f "${CONF}" ] && grep -q "/etc/nginx/bootstrap-certs" "${CONF}"; then
+      echo "[INFO] Let's Encrypt cert detected; switching from bootstrap cert"
+      /docker-entrypoint.d/10-render-template.sh || true
+      nginx -s reload || true
+      elapsed=0
     fi
+  fi
 
-    # Periodic reload for renewed certs (every 6 hours)
-    sleep 21540 || true
+  # Periodic reload for renewed certs.
+  if [ "${elapsed}" -ge "${RELOAD_EVERY}" ]; then
     nginx -s reload || true
-  done
-) &
-
-exit 0
+    elapsed=0
+  fi
+done

@@ -4,6 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ROOT_DIR}/.env"
 DOCKER_CONFIG="${DOCKER_CONFIG:-${ROOT_DIR}/.docker}"
+
+mkdir -p "${DOCKER_CONFIG}"
 IMAGE_TAG="${IMAGE_TAG:-main}"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
@@ -46,7 +48,43 @@ pull_nginx_image() {
 
 run_migrations() {
   echo "[INFO] Running database migrations."
-  compose exec api bash -lc "cd /app/server && alembic upgrade head"
+  compose exec -T api bash -lc "cd /app/server && alembic upgrade head"
+}
+
+wait_for_readiness() {
+  echo "[INFO] Waiting for API readiness (timeout: 60s)."
+  local deadline=$((SECONDS + 60))
+
+  while (( SECONDS < deadline )); do
+    if compose exec -T api bash -lc "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read()\"" >/dev/null 2>&1; then
+      echo "[OK] API is ready."
+      return 0
+    fi
+    sleep 2
+  done
+
+  echo "[ERROR] API failed readiness check within 60s." >&2
+  echo "[INFO] Recent api logs (last 50 lines):"
+  compose logs --tail 50 api || true
+  return 1
+}
+
+wait_for_readiness() {
+  echo "[INFO] Waiting for API readiness (timeout: 60s)."
+  local deadline=$((SECONDS + 60))
+
+  while (( SECONDS < deadline )); do
+    if compose exec api bash -lc "curl -fsS http://127.0.0.1:8000/readyz" >/dev/null 2>&1; then
+      echo "[OK] API is ready."
+      return 0
+    fi
+    sleep 2
+  done
+
+  echo "[ERROR] API failed readiness check within 60s." >&2
+  echo "[INFO] Recent api logs (last 50 lines):"
+  compose logs --tail 50 api || true
+  return 1
 }
 
 wait_for_readiness() {
