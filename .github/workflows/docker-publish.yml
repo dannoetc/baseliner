@@ -2,7 +2,7 @@ name: Docker Publish (GHCR)
 
 on:
   push:
-    branches: [ "main" ]
+    branches: ["main"]
     tags:
       - "v*"
 
@@ -36,49 +36,46 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute tags
-        id: vars
-        shell: bash
-        run: |
-          echo "short_sha=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
-          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            echo "is_tag=1" >> "$GITHUB_OUTPUT"
-            echo "tag_name=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
-          else
-            echo "is_tag=0" >> "$GITHUB_OUTPUT"
-            echo "tag_name=" >> "$GITHUB_OUTPUT"
-          fi
+      # --- API tags ---
+      - name: Docker metadata (API)
+        id: meta_api
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/baseliner-api
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+            type=ref,event=tag
 
-      # API image
       - name: Build & push API
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./server/Dockerfile
           push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/baseliner-api:main
-            ghcr.io/${{ github.repository_owner }}/baseliner-api:sha-${{ steps.vars.outputs.short_sha }}
-            ghcr.io/${{ github.repository_owner }}/baseliner-api:${{ steps.vars.outputs.tag_name }}
-          build-args: |
-            GIT_SHA=${{ github.sha }}
-            BUILD_TIME=${{ github.run_id }}
+          tags: ${{ steps.meta_api.outputs.tags }}
+          labels: ${{ steps.meta_api.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      # UI image
+      # --- UI tags ---
+      - name: Docker metadata (UI)
+        id: meta_ui
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/baseliner-ui
+          tags: |
+            type=raw,value=main,enable={{is_default_branch}}
+            type=sha,prefix=sha-,format=short
+            type=ref,event=tag
+
       - name: Build & push UI
         uses: docker/build-push-action@v6
         with:
           context: .
           file: ./ui/Dockerfile
           push: true
-          tags: |
-            ghcr.io/${{ github.repository_owner }}/baseliner-ui:main
-            ghcr.io/${{ github.repository_owner }}/baseliner-ui:sha-${{ steps.vars.outputs.short_sha }}
-            ghcr.io/${{ github.repository_owner }}/baseliner-ui:${{ steps.vars.outputs.tag_name }}
-          build-args: |
-            GIT_SHA=${{ github.sha }}
-            BUILD_TIME=${{ github.run_id }}
+          tags: ${{ steps.meta_ui.outputs.tags }}
+          labels: ${{ steps.meta_ui.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
