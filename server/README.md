@@ -69,6 +69,20 @@ Environment flags:
 - `OIDC_JWKS_CACHE_SECONDS` (default: `3600`) — JWKS/discovery cache TTL.
 - `OIDC_CLOCK_SKEW_SECONDS` (default: `60`) — allowed clock skew when validating `exp/iat`.
 
+## Tenant membership management
+
+Tenant membership administration is available under `/api/v1/admin/tenants/{tenant_id}` for superadmin/tenant-admin keys and for
+user principals with owner/admin roles in the selected tenant. Key endpoints:
+
+- `GET /members` — list tenant members with email/display name, role, created_at, and OIDC issuer/subject metadata when present.
+- `POST /members` — create or update a membership using `user_id`, `email` (case-insensitive), or `issuer`+`subject` lookup. Roles:
+  `owner`, `admin`, or `member`.
+- `POST /members/{user_id}/role` — update a member's role with last-owner protection.
+- `DELETE /members/{user_id}` — remove a membership (also guarded by last-owner protection).
+
+User principals with multiple memberships must include the tenant selection header (`OIDC_TENANT_HEADER`) on these requests so the
+API can enforce tenant-safe RBAC.
+
 ## Project layout
 - `src/baseliner_server/` — FastAPI app, routers, schemas, and services
 - `alembic/` — migration environment and revision scripts
