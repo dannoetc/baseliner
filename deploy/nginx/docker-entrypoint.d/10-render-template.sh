@@ -5,7 +5,10 @@ set -eu
 : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
 
 TEMPLATE="/etc/nginx/templates/baseliner.conf.template"
-OUT="/etc/nginx/conf.d/default.conf"
+OUT="/etc/nginx/conf.d/baseliner.conf"
+
+# Remove the packaged default to avoid stale configs
+rm -f /etc/nginx/conf.d/default.conf
 
 LE_DIR="/etc/letsencrypt/live/${BASELINER_UI_DOMAIN}"
 LE_CERT="${LE_DIR}/fullchain.pem"
@@ -25,7 +28,11 @@ else
   mkdir -p "$BOOT_DIR"
   if [ ! -f "$BOOT_CERT" ] || [ ! -f "$BOOT_KEY" ]; then
     echo "[INFO] Generating bootstrap self-signed cert for ${BASELINER_UI_DOMAIN}"
-    openssl req -x509 -nodes -newkey rsa:2048 -days 7       -subj "/CN=${BASELINER_UI_DOMAIN}"       -keyout "$BOOT_KEY"       -out "$BOOT_CERT"
+    openssl req \
+      -x509 -nodes -newkey rsa:2048 -days 7 \
+      -subj "/CN=${BASELINER_UI_DOMAIN}" \
+      -keyout "$BOOT_KEY" \
+      -out "$BOOT_CERT"
   fi
   SSL_CERT_PATH="$BOOT_CERT"
   SSL_KEY_PATH="$BOOT_KEY"
