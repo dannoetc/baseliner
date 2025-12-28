@@ -31,3 +31,5 @@
   ```bash
   ./deploy_baseliner.sh --logs [service]
   ```
+
+The deploy script runs database migrations and then polls `http://127.0.0.1:8000/readyz` for up to 60 seconds, failing the deploy (and printing the last 50 lines of API logs) if readiness is not achieved.

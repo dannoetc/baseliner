@@ -44,6 +44,28 @@ This starts Postgres + the API and runs migrations automatically.
    ```
    The service exposes `/health` plus the `api/v1` routes defined under `baseliner_server.api`.
 
+## Operational endpoints
+
+- `GET /livez` — Always returns 200 while the process is running.
+- `GET /readyz` — Returns 200 only when the DB responds to `SELECT 1` **and** the Alembic head is applied. Returns a 503 JSON payload that includes which checks failed otherwise.
+- `GET /metrics` — Prometheus text output. Enable with `METRICS_ENABLED=true` (defaults to disabled).
+
+Environment flags:
+- `READYZ_REQUIRE_DB` (default: `true`)
+- `READYZ_REQUIRE_ALEMBIC` (default: `true`)
+- `METRICS_ENABLED` (default: `false`)
+
+## OIDC user authentication
+
+User-facing requests can be authenticated with OIDC bearer tokens (admin-key auth remains enabled by default for bootstrap and superadmin workflows).
+
+- Enable by setting `OIDC_ENABLED=true` **and** providing `OIDC_ISSUER` and `OIDC_AUDIENCE`.
+- Override JWKS settings as needed:
+  - `OIDC_JWKS_URL` (defaults to `<issuer>/.well-known/jwks.json`)
+  - `OIDC_JWKS_CACHE_SECONDS` (default: `3600`)
+- Tenant selection header: `OIDC_TENANT_HEADER` (default: `X-Baseliner-Tenant`). When a user belongs to multiple tenants the header is required; if missing, the API returns a 400 listing available tenant IDs.
+- To disable admin-key auth entirely (rolling cutover), set `OIDC_REQUIRED_FOR_ADMIN=true`.
+
 ## Project layout
 - `src/baseliner_server/` — FastAPI app, routers, schemas, and services
 - `alembic/` — migration environment and revision scripts

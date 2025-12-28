@@ -13,6 +13,9 @@ from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
 
+if settings.oidc_enabled:
+    settings.validate_oidc_config()
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -68,7 +71,8 @@ app.add_middleware(RequestIdMiddleware)
 app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 
 
-app.include_router(metrics_router)
+if settings.metrics_enabled:
+    app.include_router(metrics_router)
 app.include_router(ops_router)
 
 

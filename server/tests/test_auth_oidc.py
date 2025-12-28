@@ -240,6 +240,17 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
     body = resp.json()
     assert body["user"]["selected_tenant_id"] == str(other_tenant.id)
 
+    tenants_resp = user_client.get(
+        "/api/v1/auth/tenants",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Baseliner-Tenant": str(other_tenant.id),
+        },
+    )
+    assert tenants_resp.status_code == 200
+    tenants = tenants_resp.json()["memberships"]
+    assert any(m["tenant_name"] == other_tenant.name for m in tenants)
+
 
 def test_admin_key_still_supported(client):
     resp = client.get("/api/v1/admin/whoami")
@@ -250,3 +261,36 @@ def test_admin_key_still_supported(client):
     resp2 = client.get("/api/v1/auth/whoami")
     assert resp2.status_code == 200
     assert resp2.json()["principal_type"] == "admin"
+
+
+def test_invalid_issuer_rejected(monkeypatch, user_client):
+    _, audience, _ = configure_oidc(monkeypatch)
+
+    token = make_token(issuer="https://wrong.example.com", audience=audience, subject="user-456")
+
+    resp = user_client.get(
+        "/api/v1/auth/whoami",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Invalid issuer"
+
+
+def test_oidc_required_blocks_admin_key(monkeypatch, client):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+    monkeypatch.setattr(settings, "oidc_required_for_admin", True)
+
+    resp = client.get("/api/v1/admin/whoami")
+    assert resp.status_code == 401
+    assert "OIDC required" in resp.json()["detail"]
+
+    token = make_token(
+        issuer=issuer, audience=audience, subject="user-required", email="user@oidc.test"
+    )
+    user_resp = client.get(
+        "/api/v1/auth/whoami",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert user_resp.status_code == 200

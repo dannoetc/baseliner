@@ -45,6 +45,7 @@ def whoami(principal=Depends(get_principal)) -> WhoAmIResponse:
                 memberships=[
                     MembershipOut(
                         tenant_id=m.tenant_id,
+                        tenant_name=getattr(m, "tenant_name", None),
                         role=getattr(m.role, "value", m.role),
                         created_at=m.created_at,
                     )
@@ -67,6 +68,7 @@ def list_tenants(principal=Depends(get_principal)) -> TenantMembershipsResponse:
         memberships=[
             MembershipOut(
                 tenant_id=m.tenant_id,
+                tenant_name=getattr(m, "tenant_name", None),
                 role=getattr(m.role, "value", m.role),
                 created_at=m.created_at,
             )

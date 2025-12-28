@@ -86,7 +86,7 @@ def _get_oidc_validator() -> OIDCValidator:
 
 
 def _select_user_tenant(
-    memberships: list[TenantMembership], header_value: Optional[str]
+    memberships: list[TenantMembership], header_value: Optional[str], header_name: str
 ) -> uuid.UUID | None:
     if not memberships:
         return None
@@ -95,15 +95,16 @@ def _select_user_tenant(
         return memberships[0].tenant_id
 
     if not header_value:
+        available = ", ".join(sorted(str(m.tenant_id) for m in memberships))
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Multiple tenants available; provide X-Baseliner-Tenant",
+            detail=f"Multiple tenants available; provide {header_name}. Available tenants: {available}",
         )
 
     try:
         requested = uuid.UUID(str(header_value))
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid X-Baseliner-Tenant header")
+        raise HTTPException(status_code=400, detail=f"Invalid {header_name} header")
 
     match = next((m for m in memberships if m.tenant_id == requested), None)
     if match is None:
@@ -134,7 +135,7 @@ def _build_user_principal(
     db: Session,
     *,
     token: str,
-    x_baseliner_tenant: Optional[str],
+    tenant_header_value: Optional[str],
 ) -> UserPrincipal:
     validator = _get_oidc_validator()
     claims = validator.validate(token)
@@ -157,7 +158,9 @@ def _build_user_principal(
     db.flush()
 
     memberships = list_memberships(db, user.id)
-    selected_tenant_id = _select_user_tenant(memberships, x_baseliner_tenant)
+    selected_tenant_id = _select_user_tenant(
+        memberships, tenant_header_value, settings.oidc_tenant_header
+    )
 
     db.commit()
 
@@ -178,7 +181,7 @@ def _build_user_principal(
     )
 
 
-_OIDC_JWKS_CACHE = JWKSCache()
+_OIDC_JWKS_CACHE = JWKSCache(ttl_seconds=settings.oidc_jwks_cache_seconds)
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -349,6 +352,12 @@ def get_admin_key(
       * For **superadmin** keys, X-Tenant-ID selects the effective tenant; if missing we default
         to DEFAULT_TENANT_ID.
     """
+    if settings.oidc_required_for_admin and settings.oidc_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="OIDC required for admin access",
+        )
+
     raw_key = x_admin_key or settings.baseliner_admin_key
     if not raw_key:
         raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
@@ -403,11 +412,28 @@ def get_principal(
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
     x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
-    x_baseliner_tenant: Optional[str] = Header(default=None, alias="X-Baseliner-Tenant"),
 ) -> AdminPrincipal | UserPrincipal:
     bearer: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
         bearer = authorization.split(" ", 1)[1].strip()
+
+    tenant_header_value = request.headers.get(settings.oidc_tenant_header)
+
+    if bearer and not settings.oidc_enabled:
+        raise HTTPException(status_code=401, detail="OIDC disabled")
+
+    if settings.oidc_required_for_admin and settings.oidc_enabled:
+        if not bearer:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="OIDC required for admin access",
+            )
+        return _build_user_principal(
+            request,
+            db,
+            token=bearer,
+            tenant_header_value=tenant_header_value,
+        )
 
     if x_admin_key:
         admin_key = get_admin_key(
@@ -420,7 +446,7 @@ def get_principal(
             request,
             db,
             token=bearer,
-            x_baseliner_tenant=x_baseliner_tenant,
+            tenant_header_value=tenant_header_value,
         )
 
     try:
@@ -431,9 +457,6 @@ def get_principal(
     except HTTPException:
         if bearer and settings.oidc_enabled:
             raise
-
-    if bearer and not settings.oidc_enabled:
-        raise HTTPException(status_code=401, detail="OIDC disabled")
 
     raise HTTPException(status_code=401, detail="Unauthorized")
 

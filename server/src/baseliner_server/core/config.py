@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     baseliner_token_pepper: str = "insecure-test-pepper"
     baseliner_admin_key: str = "test-admin-key"
 
+    # --- Operational readiness ---
+    readyz_require_db: bool = True
+    readyz_require_alembic: bool = True
+    metrics_enabled: bool = False
+
     # --- Request hardening (Issue #23) ---
     # NOTE: These defaults are intentionally conservative and can be tuned via env vars.
     # All sizes are in bytes.
@@ -31,6 +36,22 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
+    oidc_tenant_header: str = "X-Baseliner-Tenant"
+    oidc_jwks_cache_seconds: int = 3600
+
+    def validate_oidc_config(self) -> None:
+        if not self.oidc_enabled:
+            return
+
+        missing: list[str] = []
+        if not self.oidc_issuer:
+            missing.append("OIDC_ISSUER")
+        if not self.oidc_audience:
+            missing.append("OIDC_AUDIENCE")
+
+        if missing:
+            joined = ", ".join(missing)
+            raise RuntimeError("OIDC enabled but missing required configuration: " + joined)
 
 
 settings = Settings()

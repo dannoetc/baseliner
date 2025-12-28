@@ -7,6 +7,11 @@ from pathlib import Path
 from typing import Generator
 
 import pytest
+from alembic import command as alembic_command
+from alembic.config import Config
+
+# Ensure optional observability endpoints stay enabled during tests.
+os.environ.setdefault("METRICS_ENABLED", "true")
 
 # Ensure we import the in-repo baseliner_server package rather than any nested clones.
 _SERVER_SRC = Path(__file__).resolve().parents[1] / "src"
@@ -39,6 +44,17 @@ def db_engine():
         future=True,
     )
     Base.metadata.create_all(bind=engine)
+
+    alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    sqlite_url = f"sqlite:///{path}"
+    alembic_cfg.set_main_option(
+        "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
+    )
+    alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
+
+    with engine.begin() as connection:
+        alembic_cfg.attributes["connection"] = connection
+        alembic_command.stamp(alembic_cfg, "head")
 
     try:
         yield engine

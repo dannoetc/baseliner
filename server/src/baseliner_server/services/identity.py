@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from baseliner_server.db.models import OIDCIdentity, TenantMembership, User
 
@@ -82,6 +82,7 @@ def list_memberships(db: Session, user_id: uuid.UUID) -> list[TenantMembership]:
     return (
         db.scalars(
             select(TenantMembership)
+            .options(selectinload(TenantMembership.tenant))
             .where(TenantMembership.user_id == user_id)
             .order_by(TenantMembership.created_at)
         )
