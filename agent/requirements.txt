@@ -1,5 +1,6 @@
 # Dev/test convenience requirements for the agent.
-# The agent is src-layout, so install the package in editable mode.
--e .
+# NOTE: Do NOT include "-e ." here, because CI installs this file from repo root.
+# Install the agent package separately with: pip install -e ./agent
+
 pytest==9.0.2
 types-requests==2.32.0.20241016
