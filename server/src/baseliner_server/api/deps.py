@@ -140,7 +140,14 @@ def get_scoped_session(
     # IMPORTANT: use the dependency-injected tenant context so FastAPI dependency overrides
     # (tests) work consistently. Avoid calling get_tenant_context() directly here, which
     # would bypass overrides and lead to mismatched tenant ids between dependencies.
-    ctx = tenant_ctx or getattr(getattr(request, "state", None), "tenant_context", None)
+    state_ctx = getattr(getattr(request, "state", None), "tenant_context", None)
+    if tenant_ctx is not None:
+        if getattr(tenant_ctx, "admin_scope", None) == "superadmin" and state_ctx is not None:
+            ctx = state_ctx
+        else:
+            ctx = tenant_ctx
+    else:
+        ctx = state_ctx
     tenant_id: uuid.UUID | None = getattr(ctx, "id", None)
 
     # Device bearer tokens have the highest priority: they deterministically pick a tenant.

@@ -302,12 +302,15 @@ def tenants_update(
     def enroll_token_create(
         self,
         *,
+        expires_in_seconds: int | None = None,
         ttl_seconds: int | None = None,
         expires_at: str | None = None,
         note: str | None = None,
     ) -> Any:
         payload: dict[str, Any] = {}
-        if ttl_seconds is not None:
+        if expires_in_seconds is not None:
+            payload["expires_in_seconds"] = int(expires_in_seconds)
+        elif ttl_seconds is not None:
             payload["ttl_seconds"] = int(ttl_seconds)
         if expires_at:
             payload["expires_at"] = expires_at
@@ -320,8 +323,7 @@ def tenants_update(
         *,
         limit: int = 50,
         offset: int = 0,
-        include_used: bool = False,
-        include_expired: bool = True,
+        status: str | None = None,
     ) -> Any:
         return self.request(
             "GET",
@@ -329,8 +331,7 @@ def tenants_update(
             params={
                 "limit": int(limit),
                 "offset": int(offset),
-                "include_used": str(bool(include_used)).lower(),
-                "include_expired": str(bool(include_expired)).lower(),
+                **({"status": status} if status else {}),
             },
         )
 
