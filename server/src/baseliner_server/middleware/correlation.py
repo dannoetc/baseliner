@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import Mapping
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -41,6 +42,24 @@ def normalize_correlation_id(value: str | None) -> str:
     return v
 
 
+_SENSITIVE_HEADERS = {"authorization", "proxy-authorization"}
+
+
+def scrub_authorization_header(headers: Mapping[str, str] | None) -> dict[str, str]:
+    """Return a copy of headers with Authorization and Proxy-Authorization masked."""
+
+    if headers is None:
+        return {}
+
+    sanitized: dict[str, str] = {}
+    for key, value in headers.items():
+        if key.lower() in _SENSITIVE_HEADERS:
+            sanitized[key] = "[redacted]"
+        else:
+            sanitized[key] = value
+    return sanitized
+
+
 class CorrelationIdMiddleware(BaseHTTPMiddleware):
     """Adds/propagates X-Correlation-ID and logs basic request lines.
 
@@ -58,6 +77,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next) -> Response:
         cid = normalize_correlation_id(request.headers.get(CORRELATION_ID_HEADER))
         request.state.correlation_id = cid
+        safe_headers = scrub_authorization_header(request.headers)
 
         start = time.monotonic()
         try:
@@ -71,6 +91,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
                     request.method,
                     request.url.path,
                     duration_ms,
+                    extra={"headers": safe_headers},
                 )
             raise
 
@@ -90,6 +111,7 @@ class CorrelationIdMiddleware(BaseHTTPMiddleware):
                 request.url.path,
                 getattr(response, "status_code", None),
                 duration_ms,
+                extra={"headers": safe_headers},
             )
 
         return response

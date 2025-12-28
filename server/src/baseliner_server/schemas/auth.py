@@ -15,6 +15,12 @@ class MembershipOut(BaseModel):
     created_at: datetime
 
 
+class SelectedTenant(BaseModel):
+    id: uuid.UUID
+    name: str | None = None
+    role: str
+
+
 class UserPrincipalOut(BaseModel):
     principal_type: Literal["user"] = "user"
     user_id: uuid.UUID
@@ -40,3 +46,7 @@ class WhoAmIResponse(BaseModel):
 
 class TenantMembershipsResponse(BaseModel):
     memberships: list[MembershipOut]
+
+
+class CurrentTenantResponse(BaseModel):
+    tenant: SelectedTenant
