@@ -61,7 +61,7 @@ jobs:
 
       - name: MyPy
         run: |
-          python -m mypy --config-file pyproject.toml
+          python -m mypy --config-file pyproject.toml server agent
 
       - name: Server tests
         working-directory: server
