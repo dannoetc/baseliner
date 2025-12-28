@@ -1,10 +1,12 @@
 import secrets
+import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
+from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant
 from baseliner_server.api.deps import get_db, hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken
@@ -15,51 +17,38 @@ router = APIRouter(tags=["enroll"])
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
-
-
-def _as_utc(dt: datetime) -> datetime:
-    """Normalize DB-returned datetimes (sqlite may return naive)."""
-
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
-
-
-def _select_enroll_token_for_update(token_hash: str):
-    """Build a SELECT statement for an enroll token.
-
-    We try to lock the row (best-effort) so single-use tokens are harder to race.
-    In dialects that don't support FOR UPDATE, SQLAlchemy typically ignores it.
-    """
-
-    return (
-        select(EnrollToken)
-        .where(EnrollToken.token_hash == token_hash)
-        .with_for_update()
-    )
-
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 @router.post("/enroll", response_model=EnrollResponse)
 def enroll(
     request: Request, payload: EnrollRequest, db: Session = Depends(get_db)
 ) -> EnrollResponse:
-    token_hash = hash_token(payload.enroll_token)
-    enroll_token = db.scalar(_select_enroll_token_for_update(token_hash))
+    raw_tenant = request.headers.get("X-Tenant-ID")
+    try:
+        tenant_id = uuid.UUID(str(raw_tenant)) if raw_tenant else DEFAULT_TENANT_ID
+    except Exception as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid tenant: {e}") from e
 
-    if not enroll_token:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
+    tenant = _get_tenant(db, tenant_id)
+    _enforce_tenant_active(tenant, admin_scope="device")
 
-    tenant_id = getattr(enroll_token, "tenant_id", None) or DEFAULT_TENANT_ID
-    tenant_ctx = TenantContext(id=tenant_id, admin_scope="tenant_admin")
+    tenant_ctx = TenantContext(id=tenant_id, admin_scope="device")
     scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
     request.state.tenant_context = tenant_ctx
     request.state.scoped_session = scoped_db
 
+    token_hash = hash_token(payload.enroll_token)
+    enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.token_hash == token_hash))
+
+    if not enroll_token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
+
+    now = utcnow()
+    if enroll_token.revoked_at is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
     if enroll_token.used_at is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
-
-    if enroll_token.expires_at is not None and _as_utc(enroll_token.expires_at) <= utcnow():
+    if enroll_token.expires_at is not None and enroll_token.expires_at <= now:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Enroll token expired")
 
     # Create or update device
@@ -76,8 +65,6 @@ def enroll(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device is deactivated; cannot enroll",
         )
-
-    now = utcnow()
 
     if device is None:
         # Mint a fresh device token on first enrollment.
@@ -131,10 +118,23 @@ def enroll(
         device.last_seen_at = now
         scoped_db.add(device)
 
-    # Mark token used.
-    enroll_token.used_at = now
-    enroll_token.used_by_device_id = device.id
-    scoped_db.add(enroll_token)
+    # Mark token used atomically.
+    update_result = scoped_db.execute(
+        update(EnrollToken)
+        .where(
+            and_(
+                EnrollToken.id == enroll_token.id,
+                EnrollToken.used_at.is_(None),
+                EnrollToken.revoked_at.is_(None),
+                or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now),
+            )
+        )
+        .values(used_at=now, used_by_device_id=device.id)
+    )
+
+    if update_result.rowcount != 1:
+        scoped_db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
 
     scoped_db.commit()
 

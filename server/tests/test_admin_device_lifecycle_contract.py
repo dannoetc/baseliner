@@ -46,7 +46,7 @@ def _enroll_device(client: TestClient, *, headers: dict[str, str], device_key: s
         "agent_version": "1.0.0",
         "tags": {},
     }
-    dev = client.post("/api/v1/enroll", json=payload)
+    dev = client.post("/api/v1/enroll", json=payload, headers=headers)
     assert dev.status_code == 200, dev.text
     return dev.json()
 

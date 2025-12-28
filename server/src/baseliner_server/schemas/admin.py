@@ -35,6 +35,9 @@ class CreateEnrollTokenRequest(BaseModel):
     # Convenience: if expires_at is omitted, server can compute expires_at = now + ttl_seconds.
     ttl_seconds: int | None = None
 
+    # Preferred TTL field; kept alongside ttl_seconds for backward compatibility.
+    expires_in_seconds: int | None = Field(default=None, alias="expires_in_seconds")
+
     note: str | None = None
 
 
@@ -42,18 +45,21 @@ class CreateEnrollTokenResponse(BaseModel):
     token_id: str
     token: str
     enroll_token: str
+    tenant_id: str
+    created_at: datetime
     expires_at: datetime | None = None
-
+    
 
 class EnrollTokenSummary(BaseModel):
     id: str
+    tenant_id: str
     created_at: datetime
     expires_at: datetime | None = None
     used_at: datetime | None = None
+    revoked_at: datetime | None = None
     used_by_device_id: str | None = None
     note: str | None = None
-    is_used: bool
-    is_expired: bool
+    status: str
 
 
 class EnrollTokensListResponse(BaseModel):

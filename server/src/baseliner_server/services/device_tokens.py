@@ -12,7 +12,7 @@ from baseliner_server.db.models import Device, DeviceAuthToken
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def _revoke_active_device_tokens(
