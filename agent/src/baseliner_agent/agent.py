@@ -169,6 +169,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     token = state.load_device_token(state_dir)
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
     started = utcnow_iso()
+    run_started_dt = datetime.fromisoformat(started)
     run_log = new_run_log_path(state_dir, started, local_run_id)
     http_log = _http_log_fn(run_log, local_run_id)
 

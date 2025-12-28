@@ -6,7 +6,6 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Iterable
 
 from fastapi import Request
-
 from sqlalchemy import and_, select
 from sqlalchemy.sql import Select
 

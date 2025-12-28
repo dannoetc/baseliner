@@ -93,8 +93,6 @@ def test_device_token_history_and_revoke(client, db):
     assert enroll_resp.status_code == 200, enroll_resp.text
     device = enroll_resp.json()
     device_id = device["device_id"]
-    token1 = device["device_token"]
-
     rotate_resp = client.post(f"/api/v1/admin/devices/{device_id}/revoke-token")
     assert rotate_resp.status_code == 200, rotate_resp.text
     token2 = rotate_resp.json()["device_token"]

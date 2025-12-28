@@ -11,11 +11,11 @@ from rich.table import Table
 from baseliner_admin.client import BaselinerAdminClient
 from baseliner_admin.render import (
     render_assignments_list,
-    render_devices_list,
     render_device_tokens_list,
+    render_devices_list,
     render_enroll_tokens_list,
-    render_policy_detail,
     render_policies_list,
+    render_policy_detail,
     render_run_detail,
     render_runs_list,
 )

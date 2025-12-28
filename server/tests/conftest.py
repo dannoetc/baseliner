@@ -13,16 +13,16 @@ _SERVER_SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SERVER_SRC) not in sys.path:
     sys.path.insert(0, str(_SERVER_SRC))
 
-from baseliner_server.api.deps import get_db, hash_admin_key
-from baseliner_server.api.ops import get_readiness_session
-from baseliner_server.core.config import settings
-from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
-from baseliner_server.db.base import Base
-from baseliner_server.db.models import AdminKey, AdminScope
-from baseliner_server.main import app
-from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from baseliner_server.api.deps import get_db, hash_admin_key  # noqa: E402
+from baseliner_server.api.ops import get_readiness_session  # noqa: E402
+from baseliner_server.core.config import settings  # noqa: E402
+from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant  # noqa: E402
+from baseliner_server.db.base import Base  # noqa: E402
+from baseliner_server.db.models import AdminKey, AdminScope  # noqa: E402
+from baseliner_server.main import app  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy import create_engine, select  # noqa: E402
+from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 
 @pytest.fixture()

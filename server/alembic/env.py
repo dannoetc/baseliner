@@ -30,8 +30,8 @@ if config.config_file_name is not None:
 # for 'autogenerate' support
 # from myapp import mymodel
 # target_metadata = mymodel.Base.metadata
-from baseliner_server.db import models  # noqa: F401 (ensures model import)
-from baseliner_server.db.base import Base
+from baseliner_server.db import models  # noqa: F401, E402 (ensures model import)
+from baseliner_server.db.base import Base  # noqa: E402
 
 target_metadata = Base.metadata
 

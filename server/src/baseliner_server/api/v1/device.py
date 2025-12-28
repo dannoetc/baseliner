@@ -11,7 +11,15 @@ from sqlalchemy.exc import IntegrityError
 # NOTE: dependencies live in api.deps; core.auth only contains the auth logic.
 from baseliner_server.api.deps import get_current_device, get_scoped_session
 from baseliner_server.core.tenancy import TenantScopedSession
-from baseliner_server.db.models import Device, LogEvent, Run, RunItem, RunKind, RunStatus, StepStatus
+from baseliner_server.db.models import (
+    Device,
+    LogEvent,
+    Run,
+    RunItem,
+    RunKind,
+    RunStatus,
+    StepStatus,
+)
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
 from baseliner_server.schemas.policy import EffectivePolicyResponse

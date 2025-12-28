@@ -51,7 +51,6 @@ from typing import Any, Optional
 
 import httpx
 
-
 DEFAULT_SERVER = "http://localhost:8000"
 DEFAULT_POLICY_FILE = "policies/baseliner-windows-core.json"
 DEFAULT_POLICY_NAME = "baseliner-windows-core"

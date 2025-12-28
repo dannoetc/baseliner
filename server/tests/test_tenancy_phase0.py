@@ -3,10 +3,13 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import select
-
-from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, DEFAULT_TENANT_NAME, ensure_default_tenant
+from baseliner_server.core.tenancy import (
+    DEFAULT_TENANT_ID,
+    DEFAULT_TENANT_NAME,
+    ensure_default_tenant,
+)
 from baseliner_server.db.models import Device, EnrollToken, Run, Tenant
+from sqlalchemy import select
 
 
 def test_phase0_default_tenant_and_row_stamping(client, db):

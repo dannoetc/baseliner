@@ -16,7 +16,7 @@ sys.modules.setdefault(
     types.SimpleNamespace(protect_bytes=lambda b: b, unprotect_bytes=lambda b: b),
 )
 
-from baseliner_agent.agent_health import _latest_run_log
+from baseliner_agent.agent_health import _latest_run_log  # noqa: E402
 
 
 def test_latest_run_log_prefers_jsonl(tmp_path: Path) -> None:

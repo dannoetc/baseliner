@@ -20,9 +20,9 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
-from .base import Base
-
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
+
+from .base import Base
 
 
 def utcnow() -> datetime:

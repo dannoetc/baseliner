@@ -1,7 +1,5 @@
 from datetime import timedelta
 
-import pytest
-
 from baseliner_server.api.deps import hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.core.time import utcnow

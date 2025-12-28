@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,8 +13,8 @@ from baseliner_admin.render import (
     render_assignments_list,
     render_assignments_plan,
     render_devices_list,
-    render_policy_detail,
     render_policies_list,
+    render_policy_detail,
     render_run_detail,
     render_runs_list,
 )

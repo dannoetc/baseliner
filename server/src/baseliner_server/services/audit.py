@@ -5,8 +5,8 @@ from typing import Any
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
-from baseliner_server.db.models import AuditLog
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
+from baseliner_server.db.models import AuditLog
 
 
 def _get_correlation_id(request: Request) -> str | None:

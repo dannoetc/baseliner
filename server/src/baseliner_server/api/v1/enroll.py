@@ -5,8 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant
-from baseliner_server.api.deps import get_db, hash_token
+from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken

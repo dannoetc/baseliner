@@ -3,28 +3,28 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
+    _enforce_tenant_active,
     get_admin_key,
-    get_scoped_session,
     get_db,
+    get_scoped_session,
     hash_admin_key,
     hash_token,
-    _enforce_tenant_active,
     require_admin,
-    require_admin_scope,
     require_admin_actor,
+    require_admin_scope,
 )
-from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
-from baseliner_server.core.time import utcnow
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
 )
+from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
+from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     AdminKey,
     AdminScope,
@@ -41,30 +41,29 @@ from baseliner_server.db.models import (
     RunItem,
     Tenant,
 )
-from baseliner_server.services.device_tokens import rotate_device_token, revoke_device_tokens
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
     AssignPolicyResponse,
     ClearAssignmentsResponse,
     CreateEnrollTokenRequest,
     CreateEnrollTokenResponse,
-    RevokeEnrollTokenResponse,
-    RevokeEnrollTokenRequest,
-    EnrollTokensListResponse,
-    EnrollTokenSummary,
+    DeactivateDeviceResponse,
     DeleteDeviceResponse,
     DeviceAssignmentsResponse,
+    DeviceAuthTokenSummary,
     DeviceDebugResponse,
-    RemoveAssignmentResponse,
+    DeviceLifecycleRequest,
+    DeviceTokensListResponse,
+    EnrollTokensListResponse,
+    EnrollTokenSummary,
     PolicyAssignmentDebugOut,
     PolicyAssignmentOut,
-    RestoreDeviceResponse,
-    DeviceAuthTokenSummary,
-    DeviceTokensListResponse,
-    RevokeDeviceTokenResponse,
-    DeviceLifecycleRequest,
-    DeactivateDeviceResponse,
     ReactivateDeviceResponse,
+    RemoveAssignmentResponse,
+    RestoreDeviceResponse,
+    RevokeDeviceTokenResponse,
+    RevokeEnrollTokenRequest,
+    RevokeEnrollTokenResponse,
     RotateDeviceTokenResponse,
     RunDebugSummary,
 )
@@ -87,22 +86,22 @@ from baseliner_server.schemas.policy_admin import (
 )
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
 from baseliner_server.schemas.tenancy_admin import (
-    AdminKeySummary,
     AdminKeyResponse,
     AdminKeysListResponse,
+    AdminKeySummary,
     CreateTenantRequest,
     CreateTenantResponse,
     IssueAdminKeyRequest,
     IssueAdminKeyResponse,
-    TenantSummary,
     TenantsListResponse,
+    TenantSummary,
     UpdateTenantRequest,
     UpdateTenantResponse,
     WhoAmIResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.policy_compiler import compile_effective_policy
-
 
 router = APIRouter(tags=["admin"])
 

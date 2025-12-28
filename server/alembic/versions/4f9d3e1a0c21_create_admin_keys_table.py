@@ -12,8 +12,8 @@ SQLite compatibility notes:
 from __future__ import annotations
 
 import sqlalchemy as sa
-from alembic import op
 
+from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "4f9d3e1a0c21"

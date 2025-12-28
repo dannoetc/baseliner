@@ -1,12 +1,11 @@
 import uuid
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
-
 from baseliner_server.api.deps import hash_admin_key
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
 from baseliner_server.db.models import AdminKey, AdminScope, EnrollToken, Tenant
+from sqlalchemy import select
 
 
 def utcnow() -> datetime:
