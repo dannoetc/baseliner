@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
@@ -13,6 +13,7 @@ from baseliner_server.api.deps import get_current_device, get_scoped_session
 from baseliner_server.core.tenancy import TenantScopedSession
 from baseliner_server.db.models import Device, LogEvent, Run, RunItem, RunKind, RunStatus, StepStatus
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
+from baseliner_server.observability.metrics import record_report_ingest
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.services.policy_compiler import compile_effective_policy
@@ -158,6 +159,23 @@ def submit_report(
     device: Device = Depends(get_current_device),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> SubmitReportResponse:
+    try:
+        return _submit_report_impl(payload, request, device, db)
+    except HTTPException as exc:
+        reason = "validation" if exc.status_code in (400, 422) else "other"
+        record_report_ingest(outcome="fail", reason=reason)
+        raise
+    except Exception:
+        record_report_ingest(outcome="fail", reason="other")
+        raise
+
+
+def _submit_report_impl(
+    payload: SubmitReportRequest,
+    request: Request,
+    device: Device,
+    db: TenantScopedSession,
+) -> SubmitReportResponse:
     idempotency_key = (payload.idempotency_key or "").strip() or None
 
     def _get_existing_run() -> Run | None:
@@ -172,6 +190,7 @@ def submit_report(
 
     existing_run = _get_existing_run()
     if existing_run:
+        record_report_ingest(outcome="success", reason="other")
         return SubmitReportResponse(run_id=str(existing_run.id))
 
     snapshot = normalize_policy_snapshot(payload.policy_snapshot or {})
@@ -229,6 +248,7 @@ def submit_report(
         db.rollback()
         existing_run = _get_existing_run()
         if existing_run:
+            record_report_ingest(outcome="success", reason="other")
             return SubmitReportResponse(run_id=str(existing_run.id))
         raise
 
@@ -300,7 +320,9 @@ def submit_report(
         db.rollback()
         existing_run = _get_existing_run()
         if existing_run:
+            record_report_ingest(outcome="success", reason="other")
             return SubmitReportResponse(run_id=str(existing_run.id))
         raise
 
+    record_report_ingest(outcome="success", reason="other")
     return SubmitReportResponse(run_id=str(run.id))

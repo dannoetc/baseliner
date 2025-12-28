@@ -3,12 +3,15 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from baseliner_server import __version__
+from baseliner_server.api.metrics import router as metrics_router
 from baseliner_server.api.ops import router as ops_router
 from baseliner_server.api.v1.router import router as v1_router
 from baseliner_server.core.config import settings
 from baseliner_server.middleware.correlation import CorrelationIdMiddleware
+from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.rate_limit import InMemoryRateLimiter, RateLimitConfig
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
+from baseliner_server.observability.metrics import HttpMetricsMiddleware
 
 
 @asynccontextmanager
@@ -57,12 +60,15 @@ app.state.rate_limiter = InMemoryRateLimiter()
 
 # Reject oversized bodies early (streaming-safe).
 app.add_middleware(RequestSizeLimitMiddleware)
+app.add_middleware(HttpMetricsMiddleware)
+app.add_middleware(RequestIdMiddleware)
 
 # Propagate/echo X-Correlation-ID so operators can trace agent logs <-> server logs.
 # Added last so it wraps all other middleware and echoes the header on 413/429 responses.
 app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 
 
+app.include_router(metrics_router)
 app.include_router(ops_router)
 
 @app.get("/health")

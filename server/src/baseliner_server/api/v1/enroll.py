@@ -10,6 +10,7 @@ from baseliner_server.api.deps import get_db, hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken
+from baseliner_server.observability.metrics import record_enroll_attempt
 from baseliner_server.schemas.enroll import EnrollRequest, EnrollResponse
 from baseliner_server.services.device_tokens import rotate_device_token
 
@@ -37,26 +38,32 @@ def enroll(
     enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.token_hash == token_hash))
 
     if not enroll_token:
+        record_enroll_attempt(outcome="fail", reason="invalid")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
 
     now = utcnow()
     if enroll_token.revoked_at is not None:
+        record_enroll_attempt(outcome="fail", reason="revoked")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
     if enroll_token.used_at is not None:
+        record_enroll_attempt(outcome="fail", reason="used")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
     if enroll_token.expires_at is not None and enroll_token.expires_at <= now:
+        record_enroll_attempt(outcome="fail", reason="expired")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
 
     # Create or update device
     device = scoped_db.scalar(select(Device).where(Device.device_key == payload.device_key))
 
     if device is not None and getattr(device, "tenant_id", None) != tenant_id:
+        record_enroll_attempt(outcome="fail", reason="other")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device belongs to a different tenant; cannot enroll",
         )
 
     if device is not None and device.status != DeviceStatus.active:
+        record_enroll_attempt(outcome="fail", reason="other")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device is deactivated; cannot enroll",
@@ -130,8 +137,10 @@ def enroll(
 
     if update_result.rowcount != 1:
         scoped_db.rollback()
+        record_enroll_attempt(outcome="fail", reason="used")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used")
 
     scoped_db.commit()
+    record_enroll_attempt(outcome="success", reason="other")
 
     return EnrollResponse(device_id=str(device.id), device_token=device_token)
