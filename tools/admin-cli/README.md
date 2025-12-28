@@ -31,6 +31,7 @@ baseliner-admin devices debug <device-uuid>
 baseliner-admin devices delete <device-uuid> --reason "decommission"
 baseliner-admin devices restore <device-uuid>
 baseliner-admin devices revoke-token <device-uuid>
+baseliner-admin devices revoke-token <device-uuid> <token-uuid>  # revoke historical token only
 
 baseliner-admin runs list --limit 25
 baseliner-admin runs show <run-uuid> --full

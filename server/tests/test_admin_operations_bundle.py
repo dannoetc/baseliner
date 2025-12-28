@@ -1,13 +1,14 @@
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 
 from baseliner_server.api.deps import hash_token
+from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import DeviceAuthToken
 from sqlalchemy import select
 
 
 def _utcnow():
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return utcnow()
 
 
 def _create_tenant(client, name: str) -> str:
@@ -171,3 +172,103 @@ def test_enroll_token_expiry_and_single_use(client, db):
 
     reuse = client.post("/api/v1/enroll", json=enroll_payload)
     assert reuse.status_code == 409
+
+
+def test_enroll_token_list_defaults_to_active(client, db):
+    active_token = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()
+
+    expired_resp = client.post(
+        "/api/v1/admin/enroll-tokens",
+        json={"expires_at": (_utcnow() - timedelta(minutes=5)).isoformat()},
+    )
+    assert expired_resp.status_code == 200, expired_resp.text
+
+    used_token = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()
+
+    enroll_payload = {
+        "enroll_token": used_token["token"],
+        "device_key": "used-device-list",
+        "hostname": "used-host",
+        "os": "linux",
+        "os_version": "1.0",
+        "arch": "x64",
+        "agent_version": "0.1",
+        "tags": {"env": "test"},
+    }
+    used_enroll = client.post("/api/v1/enroll", json=enroll_payload)
+    assert used_enroll.status_code == 200, used_enroll.text
+
+    revoked_token = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()
+    revoke_resp = client.post(
+        f"/api/v1/admin/enroll-tokens/{revoked_token['token_id']}/revoke",
+        json={},
+    )
+    assert revoke_resp.status_code == 200, revoke_resp.text
+
+    default_list = client.get("/api/v1/admin/enroll-tokens")
+    assert default_list.status_code == 200, default_list.text
+    default_statuses = {item["status"] for item in default_list.json().get("items", [])}
+    assert default_statuses == {"active"}
+    ids = {item["id"] for item in default_list.json().get("items", [])}
+    assert active_token["token_id"] in ids
+    assert used_token["token_id"] not in ids
+    assert revoked_token["token_id"] not in ids
+
+
+def test_enroll_token_list_status_all_includes_all_states(client):
+    active = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()["token_id"]
+
+    used_token = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()
+    enroll_payload = {
+        "enroll_token": used_token["token"],
+        "device_key": "used-device-all",
+        "hostname": "used-host",
+        "os": "linux",
+        "os_version": "1.0",
+        "arch": "x64",
+        "agent_version": "0.1",
+        "tags": {"env": "test"},
+    }
+    enroll_resp = client.post("/api/v1/enroll", json=enroll_payload)
+    assert enroll_resp.status_code == 200, enroll_resp.text
+
+    expired = client.post(
+        "/api/v1/admin/enroll-tokens",
+        json={"expires_at": (_utcnow() - timedelta(minutes=10)).isoformat()},
+    ).json()["token_id"]
+
+    revoked = client.post(
+        "/api/v1/admin/enroll-tokens", json={"expires_in_seconds": 3600}
+    ).json()["token_id"]
+    revoked_resp = client.post(
+        f"/api/v1/admin/enroll-tokens/{revoked}/revoke",
+        json={},
+    )
+    assert revoked_resp.status_code == 200, revoked_resp.text
+
+    other_tenant = _create_tenant(client, "other-tenant")
+    other_token_resp = client.post(
+        "/api/v1/admin/enroll-tokens",
+        headers={"X-Tenant-ID": other_tenant},
+        json={"expires_in_seconds": 3600},
+    )
+    assert other_token_resp.status_code == 200, other_token_resp.text
+
+    list_resp = client.get("/api/v1/admin/enroll-tokens", params={"status": "all"})
+    assert list_resp.status_code == 200, list_resp.text
+    items = list_resp.json().get("items", [])
+    statuses = {item["status"] for item in items}
+    assert statuses == {"active", "used", "expired", "revoked"}
+    ids = {item["id"] for item in items}
+    assert active in ids and expired in ids and revoked in ids and used_token["token_id"] in ids
+    assert other_token_resp.json()["token_id"] not in ids
