@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 
+from sqlalchemy.dialects import postgresql
+
 from alembic import op
 
 # revision identifiers, used by Alembic.
@@ -28,19 +30,25 @@ def upgrade() -> None:
     UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
     created_at_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
 
-    membershiprole = sa.Enum("owner", "admin", "member", name="membershiprole")
+    # Enum type used by tenant_memberships.role
+    #
+    # On Postgres, ENUM types are database-level objects. If we use a plain sa.Enum,
+    # SQLAlchemy may attempt to CREATE TYPE during table creation even if we already
+    # created it explicitly, causing DuplicateObject errors on retries.
+    #
+    # We create the Postgres ENUM once (checkfirst=True) and use a PG variant with
+    # create_type=False so table creation never tries to recreate it.
+    base_membershiprole = sa.Enum("owner", "admin", "member", name="membershiprole")
+    pg_membershiprole = postgresql.ENUM(
+        "owner",
+        "admin",
+        "member",
+        name="membershiprole",
+        create_type=False,
+    )
+    membershiprole = base_membershiprole.with_variant(pg_membershiprole, "postgresql")
     if dialect == "postgresql":
-        # Pre-create the ENUM type with checkfirst and then reuse a non-creating
-        # copy for table definitions to avoid duplicate type errors when the
-        # migration is re-run or the type already exists.
-        membershiprole.create(bind, checkfirst=True)
-        membershiprole = sa.Enum(
-            "owner",
-            "admin",
-            "member",
-            name="membershiprole",
-            create_type=False,
-        )
+        pg_membershiprole.create(bind, checkfirst=True)
 
     op.create_table(
         "users",
@@ -112,5 +120,11 @@ def downgrade() -> None:
     op.drop_table("users")
 
     if dialect == "postgresql":
-        membershiprole = sa.Enum("owner", "admin", "member", name="membershiprole")
-        membershiprole.drop(bind, checkfirst=True)
+        pg_membershiprole = postgresql.ENUM(
+            "owner",
+            "admin",
+            "member",
+            name="membershiprole",
+            create_type=False,
+        )
+        pg_membershiprole.drop(bind, checkfirst=True)

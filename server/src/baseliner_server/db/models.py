@@ -371,7 +371,7 @@ class TenantMembership(Base):
         GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
     )
     role: Mapped[MembershipRole] = mapped_column(
-        Enum(MembershipRole), nullable=False, default=MembershipRole.member
+        Enum(MembershipRole, name="membershiprole"), nullable=False, default=MembershipRole.member
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
