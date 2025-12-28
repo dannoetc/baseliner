@@ -7,11 +7,11 @@ from typing import Any
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.reporting import truncate, utcnow_iso
 from baseliner_agent.winget import (
+    WingetResult,
     install_package,
     list_package,
     package_id_exists_ex,
     parse_version_from_list_output,
-    WingetResult,
     uninstall_package,
     upgrade_package,
 )
