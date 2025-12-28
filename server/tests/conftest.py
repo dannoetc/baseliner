@@ -47,7 +47,9 @@ def db_engine():
 
     alembic_cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     sqlite_url = f"sqlite:///{path}"
-    alembic_cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
+    alembic_cfg.set_main_option(
+        "script_location", str(Path(__file__).resolve().parents[1] / "alembic")
+    )
     alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
 
     with engine.begin() as connection:
