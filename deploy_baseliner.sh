@@ -69,6 +69,24 @@ wait_for_readiness() {
   return 1
 }
 
+wait_for_readiness() {
+  echo "[INFO] Waiting for API readiness (timeout: 60s)."
+  local deadline=$((SECONDS + 60))
+
+  while (( SECONDS < deadline )); do
+    if compose exec api bash -lc "curl -fsS http://127.0.0.1:8000/readyz" >/dev/null 2>&1; then
+      echo "[OK] API is ready."
+      return 0
+    fi
+    sleep 2
+  done
+
+  echo "[ERROR] API failed readiness check within 60s." >&2
+  echo "[INFO] Recent api logs (last 50 lines):"
+  compose logs --tail 50 api || true
+  return 1
+}
+
 echo "[STEP] Pulling images."
 pull_core_images
 pull_nginx_image

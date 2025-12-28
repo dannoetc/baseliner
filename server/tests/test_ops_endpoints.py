@@ -1,10 +1,16 @@
 from baseliner_server import __version__
-from baseliner_server.api.ops import get_readiness_session
+from baseliner_server.api import ops
 from baseliner_server.main import app
 
 
 def test_healthz_ok(client):
     response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_livez_ok(client):
+    response = client.get("/livez")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
@@ -35,13 +41,28 @@ def test_readyz_db_down(client):
 
         yield _Session()
 
-    app.dependency_overrides[get_readiness_session] = _failing_session
+    app.dependency_overrides[ops.get_readiness_session] = _failing_session
     try:
         response = client.get("/readyz")
         assert response.status_code == 503
-        assert response.json() == {
-            "status": "not_ready",
-            "reason": "db_unreachable",
-        }
+        body = response.json()
+        assert body["status"] == "not_ready"
+        assert body["checks"]["database"]["ok"] is False
+        assert body["checks"]["database"]["reason"] == "db_unreachable"
     finally:
-        app.dependency_overrides.pop(get_readiness_session, None)
+        app.dependency_overrides.pop(ops.get_readiness_session, None)
+
+
+def test_readyz_alembic_out_of_date(client, monkeypatch):
+    monkeypatch.setattr(
+        ops,
+        "_check_alembic",
+        lambda _db: {"ok": False, "reason": "not_at_head"},
+    )
+
+    response = client.get("/readyz")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "not_ready"
+    assert body["checks"]["alembic"]["ok"] is False
+    assert body["checks"]["alembic"]["reason"] == "not_at_head"
