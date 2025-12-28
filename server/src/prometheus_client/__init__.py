@@ -7,7 +7,7 @@ dependency in constrained environments.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Protocol, Tuple
+from typing import Any, Dict, Iterable, Protocol, Tuple, cast
 
 CONTENT_TYPE_LATEST = "text/plain; version=0.0.4; charset=utf-8"
 
@@ -23,9 +23,6 @@ class Metric(Protocol):
     samples: Dict[Labels, Any]
 
     def labels(self, **kwargs) -> "_BaseLabeledSample": ...
-
-
-_METRICS: list[Metric] = []
 
 
 def _format_labels(label_pairs: Labels) -> str:
@@ -89,6 +86,9 @@ class Histogram:
         return _HistogramLabeledSample(self.samples, labels)
 
 
+_METRICS: list[Counter | Histogram] = []
+
+
 def generate_latest() -> bytes:
     lines = []
     for metric in _METRICS:
@@ -99,8 +99,8 @@ def generate_latest() -> bytes:
             for labels, value in metric.samples.items():
                 lines.append(f"{metric.name}{_format_labels(labels)} {value}")
         else:  # Histogram
-            for labels, value in metric.samples.items():
-                count, total = value
+            hist_metric = cast(Histogram, metric)
+            for labels, (count, total) in hist_metric.samples.items():
                 lines.append(f"{metric.name}_count{_format_labels(labels)} {count}")
                 lines.append(f"{metric.name}_sum{_format_labels(labels)} {total}")
         lines.append("")
