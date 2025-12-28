@@ -55,6 +55,20 @@ Environment flags:
 - `READYZ_REQUIRE_ALEMBIC` (default: `true`)
 - `METRICS_ENABLED` (default: `false`)
 
+## OIDC user authentication
+
+When enabled, Baseliner can accept `Authorization: Bearer <JWT>` requests and map them to a user identity + tenant memberships.
+
+Environment flags:
+- `OIDC_ENABLED` (default: `false`)
+- `OIDC_REQUIRED_FOR_ADMIN` (default: `false`) — when `true`, admin-key auth is rejected.
+- `OIDC_ISSUER` / `OIDC_DISCOVERY_URL` — at least one required when `OIDC_ENABLED=true`.
+- `OIDC_AUDIENCE` — required when `OIDC_ENABLED=true`.
+- `OIDC_JWKS_URL` — optional override for the JWKS endpoint.
+- `OIDC_TENANT_HEADER` (default: `X-Baseliner-Tenant`) — header used for tenant selection when a user has multiple memberships.
+- `OIDC_JWKS_CACHE_SECONDS` (default: `3600`) — JWKS/discovery cache TTL.
+- `OIDC_CLOCK_SKEW_SECONDS` (default: `60`) — allowed clock skew when validating `exp/iat`.
+
 ## Project layout
 - `src/baseliner_server/` — FastAPI app, routers, schemas, and services
 - `alembic/` — migration environment and revision scripts

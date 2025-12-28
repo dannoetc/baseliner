@@ -43,6 +43,18 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)
 
 
+# Fail fast on obvious OIDC misconfiguration.
+if settings.oidc_required_for_admin and not settings.oidc_enabled:
+    raise RuntimeError("OIDC_REQUIRED_FOR_ADMIN requires OIDC_ENABLED")
+if settings.oidc_enabled:
+    if not settings.oidc_audience:
+        raise RuntimeError("OIDC_ENABLED requires OIDC_AUDIENCE")
+    if not (settings.oidc_issuer or settings.oidc_discovery_url):
+        raise RuntimeError("OIDC_ENABLED requires OIDC_ISSUER or OIDC_DISCOVERY_URL")
+    if not settings.oidc_tenant_header.strip():
+        raise RuntimeError("OIDC_TENANT_HEADER must be non-empty")
+
+
 # --- Request hardening (Issue #23) ---
 # Configurable via env vars (see `baseliner_server.core.config.Settings`).
 app.state.request_size_limits = RequestSizeLimits(

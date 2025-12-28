@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Generator, Optional
 
-from fastapi import Depends, Header, HTTPException, Request, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -61,49 +61,76 @@ def hash_admin_key(admin_key: str) -> str:
     return hashlib.sha256(msg).hexdigest()
 
 
-def _resolve_jwks_url() -> str:
+def _resolve_jwks_url() -> str | None:
     if settings.oidc_jwks_url:
         return settings.oidc_jwks_url
     if settings.oidc_issuer:
         return settings.oidc_issuer.rstrip("/") + "/.well-known/jwks.json"
-    raise HTTPException(status_code=500, detail="OIDC issuer not configured")
+    return None
 
 
 def _get_oidc_validator() -> OIDCValidator:
     if not settings.oidc_enabled:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="OIDC disabled")
 
-    if not settings.oidc_issuer or not settings.oidc_audience:
+    if not settings.oidc_audience:
         raise HTTPException(status_code=500, detail="OIDC configuration incomplete")
+    if not (settings.oidc_issuer or settings.oidc_discovery_url):
+        raise HTTPException(status_code=500, detail="OIDC issuer not configured")
 
     cfg = OIDCConfig(
         issuer=settings.oidc_issuer,
         audience=settings.oidc_audience,
         jwks_url=_resolve_jwks_url(),
         enabled=settings.oidc_enabled,
+        discovery_url=settings.oidc_discovery_url,
+        clock_skew_seconds=settings.oidc_clock_skew_seconds,
     )
     return OIDCValidator(cfg, cache=_OIDC_JWKS_CACHE)
 
 
+def _available_tenants(memberships: list[TenantMembership]) -> list[dict[str, str | None]]:
+    tenants: list[dict[str, str | None]] = []
+    for membership in memberships:
+        tenants.append(
+            {
+                "id": str(membership.tenant_id),
+                "name": getattr(getattr(membership, "tenant", None), "name", None),
+                "role": getattr(membership.role, "value", membership.role),
+            }
+        )
+    return tenants
+
+
 def _select_user_tenant(
-    memberships: list[TenantMembership], header_value: Optional[str]
+    memberships: list[TenantMembership],
+    header_value: Optional[str],
+    query_value: Optional[str],
+    *,
+    required_header: str,
 ) -> uuid.UUID | None:
+    selection_raw = query_value or header_value
+
     if not memberships:
         return None
 
-    if len(memberships) == 1:
+    if len(memberships) == 1 and not selection_raw:
         return memberships[0].tenant_id
 
-    if not header_value:
+    if not selection_raw:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Multiple tenants available; provide X-Baseliner-Tenant",
+            detail={
+                "message": f"Multiple tenants available; provide {required_header}",
+                "required_header": required_header,
+                "available_tenants": _available_tenants(memberships),
+            },
         )
 
     try:
-        requested = uuid.UUID(str(header_value))
+        requested = uuid.UUID(str(selection_raw))
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid X-Baseliner-Tenant header")
+        raise HTTPException(status_code=400, detail="Invalid tenant selection")
 
     match = next((m for m in memberships if m.tenant_id == requested), None)
     if match is None:
@@ -135,6 +162,7 @@ def _build_user_principal(
     *,
     token: str,
     x_baseliner_tenant: Optional[str],
+    select_tenant: Optional[str],
 ) -> UserPrincipal:
     validator = _get_oidc_validator()
     claims = validator.validate(token)
@@ -157,7 +185,12 @@ def _build_user_principal(
     db.flush()
 
     memberships = list_memberships(db, user.id)
-    selected_tenant_id = _select_user_tenant(memberships, x_baseliner_tenant)
+    selected_tenant_id = _select_user_tenant(
+        memberships,
+        x_baseliner_tenant,
+        select_tenant,
+        required_header=settings.oidc_tenant_header,
+    )
 
     db.commit()
 
@@ -178,7 +211,7 @@ def _build_user_principal(
     )
 
 
-_OIDC_JWKS_CACHE = JWKSCache()
+_OIDC_JWKS_CACHE = JWKSCache(ttl_seconds=settings.oidc_jwks_cache_seconds)
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -276,6 +309,9 @@ def get_scoped_session(
     tenant_id: uuid.UUID | None = getattr(ctx, "id", None)
     principal_type = getattr(getattr(request, "state", None), "principal_type", None)
 
+    if principal_type == "user" and not isinstance(state_ctx, TenantContext):
+        tenant_id = None
+
     # Device bearer tokens have the highest priority: they deterministically pick a tenant.
     if authorization and authorization.lower().startswith("bearer ") and principal_type != "user":
         token = authorization.split(" ", 1)[1].strip()
@@ -349,6 +385,9 @@ def get_admin_key(
       * For **superadmin** keys, X-Tenant-ID selects the effective tenant; if missing we default
         to DEFAULT_TENANT_ID.
     """
+    if settings.oidc_required_for_admin:
+        raise HTTPException(status_code=401, detail="Admin key auth disabled")
+
     raw_key = x_admin_key or settings.baseliner_admin_key
     if not raw_key:
         raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
@@ -403,7 +442,7 @@ def get_principal(
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
     x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
-    x_baseliner_tenant: Optional[str] = Header(default=None, alias="X-Baseliner-Tenant"),
+    select_tenant: Optional[str] = Query(default=None, alias="select_tenant"),
 ) -> AdminPrincipal | UserPrincipal:
     bearer: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
@@ -416,11 +455,13 @@ def get_principal(
         return _build_admin_principal(request, admin_key)
 
     if bearer and settings.oidc_enabled:
+        tenant_header_value = request.headers.get(settings.oidc_tenant_header)
         return _build_user_principal(
             request,
             db,
             token=bearer,
-            x_baseliner_tenant=x_baseliner_tenant,
+            x_baseliner_tenant=tenant_header_value,
+            select_tenant=select_tenant,
         )
 
     try:

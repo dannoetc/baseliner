@@ -36,6 +36,12 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
+    oidc_discovery_url: str | None = None
+    # Header used to select a tenant when a user has multiple memberships.
+    oidc_tenant_header: str = "X-Baseliner-Tenant"
+    # JWKS/discovery cache TTL (seconds).
+    oidc_jwks_cache_seconds: int = 3600
+    oidc_clock_skew_seconds: int = 60
 
 
 settings = Settings()
