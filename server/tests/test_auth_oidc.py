@@ -319,9 +319,7 @@ def test_jwks_rotation(monkeypatch, user_client):
 
     token = make_token(issuer=issuer, audience=audience, subject="rotate", kid=kid2)
 
-    resp = user_client.get(
-        "/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = user_client.get("/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"})
 
     assert resp.status_code == 200
     assert fetch_calls["count"] == 2
@@ -338,9 +336,7 @@ def test_clock_skew_allows_future_nbf(monkeypatch, user_client):
         extra_claims={"nbf": future_nbf},
     )
 
-    resp = user_client.get(
-        "/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"}
-    )
+    resp = user_client.get("/api/v1/auth/whoami", headers={"Authorization": f"Bearer {token}"})
 
     assert resp.status_code == 200
 
