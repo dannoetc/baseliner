@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     baseliner_token_pepper: str = "insecure-test-pepper"
     baseliner_admin_key: str = "test-admin-key"
 
+    # --- Operational readiness ---
+    readyz_require_db: bool = True
+    readyz_require_alembic: bool = True
+    metrics_enabled: bool = False
+
     # --- Request hardening (Issue #23) ---
     # NOTE: These defaults are intentionally conservative and can be tuned via env vars.
     # All sizes are in bytes.

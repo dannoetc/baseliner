@@ -44,6 +44,17 @@ This starts Postgres + the API and runs migrations automatically.
    ```
    The service exposes `/health` plus the `api/v1` routes defined under `baseliner_server.api`.
 
+## Operational endpoints
+
+- `GET /livez` — Always returns 200 while the process is running.
+- `GET /readyz` — Returns 200 only when the DB responds to `SELECT 1` **and** the Alembic head is applied. Returns a 503 JSON payload that includes which checks failed otherwise.
+- `GET /metrics` — Prometheus text output. Enable with `METRICS_ENABLED=true` (defaults to disabled).
+
+Environment flags:
+- `READYZ_REQUIRE_DB` (default: `true`)
+- `READYZ_REQUIRE_ALEMBIC` (default: `true`)
+- `METRICS_ENABLED` (default: `false`)
+
 ## Project layout
 - `src/baseliner_server/` — FastAPI app, routers, schemas, and services
 - `alembic/` — migration environment and revision scripts
