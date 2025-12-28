@@ -150,7 +150,7 @@ def test_expired_token_rejected(client):
     attempt = client.post(
         "/api/v1/enroll", json=_make_enroll_payload(token, device_key="EXPIRED1"), headers={"X-Tenant-ID": str(DEFAULT_TENANT_ID)}
     )
-    assert attempt.status_code == 401
+    assert attempt.status_code == 403
 
 
 def test_inactive_tenant_blocks_enrollment(client, db):

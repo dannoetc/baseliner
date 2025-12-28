@@ -224,7 +224,9 @@ def get_admin_key(
     key_hash = hash_admin_key(raw_key)
     requested_tenant_id = _try_parse_tenant_id(x_tenant_id)
 
-    candidates = db.scalars(select(AdminKey).where(AdminKey.key_hash == key_hash)).all()
+    candidates = db.scalars(
+        select(AdminKey).where(AdminKey.key_hash == key_hash, AdminKey.revoked_at.is_(None))
+    ).all()
     if not candidates:
         raise HTTPException(status_code=401, detail="Invalid admin key")
 

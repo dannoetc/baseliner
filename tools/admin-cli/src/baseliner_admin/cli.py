@@ -1,29 +1,23 @@
 from __future__ import annotations
 
 import os
+import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 import typer
 from rich.console import Console
 
-from baseliner_admin.client import (
-    DEFAULT_TENANT_ID,
-    BaselinerAdminClient,
-    ClientConfig,
-)
+from baseliner_admin.client import ApiError, BaselinerAdminClient, ClientConfig
 from baseliner_admin.render import (
-    render_admin_keys_list,
     render_assignments_list,
     render_assignments_plan,
     render_devices_list,
-    render_device_tokens_list,
-    render_enroll_tokens_list,
     render_policy_detail,
     render_policies_list,
     render_run_detail,
     render_runs_list,
-    render_tenants_list,
 )
 from baseliner_admin.tui import die_tui_not_supported, run_tui
 from baseliner_admin.util import read_json_file, try_parse_uuid
@@ -33,15 +27,15 @@ devices_app = typer.Typer(add_completion=False, help="Device administration")
 runs_app = typer.Typer(add_completion=False, help="Run inspection")
 policies_app = typer.Typer(add_completion=False, help="Policy administration")
 assignments_app = typer.Typer(add_completion=False, help="Policy assignment management")
-enroll_app = typer.Typer(add_completion=False, help="Enrollment token management")
-tenants_app = typer.Typer(add_completion=False, help="Tenant lifecycle (superadmin)")
+admin_keys_app = typer.Typer(add_completion=False, help="Admin key management")
+enroll_tokens_app = typer.Typer(add_completion=False, help="Enroll token lifecycle")
 
 app.add_typer(devices_app, name="devices")
 app.add_typer(runs_app, name="runs")
 app.add_typer(policies_app, name="policies")
 app.add_typer(assignments_app, name="assignments")
-app.add_typer(enroll_app, name="enroll")
-app.add_typer(tenants_app, name="tenants")
+app.add_typer(admin_keys_app, name="admin-keys")
+app.add_typer(enroll_tokens_app, name="enroll-tokens")
 
 
 @app.callback()
@@ -59,11 +53,11 @@ def main_callback(
         envvar="BASELINER_ADMIN_KEY",
         help="Baseliner admin key",
     ),
-    tenant_id: str = typer.Option(
+    tenant_id: str | None = typer.Option(
         None,
-        "--tenant-id",
+        "--tenant",
         envvar="BASELINER_TENANT_ID",
-        help="Tenant id for the admin key (required by the server)",
+        help="Override tenant context (superadmin only)",
     ),
     json_out: bool = typer.Option(False, "--json", help="Print machine-readable JSON"),
 ) -> None:
@@ -71,8 +65,6 @@ def main_callback(
         raise typer.BadParameter("Server URL required (set BASELINER_SERVER_URL or --server)")
     if not admin_key:
         raise typer.BadParameter("Admin key required (set BASELINER_ADMIN_KEY or --admin-key)")
-
-    tenant_id = tenant_id or DEFAULT_TENANT_ID
 
     ctx.obj = {
         "server_url": server_url,
@@ -88,7 +80,7 @@ def _client(ctx: typer.Context) -> BaselinerAdminClient:
         ClientConfig(
             server=o["server_url"],
             admin_key=o["admin_key"],
-            tenant_id=o["tenant_id"],
+            tenant_id=o.get("tenant_id"),
         )
     )
 
@@ -97,30 +89,6 @@ def _console() -> Console:
     # If output is redirected, avoid rich's color codes.
     no_color = not os.isatty(1)
     return Console(no_color=no_color)
-
-@app.command("whoami")
-def whoami(ctx: typer.Context) -> None:
-    """Show the resolved tenant + admin identity (debug helper)."""
-    client = _client(ctx)
-    console = _console()
-    try:
-        payload = client.whoami()
-    except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1)
-
-    if (ctx.obj or {}).get("json"):
-        console.print(BaselinerAdminClient.pretty_json(payload))
-        return
-
-    tenant_id = str(payload.get("tenant_id") or "")
-    ak = payload.get("admin_key") or {}
-    console.print(f"Tenant: {tenant_id}")
-    console.print(f"Admin key id: {ak.get('id')}")
-    console.print(f"Scope: {ak.get('scope')}")
-    note = ak.get("note")
-    if note:
-        console.print(f"Note: {note}")
 
 
 def _resolve_device_id(
@@ -263,6 +231,12 @@ def _resolve_policy_id_and_name(
     console.print(f"Ambiguous policy reference: {policy_ref}")
     render_policies_list(console, payload)
     raise typer.Exit(code=2)
+
+
+def _handle_api_error(err: ApiError) -> None:
+    console = _console()
+    console.print(f"[red]HTTP {err.status_code}[/red]: {err.detail}")
+    raise typer.Exit(code=1)
 
 
 def _resolve_assignment_policy(
@@ -517,63 +491,6 @@ def tui(ctx: typer.Context) -> None:
     run_tui(client=_client(ctx), console=console)
 
 
-
-@enroll_app.command("create")
-def enroll_create(
-    ctx: typer.Context,
-    expires_in_seconds: int | None = typer.Option(
-        None, "--expires-in", help="Compute expires_at = now + expires-in seconds (default 86400)"
-    ),
-    expires_at: str | None = typer.Option(
-        None,
-        "--expires-at",
-        help="Absolute expiry timestamp (ISO 8601). Overrides --ttl-seconds.",
-    ),
-    note: str | None = typer.Option(None, "--note"),
-) -> None:
-    c = _client(ctx)
-    payload = c.enroll_token_create(
-        expires_in_seconds=expires_in_seconds, expires_at=expires_at, note=note
-    )
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    _console().print_json(data=payload)
-
-
-@enroll_app.command("list")
-def enroll_list(
-    ctx: typer.Context,
-    limit: int = typer.Option(50, "--limit"),
-    offset: int = typer.Option(0, "--offset"),
-    status: str = typer.Option("active", "--status", help="active|used|revoked|expired|all"),
-) -> None:
-    c = _client(ctx)
-    payload = c.enroll_tokens_list(
-        limit=limit,
-        offset=offset,
-        status=status,
-    )
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    render_enroll_tokens_list(_console(), payload)
-
-
-@enroll_app.command("revoke")
-def enroll_revoke(
-    ctx: typer.Context,
-    token_id: str = typer.Argument(..., help="Enroll token UUID"),
-    reason: str | None = typer.Option(None, "--reason"),
-) -> None:
-    c = _client(ctx)
-    payload = c.enroll_token_revoke(token_id, reason=reason)
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    _console().print_json(data=payload)
-
-
 @devices_app.command("list")
 def devices_list(
     ctx: typer.Context,
@@ -646,24 +563,6 @@ def devices_delete(
     _console().print_json(data=payload)
 
 
-@devices_app.command("deactivate")
-def devices_deactivate(
-    ctx: typer.Context,
-    device_id: str,
-    reason: str | None = typer.Option(None, "--reason"),
-) -> None:
-    """Alias for `devices delete`.
-
-    This matches the API alias /admin/devices/{id}/deactivate.
-    """
-    c = _client(ctx)
-    payload = c.devices_deactivate(device_id, reason=reason)
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    _console().print_json(data=payload)
-
-
 @devices_app.command("restore")
 def devices_restore(ctx: typer.Context, device_id: str) -> None:
     c = _client(ctx)
@@ -674,24 +573,15 @@ def devices_restore(ctx: typer.Context, device_id: str) -> None:
     _console().print_json(data=payload)
 
 
-@devices_app.command("reactivate")
-def devices_reactivate(ctx: typer.Context, device_id: str) -> None:
-    c = _client(ctx)
-    payload = c.devices_reactivate(device_id)
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    _console().print_json(data=payload)
-
-
-@devices_app.command("rotate-token")
-def devices_rotate_token(
+@devices_app.command("tokens")
+def devices_tokens(
     ctx: typer.Context,
     device_id: str,
-    reason: str | None = typer.Option(None, "--reason", help="Optional audit reason"),
+    limit: int = typer.Option(50, "--limit"),
+    offset: int = typer.Option(0, "--offset"),
 ) -> None:
     c = _client(ctx)
-    payload = c.devices_rotate_token(device_id, reason=reason)
+    payload = c.device_tokens(device_id, limit=limit, offset=offset)
     if ctx.obj.get("json"):
         print(c.pretty_json(payload))
         return
@@ -699,9 +589,17 @@ def devices_rotate_token(
 
 
 @devices_app.command("revoke-token")
-def devices_revoke_token(ctx: typer.Context, device_id: str) -> None:
+def devices_revoke_token(
+    ctx: typer.Context,
+    device_id: str,
+    token_id: str | None = typer.Argument(None, help="Token UUID (omit to rotate current token)"),
+) -> None:
     c = _client(ctx)
-    payload = c.devices_revoke_token(device_id)
+    payload = (
+        c.device_revoke_token_entry(device_id, token_id)
+        if token_id
+        else c.devices_revoke_token(device_id)
+    )
     if ctx.obj.get("json"):
         print(c.pretty_json(payload))
         return
@@ -740,16 +638,6 @@ def runs_show(
         return
     render_run_detail(_console(), payload, full=full, logs_limit=int(logs_limit))
 
-
-@devices_app.command("tokens")
-def devices_tokens(ctx: typer.Context, device_id: str) -> None:
-    """Show device auth token history (hash prefixes + timestamps)."""
-    c = _client(ctx)
-    payload = c.devices_tokens(device_id)
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    render_device_tokens_list(_console(), payload, title=f"Device tokens: {device_id}")
 
 @policies_app.command("list")
 def policies_list(
@@ -1409,128 +1297,107 @@ def assignments_clear(
     console.print_json(data=payload)
 
 
-# ---------------------------------------------------------------------------
-# Tenants (superadmin-only)
-# ---------------------------------------------------------------------------
-
-
-@tenants_app.command("list")
-def tenants_list(ctx: typer.Context) -> None:
-    c = _client(ctx)
-    console = _console()
-    payload = c.tenants_list()
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    render_tenants_list(console, payload)
-
-
-@tenants_app.command("create")
-def tenants_create(
+@admin_keys_app.command("list")
+def admin_keys_list_cmd(
     ctx: typer.Context,
-    name: str = typer.Argument(..., help="Tenant name"),
-    active: bool = typer.Option(True, "--active/--inactive", help="Whether the tenant is active"),
+    limit: int = typer.Option(50, "--limit"),
+    offset: int = typer.Option(0, "--offset"),
 ) -> None:
     c = _client(ctx)
-    console = _console()
-    payload = c.tenants_create(name=name, is_active=active)
-    if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
-        return
-    console.print_json(data=payload)
-
-@tenants_app.command("update")
-def tenants_update(
-    ctx: typer.Context,
-    tenant_id: str = typer.Argument(..., help="Tenant id"),
-    name: str | None = typer.Option(None, "--name", help="Rename tenant"),
-    is_active: bool | None = typer.Option(
-        None,
-        "--active/--inactive",
-        help="Set tenant active/inactive",
-    ),
-) -> None:
-    """Update a tenant (superadmin-only)."""
-    client = _client(ctx)
-    console = _console()
-
-    payload: dict[str, object] = {}
-    if name is not None:
-        payload["name"] = name
-    if is_active is not None:
-        payload["is_active"] = is_active
-
-    if not payload:
-        console.print("[yellow]Nothing to update.[/yellow] (use --name and/or --active/--inactive)")
-        raise typer.Exit(code=0)
-
     try:
-        resp = client.tenants_update(tenant_id=tenant_id, name=name, is_active=is_active)
-    except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
-        raise typer.Exit(code=1)
-
-    if (ctx.obj or {}).get("json"):
-        console.print(BaselinerAdminClient.pretty_json(resp))
-        return
-
-    tenant = (resp or {}).get("tenant") or {}
-    console.print(f"Updated tenant {tenant.get('id')}: name={tenant.get('name')} active={tenant.get('is_active')}")
-
-
-@tenants_app.command("keys-issue")
-def tenants_keys_issue(
-    ctx: typer.Context,
-    tenant_id: str = typer.Argument(..., help="Tenant UUID"),
-    scope: str = typer.Option("tenant_admin", "--scope", help="superadmin or tenant_admin"),
-    note: str | None = typer.Option(None, "--note", help="Optional note"),
-) -> None:
-    c = _client(ctx)
-    console = _console()
-    payload = c.admin_keys_issue(tenant_id=tenant_id, scope=scope, note=note)
+        payload = c.admin_keys_list(limit=limit, offset=offset)
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
         print(c.pretty_json(payload))
         return
-
-    # Highlight the one-time raw key.
-    raw_key = payload.get("admin_key")
-    console.print(f"[bold]ADMIN KEY (one-time):[/bold] {raw_key}")
-    console.print_json(data={k: v for (k, v) in payload.items() if k != "admin_key"})
+    _console().print_json(data=payload)
 
 
-@tenants_app.command("keys-list")
-def tenants_keys_list(
-    ctx: typer.Context,
-    tenant_id: str = typer.Argument(..., help="Tenant UUID"),
-) -> None:
+@admin_keys_app.command("revoke")
+def admin_keys_revoke_cmd(ctx: typer.Context, key_id: str) -> None:
     c = _client(ctx)
-    console = _console()
-    payload = c.admin_keys_list(tenant_id=tenant_id)
+    try:
+        payload = c.admin_keys_revoke(key_id)
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
         print(c.pretty_json(payload))
         return
-    render_admin_keys_list(console, payload)
+    _console().print_json(data=payload)
 
 
-@tenants_app.command("keys-revoke")
-def tenants_keys_revoke(
+@admin_keys_app.command("create")
+def admin_keys_create_cmd(
     ctx: typer.Context,
-    tenant_id: str = typer.Argument(..., help="Tenant UUID"),
-    key_id: str = typer.Argument(..., help="Admin key UUID"),
-    yes: bool = typer.Option(False, "--yes", help="Skip confirmation prompt"),
+    scope: str = typer.Option("tenant_admin", "--scope", help="tenant_admin or superadmin"),
+    note: str | None = typer.Option(None, "--note", help="Optional note/label"),
+    tenant: str | None = typer.Option(None, "--tenant", help="Target tenant (superadmin only)"),
 ) -> None:
     c = _client(ctx)
-    console = _console()
-
-    if not yes:
-        if not typer.confirm(f"Revoke admin key {key_id} for tenant {tenant_id}?", default=False):
-            raise typer.Exit(code=2)
-
-    c.admin_keys_revoke(tenant_id=tenant_id, key_id=key_id)
+    try:
+        payload = c.admin_keys_create(tenant_id=tenant, scope=scope, note=note)
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
-        print("{}")
+        print(c.pretty_json(payload))
         return
-    console.print("ok")
+    _console().print_json(data=payload)
+
+
+@enroll_tokens_app.command("create")
+def enroll_tokens_create_cmd(
+    ctx: typer.Context,
+    note: str | None = typer.Option(None, "--note"),
+    expires_in: int = typer.Option(86400, "--expires-in", help="Seconds until expiry"),
+    expires_at: str | None = typer.Option(None, "--expires-at", help="ISO8601 datetime"),
+) -> None:
+    c = _client(ctx)
+    expires_at_str = None
+    if expires_at:
+        try:
+            expires_at_str = datetime.fromisoformat(expires_at).isoformat()
+        except Exception:
+            raise typer.BadParameter("--expires-at must be ISO8601")
+    try:
+        payload = c.enroll_tokens_create(note=note, expires_in=expires_in, expires_at=expires_at_str)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@enroll_tokens_app.command("list")
+def enroll_tokens_list_cmd(
+    ctx: typer.Context,
+    status: str = typer.Option("active", "--status", help="active|used|revoked|expired|all"),
+    limit: int = typer.Option(50, "--limit"),
+    offset: int = typer.Option(0, "--offset"),
+) -> None:
+    c = _client(ctx)
+    try:
+        payload = c.enroll_tokens_list(status=status, limit=limit, offset=offset)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@enroll_tokens_app.command("revoke")
+def enroll_tokens_revoke_cmd(ctx: typer.Context, token_id: str) -> None:
+    c = _client(ctx)
+    try:
+        payload = c.enroll_tokens_revoke(token_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
 
 
 def main() -> None:
