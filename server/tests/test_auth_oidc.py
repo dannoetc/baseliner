@@ -229,7 +229,11 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
     )
     assert resp.status_code == 400
     detail = resp.json()["detail"]
+<<<<<<< HEAD
     assert detail["required_header"] == settings.oidc_tenant_header
+=======
+    assert detail["required_header"] == "X-Baseliner-Tenant"
+>>>>>>> 43e607933709938bebb78bca53541c3890af3e02
     assert len(detail["available_tenants"]) == 2
     names = {t["name"] for t in detail["available_tenants"]}
     assert names == {DEFAULT_TENANT_NAME, "extra"}
@@ -275,7 +279,11 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
         "/api/v1/auth/whoami",
         headers={
             "Authorization": f"Bearer {token}",
+<<<<<<< HEAD
             settings.oidc_tenant_header: str(other_tenant.id),
+=======
+            "X-Baseliner-Tenant": str(other_tenant.id),
+>>>>>>> 43e607933709938bebb78bca53541c3890af3e02
         },
         params={"select_tenant": str(DEFAULT_TENANT_ID)},
     )
@@ -287,7 +295,11 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
         "/api/v1/auth/tenant",
         headers={
             "Authorization": f"Bearer {token}",
+<<<<<<< HEAD
             settings.oidc_tenant_header: str(other_tenant.id),
+=======
+            "X-Baseliner-Tenant": str(other_tenant.id),
+>>>>>>> 43e607933709938bebb78bca53541c3890af3e02
         },
     )
     assert resp.status_code == 200

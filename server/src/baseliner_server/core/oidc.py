@@ -11,7 +11,7 @@ from typing import Any, Callable
 import httpx
 from fastapi import HTTPException, status
 
-ALLOWED_ALGS = {"RS256"}
+SUPPORTED_ALGS = {"RS256"}
 _SHA256_DIGESTINFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
 
 
@@ -77,6 +77,11 @@ class JWKSCache:
         self._cache[url] = (now, data)
         return data
 
+    def refresh(self, url: str, fetcher: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
+        data = fetcher(url)
+        self._cache[url] = (time.monotonic(), data)
+        return data
+
     def clear(self) -> None:
         self._cache.clear()
 
@@ -92,25 +97,35 @@ def _http_fetcher(url: str) -> dict[str, Any]:
 
 @dataclass
 class OIDCConfig:
-    issuer: str
+    issuer: str | None
     audience: str
-    jwks_url: str
+    jwks_url: str | None
     enabled: bool
+    discovery_url: str | None = None
+    allowed_algs: set[str] | None = None
+    clock_skew_seconds: int = 60
+
+
+@dataclass
+class ProviderMetadata:
+    issuer: str
+    jwks_url: str
+    supported_algs: set[str] | None = None
 
 
 class OIDCValidator:
     def __init__(self, cfg: OIDCConfig, *, cache: JWKSCache | None = None):
         self.cfg = cfg
         self.cache = cache or JWKSCache()
+        allowed = cfg.allowed_algs or SUPPORTED_ALGS
+        filtered = {alg for alg in allowed if alg in SUPPORTED_ALGS}
+        self.allowed_algs = filtered or SUPPORTED_ALGS
+        self.clock_skew_seconds = max(0, cfg.clock_skew_seconds)
 
-    def _get_jwks(self) -> dict[str, Any]:
-        if not self.cfg.jwks_url:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="JWKS URL unset"
-            )
-
+    def _fetch_json(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
+        fetcher = self.cache.refresh if refresh else self.cache.get
         try:
-            return self.cache.get(self.cfg.jwks_url, _http_fetcher)
+            return fetcher(url, _http_fetcher)
         except httpx.HTTPStatusError as e:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed"
@@ -119,6 +134,41 @@ class OIDCValidator:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="JWKS fetch failed"
             ) from e
+
+    def _get_provider_metadata(self) -> ProviderMetadata:
+        issuer = self.cfg.issuer
+        jwks_url = self.cfg.jwks_url
+        algs: set[str] | None = None
+
+        if self.cfg.discovery_url:
+            payload = self._fetch_json(self.cfg.discovery_url)
+            issuer = payload.get("issuer", issuer) if isinstance(payload, dict) else issuer
+            jwks_url = payload.get("jwks_uri", jwks_url) if isinstance(payload, dict) else jwks_url
+            supported = (
+                payload.get("id_token_signing_alg_values_supported")
+                if isinstance(payload, dict)
+                else None
+            )
+            if isinstance(supported, list):
+                algs = {a for a in supported if isinstance(a, str)}
+
+        if not issuer:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="OIDC issuer not configured",
+            )
+
+        if not jwks_url:
+            jwks_url = issuer.rstrip("/") + "/.well-known/jwks.json"
+
+        effective_algs = {a for a in (algs or self.allowed_algs) if a in SUPPORTED_ALGS}
+        if not effective_algs:
+            effective_algs = SUPPORTED_ALGS
+
+        return ProviderMetadata(issuer=issuer, jwks_url=jwks_url, supported_algs=effective_algs)
+
+    def _get_jwks(self, url: str, *, refresh: bool = False) -> dict[str, Any]:
+        return self._fetch_json(url, refresh=refresh)
 
     def _select_key(self, jwks: dict[str, Any], kid: str) -> dict[str, Any]:
         keys = jwks.get("keys", []) if isinstance(jwks, dict) else []
@@ -130,8 +180,8 @@ class OIDCValidator:
             detail="No matching JWKS key",
         )
 
-    def _verify_claims(self, payload: dict[str, Any]) -> None:
-        if payload.get("iss") != self.cfg.issuer:
+    def _verify_claims(self, payload: dict[str, Any], issuer: str) -> None:
+        if payload.get("iss") != issuer:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid issuer")
 
         aud = payload.get("aud")
@@ -147,12 +197,13 @@ class OIDCValidator:
                 )
 
         now = datetime.now(timezone.utc).timestamp()
+        skew = float(self.clock_skew_seconds)
         exp = payload.get("exp")
-        if exp is not None and float(exp) < now:
+        if exp is not None and float(exp) < now - skew:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired")
 
         nbf = payload.get("nbf")
-        if nbf is not None and float(nbf) > now:
+        if nbf is not None and float(nbf) > now + skew:
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Token not yet valid"
             )
@@ -182,18 +233,26 @@ class OIDCValidator:
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing token kid"
             )
 
+        metadata = self._get_provider_metadata()
+
         alg = header.get("alg")
-        if alg not in ALLOWED_ALGS:
+        if alg not in (metadata.supported_algs or self.allowed_algs):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED, detail="Unsupported signing alg"
             )
 
-        jwks = self._get_jwks()
-        key_dict = self._select_key(jwks, kid)
+        jwks = self._get_jwks(metadata.jwks_url)
+        try:
+            key_dict = self._select_key(jwks, kid)
+        except HTTPException as exc:
+            if getattr(exc, "detail", None) != "No matching JWKS key":
+                raise
+            jwks = self._get_jwks(metadata.jwks_url, refresh=True)
+            key_dict = self._select_key(jwks, kid)
 
         signing_input = f"{header_b64}.{payload_b64}".encode()
         signature = _b64url_decode(signature_b64)
         _verify_rs256(signing_input, signature, key_dict)
 
-        self._verify_claims(payload)
+        self._verify_claims(payload, metadata.issuer)
         return payload
