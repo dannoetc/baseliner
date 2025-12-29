@@ -127,9 +127,11 @@ def _build_client(db_engine, default_headers: dict[str, str]) -> Generator[TestC
 
     app.dependency_overrides[get_readiness_session] = _get_readiness_session_override
 
+    client = TestClient(app, headers=default_headers)
     try:
-        yield TestClient(app, headers=default_headers)
+        yield client
     finally:
+        client.close()
         app.dependency_overrides.clear()
 
 
