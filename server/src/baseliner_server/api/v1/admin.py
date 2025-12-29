@@ -877,8 +877,6 @@ def rotate_service_api_key(
     )
 
 
-
-
 # ---------------------------------------------------------------------------
 # Software library (global catalog + tenant items)
 # ---------------------------------------------------------------------------
@@ -982,7 +980,9 @@ def _validate_and_normalize_payload(
             errors.append("winget_* fields must be empty for source_type=powershell")
         if data.get("ps_script") and not _script_size_ok(str(data["ps_script"])):
             errors.append("ps_script exceeds maximum allowed size")
-        if data.get("ps_uninstall_script") and not _script_size_ok(str(data["ps_uninstall_script"])):
+        if data.get("ps_uninstall_script") and not _script_size_ok(
+            str(data["ps_uninstall_script"])
+        ):
             errors.append("ps_uninstall_script exceeds maximum allowed size")
         if data.get("detect_script") and not _script_size_ok(str(data["detect_script"])):
             errors.append("detect_script exceeds maximum allowed size")
@@ -990,19 +990,21 @@ def _validate_and_normalize_payload(
         if data.get("ps_script"):
             warnings.extend(_detect_secret_warnings(str(data["ps_script"])))
         if not data.get("detect_script"):
-            warnings.append("detect_script is recommended for powershell items (future enforcement)")
+            warnings.append(
+                "detect_script is recommended for powershell items (future enforcement)"
+            )
 
     else:
         errors.append("Invalid source_type")
 
     return data, SoftwareLibraryValidationResult(ok=not errors, errors=errors, warnings=warnings)
 
+
 def _parse_source_type_param(val: str) -> SoftwareSourceType:
     try:
         return SoftwareSourceType(val)
     except Exception as e:
         raise HTTPException(status_code=422, detail="Invalid source_type") from e
-
 
 
 def _software_item_summary(row: SoftwareLibraryItem) -> SoftwareLibraryItemSummary:
@@ -1043,7 +1045,9 @@ def _software_item_detail(row: SoftwareLibraryItem) -> dict:
     return base
 
 
-def _set_validation_fields(row: SoftwareLibraryItem, result: SoftwareLibraryValidationResult) -> None:
+def _set_validation_fields(
+    row: SoftwareLibraryItem, result: SoftwareLibraryValidationResult
+) -> None:
     row.last_validated_at = utcnow()
     row.last_validation_error = None
     if result.errors:
@@ -1067,7 +1071,9 @@ def superadmin_list_global_software_items(
     if q:
         stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
     if source_type:
-        stmt = stmt.where(SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type)))
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
     if active is not None:
         stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
 
@@ -1088,7 +1094,9 @@ def superadmin_create_global_software_item(
 ) -> SoftwareLibraryItemResponse:
     data, result = _validate_and_normalize_payload(payload)
     if not result.ok:
-        raise HTTPException(status_code=422, detail={"errors": result.errors, "warnings": result.warnings})
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
 
     row = SoftwareLibraryItem(
         id=uuid.uuid4(),
@@ -1163,7 +1171,9 @@ def superadmin_update_global_software_item(
 
     data, result = _validate_and_normalize_payload(payload)
     if not result.ok:
-        raise HTTPException(status_code=422, detail={"errors": result.errors, "warnings": result.warnings})
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
 
     changed: list[str] = []
     for field, val in [
@@ -1277,7 +1287,9 @@ def list_global_software_library_for_tenant(
     if q:
         stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
     if source_type:
-        stmt = stmt.where(SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type)))
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
     if active is not None:
         stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
 
@@ -1297,7 +1309,9 @@ def list_tenant_software_library_items(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryItemsListResponse:
-    tenant = _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:read")
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:read"
+    )
 
     stmt = select(SoftwareLibraryItem).where(
         SoftwareLibraryItem.scope == SoftwareLibraryScope.tenant,
@@ -1306,7 +1320,9 @@ def list_tenant_software_library_items(
     if q:
         stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
     if source_type:
-        stmt = stmt.where(SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type)))
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
     if active is not None:
         stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
 
@@ -1325,12 +1341,16 @@ def create_tenant_software_library_item(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryItemResponse:
-    tenant = _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:write")
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
     actor_type, actor_id = _audit_actor(principal)
 
     data, result = _validate_and_normalize_payload(payload)
     if not result.ok:
-        raise HTTPException(status_code=422, detail={"errors": result.errors, "warnings": result.warnings})
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
 
     row = SoftwareLibraryItem(
         id=uuid.uuid4(),
@@ -1383,14 +1403,12 @@ def get_tenant_software_library_item(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryItemResponse:
-    tenant = _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:read")
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:read"
+    )
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if (
-        row is None
-        or row.scope != SoftwareLibraryScope.tenant
-        or row.tenant_id != tenant.id
-    ):
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     return SoftwareLibraryItemResponse(item=_software_item_detail(row))
@@ -1408,20 +1426,20 @@ def update_tenant_software_library_item(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryItemResponse:
-    tenant = _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:write")
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
     actor_type, actor_id = _audit_actor(principal)
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if (
-        row is None
-        or row.scope != SoftwareLibraryScope.tenant
-        or row.tenant_id != tenant.id
-    ):
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     data, result = _validate_and_normalize_payload(payload)
     if not result.ok:
-        raise HTTPException(status_code=422, detail={"errors": result.errors, "warnings": result.warnings})
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
 
     changed: list[str] = []
     for field, val in [
@@ -1475,15 +1493,13 @@ def validate_tenant_software_library_item(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryValidateResponse:
-    tenant = _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:write")
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
     actor_type, actor_id = _audit_actor(principal)
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if (
-        row is None
-        or row.scope != SoftwareLibraryScope.tenant
-        or row.tenant_id != tenant.id
-    ):
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     payload = UpsertSoftwareLibraryItemRequest(
