@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Button, Card, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import { apiBaseUrl } from '../lib/config'
 import { saveSession } from '../lib/auth'
 
@@ -28,7 +29,7 @@ export default function LoginPage() {
       }
       saveSession({ apiBaseUrl: baseUrl.replace(/\/$/, ''), adminKey, tenantId: tenantId.trim() || undefined })
       setStatus('OK')
-      nav('/devices')
+      nav('/dashboard')
     } catch (e: any) {
       setStatus(`Login failed: ${e?.message || String(e)}`)
     } finally {
@@ -37,52 +38,41 @@ export default function LoginPage() {
   }
 
   return (
-    <div style={{ maxWidth: 560, margin: '0 auto' }}>
-      <h1 style={{ fontSize: 24, marginBottom: 8 }}>Baseliner UI</h1>
-      <p style={{ color: '#6b7280', marginTop: 0 }}>
-        This MVP UI uses your admin key directly from the browser (sent as <code>X-Admin-Key</code>). Use TLS.
-      </p>
-
-      <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
-        <label>
-          <div>API Base URL</div>
-          <input
-            style={{ width: '100%', padding: 8 }}
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="http://localhost:8000"
-          />
-        </label>
-
-        <label>
-          <div>Admin Key</div>
-          <input
-            style={{ width: '100%', padding: 8 }}
-            value={adminKey}
-            onChange={(e) => setAdminKey(e.target.value)}
-            placeholder="change-me-too"
-          />
-        </label>
-
-        <label>
-          <div>Tenant ID (optional)</div>
-          <input
-            style={{ width: '100%', padding: 8 }}
-            value={tenantId}
-            onChange={(e) => setTenantId(e.target.value)}
-            placeholder="<uuid>"
-          />
-          <div style={{ fontSize: 12, color: '#6b7280' }}>
-            Only needed for superadmin keys when you want to operate on a specific tenant.
+    <Group justify="center" style={{ minHeight: 'calc(100vh - 32px)', padding: 16, background: '#F3F4F2' }}>
+      <Card withBorder radius="lg" padding="lg" style={{ width: 520, maxWidth: '100%' }}>
+        <Stack gap="sm">
+          <div>
+            <Title order={1} fz={22} c="#1F2937" m={0}>
+              Baseliner
+            </Title>
+            <Text fz={13} c="dimmed" mt={6}>
+              Sign in with your admin key (sent as <Text component="span" fw={700}>X-Admin-Key</Text>). Use TLS.
+            </Text>
           </div>
-        </label>
 
-        <button disabled={busy || !baseUrl || !adminKey} onClick={verify} style={{ padding: '10px 12px' }}>
-          {busy ? 'Checking…' : 'Login'}
-        </button>
+          <TextInput label="API Base URL" value={baseUrl} onChange={(e) => setBaseUrl(e.currentTarget.value)} placeholder="https://api.baselinerops.com" />
 
-        {status ? <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{status}</pre> : null}
-      </div>
-    </div>
+          <TextInput label="Admin Key" value={adminKey} onChange={(e) => setAdminKey(e.currentTarget.value)} placeholder="change-me-too" />
+
+          <TextInput
+            label="Tenant ID (optional)"
+            value={tenantId}
+            onChange={(e) => setTenantId(e.currentTarget.value)}
+            placeholder="<uuid>"
+            description="Only needed for superadmin keys when you want to operate on a specific tenant."
+          />
+
+          <Button color="olive" radius="md" disabled={busy || !baseUrl || !adminKey} onClick={verify}>
+            {busy ? 'Checking…' : 'Login'}
+          </Button>
+
+          {status ? (
+            <Text fz={12} c={status.startsWith('Login failed') ? 'red' : 'dimmed'}>
+              {status}
+            </Text>
+          ) : null}
+        </Stack>
+      </Card>
+    </Group>
   )
 }

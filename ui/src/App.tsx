@@ -1,45 +1,15 @@
-import { Link, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import { clearSession, loadSession } from './lib/auth'
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { loadSession } from './lib/auth'
 import LoginPage from './pages/LoginPage'
 import DevicesPage from './pages/DevicesPage'
 import DeviceDetailPage from './pages/DeviceDetailPage'
 import PoliciesPage from './pages/PoliciesPage'
 import PolicyDetailPage from './pages/PolicyDetailPage'
-
-function Shell({ children }: { children: React.ReactNode }) {
-  const nav = useNavigate()
-  const session = loadSession()
-
-  return (
-    <div style={{ fontFamily: 'system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial' }}>
-      <header style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 16px', borderBottom: '1px solid #e5e7eb' }}>
-        <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-          <strong>Baseliner</strong>
-          <nav style={{ display: 'flex', gap: 12 }}>
-            <Link to="/devices">Devices</Link>
-            <Link to="/policies">Policies</Link>
-          </nav>
-        </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          {session ? (
-            <span style={{ fontSize: 12, color: '#6b7280' }}>
-              {session.apiBaseUrl}{session.tenantId ? ` • tenant ${session.tenantId}` : ''}
-            </span>
-          ) : null}
-          <button
-            onClick={() => {
-              clearSession()
-              nav('/login')
-            }}
-          >
-            Logout
-          </button>
-        </div>
-      </header>
-      <main style={{ padding: 16 }}>{children}</main>
-    </div>
-  )
-}
+import DashboardPage from './pages/DashboardPage'
+import RunsPage from './pages/RunsPage'
+import ReportsPage from './pages/ReportsPage'
+import SettingsPage from './pages/SettingsPage'
+import Shell from './layout/Shell'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const session = loadSession()
@@ -57,7 +27,18 @@ export default function App() {
         element={
           <RequireAuth>
             <Shell>
-              <Navigate to="/devices" replace />
+              <Navigate to="/dashboard" replace />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/dashboard"
+        element={
+          <RequireAuth>
+            <Shell title="Dashboard">
+              <DashboardPage />
             </Shell>
           </RequireAuth>
         }
@@ -67,7 +48,7 @@ export default function App() {
         path="/devices"
         element={
           <RequireAuth>
-            <Shell>
+            <Shell title="Devices">
               <DevicesPage />
             </Shell>
           </RequireAuth>
@@ -78,7 +59,7 @@ export default function App() {
         path="/devices/:deviceId"
         element={
           <RequireAuth>
-            <Shell>
+            <Shell title="Devices">
               <DeviceDetailPage />
             </Shell>
           </RequireAuth>
@@ -89,7 +70,7 @@ export default function App() {
         path="/policies"
         element={
           <RequireAuth>
-            <Shell>
+            <Shell title="Policies">
               <PoliciesPage />
             </Shell>
           </RequireAuth>
@@ -100,8 +81,41 @@ export default function App() {
         path="/policies/:policyId"
         element={
           <RequireAuth>
-            <Shell>
+            <Shell title="Policies">
               <PolicyDetailPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/runs"
+        element={
+          <RequireAuth>
+            <Shell title="Runs">
+              <RunsPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/reports"
+        element={
+          <RequireAuth>
+            <Shell title="Reports">
+              <ReportsPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/settings"
+        element={
+          <RequireAuth>
+            <Shell title="Settings">
+              <SettingsPage />
             </Shell>
           </RequireAuth>
         }
