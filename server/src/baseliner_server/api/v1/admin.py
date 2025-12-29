@@ -2090,7 +2090,7 @@ def assign_policy(
     request: Request,
     payload: AssignPolicyRequest,
     tenant: TenantContext = Depends(get_tenant_context),
-    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AssignPolicyResponse:
