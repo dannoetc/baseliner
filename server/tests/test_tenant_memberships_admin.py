@@ -195,3 +195,38 @@ def test_last_owner_protection(db_engine, client, admin_headers):
         json={"role": "member"},
     )
     assert resp_demote.status_code == 409
+
+
+def test_service_key_requires_explicit_scope_for_memberships(client, user_client):
+    tenant_id = str(DEFAULT_TENANT_ID)
+
+    # Create a service key WITHOUT the memberships scope.
+    created = client.post(
+        f"/api/v1/admin/tenants/{tenant_id}/service-keys",
+        json={"name": "svc", "scopes": ["devices:read"]},
+    )
+    assert created.status_code == 200, created.text
+    token = created.json()["token"]
+
+    denied = user_client.get(
+        f"/api/v1/admin/tenants/{tenant_id}/members",
+        headers={"X-Api-Key": token},
+    )
+    assert denied.status_code == 403
+    detail = denied.json().get("detail")
+    assert isinstance(detail, dict)
+    assert detail.get("required_scope") == "tenants:members:write"
+
+    # Create a properly scoped key and ensure the list endpoint works.
+    created2 = client.post(
+        f"/api/v1/admin/tenants/{tenant_id}/service-keys",
+        json={"name": "svc2", "scopes": ["tenants:members:write"]},
+    )
+    assert created2.status_code == 200, created2.text
+    token2 = created2.json()["token"]
+
+    allowed = user_client.get(
+        f"/api/v1/admin/tenants/{tenant_id}/members",
+        headers={"X-Api-Key": token2},
+    )
+    assert allowed.status_code == 200, allowed.text

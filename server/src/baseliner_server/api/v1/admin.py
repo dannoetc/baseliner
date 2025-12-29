@@ -26,8 +26,11 @@ from baseliner_server.core.policy_validation import (
     validate_and_normalize_document,
 )
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
-from baseliner_server.core.rbac import assert_tenant_admin_or_owner
-from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES, require_scope
+from baseliner_server.core.rbac import (
+    assert_tenant_admin_or_owner,
+    assert_tenant_admin_or_owner_or_scoped_service_key,
+)
+from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -267,12 +270,17 @@ def _get_tenant_or_404(
     db: Session,
     tenant_id: uuid.UUID,
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
+    *,
+    service_scope: str | None = None,
 ) -> Tenant:
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
-    assert_tenant_admin_or_owner(principal, tenant.id)
+    if service_scope is not None:
+        assert_tenant_admin_or_owner_or_scoped_service_key(principal, tenant.id, service_scope)
+    else:
+        assert_tenant_admin_or_owner(principal, tenant.id)
     _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
     return tenant
 
@@ -774,7 +782,7 @@ def list_tenant_members(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembersListResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
     memberships = db.scalars(
         select(TenantMembership)
         .where(TenantMembership.tenant_id == tenant.id)
@@ -796,8 +804,7 @@ def upsert_tenant_member(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    require_scope(principal, "tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
     user, lookup_method = _resolve_user_for_membership(db, payload)
 
     role = (
@@ -866,8 +873,7 @@ def update_tenant_member_role(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    require_scope(principal, "tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
     membership = db.scalar(
         select(TenantMembership)
         .where(TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id)
@@ -923,8 +929,7 @@ def remove_tenant_member(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> RemoveTenantMemberResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    require_scope(principal, "tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
     membership = db.scalar(
         select(TenantMembership).where(
             TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id

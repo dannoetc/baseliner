@@ -54,6 +54,19 @@ jobs:
           ruff format --check .
           ruff check .
 
+
+      - name: Compose deploy overlay does not publish internal ports
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.deploy.yml config > /tmp/compose.yml
+          # Fail if deploy config publishes DB/API/UI ports to the host
+          if grep -nE 'published:\s*"?((5432)|(8000)|(8080))"?' /tmp/compose.yml; then
+            echo "ERROR: deploy compose publishes internal ports (5432/8000/8080)";
+            exit 1;
+          fi
+          if grep -nE '"(5432|8000|8080):(5432|8000|8080)"' /tmp/compose.yml; then
+            echo "ERROR: deploy compose publishes internal ports via short syntax (5432/8000/8080)";
+            exit 1;
+          fi
       - name: Install typechecker
         run: |
           python -m pip install --upgrade pip
@@ -76,3 +89,16 @@ jobs:
         run: |
           rm -f alembic_test.db
           DATABASE_URL=sqlite:///./alembic_test.db alembic upgrade head
+
+      - name: Alembic single head sanity
+        working-directory: server
+        run: |
+          python - <<'PY'
+          from alembic.config import Config
+          from alembic.script import ScriptDirectory
+          cfg = Config("alembic.ini")
+          script = ScriptDirectory.from_config(cfg)
+          heads = script.get_heads()
+          print("alembic heads:", heads)
+          assert len(heads) == 1, f"Expected 1 alembic head, got {len(heads)}: {heads}"
+          PY
