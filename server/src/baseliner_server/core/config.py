@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     database_url: str = "sqlite:///./baseliner.db"
     baseliner_token_pepper: str = "insecure-test-pepper"
     baseliner_admin_key: str = "test-admin-key"
+    service_api_key_pepper: str = "insecure-service-key-pepper"
 
     # --- Operational readiness ---
     readyz_require_db: bool = True

@@ -2,12 +2,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from baseliner_server.api.deps import get_principal
 from baseliner_server.core.config import settings
-from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
+from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
 from baseliner_server.schemas.auth import (
     AdminPrincipalOut,
     CurrentTenantResponse,
     MembershipOut,
     SelectedTenant,
+    ServiceKeyPrincipalOut,
     TenantMembershipsResponse,
     UserPrincipalOut,
     WhoAmIResponse,
@@ -34,6 +35,22 @@ def whoami(principal=Depends(get_principal)) -> WhoAmIResponse:
                     "revoked_at": admin_key.revoked_at,
                     "note": admin_key.note,
                 },
+            ),
+        )
+
+    if isinstance(principal, ServiceKeyPrincipal):
+        key = principal.key
+        return WhoAmIResponse(
+            principal_type="service_key",
+            service_key=ServiceKeyPrincipalOut(
+                id=key.id,
+                tenant_id=key.tenant_id,
+                name=key.name,
+                prefix=key.prefix,
+                scopes=list(key.scopes or []),
+                created_at=key.created_at,
+                revoked_at=key.revoked_at,
+                last_used_at=key.last_used_at,
             ),
         )
 
