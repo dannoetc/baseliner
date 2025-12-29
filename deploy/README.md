@@ -33,3 +33,25 @@
   ```
 
 The deploy script runs database migrations and then polls `http://127.0.0.1:8000/readyz` for up to 60 seconds, failing the deploy (and printing the last 50 lines of API logs) if readiness is not achieved.
+
+## Verification steps
+- Confirm deployment config does not publish internal ports in deploy mode:
+  ```bash
+  docker compose --env-file .env \
+    -f docker-compose.yml -f docker-compose.deploy.yml -f docker-compose.nginx-certbot.yml config | rg "^(\s*)ports:" -C1
+  ```
+- Verify the nginx config contains proxy headers, timeouts, body size limits, and (if enabled) HSTS:
+  ```bash
+  ./deploy_baseliner.sh --logs nginx | tail -n 20  # ensure nginx is running
+  docker compose --env-file .env \
+    -f docker-compose.yml -f docker-compose.deploy.yml -f docker-compose.nginx-certbot.yml exec nginx nginx -T | rg "client_max_body_size|proxy_connect_timeout|X-Forwarded|Strict-Transport-Security"
+  ```
+- Check certbot renewal loop is stable:
+  ```bash
+  docker compose --env-file .env \
+    -f docker-compose.yml -f docker-compose.deploy.yml -f docker-compose.nginx-certbot.yml logs certbot | tail -n 20
+  ```
+- Use the deploy summary to confirm image tag, git SHA, container status, and API readiness:
+  ```bash
+  IMAGE_TAG=main ./deploy_baseliner.sh
+  ```
