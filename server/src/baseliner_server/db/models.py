@@ -340,6 +340,7 @@ class ServiceApiKey(Base):
         DateTime(timezone=True), nullable=False, default=utcnow
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     created_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False)

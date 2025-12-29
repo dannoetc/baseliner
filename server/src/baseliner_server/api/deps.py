@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Generator, Optional
@@ -227,6 +228,15 @@ _OIDC_JWKS_CACHE = JWKSCache(ttl_seconds=settings.oidc_jwks_cache_seconds)
 _SERVICE_API_KEY_PREFIX = "sk_"
 
 
+def generate_service_api_key_token() -> str:
+    """Generate a new service API key token.
+
+    Returned token includes the required prefix and should only be shown once
+    at creation/rotation time. Store only the hash server-side.
+    """
+    return _SERVICE_API_KEY_PREFIX + secrets.token_urlsafe(32)
+
+
 def _resolve_service_api_key(
     request: Request, db: Session, *, token: str | None
 ) -> ServiceKeyPrincipal | None:
@@ -237,6 +247,8 @@ def _resolve_service_api_key(
     candidates = db.scalars(select(ServiceApiKey).where(ServiceApiKey.prefix == prefix)).all()
     for key in candidates:
         if key.revoked_at is not None:
+            continue
+        if key.expires_at is not None and key.expires_at <= utcnow():
             continue
         if not verify_service_api_key(token, key.token_hash):
             continue

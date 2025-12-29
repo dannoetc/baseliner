@@ -9,7 +9,9 @@ from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
+    _SERVICE_API_KEY_PREFIX,
     _enforce_tenant_active,
+    generate_service_api_key_token,
     get_admin_key,
     get_db,
     get_principal,
@@ -26,11 +28,8 @@ from baseliner_server.core.policy_validation import (
     validate_and_normalize_document,
 )
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
-from baseliner_server.core.rbac import (
-    assert_tenant_admin_or_owner,
-    assert_tenant_admin_or_owner_or_scoped_service_key,
-)
-from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES
+from baseliner_server.core.rbac import assert_tenant_admin_or_owner
+from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES, require_any_scope, require_scope
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -108,6 +107,7 @@ from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailRespons
 from baseliner_server.schemas.service_keys import (
     CreateServiceApiKeyRequest,
     CreateServiceApiKeyResponse,
+    RotateServiceApiKeyResponse,
     ServiceApiKeyListResponse,
     ServiceApiKeySummary,
 )
@@ -209,6 +209,7 @@ def _service_key_summary(row: ServiceApiKey) -> ServiceApiKeySummary:
         scopes=list(row.scopes or []),
         created_at=row.created_at,
         revoked_at=row.revoked_at,
+        expires_at=row.expires_at,
         last_used_at=row.last_used_at,
     )
 
@@ -222,6 +223,22 @@ def _audit_actor(
     if isinstance(principal, ServiceKeyPrincipal):
         return "service_key", str(principal.key.id)
     return "user", str(principal.user_id)
+
+
+def _actor_type(principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal) -> str:
+    if isinstance(principal, AdminPrincipal):
+        return "admin"
+    if isinstance(principal, ServiceKeyPrincipal):
+        return "service_key"
+    return "user"
+
+
+def _actor_id(principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal) -> str:
+    if isinstance(principal, AdminPrincipal):
+        return str(principal.admin_key.id)
+    if isinstance(principal, ServiceKeyPrincipal):
+        return str(principal.key.id)
+    return str(principal.user_id)
 
 
 def _membership_owner_count(
@@ -270,17 +287,12 @@ def _get_tenant_or_404(
     db: Session,
     tenant_id: uuid.UUID,
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
-    *,
-    service_scope: str | None = None,
 ) -> Tenant:
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
 
-    if service_scope is not None:
-        assert_tenant_admin_or_owner_or_scoped_service_key(principal, tenant.id, service_scope)
-    else:
-        assert_tenant_admin_or_owner(principal, tenant.id)
+    assert_tenant_admin_or_owner(principal, tenant.id)
     _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
     return tenant
 
@@ -653,6 +665,7 @@ def create_service_api_key(
             prefix=prefix,
             token_hash=hash_service_api_key(token),
             scopes=scopes,
+            expires_at=payload.expires_at,
             created_at=utcnow(),
             created_by_actor_type=actor_type,
             created_by_actor_id=actor_id,
@@ -687,6 +700,7 @@ def create_service_api_key(
         name=row.name,
         scopes=scopes,
         created_at=row.created_at,
+        expires_at=row.expires_at,
         token=token,
     )
 
@@ -768,6 +782,82 @@ def revoke_service_api_key(
     return _service_key_summary(key)
 
 
+@router.post(
+    "/admin/tenants/{tenant_id}/service-keys/{key_id}/rotate",
+    response_model=RotateServiceApiKeyResponse,
+)
+def rotate_service_api_key(
+    request: Request,
+    tenant_id: uuid.UUID,
+    key_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> RotateServiceApiKeyResponse:
+    """Rotate a service key by revoking the old key and issuing a new token.
+
+    The new token is returned exactly once. The old key is revoked immediately.
+    """
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+
+    key = db.scalar(
+        select(ServiceApiKey).where(
+            ServiceApiKey.id == key_id, ServiceApiKey.tenant_id == tenant.id
+        )
+    )
+    if key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Service key not found")
+    if key.revoked_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Service key already revoked"
+        )
+
+    now = utcnow()
+    key.revoked_at = now
+    db.add(key)
+
+    token = generate_service_api_key_token()
+    prefix = token[len(_SERVICE_API_KEY_PREFIX) : len(_SERVICE_API_KEY_PREFIX) + 8]
+    new_key = ServiceApiKey(
+        tenant_id=tenant.id,
+        name=key.name,
+        prefix=prefix,
+        token_hash=hash_service_api_key(token),
+        scopes=list(key.scopes or []),
+        expires_at=key.expires_at,
+        created_by_actor_type=_actor_type(principal),
+        created_by_actor_id=_actor_id(principal),
+    )
+    db.add(new_key)
+    db.flush()
+
+    emit_admin_audit(
+        request=request,
+        db=db,
+        action="service_api_key.rotated",
+        actor_type=_actor_type(principal),
+        actor_id=_actor_id(principal),
+        tenant_id=str(tenant.id),
+        target_type="service_api_key",
+        target_id=str(new_key.id),
+        payload={
+            "replaced_key_id": str(key.id),
+            "name": new_key.name,
+            "scopes": list(new_key.scopes or []),
+        },
+    )
+    db.commit()
+
+    return RotateServiceApiKeyResponse(
+        id=new_key.id,
+        name=new_key.name,
+        scopes=list(new_key.scopes or []),
+        created_at=new_key.created_at,
+        expires_at=new_key.expires_at,
+        token=token,
+        replaced_key_id=key.id,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tenant memberships (tenant scoped)
 # ---------------------------------------------------------------------------
@@ -782,7 +872,8 @@ def list_tenant_members(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembersListResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_any_scope(principal, ["tenants:members:read", "tenants:members:write"])
     memberships = db.scalars(
         select(TenantMembership)
         .where(TenantMembership.tenant_id == tenant.id)
@@ -804,7 +895,8 @@ def upsert_tenant_member(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     user, lookup_method = _resolve_user_for_membership(db, payload)
 
     role = (
@@ -873,7 +965,8 @@ def update_tenant_member_role(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     membership = db.scalar(
         select(TenantMembership)
         .where(TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id)
@@ -929,7 +1022,8 @@ def remove_tenant_member(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> RemoveTenantMemberResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal, service_scope="tenants:members:write")
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     membership = db.scalar(
         select(TenantMembership).where(
             TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id

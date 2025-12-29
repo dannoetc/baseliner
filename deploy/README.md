@@ -36,16 +36,21 @@ The deploy script runs database migrations and then polls `http://127.0.0.1:8000
 
 ## Backups
 
-- Run a quick Postgres dump to `./backups` using docker compose (expects a running `db` service):
-  ```bash
-  ./deploy/backup_postgres.sh
-  ```
-- By default the script reads `.env` for compose settings and writes a timestamped SQL file such as `backups/baseliner-20240101-1200.sql`.
-- Restore example:
-  ```bash
-  docker compose -p baseliner exec -T db psql -U baseliner -d baseliner < backups/baseliner-20240101-1200.sql
-  ```
+This repo ships small operator helpers for Postgres:
 
+- `deploy/backup_postgres.sh` — writes a timestamped SQL dump to `./backups/`
+- `deploy/restore_postgres.sh <dump.sql>` — restores a dump into the running `db` container
+- `deploy/drill_restore.sh <dump.sql>` — restores into a temporary Postgres and runs an Alembic sanity check using the API image
+
+Examples:
+
+```bash
+./deploy/backup_postgres.sh
+
+./deploy/restore_postgres.sh backups/baseliner-20240101-1200.sql
+
+./deploy/drill_restore.sh backups/baseliner-20240101-1200.sql
+```
 ## Verification steps
 - Confirm deployment config does not publish internal ports in deploy mode:
   ```bash

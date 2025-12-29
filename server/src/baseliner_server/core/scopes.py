@@ -13,6 +13,7 @@ SERVICE_API_KEY_SCOPES = {
     "policies:read",
     "policies:write",
     "tokens:revoke",
+    "tenants:members:read",
     "tenants:members:write",
 }
 

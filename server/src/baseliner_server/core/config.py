@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
     oidc_required_for_admin: bool = False
+    # If OIDC is enabled, admin-key auth is disabled by default unless explicitly allowed.
+    allow_admin_keys_with_oidc: bool = False
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
@@ -45,4 +47,20 @@ class Settings(BaseSettings):
     oidc_clock_skew_seconds: int = 60
 
 
+def _validate_settings(s: Settings) -> None:
+    # Fail fast on obviously invalid combinations so we don't silently weaken security.
+    if s.oidc_required_for_admin and not s.oidc_enabled:
+        raise RuntimeError(
+            "OIDC_REQUIRED_FOR_ADMIN is true but OIDC is disabled (OIDC_ENABLED=false)."
+        )
+    if s.oidc_enabled:
+        if not s.oidc_audience:
+            raise RuntimeError("OIDC is enabled but OIDC_AUDIENCE is not set.")
+        if not (s.oidc_issuer or s.oidc_discovery_url):
+            raise RuntimeError(
+                "OIDC is enabled but neither OIDC_ISSUER nor OIDC_DISCOVERY_URL is set."
+            )
+
+
 settings = Settings()
+_validate_settings(settings)

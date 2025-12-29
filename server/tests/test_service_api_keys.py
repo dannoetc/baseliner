@@ -57,3 +57,45 @@ def test_service_api_key_lifecycle(client):
     audit_revoked = client.get("/api/v1/admin/audit", params={"action": "service_api_key.revoked"})
     assert audit_revoked.status_code == 200, audit_revoked.text
     assert any(it["target_id"] == key_id for it in audit_revoked.json()["items"])
+
+
+def test_service_api_key_expires(client):
+    tenant_id = str(DEFAULT_TENANT_ID)
+    # Create a key that's already expired
+    create = client.post(
+        f"/api/v1/admin/tenants/{tenant_id}/service-keys",
+        json={
+            "name": "expired",
+            "scopes": ["devices:read"],
+            "expires_at": "2000-01-01T00:00:00Z",
+        },
+    )
+    assert create.status_code == 200, create.text
+    token = create.json()["token"]
+
+    whoami = client.get("/api/v1/auth/whoami", headers={"X-Api-Key": token})
+    assert whoami.status_code == 401
+
+
+def test_service_api_key_rotate(client):
+    tenant_id = str(DEFAULT_TENANT_ID)
+    create = client.post(
+        f"/api/v1/admin/tenants/{tenant_id}/service-keys",
+        json={"name": "rotate-me", "scopes": ["devices:read"]},
+    )
+    assert create.status_code == 200, create.text
+    old_token = create.json()["token"]
+    key_id = create.json()["id"]
+
+    rotate = client.post(f"/api/v1/admin/tenants/{tenant_id}/service-keys/{key_id}/rotate")
+    assert rotate.status_code == 200, rotate.text
+    rotate_data = rotate.json()
+    assert rotate_data["replaced_key_id"] == key_id
+    new_token = rotate_data["token"]
+    assert new_token != old_token
+
+    whoami_old = client.get("/api/v1/auth/whoami", headers={"X-Api-Key": old_token})
+    assert whoami_old.status_code == 401
+
+    whoami_new = client.get("/api/v1/auth/whoami", headers={"X-Api-Key": new_token})
+    assert whoami_new.status_code == 200
