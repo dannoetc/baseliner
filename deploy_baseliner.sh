@@ -56,7 +56,7 @@ wait_for_readiness() {
   local deadline=$((SECONDS + 60))
 
   while (( SECONDS < deadline )); do
-    if compose exec -T api bash -lc "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read()\"" >/dev/null 2>&1; then
+    if compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read()" >/dev/null 2>&1; then
       echo "[OK] API is ready."
       return 0
     fi
@@ -69,22 +69,21 @@ wait_for_readiness() {
   return 1
 }
 
-wait_for_readiness() {
-  echo "[INFO] Waiting for API readiness (timeout: 60s)."
-  local deadline=$((SECONDS + 60))
+print_summary() {
+  echo "[SUMMARY] Deployment artifacts"
+  echo "  IMAGE_TAG=${IMAGE_TAG}"
+  echo "  GIT_SHA=${GIT_SHA}"
 
-  while (( SECONDS < deadline )); do
-    if compose exec api bash -lc "curl -fsS http://127.0.0.1:8000/readyz" >/dev/null 2>&1; then
-      echo "[OK] API is ready."
-      return 0
-    fi
-    sleep 2
-  done
+  echo "[SUMMARY] Container status"
+  compose ps
 
-  echo "[ERROR] API failed readiness check within 60s." >&2
-  echo "[INFO] Recent api logs (last 50 lines):"
-  compose logs --tail 50 api || true
-  return 1
+  echo "[SUMMARY] API /readyz"
+  if READYZ_OUTPUT=$(compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())" 2>/dev/null); then
+    echo "  readyz: OK"
+    echo "  payload: ${READYZ_OUTPUT}"
+  else
+    echo "  readyz: FAILED"
+  fi
 }
 
 echo "[STEP] Pulling images."
@@ -100,3 +99,5 @@ wait_for_readiness
 GIT_SHA="$(git -C "${ROOT_DIR}" rev-parse HEAD)"
 printf "IMAGE_TAG=%s\nGIT_SHA=%s\n" "${IMAGE_TAG}" "${GIT_SHA}" > "${ROOT_DIR}/.deployed_tag"
 echo "[OK] Deploy complete. Tag info recorded in ${ROOT_DIR}/.deployed_tag"
+
+print_summary
