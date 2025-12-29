@@ -15,6 +15,7 @@ from baseliner_server.api.deps import (
     get_principal,
     get_scoped_session,
     hash_admin_key,
+    hash_service_api_key,
     hash_token,
     require_admin,
     require_admin_actor,
@@ -24,8 +25,9 @@ from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
 )
-from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
+from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
 from baseliner_server.core.rbac import assert_tenant_admin_or_owner
+from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES, require_scope
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -43,6 +45,7 @@ from baseliner_server.db.models import (
     PolicyAssignment,
     Run,
     RunItem,
+    ServiceApiKey,
     Tenant,
     TenantMembership,
     User,
@@ -99,6 +102,12 @@ from baseliner_server.schemas.policy_admin import (
     UpsertPolicyResponse,
 )
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
+from baseliner_server.schemas.service_keys import (
+    CreateServiceApiKeyRequest,
+    CreateServiceApiKeyResponse,
+    ServiceApiKeyListResponse,
+    ServiceApiKeySummary,
+)
 from baseliner_server.schemas.tenancy_admin import (
     AdminKeyResponse,
     AdminKeysListResponse,
@@ -189,10 +198,26 @@ def _admin_key_summary(row: AdminKey) -> AdminKeySummary:
     )
 
 
-def _audit_actor(principal: AdminPrincipal | UserPrincipal) -> tuple[str, str]:
+def _service_key_summary(row: ServiceApiKey) -> ServiceApiKeySummary:
+    return ServiceApiKeySummary(
+        id=row.id,
+        name=row.name,
+        prefix=row.prefix,
+        scopes=list(row.scopes or []),
+        created_at=row.created_at,
+        revoked_at=row.revoked_at,
+        last_used_at=row.last_used_at,
+    )
+
+
+def _audit_actor(
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal,
+) -> tuple[str, str]:
     if isinstance(principal, AdminPrincipal):
         actor_id = getattr(principal.admin_key, "key_hash", "admin")
         return "admin", str(actor_id)
+    if isinstance(principal, ServiceKeyPrincipal):
+        return "service_key", str(principal.key.id)
     return "user", str(principal.user_id)
 
 
@@ -226,16 +251,22 @@ def _membership_summary(membership: TenantMembership) -> TenantMember:
     )
 
 
-def _admin_scope_for_principal(principal: AdminPrincipal | UserPrincipal) -> str:
+def _admin_scope_for_principal(
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
+) -> str:
     if isinstance(principal, AdminPrincipal):
         scope_val = getattr(principal.admin_key, "scope", AdminScope.tenant_admin)
         scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
         return scope.value
+    if isinstance(principal, ServiceKeyPrincipal):
+        return "service_key"
     return "user"
 
 
 def _get_tenant_or_404(
-    db: Session, tenant_id: uuid.UUID, principal: AdminPrincipal | UserPrincipal
+    db: Session,
+    tenant_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
 ) -> Tenant:
     tenant = db.get(Tenant, tenant_id)
     if tenant is None:
@@ -566,6 +597,170 @@ def revoke_admin_key(
 
 
 # ---------------------------------------------------------------------------
+# Service API keys (tenant scoped)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/service-keys",
+    response_model=CreateServiceApiKeyResponse,
+)
+def create_service_api_key(
+    request: Request,
+    tenant_id: uuid.UUID,
+    payload: CreateServiceApiKeyRequest,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> CreateServiceApiKeyResponse:
+    if isinstance(principal, ServiceKeyPrincipal):
+        raise HTTPException(status_code=403, detail="Service keys cannot manage service keys")
+
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    actor_type, actor_id = _audit_actor(principal)
+
+    scopes = sorted(set(payload.scopes or []))
+    if not scopes:
+        raise HTTPException(status_code=400, detail="At least one scope required")
+    invalid = [s for s in scopes if s not in SERVICE_API_KEY_SCOPES]
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail={"message": "Invalid scopes", "invalid_scopes": invalid},
+        )
+
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+
+    attempts = 0
+    token = ""
+    prefix = ""
+    row: ServiceApiKey | None = None
+    while attempts < 3:
+        token = f"sk_{secrets.token_urlsafe(32)}"
+        prefix = token[len("sk_") : len("sk_") + 8]
+        row = ServiceApiKey(
+            tenant_id=tenant.id,
+            name=name,
+            prefix=prefix,
+            token_hash=hash_service_api_key(token),
+            scopes=scopes,
+            created_at=utcnow(),
+            created_by_actor_type=actor_type,
+            created_by_actor_id=actor_id,
+        )
+        db.add(row)
+        try:
+            db.flush()
+            break
+        except Exception:
+            db.rollback()
+            attempts += 1
+            row = None
+
+    if row is None:
+        raise HTTPException(status_code=500, detail="Failed to allocate service key")
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="service_api_key.created",
+        target_type="service_api_key",
+        target_id=str(row.id),
+        data={"name": name, "scopes": scopes, "prefix": prefix},
+    )
+    db.commit()
+
+    return CreateServiceApiKeyResponse(
+        id=row.id,
+        name=row.name,
+        scopes=scopes,
+        created_at=row.created_at,
+        token=token,
+    )
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/service-keys",
+    response_model=ServiceApiKeyListResponse,
+)
+def list_service_api_keys(
+    tenant_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> ServiceApiKeyListResponse:
+    if isinstance(principal, ServiceKeyPrincipal):
+        raise HTTPException(status_code=403, detail="Service keys cannot manage service keys")
+
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    rows = (
+        db.query(ServiceApiKey)
+        .where(ServiceApiKey.tenant_id == tenant.id)
+        .order_by(desc(ServiceApiKey.created_at))
+        .limit(limit)
+        .offset(offset)
+        .all()
+    )
+    total = int(
+        db.scalar(
+            select(func.count())
+            .select_from(ServiceApiKey)
+            .where(ServiceApiKey.tenant_id == tenant.id)
+        )
+        or 0
+    )
+    return ServiceApiKeyListResponse(
+        items=[_service_key_summary(r) for r in rows], total=total, limit=limit, offset=offset
+    )
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/service-keys/{key_id}/revoke",
+    response_model=ServiceApiKeySummary,
+)
+def revoke_service_api_key(
+    request: Request,
+    tenant_id: uuid.UUID,
+    key_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> ServiceApiKeySummary:
+    if isinstance(principal, ServiceKeyPrincipal):
+        raise HTTPException(status_code=403, detail="Service keys cannot manage service keys")
+
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    actor_type, actor_id = _audit_actor(principal)
+
+    key = db.get(ServiceApiKey, key_id)
+    if key is None or key.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Service key not found")
+
+    if key.revoked_at is None:
+        key.revoked_at = utcnow()
+        db.add(key)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="service_api_key.revoked",
+        target_type="service_api_key",
+        target_id=str(key.id),
+        data={"name": key.name, "prefix": key.prefix},
+    )
+    db.commit()
+
+    return _service_key_summary(key)
+
+
+# ---------------------------------------------------------------------------
 # Tenant memberships (tenant scoped)
 # ---------------------------------------------------------------------------
 
@@ -576,7 +771,7 @@ def revoke_admin_key(
 )
 def list_tenant_members(
     tenant_id: uuid.UUID,
-    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembersListResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -598,10 +793,11 @@ def upsert_tenant_member(
     request: Request,
     tenant_id: uuid.UUID,
     payload: UpsertTenantMemberRequest,
-    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     user, lookup_method = _resolve_user_for_membership(db, payload)
 
     role = (
@@ -667,10 +863,11 @@ def update_tenant_member_role(
     tenant_id: uuid.UUID,
     user_id: uuid.UUID,
     payload: UpdateTenantMemberRoleRequest,
-    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> TenantMembershipResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     membership = db.scalar(
         select(TenantMembership)
         .where(TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id)
@@ -723,10 +920,11 @@ def remove_tenant_member(
     request: Request,
     tenant_id: uuid.UUID,
     user_id: uuid.UUID,
-    principal: AdminPrincipal | UserPrincipal = Depends(get_principal),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> RemoveTenantMemberResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "tenants:members:write")
     membership = db.scalar(
         select(TenantMembership).where(
             TenantMembership.tenant_id == tenant.id, TenantMembership.user_id == user_id

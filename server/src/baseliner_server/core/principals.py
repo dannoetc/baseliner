@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 
-from baseliner_server.db.models import AdminKey, MembershipRole, TenantMembership
+from baseliner_server.db.models import AdminKey, MembershipRole, ServiceApiKey, TenantMembership
 
 
 @dataclass
@@ -56,3 +56,11 @@ class UserPrincipal:
             ],
             selected_tenant_id=selected_tenant_id,
         )
+
+
+@dataclass
+class ServiceKeyPrincipal:
+    key: ServiceApiKey
+    tenant_id: uuid.UUID
+    scopes: list[str]
+    name: str

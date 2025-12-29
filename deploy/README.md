@@ -34,6 +34,18 @@
 
 The deploy script runs database migrations and then polls `http://127.0.0.1:8000/readyz` for up to 60 seconds, failing the deploy (and printing the last 50 lines of API logs) if readiness is not achieved.
 
+## Backups
+
+- Run a quick Postgres dump to `./backups` using docker compose (expects a running `db` service):
+  ```bash
+  ./deploy/backup_postgres.sh
+  ```
+- By default the script reads `.env` for compose settings and writes a timestamped SQL file such as `backups/baseliner-20240101-1200.sql`.
+- Restore example:
+  ```bash
+  docker compose -p baseliner exec -T db psql -U baseliner -d baseliner < backups/baseliner-20240101-1200.sql
+  ```
+
 ## Verification steps
 - Confirm deployment config does not publish internal ports in deploy mode:
   ```bash

@@ -321,6 +321,38 @@ class AdminKey(Base):
     )
 
 
+class ServiceApiKey(Base):
+    __tablename__ = "service_api_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("tenants.id", ondelete="RESTRICT"), nullable=False
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    prefix: Mapped[str] = mapped_column(String(32), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    scopes: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    created_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_by_actor_id: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "prefix", name="uq_service_api_keys_tenant_prefix"),
+        Index("ix_service_api_keys_tenant_id", "tenant_id"),
+        Index("ix_service_api_keys_prefix", "prefix"),
+        Index("ix_service_api_keys_revoked_at", "revoked_at"),
+    )
+
+
 class User(Base):
     __tablename__ = "users"
 
