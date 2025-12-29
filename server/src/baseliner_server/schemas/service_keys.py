@@ -25,7 +25,6 @@ class CreateServiceApiKeyResponse(BaseModel):
     id: uuid.UUID
     name: str
     scopes: list[str]
-    expires_at: datetime | None = None
     created_at: datetime
     expires_at: datetime | None = None
     token: str
