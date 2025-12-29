@@ -1,7 +1,6 @@
 services:
   db:
-    ports: []
-
+    ports: !reset []
   api:
     image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
     pull_policy: always
@@ -14,11 +13,10 @@ services:
       timeout: 3s
       retries: 10
       start_period: 20s
-    ports: []
-
+    ports: !reset []
   ui:
     image: ghcr.io/dannoetc/baseliner-ui:${IMAGE_TAG:-main}
     pull_policy: always
     build: null
     volumes: []
-    ports: []
+    ports: !reset []
