@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 def _create_tenant(client: TestClient, name: str) -> str:
     r = client.post(
-        "/api/v1/admin/admin/tenants",
+        "/api/v1/admin/tenants",
         json={"name": name},
     )
     assert r.status_code == 200, r.text
@@ -14,7 +14,7 @@ def _create_tenant(client: TestClient, name: str) -> str:
 
 def _issue_tenant_admin_key(client: TestClient, tenant_id: str) -> str:
     r = client.post(
-        f"/api/v1/admin/admin/tenants/{tenant_id}/admin-keys",
+        f"/api/v1/admin/tenants/{tenant_id}/admin-keys",
         json={"scope": "tenant_admin"},
     )
     assert r.status_code == 200, r.text

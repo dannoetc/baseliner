@@ -38,6 +38,17 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _coerce_aware(dt: datetime) -> datetime:
+    """Normalize datetimes so comparisons are safe across DB backends.
+
+    SQLite may return naive datetimes even when DateTime(timezone=True) is used.
+    We treat naive values as UTC.
+    """
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 def hash_token(token: str) -> str:
     """Deterministic token hash with a server-side pepper.
 
@@ -248,7 +259,7 @@ def _resolve_service_api_key(
     for key in candidates:
         if key.revoked_at is not None:
             continue
-        if key.expires_at is not None and key.expires_at <= utcnow():
+        if key.expires_at is not None and _coerce_aware(key.expires_at) <= utcnow():
             continue
         if not verify_service_api_key(token, key.token_hash):
             continue
