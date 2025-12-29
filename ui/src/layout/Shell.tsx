@@ -138,6 +138,20 @@ export default function Shell({ children, title }: ShellProps) {
           <Box>
             {NAV.map(({ label, to, icon: Icon }) => {
               const active = loc.pathname === to || (to !== '/dashboard' && loc.pathname.startsWith(to))
+
+              // Mantine `styles` is a plain object literal; avoid duplicating keys
+              // via conditional spreads (TypeScript will complain).
+              const baseRoot = {
+                borderRadius: 12,
+                color: '#E6E8E3',
+                paddingTop: 10,
+                paddingBottom: 10
+              } as const
+
+              const stateRoot = active
+                ? ({ background: '#5A6454' } as const)
+                : ({ background: 'transparent' } as const)
+
               return (
                 <NavLink
                   key={to}
@@ -148,27 +162,11 @@ export default function Shell({ children, title }: ShellProps) {
                   active={active}
                   variant="filled"
                   styles={{
-                    root: {
-                      borderRadius: 12,
-                      color: '#E6E8E3',
-                      paddingTop: 10,
-                      paddingBottom: 10
-                    },
+                    root: { ...baseRoot, ...stateRoot },
                     section: { color: '#E6E8E3' },
                     label: { fontSize: 14 },
-                    ...(!active
-                      ? {
-                          root: {
-                            borderRadius: 12,
-                            color: '#E6E8E3'
-                          }
-                        }
-                      : {
-                          root: {
-                            background: '#5A6454',
-                            borderRadius: 12
-                          }
-                        })
+                    // keep hover subtle on the dark sidebar
+                    description: { color: 'rgba(230,232,227,0.75)' }
                   }}
                 />
               )

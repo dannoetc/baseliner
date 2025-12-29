@@ -1,8 +1,8 @@
-import { createTheme } from '@mantine/core'
+import { MantineColorsTuple, createTheme } from '@mantine/core'
 
 // Olive-forward palette (matches the Figma direction): calm, secure, enterprise.
 // Mantine uses 10-step scales. We keep the mid steps as the main accent.
-const olive: string[] = [
+const olive: MantineColorsTuple = [
   '#f3f6ef',
   '#e7eddc',
   '#d6deb9',
