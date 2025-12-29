@@ -53,8 +53,24 @@ def db_engine():
     alembic_cfg.set_main_option("sqlalchemy.url", sqlite_url)
 
     with engine.begin() as connection:
-        alembic_cfg.attributes["connection"] = connection
-        alembic_command.stamp(alembic_cfg, "head")
+        # Ensure Alembic stamps the *SQLite* test DB even if DATABASE_URL is set in the environment
+        # (e.g., when running tests inside the api container).
+        prev_db_url = os.environ.get("DATABASE_URL")
+        prev_db_url_lower = os.environ.get("database_url")
+        os.environ["DATABASE_URL"] = sqlite_url
+        os.environ["database_url"] = sqlite_url
+        try:
+            alembic_cfg.attributes["connection"] = connection
+            alembic_command.stamp(alembic_cfg, "head")
+        finally:
+            if prev_db_url is None:
+                os.environ.pop("DATABASE_URL", None)
+            else:
+                os.environ["DATABASE_URL"] = prev_db_url
+            if prev_db_url_lower is None:
+                os.environ.pop("database_url", None)
+            else:
+                os.environ["database_url"] = prev_db_url_lower
 
     try:
         yield engine
