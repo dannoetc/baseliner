@@ -15,6 +15,8 @@ SERVICE_API_KEY_SCOPES = {
     "tokens:revoke",
     "tenants:members:read",
     "tenants:members:write",
+    "software:read",
+    "software:write",
 }
 
 

@@ -30,7 +30,12 @@ from baseliner_server.core.policy_validation import (
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
 from baseliner_server.core.rbac import assert_tenant_admin_or_owner
 from baseliner_server.core.scopes import SERVICE_API_KEY_SCOPES, require_any_scope, require_scope
-from baseliner_server.core.tenancy import TenantContext, TenantScopedSession, get_tenant_context
+from baseliner_server.core.tenancy import (
+    DEFAULT_TENANT_ID,
+    TenantContext,
+    TenantScopedSession,
+    get_tenant_context,
+)
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     AdminKey,
@@ -48,6 +53,9 @@ from baseliner_server.db.models import (
     Run,
     RunItem,
     ServiceApiKey,
+    SoftwareLibraryItem,
+    SoftwareLibraryScope,
+    SoftwareSourceType,
     Tenant,
     TenantMembership,
     User,
@@ -110,6 +118,14 @@ from baseliner_server.schemas.service_keys import (
     RotateServiceApiKeyResponse,
     ServiceApiKeyListResponse,
     ServiceApiKeySummary,
+)
+from baseliner_server.schemas.software_library import (
+    SoftwareLibraryItemResponse,
+    SoftwareLibraryItemsListResponse,
+    SoftwareLibraryItemSummary,
+    SoftwareLibraryValidateResponse,
+    SoftwareLibraryValidationResult,
+    UpsertSoftwareLibraryItemRequest,
 )
 from baseliner_server.schemas.tenancy_admin import (
     AdminKeyResponse,
@@ -341,6 +357,7 @@ def _resolve_user_for_membership(
 def create_tenant(
     request: Request,
     payload: CreateTenantRequest,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db=Depends(get_db),
 ) -> CreateTenantResponse:
@@ -462,6 +479,7 @@ def issue_admin_key(
     request: Request,
     payload: IssueAdminKeyRequest,
     tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db=Depends(get_db),
 ) -> IssueAdminKeyResponse:
@@ -591,6 +609,7 @@ def revoke_admin_key(
     request: Request,
     tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
     key_id: uuid.UUID = Path(..., description="Admin key UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db=Depends(get_db),
 ) -> None:
@@ -859,6 +878,669 @@ def rotate_service_api_key(
 
 
 # ---------------------------------------------------------------------------
+# Software library (global catalog + tenant items)
+# ---------------------------------------------------------------------------
+
+_SOFTWARE_SCRIPT_MAX_BYTES = 64 * 1024
+
+
+def _get_tenant_or_404_with_service_scope(
+    db: Session,
+    tenant_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
+    *,
+    required_scope: str,
+) -> Tenant:
+    """Resolve tenant and enforce access.
+
+    - Admin/user callers: must be tenant owner/admin (or superadmin)
+    - Service key callers: must be tenant-scoped and explicitly scoped
+    """
+
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    if isinstance(principal, ServiceKeyPrincipal):
+        if principal.tenant_id != tenant.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant mismatch")
+        require_scope(principal, required_scope)
+        _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
+        return tenant
+
+    return _get_tenant_or_404(db, tenant_id, principal)
+
+
+def _script_size_ok(script: str) -> bool:
+    try:
+        return len(script.encode("utf-8")) <= _SOFTWARE_SCRIPT_MAX_BYTES
+    except Exception:
+        return False
+
+
+def _detect_secret_warnings(script: str) -> list[str]:
+    # Heuristic warnings only (do NOT block; avoid false positives).
+    s = script.lower()
+    warnings: list[str] = []
+    if "password" in s or "apikey" in s or "api_key" in s or "clientsecret" in s:
+        warnings.append("Script may contain secrets; avoid embedding credentials.")
+    if "bearer " in s or "authorization" in s:
+        warnings.append("Script may contain tokens/Authorization headers; avoid embedding secrets.")
+    if "invoke-expression" in s or "iex" in s:
+        warnings.append("Script uses Invoke-Expression (IEX); prefer safer invocation patterns.")
+    return warnings
+
+
+def _validate_and_normalize_payload(
+    payload: UpsertSoftwareLibraryItemRequest,
+) -> tuple[dict, SoftwareLibraryValidationResult]:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    name = (payload.name or "").strip()
+    if not name:
+        errors.append("name is required")
+
+    if payload.install_timeout_seconds is not None and payload.install_timeout_seconds <= 0:
+        errors.append("install_timeout_seconds must be positive")
+
+    source_type = str(payload.source_type)
+
+    data: dict = {
+        "name": name,
+        "publisher": (payload.publisher or "").strip() or None,
+        "description": payload.description,
+        "category": (payload.category or "").strip() or None,
+        "source_type": source_type,
+        "winget_id": (payload.winget_id or "").strip() or None,
+        "winget_source": (payload.winget_source or "").strip() or None,
+        "winget_version": (payload.winget_version or "").strip() or None,
+        "ps_script": payload.ps_script,
+        "ps_uninstall_script": payload.ps_uninstall_script,
+        "detect_script": payload.detect_script,
+        "install_timeout_seconds": payload.install_timeout_seconds,
+        "active": bool(payload.active),
+    }
+
+    if source_type == "winget":
+        if not data["winget_id"]:
+            errors.append("winget_id is required for source_type=winget")
+        if data.get("ps_script"):
+            errors.append("ps_script must be empty for source_type=winget")
+        # Default winget source if unset.
+        if not data.get("winget_source"):
+            data["winget_source"] = "winget"
+
+    elif source_type == "powershell":
+        if not data.get("ps_script"):
+            errors.append("ps_script is required for source_type=powershell")
+        if data.get("winget_id"):
+            errors.append("winget_id must be empty for source_type=powershell")
+        if data.get("winget_source") or data.get("winget_version"):
+            errors.append("winget_* fields must be empty for source_type=powershell")
+        if data.get("ps_script") and not _script_size_ok(str(data["ps_script"])):
+            errors.append("ps_script exceeds maximum allowed size")
+        if data.get("ps_uninstall_script") and not _script_size_ok(
+            str(data["ps_uninstall_script"])
+        ):
+            errors.append("ps_uninstall_script exceeds maximum allowed size")
+        if data.get("detect_script") and not _script_size_ok(str(data["detect_script"])):
+            errors.append("detect_script exceeds maximum allowed size")
+
+        if data.get("ps_script"):
+            warnings.extend(_detect_secret_warnings(str(data["ps_script"])))
+        if not data.get("detect_script"):
+            warnings.append(
+                "detect_script is recommended for powershell items (future enforcement)"
+            )
+
+    else:
+        errors.append("Invalid source_type")
+
+    return data, SoftwareLibraryValidationResult(ok=not errors, errors=errors, warnings=warnings)
+
+
+def _parse_source_type_param(val: str) -> SoftwareSourceType:
+    try:
+        return SoftwareSourceType(val)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail="Invalid source_type") from e
+
+
+def _software_item_summary(row: SoftwareLibraryItem) -> SoftwareLibraryItemSummary:
+    scope_val = getattr(row.scope, "value", row.scope)
+    source_val = getattr(row.source_type, "value", row.source_type)
+    return SoftwareLibraryItemSummary(
+        id=str(row.id),
+        scope=str(scope_val),
+        tenant_id=str(row.tenant_id) if row.tenant_id else None,
+        name=row.name,
+        publisher=row.publisher,
+        category=row.category,
+        source_type=str(source_val),
+        winget_id=row.winget_id,
+        winget_source=row.winget_source,
+        winget_version=row.winget_version,
+        install_timeout_seconds=row.install_timeout_seconds,
+        last_validated_at=row.last_validated_at,
+        last_validation_error=row.last_validation_error,
+        active=bool(row.active),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+    )
+
+
+def _software_item_detail(row: SoftwareLibraryItem) -> dict:
+    base = _software_item_summary(row).model_dump()
+    base.update(
+        {
+            "description": row.description,
+            "ps_script": row.ps_script,
+            "ps_uninstall_script": row.ps_uninstall_script,
+            "detect_script": row.detect_script,
+            "created_by_actor_type": row.created_by_actor_type,
+            "created_by_actor_id": row.created_by_actor_id,
+        }
+    )
+    return base
+
+
+def _set_validation_fields(
+    row: SoftwareLibraryItem, result: SoftwareLibraryValidationResult
+) -> None:
+    row.last_validated_at = utcnow()
+    row.last_validation_error = None
+    if result.errors:
+        row.last_validation_error = "; ".join(result.errors)
+
+
+@router.get(
+    "/admin/software-library/items",
+    response_model=SoftwareLibraryItemsListResponse,
+)
+def superadmin_list_global_software_items(
+    q: str | None = None,
+    source_type: str | None = None,
+    active: bool | None = None,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemsListResponse:
+    stmt = select(SoftwareLibraryItem).where(
+        SoftwareLibraryItem.scope == SoftwareLibraryScope.global_
+    )
+    if q:
+        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
+    if source_type:
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
+    if active is not None:
+        stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
+
+    rows = db.scalars(stmt.order_by(SoftwareLibraryItem.name.asc())).all()
+    return SoftwareLibraryItemsListResponse(items=[_software_item_summary(r) for r in rows])
+
+
+@router.post(
+    "/admin/software-library/items",
+    response_model=SoftwareLibraryItemResponse,
+)
+def superadmin_create_global_software_item(
+    request: Request,
+    payload: UpsertSoftwareLibraryItemRequest,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    data, result = _validate_and_normalize_payload(payload)
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    row = SoftwareLibraryItem(
+        id=uuid.uuid4(),
+        scope=SoftwareLibraryScope.global_,
+        tenant_id=None,
+        name=data["name"],
+        publisher=data["publisher"],
+        description=data["description"],
+        category=data["category"],
+        source_type=SoftwareSourceType(data["source_type"]),
+        winget_id=data["winget_id"],
+        winget_source=data["winget_source"],
+        winget_version=data["winget_version"],
+        ps_script=data["ps_script"],
+        ps_uninstall_script=data["ps_uninstall_script"],
+        detect_script=data["detect_script"],
+        install_timeout_seconds=data["install_timeout_seconds"],
+        active=data["active"],
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=DEFAULT_TENANT_ID,
+        actor_id=admin_actor,
+        actor_type="admin",
+        action="software_library_item.created",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "global", "name": row.name, "source_type": data["source_type"]},
+    )
+    db.commit()
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.get(
+    "/admin/software-library/items/{item_id}",
+    response_model=SoftwareLibraryItemResponse,
+)
+def superadmin_get_global_software_item(
+    item_id: uuid.UUID,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=404, detail="Not found")
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.put(
+    "/admin/software-library/items/{item_id}",
+    response_model=SoftwareLibraryItemResponse,
+)
+def superadmin_update_global_software_item(
+    request: Request,
+    item_id: uuid.UUID,
+    payload: UpsertSoftwareLibraryItemRequest,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    data, result = _validate_and_normalize_payload(payload)
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    changed: list[str] = []
+    for field, val in [
+        ("name", data["name"]),
+        ("publisher", data["publisher"]),
+        ("description", data["description"]),
+        ("category", data["category"]),
+        ("source_type", SoftwareSourceType(data["source_type"])),
+        ("winget_id", data["winget_id"]),
+        ("winget_source", data["winget_source"]),
+        ("winget_version", data["winget_version"]),
+        ("ps_script", data["ps_script"]),
+        ("ps_uninstall_script", data["ps_uninstall_script"]),
+        ("detect_script", data["detect_script"]),
+        ("install_timeout_seconds", data["install_timeout_seconds"]),
+        ("active", data["active"]),
+    ]:
+        if getattr(row, field) != val:
+            setattr(row, field, val)
+            # Avoid script leakage in audit: only record field names.
+            changed.append(field)
+
+    row.updated_at = utcnow()
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=DEFAULT_TENANT_ID,
+        actor_id=admin_actor,
+        actor_type="admin",
+        action="software_library_item.updated",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "global", "changed_fields": changed},
+    )
+    db.commit()
+
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.post(
+    "/admin/software-library/items/{item_id}/validate",
+    response_model=SoftwareLibraryValidateResponse,
+)
+def superadmin_validate_global_software_item(
+    request: Request,
+    item_id: uuid.UUID,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryValidateResponse:
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    payload = UpsertSoftwareLibraryItemRequest(
+        name=row.name,
+        publisher=row.publisher,
+        description=row.description,
+        category=row.category,
+        source_type=str(getattr(row.source_type, "value", row.source_type)),
+        winget_id=row.winget_id,
+        winget_source=row.winget_source,
+        winget_version=row.winget_version,
+        ps_script=row.ps_script,
+        ps_uninstall_script=row.ps_uninstall_script,
+        detect_script=row.detect_script,
+        install_timeout_seconds=row.install_timeout_seconds,
+        active=bool(row.active),
+    )
+    _, result = _validate_and_normalize_payload(payload)
+    _set_validation_fields(row, result)
+    row.updated_at = utcnow()
+    db.add(row)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=DEFAULT_TENANT_ID,
+        actor_id=admin_actor,
+        actor_type="admin",
+        action="software_library_item.validated",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "global", "ok": result.ok, "error_count": len(result.errors)},
+    )
+
+    db.commit()
+    return SoftwareLibraryValidateResponse(result=result, item=_software_item_summary(row))
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/software-library/global",
+    response_model=SoftwareLibraryItemsListResponse,
+)
+def list_global_software_library_for_tenant(
+    tenant_id: uuid.UUID,
+    q: str | None = None,
+    source_type: str | None = None,
+    active: bool | None = None,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemsListResponse:
+    _get_tenant_or_404_with_service_scope(db, tenant_id, principal, required_scope="software:read")
+
+    stmt = select(SoftwareLibraryItem).where(
+        SoftwareLibraryItem.scope == SoftwareLibraryScope.global_
+    )
+    if q:
+        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
+    if source_type:
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
+    if active is not None:
+        stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
+
+    rows = db.scalars(stmt.order_by(SoftwareLibraryItem.name.asc())).all()
+    return SoftwareLibraryItemsListResponse(items=[_software_item_summary(r) for r in rows])
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/software-library/items",
+    response_model=SoftwareLibraryItemsListResponse,
+)
+def list_tenant_software_library_items(
+    tenant_id: uuid.UUID,
+    q: str | None = None,
+    source_type: str | None = None,
+    active: bool | None = None,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemsListResponse:
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:read"
+    )
+
+    stmt = select(SoftwareLibraryItem).where(
+        SoftwareLibraryItem.scope == SoftwareLibraryScope.tenant,
+        SoftwareLibraryItem.tenant_id == tenant.id,
+    )
+    if q:
+        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{q}%"))
+    if source_type:
+        stmt = stmt.where(
+            SoftwareLibraryItem.source_type == _parse_source_type_param(str(source_type))
+        )
+    if active is not None:
+        stmt = stmt.where(SoftwareLibraryItem.active == bool(active))
+
+    rows = db.scalars(stmt.order_by(SoftwareLibraryItem.name.asc())).all()
+    return SoftwareLibraryItemsListResponse(items=[_software_item_summary(r) for r in rows])
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/software-library/items",
+    response_model=SoftwareLibraryItemResponse,
+)
+def create_tenant_software_library_item(
+    request: Request,
+    tenant_id: uuid.UUID,
+    payload: UpsertSoftwareLibraryItemRequest,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
+    actor_type, actor_id = _audit_actor(principal)
+
+    data, result = _validate_and_normalize_payload(payload)
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    row = SoftwareLibraryItem(
+        id=uuid.uuid4(),
+        scope=SoftwareLibraryScope.tenant,
+        tenant_id=tenant.id,
+        name=data["name"],
+        publisher=data["publisher"],
+        description=data["description"],
+        category=data["category"],
+        source_type=SoftwareSourceType(data["source_type"]),
+        winget_id=data["winget_id"],
+        winget_source=data["winget_source"],
+        winget_version=data["winget_version"],
+        ps_script=data["ps_script"],
+        ps_uninstall_script=data["ps_uninstall_script"],
+        detect_script=data["detect_script"],
+        install_timeout_seconds=data["install_timeout_seconds"],
+        active=data["active"],
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type=actor_type,
+        created_by_actor_id=actor_id,
+    )
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="software_library_item.created",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "tenant", "name": row.name, "source_type": data["source_type"]},
+    )
+    db.commit()
+
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}",
+    response_model=SoftwareLibraryItemResponse,
+)
+def get_tenant_software_library_item(
+    tenant_id: uuid.UUID,
+    item_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:read"
+    )
+
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.put(
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}",
+    response_model=SoftwareLibraryItemResponse,
+)
+def update_tenant_software_library_item(
+    request: Request,
+    tenant_id: uuid.UUID,
+    item_id: uuid.UUID,
+    payload: UpsertSoftwareLibraryItemRequest,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
+    actor_type, actor_id = _audit_actor(principal)
+
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    data, result = _validate_and_normalize_payload(payload)
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    changed: list[str] = []
+    for field, val in [
+        ("name", data["name"]),
+        ("publisher", data["publisher"]),
+        ("description", data["description"]),
+        ("category", data["category"]),
+        ("source_type", SoftwareSourceType(data["source_type"])),
+        ("winget_id", data["winget_id"]),
+        ("winget_source", data["winget_source"]),
+        ("winget_version", data["winget_version"]),
+        ("ps_script", data["ps_script"]),
+        ("ps_uninstall_script", data["ps_uninstall_script"]),
+        ("detect_script", data["detect_script"]),
+        ("install_timeout_seconds", data["install_timeout_seconds"]),
+        ("active", data["active"]),
+    ]:
+        if getattr(row, field) != val:
+            setattr(row, field, val)
+            changed.append(field)
+
+    row.updated_at = utcnow()
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="software_library_item.updated",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "tenant", "changed_fields": changed},
+    )
+
+    db.commit()
+
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}/validate",
+    response_model=SoftwareLibraryValidateResponse,
+)
+def validate_tenant_software_library_item(
+    request: Request,
+    tenant_id: uuid.UUID,
+    item_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryValidateResponse:
+    tenant = _get_tenant_or_404_with_service_scope(
+        db, tenant_id, principal, required_scope="software:write"
+    )
+    actor_type, actor_id = _audit_actor(principal)
+
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    payload = UpsertSoftwareLibraryItemRequest(
+        name=row.name,
+        publisher=row.publisher,
+        description=row.description,
+        category=row.category,
+        source_type=str(getattr(row.source_type, "value", row.source_type)),
+        winget_id=row.winget_id,
+        winget_source=row.winget_source,
+        winget_version=row.winget_version,
+        ps_script=row.ps_script,
+        ps_uninstall_script=row.ps_uninstall_script,
+        detect_script=row.detect_script,
+        install_timeout_seconds=row.install_timeout_seconds,
+        active=bool(row.active),
+    )
+
+    _, result = _validate_and_normalize_payload(payload)
+    _set_validation_fields(row, result)
+    row.updated_at = utcnow()
+    db.add(row)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="software_library_item.validated",
+        target_type="software_library_item",
+        target_id=str(row.id),
+        data={"scope": "tenant", "ok": result.ok, "error_count": len(result.errors)},
+    )
+
+    db.commit()
+
+    return SoftwareLibraryValidateResponse(result=result, item=_software_item_summary(row))
+
+
+# ---------------------------------------------------------------------------
 # Tenant memberships (tenant scoped)
 # ---------------------------------------------------------------------------
 
@@ -1062,6 +1744,7 @@ def remove_tenant_member(
 def revoke_admin_key_scoped(
     request: Request,
     key_id: uuid.UUID = Path(..., description="Admin key UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AdminKeyResponse:
@@ -1098,6 +1781,7 @@ def revoke_admin_key_scoped(
 def create_admin_key(
     request: Request,
     payload: IssueAdminKeyRequest,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     admin_key: AdminKey = Depends(get_admin_key),
     tenant_ctx: TenantContext = Depends(get_tenant_context),
@@ -1180,6 +1864,7 @@ def create_admin_key(
 def create_enroll_token(
     request: Request,
     payload: CreateEnrollTokenRequest,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     admin_key: AdminKey = Depends(get_admin_key),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -1338,6 +2023,7 @@ def revoke_enroll_token(
     request: Request,
     payload: RevokeEnrollTokenRequest,
     token_ref: str = Path(..., description="Enroll token UUID or token hash"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RevokeEnrollTokenResponse:
@@ -1401,6 +2087,7 @@ def assign_policy(
     request: Request,
     payload: AssignPolicyRequest,
     tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AssignPolicyResponse:
@@ -1528,6 +2215,7 @@ def clear_device_assignments(
     request: Request,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> ClearAssignmentsResponse:
@@ -1567,6 +2255,7 @@ def remove_device_assignment(
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RemoveAssignmentResponse:
@@ -1615,6 +2304,7 @@ def deactivate_device(
     payload: DeviceLifecycleRequest | None = None,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeactivateDeviceResponse:
@@ -1666,6 +2356,7 @@ def reactivate_device(
     request: Request,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> ReactivateDeviceResponse:
@@ -1714,6 +2405,7 @@ def delete_device(
     reason: str | None = Query(
         None, description="Optional deletion reason (stored for audit/debug)"
     ),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeleteDeviceResponse:
@@ -1794,6 +2486,7 @@ def restore_device(
     request: Request,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RestoreDeviceResponse:
@@ -1845,6 +2538,7 @@ def rotate_device_token_admin(
     payload: DeviceLifecycleRequest | None = None,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RotateDeviceTokenResponse:
@@ -1895,6 +2589,7 @@ def revoke_device_token(
     request: Request,
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RevokeDeviceTokenResponse:
@@ -1999,6 +2694,7 @@ def revoke_device_token_entry(
     tenant: TenantContext = Depends(get_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     token_id: uuid.UUID = Path(..., description="Device auth token UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceAuthTokenSummary:
@@ -2413,6 +3109,7 @@ def upsert_policy(
     request: Request,
     payload: UpsertPolicyRequest,
     tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> UpsertPolicyResponse:
@@ -2904,6 +3601,7 @@ def prune_runs(
     request: Request,
     payload: PruneRequest,
     tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> PruneResponse:

@@ -118,6 +118,16 @@ class MembershipRole(str, enum.Enum):
     member = "member"
 
 
+class SoftwareLibraryScope(str, enum.Enum):
+    global_ = "global"
+    tenant = "tenant"
+
+
+class SoftwareSourceType(str, enum.Enum):
+    winget = "winget"
+    powershell = "powershell"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -417,6 +427,72 @@ class TenantMembership(Base):
         UniqueConstraint("user_id", "tenant_id", name="uq_tenant_memberships_user_tenant"),
         Index("ix_tenant_memberships_user_id", "user_id"),
         Index("ix_tenant_memberships_tenant_id", "tenant_id"),
+    )
+
+
+class SoftwareLibraryItem(Base):
+    __tablename__ = "software_library_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+
+    scope: Mapped[SoftwareLibraryScope] = mapped_column(
+        Enum(SoftwareLibraryScope, name="softwarelibraryscope"),
+        nullable=False,
+        default=SoftwareLibraryScope.tenant,
+    )
+
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    publisher: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    source_type: Mapped[SoftwareSourceType] = mapped_column(
+        Enum(SoftwareSourceType, name="softwaresourcetype"),
+        nullable=False,
+    )
+
+    # Winget
+    winget_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    winget_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    winget_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # PowerShell
+    ps_script: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ps_uninstall_script: Mapped[str | None] = mapped_column(Text, nullable=True)
+    detect_script: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    install_timeout_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    created_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="system")
+    created_by_actor_id: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+
+    last_validated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_validation_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        Index("ix_software_library_items_scope", "scope"),
+        Index("ix_software_library_items_tenant_id", "tenant_id"),
+        Index("ix_software_library_items_source_type", "source_type"),
+        Index("ix_software_library_items_name", "name"),
     )
 
 
