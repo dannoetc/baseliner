@@ -44,7 +44,7 @@ def test_audit_logs_enroll_token_create(client: TestClient):
 
     ev = body["items"][0]
     assert ev["action"] == "enroll_token.issue"
-    assert ev["actor_type"] == "admin_key"
+    assert ev["actor_type"] == "admin"
     assert ev["actor_id"] == hash_admin_key(settings.baseliner_admin_key)
     assert ev["target_type"] == "enroll_token"
     assert ev["target_id"]

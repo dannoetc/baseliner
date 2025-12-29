@@ -4,12 +4,16 @@ import uuid
 
 from fastapi import HTTPException, status
 
-from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
+from baseliner_server.core.principals import (
+    AdminPrincipal,
+    ServiceKeyPrincipal,
+    UserPrincipal,
+)
 from baseliner_server.db.models import AdminScope, MembershipRole
 
 
 def assert_tenant_admin_or_owner(
-    principal: AdminPrincipal | UserPrincipal, tenant_id: uuid.UUID
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal, tenant_id: uuid.UUID
 ) -> None:
     """Enforce that the caller can administer the given tenant.
 
@@ -24,6 +28,11 @@ def assert_tenant_admin_or_owner(
         if scope == AdminScope.superadmin:
             return
         if principal.admin_key.tenant_id != tenant_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant mismatch")
+        return
+
+    if isinstance(principal, ServiceKeyPrincipal):
+        if principal.tenant_id != tenant_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant mismatch")
         return
 

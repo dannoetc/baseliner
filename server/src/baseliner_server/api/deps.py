@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
 from baseliner_server.core.oidc import JWKSCache, OIDCConfig, OIDCValidator
-from baseliner_server.core.principals import AdminPrincipal, UserPrincipal
+from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
 from baseliner_server.core.tenancy import (
     DEFAULT_TENANT_ID,
     TenantContext,
@@ -24,6 +24,7 @@ from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
     DeviceStatus,
+    ServiceApiKey,
     Tenant,
     TenantMembership,
 )
@@ -59,6 +60,15 @@ def hash_admin_key(admin_key: str) -> str:
 
     msg = (settings.baseliner_token_pepper + "admin:" + admin_key).encode("utf-8")
     return hashlib.sha256(msg).hexdigest()
+
+
+def hash_service_api_key(token: str) -> str:
+    msg = f"{settings.service_api_key_pepper}:{token}".encode("utf-8")
+    return hashlib.sha256(msg).hexdigest()
+
+
+def verify_service_api_key(token: str, token_hash: str) -> bool:
+    return hmac.compare_digest(hash_service_api_key(token), token_hash)
 
 
 def _resolve_jwks_url() -> str | None:
@@ -212,6 +222,45 @@ def _build_user_principal(
 
 
 _OIDC_JWKS_CACHE = JWKSCache(ttl_seconds=settings.oidc_jwks_cache_seconds)
+
+
+_SERVICE_API_KEY_PREFIX = "sk_"
+
+
+def _resolve_service_api_key(
+    request: Request, db: Session, *, token: str | None
+) -> ServiceKeyPrincipal | None:
+    if not token or not token.startswith(_SERVICE_API_KEY_PREFIX):
+        return None
+
+    prefix = token[len(_SERVICE_API_KEY_PREFIX) : len(_SERVICE_API_KEY_PREFIX) + 8]
+    candidates = db.scalars(select(ServiceApiKey).where(ServiceApiKey.prefix == prefix)).all()
+    for key in candidates:
+        if key.revoked_at is not None:
+            continue
+        if not verify_service_api_key(token, key.token_hash):
+            continue
+
+        tenant = _get_tenant(db, key.tenant_id)
+        _enforce_tenant_active(tenant, admin_scope="tenant_admin")
+
+        request.state.principal_type = "service_key"
+        request.state.tenant_context = TenantContext(id=key.tenant_id, admin_scope="service_key")
+        principal = ServiceKeyPrincipal(
+            key=key,
+            tenant_id=key.tenant_id,
+            scopes=list(key.scopes or []),
+            name=key.name,
+        )
+
+        try:
+            key.last_used_at = utcnow()
+            db.add(key)
+            db.commit()
+        except Exception:
+            db.rollback()
+        return principal
+    return None
 
 
 def get_db() -> Generator[Session, None, None]:
@@ -442,11 +491,22 @@ def get_principal(
     authorization: Optional[str] = Header(default=None, alias="Authorization"),
     x_admin_key: Optional[str] = Header(default=None, alias="X-Admin-Key"),
     x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
+    x_api_key: Optional[str] = Header(default=None, alias="X-Api-Key"),
     select_tenant: Optional[str] = Query(default=None, alias="select_tenant"),
-) -> AdminPrincipal | UserPrincipal:
+) -> AdminPrincipal | UserPrincipal | ServiceKeyPrincipal:
     bearer: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
         bearer = authorization.split(" ", 1)[1].strip()
+
+    service_token = x_api_key or None
+    if bearer and bearer.startswith(_SERVICE_API_KEY_PREFIX):
+        service_token = bearer
+
+    if service_token:
+        principal = _resolve_service_api_key(request, db, token=service_token)
+        if principal:
+            return principal
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid service key")
 
     if x_admin_key:
         admin_key = get_admin_key(

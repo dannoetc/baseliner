@@ -50,8 +50,9 @@ def emit_admin_audit(
     *,
     tenant_id: object | None = None,
     actor_id: str,
-    actor_type: str = "admin_key",
-    action: str,
+    actor_type: str = "admin",
+    action: str | None = None,
+    event_type: str | None = None,
     target_type: str | None = None,
     target_id: str | None = None,
     data: dict[str, Any] | None = None,
@@ -63,6 +64,9 @@ def emit_admin_audit(
     """
 
     payload = data or {}
+    event = event_type or action
+    if not event:
+        raise ValueError("event_type/action is required for audit log")
     rid = _get_request_id(request)
     if rid:
         payload = {**payload, "request_id": rid}
@@ -71,7 +75,7 @@ def emit_admin_audit(
         tenant_id=(tenant_id or DEFAULT_TENANT_ID),
         actor_type=actor_type,
         actor_id=actor_id,
-        action=action,
+        action=event,
         target_type=target_type,
         target_id=target_id,
         request_method=request.method,

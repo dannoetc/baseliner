@@ -38,10 +38,23 @@ class AdminPrincipalOut(BaseModel):
     admin_key: AdminKeySummary
 
 
+class ServiceKeyPrincipalOut(BaseModel):
+    principal_type: Literal["service_key"] = "service_key"
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    name: str
+    prefix: str
+    scopes: list[str]
+    created_at: datetime
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+
+
 class WhoAmIResponse(BaseModel):
-    principal_type: Literal["admin", "user"]
+    principal_type: Literal["admin", "user", "service_key"]
     user: UserPrincipalOut | None = None
     admin: AdminPrincipalOut | None = None
+    service_key: ServiceKeyPrincipalOut | None = None
 
 
 class TenantMembershipsResponse(BaseModel):
