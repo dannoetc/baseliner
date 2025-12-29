@@ -61,6 +61,9 @@ class IssueAdminKeyResponse(BaseModel):
     # Returned only once.
     admin_key: str
 
+    # Backward-compat alias (older clients/tests expect `token`).
+    token: str
+
 
 class AdminKeysListResponse(BaseModel):
     items: list[AdminKeySummary]
