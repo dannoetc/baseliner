@@ -20,6 +20,8 @@ class AgentConfig:
     # (CLI flags can override; env vars can override config file.)
     poll_interval_seconds: int = 900
     heartbeat_interval_seconds: int = 0
+    # How often to poll the server command queue.
+    command_poll_interval_seconds: int = 15
     jitter_seconds: int = 0
 
     log_level: str = "info"
@@ -94,6 +96,8 @@ def load_config(
         cfg.poll_interval_seconds = raw["poll_interval_seconds"]
     if isinstance(raw.get("heartbeat_interval_seconds"), int):
         cfg.heartbeat_interval_seconds = raw["heartbeat_interval_seconds"]
+    if isinstance(raw.get("command_poll_interval_seconds"), int):
+        cfg.command_poll_interval_seconds = raw["command_poll_interval_seconds"]
     if isinstance(raw.get("jitter_seconds"), int):
         cfg.jitter_seconds = raw["jitter_seconds"]
     if isinstance(raw.get("log_level"), str):
@@ -123,6 +127,12 @@ def load_config(
     if env.get("BASELINER_HEARTBEAT_INTERVAL_SECONDS"):
         try:
             cfg.heartbeat_interval_seconds = int(env["BASELINER_HEARTBEAT_INTERVAL_SECONDS"])
+        except Exception:
+            pass
+
+    if env.get("BASELINER_COMMAND_POLL_INTERVAL_SECONDS"):
+        try:
+            cfg.command_poll_interval_seconds = int(env["BASELINER_COMMAND_POLL_INTERVAL_SECONDS"])
         except Exception:
             pass
 

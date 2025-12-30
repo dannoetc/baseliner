@@ -116,6 +116,12 @@ def main(argv: list[str] | None = None) -> int:
         help="If set > 0, post heartbeat runs on this interval in seconds (default: %(default)s)",
     )
     p_loop.add_argument(
+        "--command-poll-interval",
+        type=int,
+        default=getattr(cfg, "command_poll_interval_seconds", 15),
+        help="Poll for remote commands on this interval in seconds (default: %(default)s)",
+    )
+    p_loop.add_argument(
         "--jitter",
         type=int,
         default=cfg.jitter_seconds,
@@ -200,6 +206,7 @@ def main(argv: list[str] | None = None) -> int:
                 state_dir=state_dir,
                 apply_interval=int(args.interval),
                 heartbeat_interval=int(args.heartbeat_interval),
+                command_poll_interval=int(args.command_poll_interval),
                 jitter=int(args.jitter),
                 force=bool(args.force),
             )
@@ -241,16 +248,20 @@ def _run_loop(
     state_dir: str,
     apply_interval: int,
     heartbeat_interval: int,
+    command_poll_interval: int,
     jitter: int,
     force: bool,
 ) -> None:
     apply_interval = max(1, int(apply_interval))
     heartbeat_interval = max(0, int(heartbeat_interval))
+    command_poll_interval = max(1, int(command_poll_interval))
     jitter = max(0, int(jitter))
 
     print(
         f"[baseliner-agent] run-loop: apply_interval={apply_interval}s "
-        f"heartbeat_interval={heartbeat_interval}s jitter={jitter}s server={server}"
+        f"heartbeat_interval={heartbeat_interval}s "
+        f"command_poll_interval={command_poll_interval}s "
+        f"jitter={jitter}s server={server}"
     )
 
     # One-time startup jitter (helps avoid thundering herd at boot)
@@ -262,9 +273,20 @@ def _run_loop(
 
     next_apply = time.time()
     next_hb: float | None = time.time() if heartbeat_interval > 0 else None
+    next_cmd: float = time.time()
 
     while True:
         now = time.time()
+
+        # Device command queue polling (remote triggers / one-off tasks).
+        if now >= next_cmd:
+            try:
+                from baseliner_agent.device_commands import process_device_commands_once
+
+                process_device_commands_once(server=server, state_dir=state_dir)
+            except Exception:
+                pass
+            next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
 
         # Heartbeat: keeps server last_seen fresh and can trigger an immediate apply.
         if next_hb is not None and now >= next_hb:
@@ -297,7 +319,10 @@ def _run_loop(
             pass
 
         # Sleep until the next scheduled operation.
-        next_due = next_apply if next_hb is None else min(next_apply, next_hb)
+        next_due = next_apply
+        if next_hb is not None:
+            next_due = min(next_due, next_hb)
+        next_due = min(next_due, next_cmd)
         sleep_s = max(1, int(next_due - time.time()))
         time.sleep(sleep_s)
 

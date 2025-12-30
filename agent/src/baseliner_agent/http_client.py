@@ -144,6 +144,118 @@ class ApiClient:
 
         raise RuntimeError("HTTP request failed without exception")  # pragma: no cover
 
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        payload: Any | None = None,
+        retries: int = 2,
+        expected_statuses: set[int] | None = None,
+        log_fn: LogFn | None = None,
+        correlation_id: str | None = None,
+    ) -> ApiResponse:
+        """Issue a request and return parsed JSON when available.
+
+        This is like _request_json, but can gracefully handle:
+          - 204 No Content (returns data=None)
+          - expected non-2xx statuses (e.g. 409) without raising
+        """
+        expected = expected_statuses or {200}
+        url = f"{self.base_url}{path}"
+        last_exc: Exception | None = None
+
+        for attempt in range(retries + 1):
+            resp = None
+            _emit_log(
+                log_fn,
+                {
+                    "level": "info",
+                    "event": "http_request",
+                    "url": url,
+                    "method": method,
+                    "attempt": attempt + 1,
+                    "correlation_id": correlation_id or self.correlation_id,
+                },
+            )
+            try:
+                resp = requests.request(
+                    method,
+                    url,
+                    json=payload,
+                    headers=self._headers(correlation_id=correlation_id),
+                    timeout=self.timeout_s,
+                )
+                request_id = _request_id_from_headers(resp.headers)
+                _emit_log(
+                    log_fn,
+                    {
+                        "level": "info",
+                        "event": "http_response",
+                        "url": url,
+                        "method": method,
+                        "attempt": attempt + 1,
+                        "status": resp.status_code,
+                        "request_id": request_id,
+                        "correlation_id": correlation_id or self.correlation_id,
+                    },
+                )
+
+                # Treat 204 as a successful no-content response.
+                if resp.status_code == 204:
+                    return ApiResponse(
+                        data=None,
+                        status=204,
+                        headers=dict(resp.headers),
+                        request_id=request_id,
+                    )
+
+                # If caller expects a non-2xx status, don't raise.
+                if resp.status_code in expected and not (200 <= resp.status_code < 300):
+                    return ApiResponse(
+                        data=resp.json() if resp.content else None,
+                        status=resp.status_code,
+                        headers=dict(resp.headers),
+                        request_id=request_id,
+                    )
+
+                resp.raise_for_status()
+                return ApiResponse(
+                    data=resp.json() if resp.content else None,
+                    status=resp.status_code,
+                    headers=dict(resp.headers),
+                    request_id=request_id,
+                )
+            except Exception as e:
+                last_exc = e
+                request_id = _request_id_from_headers(resp.headers if resp is not None else None)
+                _emit_log(
+                    log_fn,
+                    {
+                        "level": "warning",
+                        "event": "http_error",
+                        "url": url,
+                        "method": method,
+                        "attempt": attempt + 1,
+                        "status": getattr(resp, "status_code", None),
+                        "request_id": request_id,
+                        "correlation_id": correlation_id or self.correlation_id,
+                        "error": str(e),
+                    },
+                )
+
+                if attempt < retries:
+                    time.sleep(2**attempt)
+                    continue
+
+                if last_exc is not None:
+                    raise last_exc
+
+        if last_exc is not None:  # pragma: no cover
+            raise last_exc
+
+        raise RuntimeError("HTTP request failed without exception")  # pragma: no cover
+
     def post_json(
         self,
         path: str,

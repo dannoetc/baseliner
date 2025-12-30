@@ -374,7 +374,7 @@ def _submit_report_impl(
 
 
 MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
-LEASE_SECONDS = 30
+LEASE_SECONDS = 900
 
 
 def _truncate_utf8(value: str | None, *, max_bytes: int) -> str | None:
