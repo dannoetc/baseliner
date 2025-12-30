@@ -243,15 +243,11 @@ class DeviceCommand(Base):
         GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
     )
 
-    type: Mapped[DeviceCommandType] = mapped_column(
-        Enum(DeviceCommandType, name="devicecommandtype", native_enum=False), nullable=False
-    )
+    type: Mapped[DeviceCommandType] = mapped_column(Enum(DeviceCommandType), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
 
     status: Mapped[DeviceCommandStatus] = mapped_column(
-        Enum(DeviceCommandStatus, name="devicecommandstatus", native_enum=False),
-        nullable=False,
-        default=DeviceCommandStatus.pending,
+        Enum(DeviceCommandStatus), nullable=False, default=DeviceCommandStatus.pending
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -499,7 +495,11 @@ class SoftwareLibraryItem(Base):
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
 
     scope: Mapped[SoftwareLibraryScope] = mapped_column(
-        Enum(SoftwareLibraryScope, name="softwarelibraryscope"),
+        Enum(
+            SoftwareLibraryScope,
+            name="softwarelibraryscope",
+            values_callable=lambda x: [e.value for e in x],
+        ),
         nullable=False,
         default=SoftwareLibraryScope.tenant,
     )
