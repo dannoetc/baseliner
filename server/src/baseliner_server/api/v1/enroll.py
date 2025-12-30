@@ -1,5 +1,6 @@
 import secrets
 import uuid
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import and_, or_, select, update
@@ -7,13 +8,25 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
-from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken
 from baseliner_server.observability.metrics import record_enroll_attempt
 from baseliner_server.schemas.enroll import EnrollRequest, EnrollResponse
 from baseliner_server.services.device_tokens import rotate_device_token
 
 router = APIRouter(tags=["enroll"])
+
+
+def _coerce_aware_utc(dt: datetime) -> datetime:
+    """Coerce a possibly-naive datetime to timezone-aware UTC.
+
+    In mixed test/prod environments we can end up with a mix of naive and
+    timezone-aware datetimes (e.g., SQLite vs Postgres). Treat naive values
+    as UTC and normalize aware values to UTC.
+    """
+
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 @router.post("/enroll", response_model=EnrollResponse)
@@ -43,7 +56,7 @@ def enroll(
         record_enroll_attempt(outcome="fail", reason="invalid")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
 
-    now = utcnow()
+    now = datetime.now(timezone.utc)
     if enroll_token.revoked_at is not None:
         record_enroll_attempt(outcome="fail", reason="revoked")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
@@ -52,7 +65,7 @@ def enroll(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used"
         )
-    if enroll_token.expires_at is not None and enroll_token.expires_at <= now:
+    if enroll_token.expires_at is not None and _coerce_aware_utc(enroll_token.expires_at) <= now:
         record_enroll_attempt(outcome="fail", reason="expired")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
 
