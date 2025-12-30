@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, cast
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -9,8 +9,20 @@ from sqlalchemy.orm import Session
 from baseliner_server.db.models import SoftwareLibraryItem, SoftwareLibraryScope, SoftwareSourceType
 
 
+def _raw_session(db: Any) -> Session:
+    """Return an unscoped SQLAlchemy Session.
+
+    TenantScopedSession automatically scopes SELECTs by tenant_id. Software library
+    lookups must bypass that so global (tenant_id=NULL) items remain visible.
+    """
+    raw = getattr(db, "db", None)
+    if raw is not None and hasattr(raw, "scalar") and hasattr(raw, "execute"):
+        return cast(Session, raw)
+    return cast(Session, db)
+
+
 def resolve_visible_software_library_item(
-    db: Session, *, tenant_id: uuid.UUID, item_id: uuid.UUID
+    db: Any, *, tenant_id: uuid.UUID, item_id: uuid.UUID
 ) -> SoftwareLibraryItem | None:
     """Resolve a software library item visible to a given tenant.
 
@@ -32,11 +44,12 @@ def resolve_visible_software_library_item(
             ),
         ),
     )
-    return db.scalar(stmt)
+    session = _raw_session(db)
+    return session.scalar(stmt)
 
 
 def validate_policy_software_library_refs(
-    db: Session, *, tenant_id: uuid.UUID, document: dict[str, Any]
+    db: Any, *, tenant_id: uuid.UUID, document: dict[str, Any]
 ) -> tuple[list[dict[str, str]], list[str]]:
     """Validate software.library_item resources in a policy document.
 
@@ -110,7 +123,7 @@ def validate_policy_software_library_refs(
 
 
 def expand_software_library_resource(
-    db: Session, *, tenant_id: uuid.UUID, resource: dict[str, Any]
+    db: Any, *, tenant_id: uuid.UUID, resource: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[str]]:
     """Expand a single resource.
 
