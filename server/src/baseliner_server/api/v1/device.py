@@ -28,7 +28,10 @@ from baseliner_server.schemas.device_commands import (
     CompleteDeviceCommandRequest,
     DeviceCommandRecord,
 )
-from baseliner_server.schemas.policy import EffectivePolicyResponse
+from baseliner_server.schemas.policy import (
+    DevicePolicyEnvelopeResponse,
+    EffectivePolicyResponse,
+)
 from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
@@ -148,11 +151,11 @@ def _normalize_run_status(
     return RunStatus.failed if items_failed > 0 else RunStatus.succeeded
 
 
-@router.get("/device/policy", response_model=EffectivePolicyResponse)
+@router.get("/device/policy", response_model=DevicePolicyEnvelopeResponse)
 def get_effective_policy(
     device: Device = Depends(get_current_device),
     db: TenantScopedSession = Depends(get_scoped_session),
-) -> EffectivePolicyResponse:
+) -> DevicePolicyEnvelopeResponse:
     """Return the *effective* policy for this device.
 
     Devices can have multiple policy assignments. We compile them into a single
@@ -160,7 +163,7 @@ def get_effective_policy(
     (type,id) for resources.
     """
     snap = compile_effective_policy(db, device)
-    resp = EffectivePolicyResponse(
+    eff = EffectivePolicyResponse(
         policy_id=None,
         policy_name=None,
         schema_version="1",
@@ -170,7 +173,19 @@ def get_effective_policy(
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
     )
-    return resp
+
+    # Return both an envelope and flattened fields for compatibility.
+    return DevicePolicyEnvelopeResponse(
+        effective_policy=eff,
+        policy_id=eff.policy_id,
+        policy_name=eff.policy_name,
+        schema_version=eff.schema_version,
+        mode=eff.mode,
+        document=eff.document,
+        effective_policy_hash=eff.effective_policy_hash,
+        sources=eff.sources,
+        compile=eff.compile,
+    )
 
 
 @router.post(
