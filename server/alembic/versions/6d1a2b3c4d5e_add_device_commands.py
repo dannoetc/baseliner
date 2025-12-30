@@ -23,23 +23,32 @@ branch_labels: str | None = None
 depends_on: str | None = None
 
 
-def upgrade() -> None:
-    bind = op.get_bind()
-    dialect = bind.dialect.name
+def _uuid_col() -> sa.TypeEngine:
+    # SQLAlchemy's UUID works on Postgres; use string storage on SQLite.
+    return sa.UUID().with_variant(sa.String(36), "sqlite")
 
-    UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
-    ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
 
-    JSON_COL = sa.JSON().with_variant(
+def _json_col() -> sa.TypeEngine:
+    # Portable JSON with a JSONB variant for Postgres.
+    return sa.JSON().with_variant(
         postgresql.JSONB(astext_type=sa.Text()),
         "postgresql",
     )
 
-    # Postgres named ENUM types are global schema objects.
-    # If a previous deploy partially ran migrations, these types may already exist.
-    # Use create_type=False to prevent SQLAlchemy from re-creating them implicitly
-    # during table creation (which would raise DuplicateObject).
+
+def upgrade() -> None:
+    bind = op.get_bind()
+    dialect = bind.dialect.name
+
+    uuid_col = _uuid_col()
+    json_col = _json_col()
+
+    ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
+    status_default = sa.text("'pending'")
+
     if dialect == "postgresql":
+        # IMPORTANT: create_type=False prevents SQLAlchemy from emitting CREATE TYPE
+        # implicitly during table creation (which breaks if the enum already exists).
         type_enum = postgresql.ENUM(
             "trigger_run",
             "one_off",
@@ -59,7 +68,13 @@ def upgrade() -> None:
         type_enum.create(bind, checkfirst=True)
         status_enum.create(bind, checkfirst=True)
     else:
-        type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
+        # Non-Postgres: emulate enums with CHECK constraints instead of native types.
+        type_enum = sa.Enum(
+            "trigger_run",
+            "one_off",
+            name="devicecommandtype",
+            native_enum=False,
+        )
         status_enum = sa.Enum(
             "pending",
             "leased",
@@ -68,26 +83,24 @@ def upgrade() -> None:
             "canceled",
             "expired",
             name="devicecommandstatus",
+            native_enum=False,
         )
 
     op.create_table(
         "device_commands",
-        sa.Column("id", UUID_COL, nullable=False),
-        sa.Column("tenant_id", UUID_COL, nullable=False),
-        sa.Column("device_id", UUID_COL, nullable=False),
+        sa.Column("id", uuid_col, nullable=False),
+        sa.Column("tenant_id", uuid_col, nullable=False),
+        sa.Column("device_id", uuid_col, nullable=False),
         sa.Column("type", type_enum, nullable=False),
-        sa.Column("payload", JSON_COL, nullable=False),
-        sa.Column("status", status_enum, nullable=False, server_default="pending"),
+        sa.Column("payload", json_col, nullable=False),
+        sa.Column("status", status_enum, nullable=False, server_default=status_default),
         sa.Column(
-            "created_at",
-            sa.DateTime(timezone=True),
-            nullable=False,
-            server_default=ts_default,
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=ts_default
         ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("leased_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("leased_by_device_id", UUID_COL, nullable=True),
+        sa.Column("leased_by_device_id", uuid_col, nullable=True),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("output", sa.Text(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
@@ -100,11 +113,7 @@ def upgrade() -> None:
     op.create_index("ix_device_commands_device_id", "device_commands", ["device_id"])
     op.create_index("ix_device_commands_status", "device_commands", ["status"])
     op.create_index("ix_device_commands_expires_at", "device_commands", ["expires_at"])
-    op.create_index(
-        "ix_device_commands_lease_expires_at",
-        "device_commands",
-        ["lease_expires_at"],
-    )
+    op.create_index("ix_device_commands_lease_expires_at", "device_commands", ["lease_expires_at"])
 
 
 def downgrade() -> None:
@@ -135,6 +144,6 @@ def downgrade() -> None:
             name="devicecommandtype",
             create_type=False,
         )
-
+        # Drop enums after dropping the table.
         status_enum.drop(bind, checkfirst=True)
         type_enum.drop(bind, checkfirst=True)
