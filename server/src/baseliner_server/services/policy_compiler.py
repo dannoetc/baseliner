@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.core.policy_hash import compute_effective_policy_hash
 from baseliner_server.db.models import Device, Policy, PolicyAssignment
+from baseliner_server.services.software_library_resolution import expand_software_library_resource
 
 
 @dataclass(frozen=True)
@@ -64,8 +65,7 @@ def _iter_resources(doc: dict[str, Any] | None) -> Iterable[dict[str, Any]]:
 
 
 def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> PolicySnapshot:
-    """
-    Compile effective policy for a device based on active assignments.
+    """Compile effective policy for a device based on active assignments.
 
     Priority semantics:
       - Lower numeric priority wins (0 beats 100 beats 9999).
@@ -74,6 +74,10 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     Mode semantics:
       - "audit" only if *all* included assignments are audit
       - otherwise "enforce"
+
+    Software Library integration:
+      - resources of type "software.library_item" are expanded into concrete agent resources
+        (winget.package or script.powershell) during compilation.
     """
     # Accept either a Device object or a device id
     if isinstance(device, Device):
@@ -141,6 +145,8 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                     "resources": [],
                     "resources_index": {},
                     "conflicts": [],
+                    "expansions": [],
+                    "errors": [],
                 },
             },
         )
@@ -160,6 +166,8 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     compile_resources: list[dict[str, Any]] = []
     compile_resources_index: dict[str, dict[str, Any]] = {}
     compile_conflicts: list[dict[str, Any]] = []
+    compile_expansions: list[dict[str, Any]] = []
+    compile_errors: list[dict[str, Any]] = []
 
     def _key_str(key: tuple[str, str]) -> str:
         # Human-friendly canonical key used by compile metadata.
@@ -179,49 +187,64 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         compile_assignments.append(src)
 
         for res in _iter_resources(p.document):
-            key = _resource_key(res)
-            if key is None:
-                # Keep "weird" resources rather than silently dropping them.
-                merged.append(res)
-                continue
+            expanded_resources = [res]
+            expansion_meta = None
+            expansion_errors: list[str] = []
 
-            ks = _key_str(key)
-            if key in seen:
-                # Record conflict against the existing winner.
-                winner = compile_resources_index.get(ks) or {}
-                winner_source = winner.get("source")
-                loser = {
-                    "source": src,
-                    "resource": {"type": key[0], "id": key[1]},
-                }
-                compile_conflicts.append(
-                    {
-                        "key": {"type": key[0], "id": key[1]},
-                        "key_str": ks,
-                        "decision": "kept_existing",
-                        "winner": winner_source,
-                        "loser": src,
-                        "reason": "first-wins (ordered by priority, created_at, assignment_id)",
-                    }
+            if tenant_id is not None:
+                expanded_resources, expansion_meta, expansion_errors = (
+                    expand_software_library_resource(db, tenant_id=tenant_id, resource=res)
                 )
-                # Also keep a per-resource override trail.
-                winner_overrides = winner.setdefault("overrides", [])
-                winner_overrides.append(loser)
-                compile_resources_index[ks] = winner
-                continue
 
-            seen.add(key)
-            merged.append(res)
-            entry = {
-                "key": {"type": key[0], "id": key[1]},
-                "key_str": ks,
-                # Include the effective resource as compiled (useful for UI/CLI inspection).
-                "effective_resource": res,
-                "source": src,
-                "overrides": [],
-            }
-            compile_resources.append(entry)
-            compile_resources_index[ks] = entry
+            if expansion_meta is not None:
+                compile_expansions.append({"source": src, **expansion_meta})
+            if expansion_errors:
+                compile_errors.append({"source": src, "resource": res, "errors": expansion_errors})
+
+            for effective_res in expanded_resources:
+                key = _resource_key(effective_res)
+                if key is None:
+                    # Keep "weird" resources rather than silently dropping them.
+                    merged.append(effective_res)
+                    continue
+
+                ks = _key_str(key)
+                if key in seen:
+                    # Record conflict against the existing winner.
+                    winner = compile_resources_index.get(ks) or {}
+                    winner_source = winner.get("source")
+                    loser = {
+                        "source": src,
+                        "resource": {"type": key[0], "id": key[1]},
+                    }
+                    compile_conflicts.append(
+                        {
+                            "key": {"type": key[0], "id": key[1]},
+                            "key_str": ks,
+                            "decision": "kept_existing",
+                            "winner": winner_source,
+                            "loser": src,
+                            "reason": "first-wins (ordered by priority, created_at, assignment_id)",
+                        }
+                    )
+                    # Also keep a per-resource override trail.
+                    winner_overrides = winner.setdefault("overrides", [])
+                    winner_overrides.append(loser)
+                    compile_resources_index[ks] = winner
+                    continue
+
+                seen.add(key)
+                merged.append(effective_res)
+                entry = {
+                    "key": {"type": key[0], "id": key[1]},
+                    "key_str": ks,
+                    # Include the effective resource as compiled (useful for UI/CLI inspection).
+                    "effective_resource": effective_res,
+                    "source": src,
+                    "overrides": [],
+                }
+                compile_resources.append(entry)
+                compile_resources_index[ks] = entry
 
     policy_doc = {"resources": merged}
 
@@ -254,6 +277,8 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 "resources": compile_resources,
                 "resources_index": compile_resources_index,
                 "conflicts": compile_conflicts,
+                "expansions": compile_expansions,
+                "errors": compile_errors,
             },
         },
     )

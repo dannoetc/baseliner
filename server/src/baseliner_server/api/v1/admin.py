@@ -3217,6 +3217,24 @@ def upsert_policy(
             },
         )
 
+    # Semantic validation for software library references (offline/safe).
+    from baseliner_server.services.software_library_resolution import (
+        validate_policy_software_library_refs,
+    )
+
+    sw_errors, sw_warnings = validate_policy_software_library_refs(
+        db, tenant_id=tenant.id, document=normalized_doc
+    )
+    if sw_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "policy references invalid software library items",
+                "errors": sw_errors,
+                "warnings": sw_warnings,
+            },
+        )
+
     created = False
 
     if existing:
