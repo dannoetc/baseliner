@@ -35,20 +35,40 @@ def upgrade() -> None:
         "postgresql",
     )
 
-    type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
-    status_enum = sa.Enum(
-        "pending",
-        "leased",
-        "succeeded",
-        "failed",
-        "canceled",
-        "expired",
-        name="devicecommandstatus",
-    )
-
+    # Postgres named ENUM types are global schema objects.
+    # If a previous deploy partially ran migrations, these types may already exist.
+    # Use create_type=False to prevent SQLAlchemy from re-creating them implicitly
+    # during table creation (which would raise DuplicateObject).
     if dialect == "postgresql":
+        type_enum = postgresql.ENUM(
+            "trigger_run",
+            "one_off",
+            name="devicecommandtype",
+            create_type=False,
+        )
+        status_enum = postgresql.ENUM(
+            "pending",
+            "leased",
+            "succeeded",
+            "failed",
+            "canceled",
+            "expired",
+            name="devicecommandstatus",
+            create_type=False,
+        )
         type_enum.create(bind, checkfirst=True)
         status_enum.create(bind, checkfirst=True)
+    else:
+        type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
+        status_enum = sa.Enum(
+            "pending",
+            "leased",
+            "succeeded",
+            "failed",
+            "canceled",
+            "expired",
+            name="devicecommandstatus",
+        )
 
     op.create_table(
         "device_commands",
@@ -99,7 +119,7 @@ def downgrade() -> None:
     op.drop_table("device_commands")
 
     if dialect == "postgresql":
-        status_enum = sa.Enum(
+        status_enum = postgresql.ENUM(
             "pending",
             "leased",
             "succeeded",
@@ -107,8 +127,14 @@ def downgrade() -> None:
             "canceled",
             "expired",
             name="devicecommandstatus",
+            create_type=False,
         )
-        type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
+        type_enum = postgresql.ENUM(
+            "trigger_run",
+            "one_off",
+            name="devicecommandtype",
+            create_type=False,
+        )
 
         status_enum.drop(bind, checkfirst=True)
         type_enum.drop(bind, checkfirst=True)
