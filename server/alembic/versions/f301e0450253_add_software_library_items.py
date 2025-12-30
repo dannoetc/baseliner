@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
-from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "f301e0450253"
@@ -26,21 +25,21 @@ def upgrade() -> None:
     bind = op.get_bind()
     dialect = bind.dialect.name
 
+    # If a prior attempt crashed after creating the Postgres enum types but
+    # before creating the table, rerunning would fail with DuplicateObject.
+    # Make this migration idempotent by dropping the enum types only when the
+    # table does not yet exist.
+    if dialect == "postgresql":
+        insp = sa.inspect(bind)
+        if not insp.has_table("software_library_items"):
+            op.execute("DROP TYPE IF EXISTS softwarelibraryscope")
+            op.execute("DROP TYPE IF EXISTS softwaresourcetype")
+
     UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
     ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
-    if dialect == "postgresql":
-        # Use explicit PostgreSQL ENUM types but avoid implicit CREATE TYPE during table creation.
-        scope_enum = postgresql.ENUM(
-            "global", "tenant", name="softwarelibraryscope", create_type=False
-        )
-        source_enum = postgresql.ENUM(
-            "winget", "powershell", name="softwaresourcetype", create_type=False
-        )
-        scope_enum.create(bind, checkfirst=True)
-        source_enum.create(bind, checkfirst=True)
-    else:
-        scope_enum = sa.Enum("global", "tenant", name="softwarelibraryscope")
-        source_enum = sa.Enum("winget", "powershell", name="softwaresourcetype")
+
+    scope_enum = sa.Enum("global", "tenant", name="softwarelibraryscope")
+    source_enum = sa.Enum("winget", "powershell", name="softwaresourcetype")
 
     op.create_table(
         "software_library_items",
@@ -139,12 +138,9 @@ def downgrade() -> None:
     op.drop_index("ix_software_library_items_tenant_id", table_name="software_library_items")
     op.drop_index("ix_software_library_items_scope", table_name="software_library_items")
     op.drop_table("software_library_items")
+
     if dialect == "postgresql":
-        scope_enum = postgresql.ENUM(
-            "global", "tenant", name="softwarelibraryscope", create_type=False
-        )
-        source_enum = postgresql.ENUM(
-            "winget", "powershell", name="softwaresourcetype", create_type=False
-        )
+        scope_enum = sa.Enum("global", "tenant", name="softwarelibraryscope")
+        source_enum = sa.Enum("winget", "powershell", name="softwaresourcetype")
         source_enum.drop(bind, checkfirst=True)
         scope_enum.drop(bind, checkfirst=True)

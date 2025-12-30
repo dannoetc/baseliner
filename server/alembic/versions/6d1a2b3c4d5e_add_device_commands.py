@@ -4,12 +4,10 @@ Revision ID: 6d1a2b3c4d5e
 Revises: f301e0450253
 Create Date: 2025-12-29
 
-Portability notes:
-- Use UUID string variants for SQLite.
-- Use CURRENT_TIMESTAMP for defaults on SQLite; now() on Postgres.
-- Use portable JSON with Postgres JSONB variant.
-- Use CHECK-constrained string enums (native_enum=False) to avoid Postgres ENUM type DDL
-  issues during retries/partial migrations.
+SQLite compatibility notes:
+- Use UUID string variants.
+- Use CURRENT_TIMESTAMP for defaults.
+- Use portable JSON with postgres JSONB variant.
 """
 
 from __future__ import annotations
@@ -25,37 +23,29 @@ branch_labels: str | None = None
 depends_on: str | None = None
 
 
-def _uuid_col() -> sa.TypeEngine:
-    # SQLAlchemy's UUID works on Postgres; use string storage on SQLite.
-    return sa.UUID().with_variant(sa.String(36), "sqlite")
-
-
-def _json_col() -> sa.TypeEngine:
-    # Portable JSON with a JSONB variant for Postgres.
-    return sa.JSON().with_variant(
-        postgresql.JSONB(astext_type=sa.Text()),
-        "postgresql",
-    )
-
-
 def upgrade() -> None:
     bind = op.get_bind()
     dialect = bind.dialect.name
 
-    uuid_col = _uuid_col()
-    json_col = _json_col()
+    # If a prior attempt crashed after creating the Postgres enum types but
+    # before creating the table, rerunning would fail with DuplicateObject.
+    # Make this migration idempotent by dropping the enum types only when the
+    # table does not yet exist.
+    if dialect == "postgresql":
+        insp = sa.inspect(bind)
+        if not insp.has_table("device_commands"):
+            op.execute("DROP TYPE IF EXISTS devicecommandtype")
+            op.execute("DROP TYPE IF EXISTS devicecommandstatus")
 
+    UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
     ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
-    status_default = sa.text("'pending'")
 
-    # Use non-native enums everywhere (VARCHAR + CHECK) to avoid CREATE TYPE collisions
-    # on Postgres if migrations are retried after partial failure.
-    type_enum = sa.Enum(
-        "trigger_run",
-        "one_off",
-        name="devicecommandtype",
-        native_enum=False,
+    JSON_COL = sa.JSON().with_variant(
+        postgresql.JSONB(astext_type=sa.Text()),
+        "postgresql",
     )
+
+    type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
     status_enum = sa.Enum(
         "pending",
         "leased",
@@ -64,24 +54,26 @@ def upgrade() -> None:
         "canceled",
         "expired",
         name="devicecommandstatus",
-        native_enum=False,
     )
 
     op.create_table(
         "device_commands",
-        sa.Column("id", uuid_col, nullable=False),
-        sa.Column("tenant_id", uuid_col, nullable=False),
-        sa.Column("device_id", uuid_col, nullable=False),
+        sa.Column("id", UUID_COL, nullable=False),
+        sa.Column("tenant_id", UUID_COL, nullable=False),
+        sa.Column("device_id", UUID_COL, nullable=False),
         sa.Column("type", type_enum, nullable=False),
-        sa.Column("payload", json_col, nullable=False),
-        sa.Column("status", status_enum, nullable=False, server_default=status_default),
+        sa.Column("payload", JSON_COL, nullable=False),
+        sa.Column("status", status_enum, nullable=False, server_default="pending"),
         sa.Column(
-            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=ts_default
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=ts_default,
         ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("leased_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("leased_by_device_id", uuid_col, nullable=True),
+        sa.Column("leased_by_device_id", UUID_COL, nullable=True),
         sa.Column("completed_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("output", sa.Text(), nullable=True),
         sa.Column("error", sa.Text(), nullable=True),
@@ -94,10 +86,17 @@ def upgrade() -> None:
     op.create_index("ix_device_commands_device_id", "device_commands", ["device_id"])
     op.create_index("ix_device_commands_status", "device_commands", ["status"])
     op.create_index("ix_device_commands_expires_at", "device_commands", ["expires_at"])
-    op.create_index("ix_device_commands_lease_expires_at", "device_commands", ["lease_expires_at"])
+    op.create_index(
+        "ix_device_commands_lease_expires_at",
+        "device_commands",
+        ["lease_expires_at"],
+    )
 
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    dialect = bind.dialect.name
+
     op.drop_index("ix_device_commands_lease_expires_at", table_name="device_commands")
     op.drop_index("ix_device_commands_expires_at", table_name="device_commands")
     op.drop_index("ix_device_commands_status", table_name="device_commands")
@@ -105,4 +104,17 @@ def downgrade() -> None:
     op.drop_index("ix_device_commands_tenant_id", table_name="device_commands")
     op.drop_table("device_commands")
 
-    # With native_enum=False, constraints are dropped with the table on most backends.
+    if dialect == "postgresql":
+        status_enum = sa.Enum(
+            "pending",
+            "leased",
+            "succeeded",
+            "failed",
+            "canceled",
+            "expired",
+            name="devicecommandstatus",
+        )
+        type_enum = sa.Enum("trigger_run", "one_off", name="devicecommandtype")
+
+        status_enum.drop(bind, checkfirst=True)
+        type_enum.drop(bind, checkfirst=True)
