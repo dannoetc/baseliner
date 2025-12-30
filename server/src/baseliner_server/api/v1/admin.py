@@ -44,6 +44,9 @@ from baseliner_server.db.models import (
     AuditLog,
     Device,
     DeviceAuthToken,
+    DeviceCommand,
+    DeviceCommandStatus,
+    DeviceCommandType,
     DeviceStatus,
     EnrollToken,
     LogEvent,
@@ -93,6 +96,10 @@ from baseliner_server.schemas.admin_list import (
     RunSummary,
 )
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
+from baseliner_server.schemas.device_commands import (
+    DeviceCommandRecord,
+    EnqueueDeviceCommandRequest,
+)
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
 from baseliner_server.schemas.membership_admin import (
@@ -2079,6 +2086,85 @@ def revoke_enroll_token(
         revoked_at=tok.revoked_at or now,
         expires_at=tok.expires_at,
         note=tok.note,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Device commands (tenant scoped)
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/devices/{device_id}/commands",
+    response_model=DeviceCommandRecord,
+)
+def enqueue_device_command(
+    request: Request,
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    payload: EnqueueDeviceCommandRequest,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandRecord:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    actor_type, actor_id = _audit_actor(principal)
+    require_scope(principal, "devices:write")
+
+    device = db.get(Device, device_id)
+    if not device or device.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    cmd_type = (payload.type or "").strip().lower()
+    if cmd_type not in {t.value for t in DeviceCommandType}:
+        raise HTTPException(status_code=400, detail="Invalid command type")
+
+    expires_at: datetime | None = None
+    if payload.ttl_seconds:
+        expires_at = utcnow() + timedelta(seconds=int(payload.ttl_seconds))
+
+    row = DeviceCommand(
+        tenant_id=tenant.id,
+        device_id=device.id,
+        type=DeviceCommandType(cmd_type),
+        payload=payload.payload or {},
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow(),
+        expires_at=expires_at,
+    )
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="device_command.created",
+        target_type="device_command",
+        target_id=str(row.id),
+        data={
+            "device_id": str(device.id),
+            "type": cmd_type,
+            "expires_at": expires_at.isoformat() if expires_at else None,
+        },
+    )
+
+    db.commit()
+
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=row.payload or {},
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
     )
 
 

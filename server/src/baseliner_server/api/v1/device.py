@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from sqlalchemy import or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 # NOTE: dependencies live in api.deps; core.auth only contains the auth logic.
@@ -13,6 +13,8 @@ from baseliner_server.api.deps import get_current_device, get_scoped_session
 from baseliner_server.core.tenancy import TenantScopedSession
 from baseliner_server.db.models import (
     Device,
+    DeviceCommand,
+    DeviceCommandStatus,
     LogEvent,
     Run,
     RunItem,
@@ -22,8 +24,13 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
+from baseliner_server.schemas.device_commands import (
+    CompleteDeviceCommandRequest,
+    DeviceCommandRecord,
+)
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
+from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
 
 router = APIRouter(tags=["device"])
@@ -334,3 +341,221 @@ def _submit_report_impl(
 
     record_report_ingest(outcome="success", reason="other")
     return SubmitReportResponse(run_id=str(run.id))
+
+
+# ---------------------------------------------------------------------------
+# Device commands (poll -> lease -> complete)
+# ---------------------------------------------------------------------------
+
+
+MAX_COMMAND_OUTPUT_BYTES = 64 * 1024
+LEASE_SECONDS = 30
+
+
+def _truncate_utf8(value: str | None, *, max_bytes: int) -> str | None:
+    if value is None:
+        return None
+    raw = value.encode("utf-8", errors="replace")
+    if len(raw) <= max_bytes:
+        return value
+    return raw[:max_bytes].decode("utf-8", errors="ignore")
+
+
+@router.get("/device/commands/next", response_model=DeviceCommandRecord)
+def get_next_command(
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceCommandRecord | Response:
+    now = utcnow()
+    row = db.scalar(
+        select(DeviceCommand)
+        .where(
+            DeviceCommand.tenant_id == device.tenant_id,
+            DeviceCommand.device_id == device.id,
+            DeviceCommand.status == DeviceCommandStatus.pending,
+            or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+        )
+        .order_by(DeviceCommand.created_at.asc())
+    )
+    if not row:
+        return Response(status_code=204)
+
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=row.payload or {},
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
+    )
+
+
+@router.post("/device/commands/{command_id}/lease", response_model=DeviceCommandRecord)
+def lease_command(
+    request: Request,
+    command_id: uuid.UUID,
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceCommandRecord:
+    now = utcnow()
+    lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
+
+    stmt = (
+        update(DeviceCommand)
+        .where(
+            DeviceCommand.id == command_id,
+            DeviceCommand.tenant_id == device.tenant_id,
+            DeviceCommand.device_id == device.id,
+            or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+            (
+                (DeviceCommand.status == DeviceCommandStatus.pending)
+                | (
+                    (DeviceCommand.status == DeviceCommandStatus.leased)
+                    & (DeviceCommand.lease_expires_at <= now)
+                )
+            ),
+        )
+        .values(
+            status=DeviceCommandStatus.leased,
+            leased_at=now,
+            lease_expires_at=lease_expires_at,
+            leased_by_device_id=device.id,
+        )
+    )
+
+    res = db.execute(stmt)
+    if res.rowcount != 1:
+        existing = db.get(DeviceCommand, command_id)
+        if (
+            not existing
+            or existing.tenant_id != device.tenant_id
+            or existing.device_id != device.id
+        ):
+            raise HTTPException(status_code=404, detail="Command not found")
+        if existing.expires_at and existing.expires_at <= now:
+            raise HTTPException(status_code=404, detail="Command expired")
+        if existing.status == DeviceCommandStatus.leased and (
+            existing.lease_expires_at is None or existing.lease_expires_at > now
+        ):
+            raise HTTPException(status_code=409, detail="Command already leased")
+        raise HTTPException(status_code=409, detail="Command not leasable")
+
+    db.flush()
+    row = db.get(DeviceCommand, command_id)
+    assert row is not None
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=device.tenant_id,
+        actor_type="device",
+        actor_id=str(device.id),
+        action="device_command.leased",
+        target_type="device_command",
+        target_id=str(row.id),
+        data={"lease_expires_at": lease_expires_at.isoformat()},
+    )
+
+    db.commit()
+
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=row.payload or {},
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
+    )
+
+
+@router.post("/device/commands/{command_id}/complete", response_model=DeviceCommandRecord)
+def complete_command(
+    request: Request,
+    command_id: uuid.UUID,
+    payload: CompleteDeviceCommandRequest,
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceCommandRecord:
+    status_in = (payload.status or "").strip().lower()
+    if status_in not in {"succeeded", "failed"}:
+        raise HTTPException(status_code=400, detail="Invalid status")
+
+    out = _truncate_utf8(payload.output, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
+    err = _truncate_utf8(payload.error, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
+    now = utcnow()
+
+    stmt = (
+        update(DeviceCommand)
+        .where(
+            DeviceCommand.id == command_id,
+            DeviceCommand.tenant_id == device.tenant_id,
+            DeviceCommand.device_id == device.id,
+            DeviceCommand.status == DeviceCommandStatus.leased,
+            DeviceCommand.leased_by_device_id == device.id,
+        )
+        .values(
+            status=DeviceCommandStatus(status_in),
+            completed_at=now,
+            output=out,
+            error=err,
+        )
+    )
+    res = db.execute(stmt)
+    if res.rowcount != 1:
+        existing = db.get(DeviceCommand, command_id)
+        if (
+            not existing
+            or existing.tenant_id != device.tenant_id
+            or existing.device_id != device.id
+        ):
+            raise HTTPException(status_code=404, detail="Command not found")
+        raise HTTPException(status_code=409, detail="Command not completable")
+
+    db.flush()
+    row = db.get(DeviceCommand, command_id)
+    assert row is not None
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=device.tenant_id,
+        actor_type="device",
+        actor_id=str(device.id),
+        action="device_command.completed",
+        target_type="device_command",
+        target_id=str(row.id),
+        data={
+            "status": status_in,
+            "started_at": payload.started_at.isoformat() if payload.started_at else None,
+            "finished_at": payload.finished_at.isoformat() if payload.finished_at else None,
+        },
+    )
+
+    db.commit()
+
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=row.payload or {},
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
+    )

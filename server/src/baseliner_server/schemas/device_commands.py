@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class EnqueueDeviceCommandRequest(BaseModel):
+    type: str = Field(min_length=1, max_length=32)
+    payload: dict[str, Any] = Field(default_factory=dict)
+    ttl_seconds: int | None = Field(default=None, ge=1, le=60 * 60 * 24 * 30)
+
+
+class CompleteDeviceCommandRequest(BaseModel):
+    status: str = Field(min_length=1, max_length=16)
+    output: str | None = None
+    error: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class DeviceCommandRecord(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    device_id: uuid.UUID
+    type: str
+    payload: dict[str, Any]
+    status: str
+    created_at: datetime
+    expires_at: datetime | None = None
+
+    leased_at: datetime | None = None
+    lease_expires_at: datetime | None = None
+    leased_by_device_id: uuid.UUID | None = None
+
+    completed_at: datetime | None = None

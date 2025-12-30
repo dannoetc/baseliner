@@ -128,6 +128,20 @@ class SoftwareSourceType(str, enum.Enum):
     powershell = "powershell"
 
 
+class DeviceCommandType(str, enum.Enum):
+    trigger_run = "trigger_run"
+    one_off = "one_off"
+
+
+class DeviceCommandStatus(str, enum.Enum):
+    pending = "pending"
+    leased = "leased"
+    succeeded = "succeeded"
+    failed = "failed"
+    canceled = "canceled"
+    expired = "expired"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -212,6 +226,51 @@ class Device(Base):
         Index("ix_devices_last_seen_at", "last_seen_at"),
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
+    )
+
+
+class DeviceCommand(Base):
+    __tablename__ = "device_commands"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+
+    type: Mapped[DeviceCommandType] = mapped_column(Enum(DeviceCommandType), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+
+    status: Mapped[DeviceCommandStatus] = mapped_column(
+        Enum(DeviceCommandStatus), nullable=False, default=DeviceCommandStatus.pending
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    leased_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    leased_by_device_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    output: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    __table_args__ = (
+        Index("ix_device_commands_tenant_id", "tenant_id"),
+        Index("ix_device_commands_device_id", "device_id"),
+        Index("ix_device_commands_status", "status"),
+        Index("ix_device_commands_expires_at", "expires_at"),
+        Index("ix_device_commands_lease_expires_at", "lease_expires_at"),
     )
 
 
