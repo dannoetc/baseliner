@@ -24,14 +24,14 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
-from baseliner_server.schemas.policy import EffectivePolicyResponse
-from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.schemas.device_commands import (
     CompleteDeviceCommandRequest,
     DeviceCommandRecord,
 )
-from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.schemas.policy import EffectivePolicyResponse
+from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.policy_compiler import compile_effective_policy
 
 router = APIRouter(tags=["device"])
 
@@ -40,7 +40,6 @@ def utcnow() -> datetime:
     # NOTE: SQLite returns timezone-naive datetimes even when DateTime(timezone=True)
     # is used. Keep this helper timezone-naive (UTC) so comparisons don't explode.
     return datetime.now(timezone.utc).replace(tzinfo=None)
-
 
 
 def _as_utc_naive(dt: datetime) -> datetime:
@@ -443,11 +442,13 @@ def lease_command(
     res = db.execute(stmt)
     if res.rowcount != 1:
         existing = db.get(DeviceCommand, command_id)
-        if not existing or existing.tenant_id != device.tenant_id or existing.device_id != device.id:
+        if (
+            not existing
+            or existing.tenant_id != device.tenant_id
+            or existing.device_id != device.id
+        ):
             raise HTTPException(status_code=404, detail="Command not found")
-        existing_expires_at = (
-            _as_utc_naive(existing.expires_at) if existing.expires_at else None
-        )
+        existing_expires_at = _as_utc_naive(existing.expires_at) if existing.expires_at else None
         if existing_expires_at and existing_expires_at <= now:
             raise HTTPException(status_code=404, detail="Command expired")
         existing_lease_expires_at = (
@@ -528,7 +529,11 @@ def complete_command(
     res = db.execute(stmt)
     if res.rowcount != 1:
         existing = db.get(DeviceCommand, command_id)
-        if not existing or existing.tenant_id != device.tenant_id or existing.device_id != device.id:
+        if (
+            not existing
+            or existing.tenant_id != device.tenant_id
+            or existing.device_id != device.id
+        ):
             raise HTTPException(status_code=404, detail="Command not found")
         raise HTTPException(status_code=409, detail="Command not completable")
 
