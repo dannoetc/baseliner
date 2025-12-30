@@ -24,20 +24,31 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
+from baseliner_server.schemas.policy import EffectivePolicyResponse
+from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.schemas.device_commands import (
     CompleteDeviceCommandRequest,
     DeviceCommandRecord,
 )
-from baseliner_server.schemas.policy import EffectivePolicyResponse
-from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
-from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.audit import emit_admin_audit
 
 router = APIRouter(tags=["device"])
 
 
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    # NOTE: SQLite returns timezone-naive datetimes even when DateTime(timezone=True)
+    # is used. Keep this helper timezone-naive (UTC) so comparisons don't explode.
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+
+def _as_utc_naive(dt: datetime) -> datetime:
+    """Coerce a datetime to timezone-naive UTC for safe comparisons."""
+
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _coerce_step_status(value: str | None) -> StepStatus:
@@ -366,7 +377,7 @@ def get_next_command(
     device: Device = Depends(get_current_device),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceCommandRecord | Response:
-    now = utcnow()
+    now = _as_utc_naive(utcnow())
     row = db.scalar(
         select(DeviceCommand)
         .where(
@@ -403,7 +414,7 @@ def lease_command(
     device: Device = Depends(get_current_device),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceCommandRecord:
-    now = utcnow()
+    now = _as_utc_naive(utcnow())
     lease_expires_at = now + timedelta(seconds=LEASE_SECONDS)
 
     stmt = (
@@ -432,16 +443,18 @@ def lease_command(
     res = db.execute(stmt)
     if res.rowcount != 1:
         existing = db.get(DeviceCommand, command_id)
-        if (
-            not existing
-            or existing.tenant_id != device.tenant_id
-            or existing.device_id != device.id
-        ):
+        if not existing or existing.tenant_id != device.tenant_id or existing.device_id != device.id:
             raise HTTPException(status_code=404, detail="Command not found")
-        if existing.expires_at and existing.expires_at <= now:
+        existing_expires_at = (
+            _as_utc_naive(existing.expires_at) if existing.expires_at else None
+        )
+        if existing_expires_at and existing_expires_at <= now:
             raise HTTPException(status_code=404, detail="Command expired")
+        existing_lease_expires_at = (
+            _as_utc_naive(existing.lease_expires_at) if existing.lease_expires_at else None
+        )
         if existing.status == DeviceCommandStatus.leased and (
-            existing.lease_expires_at is None or existing.lease_expires_at > now
+            existing_lease_expires_at is None or existing_lease_expires_at > now
         ):
             raise HTTPException(status_code=409, detail="Command already leased")
         raise HTTPException(status_code=409, detail="Command not leasable")
@@ -494,7 +507,7 @@ def complete_command(
 
     out = _truncate_utf8(payload.output, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
     err = _truncate_utf8(payload.error, max_bytes=MAX_COMMAND_OUTPUT_BYTES)
-    now = utcnow()
+    now = _as_utc_naive(utcnow())
 
     stmt = (
         update(DeviceCommand)
@@ -515,11 +528,7 @@ def complete_command(
     res = db.execute(stmt)
     if res.rowcount != 1:
         existing = db.get(DeviceCommand, command_id)
-        if (
-            not existing
-            or existing.tenant_id != device.tenant_id
-            or existing.device_id != device.id
-        ):
+        if not existing or existing.tenant_id != device.tenant_id or existing.device_id != device.id:
             raise HTTPException(status_code=404, detail="Command not found")
         raise HTTPException(status_code=409, detail="Command not completable")
 
