@@ -94,7 +94,9 @@ def upgrade() -> None:
         sa.Column("type", type_enum, nullable=False),
         sa.Column("payload", json_col, nullable=False),
         sa.Column("status", status_enum, nullable=False, server_default=status_default),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=ts_default),
+        sa.Column(
+            "created_at", sa.DateTime(timezone=True), nullable=False, server_default=ts_default
+        ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("leased_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
