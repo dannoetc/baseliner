@@ -6,6 +6,7 @@ import platform
 import socket
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from .agent_health import write_health
@@ -142,7 +143,7 @@ def _hydrate_powershell_script_refs(
     resources: list[dict[str, Any]],
     *,
     client: ApiClient,
-    run_log: str,
+    run_log: Path,
     local_run_id: str,
     http_log_fn: LogFn | None,
 ) -> list[dict[str, Any]]:
