@@ -73,6 +73,7 @@ class ApiClient:
         *,
         retries: int = 2,
         payload: Any | None = None,
+        extra_headers: dict[str, str] | None = None,
         log_fn: LogFn | None = None,
         correlation_id: str | None = None,
     ) -> ApiResponse:
