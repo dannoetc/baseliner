@@ -243,11 +243,15 @@ class DeviceCommand(Base):
         GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
     )
 
-    type: Mapped[DeviceCommandType] = mapped_column(Enum(DeviceCommandType), nullable=False)
+    type: Mapped[DeviceCommandType] = mapped_column(
+        Enum(DeviceCommandType, name="devicecommandtype", native_enum=False), nullable=False
+    )
     payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
 
     status: Mapped[DeviceCommandStatus] = mapped_column(
-        Enum(DeviceCommandStatus), nullable=False, default=DeviceCommandStatus.pending
+        Enum(DeviceCommandStatus, name="devicecommandstatus", native_enum=False),
+        nullable=False,
+        default=DeviceCommandStatus.pending,
     )
 
     created_at: Mapped[datetime] = mapped_column(

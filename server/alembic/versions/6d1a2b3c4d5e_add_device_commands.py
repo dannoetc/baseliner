@@ -4,10 +4,12 @@ Revision ID: 6d1a2b3c4d5e
 Revises: f301e0450253
 Create Date: 2025-12-29
 
-SQLite compatibility notes:
-- Use UUID string variants.
-- Use CURRENT_TIMESTAMP for defaults.
-- Use portable JSON with postgres JSONB variant.
+Portability notes:
+- Use UUID string variants for SQLite.
+- Use CURRENT_TIMESTAMP for defaults on SQLite; now() on Postgres.
+- Use portable JSON with Postgres JSONB variant.
+- Use CHECK-constrained string enums (native_enum=False) to avoid Postgres ENUM type DDL
+  issues during retries/partial migrations.
 """
 
 from __future__ import annotations
@@ -46,45 +48,24 @@ def upgrade() -> None:
     ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
     status_default = sa.text("'pending'")
 
-    if dialect == "postgresql":
-        # IMPORTANT: create_type=False prevents SQLAlchemy from emitting CREATE TYPE
-        # implicitly during table creation (which breaks if the enum already exists).
-        type_enum = postgresql.ENUM(
-            "trigger_run",
-            "one_off",
-            name="devicecommandtype",
-            create_type=False,
-        )
-        status_enum = postgresql.ENUM(
-            "pending",
-            "leased",
-            "succeeded",
-            "failed",
-            "canceled",
-            "expired",
-            name="devicecommandstatus",
-            create_type=False,
-        )
-        type_enum.create(bind, checkfirst=True)
-        status_enum.create(bind, checkfirst=True)
-    else:
-        # Non-Postgres: emulate enums with CHECK constraints instead of native types.
-        type_enum = sa.Enum(
-            "trigger_run",
-            "one_off",
-            name="devicecommandtype",
-            native_enum=False,
-        )
-        status_enum = sa.Enum(
-            "pending",
-            "leased",
-            "succeeded",
-            "failed",
-            "canceled",
-            "expired",
-            name="devicecommandstatus",
-            native_enum=False,
-        )
+    # Use non-native enums everywhere (VARCHAR + CHECK) to avoid CREATE TYPE collisions
+    # on Postgres if migrations are retried after partial failure.
+    type_enum = sa.Enum(
+        "trigger_run",
+        "one_off",
+        name="devicecommandtype",
+        native_enum=False,
+    )
+    status_enum = sa.Enum(
+        "pending",
+        "leased",
+        "succeeded",
+        "failed",
+        "canceled",
+        "expired",
+        name="devicecommandstatus",
+        native_enum=False,
+    )
 
     op.create_table(
         "device_commands",
@@ -117,9 +98,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    bind = op.get_bind()
-    dialect = bind.dialect.name
-
     op.drop_index("ix_device_commands_lease_expires_at", table_name="device_commands")
     op.drop_index("ix_device_commands_expires_at", table_name="device_commands")
     op.drop_index("ix_device_commands_status", table_name="device_commands")
@@ -127,23 +105,4 @@ def downgrade() -> None:
     op.drop_index("ix_device_commands_tenant_id", table_name="device_commands")
     op.drop_table("device_commands")
 
-    if dialect == "postgresql":
-        status_enum = postgresql.ENUM(
-            "pending",
-            "leased",
-            "succeeded",
-            "failed",
-            "canceled",
-            "expired",
-            name="devicecommandstatus",
-            create_type=False,
-        )
-        type_enum = postgresql.ENUM(
-            "trigger_run",
-            "one_off",
-            name="devicecommandtype",
-            create_type=False,
-        )
-        # Drop enums after dropping the table.
-        status_enum.drop(bind, checkfirst=True)
-        type_enum.drop(bind, checkfirst=True)
+    # With native_enum=False, constraints are dropped with the table on most backends.
