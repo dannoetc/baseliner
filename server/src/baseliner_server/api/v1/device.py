@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -21,6 +22,7 @@ from baseliner_server.db.models import (
     RunKind,
     RunStatus,
     StepStatus,
+    SoftwareSourceType,
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
@@ -32,9 +34,11 @@ from baseliner_server.schemas.policy import (
     DevicePolicyEnvelopeResponse,
     EffectivePolicyResponse,
 )
+from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
 from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.software_library_resolution import resolve_visible_software_library_item
 
 router = APIRouter(tags=["device"])
 
@@ -186,6 +190,65 @@ def get_effective_policy(
         sources=eff.sources,
         compile=eff.compile,
     )
+
+
+@router.get(
+    "/device/software-library/items/{item_id}/script",
+    response_model=SoftwareLibraryScriptResponse,
+)
+def get_software_library_script(
+    item_id: uuid.UUID,
+    kind: str = "install",
+    request: Request,
+    response: Response,
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> SoftwareLibraryScriptResponse | Response:
+    """Fetch a single script body for a software library item.
+
+    This endpoint is device-authenticated and tenant-safe:
+      - tenant items are only visible to devices in that tenant
+      - global items are visible to all tenants
+
+    Response is marked no-store to avoid caching script bodies.
+    """
+
+    kind_norm = (kind or "").strip().lower()
+    if kind_norm not in {"detect", "install", "uninstall"}:
+        raise HTTPException(status_code=400, detail="Invalid kind")
+
+    item = resolve_visible_software_library_item(db, tenant_id=device.tenant_id, item_id=item_id)
+    if item is None or item.source_type != SoftwareSourceType.powershell:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    if kind_norm == "detect":
+        script = item.detect_script or "exit 1"
+    elif kind_norm == "install":
+        script = (item.ps_script or "").strip()
+    else:  # uninstall
+        script = (item.ps_uninstall_script or "").strip()
+
+    if kind_norm != "detect" and not script:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    sha256 = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    etag = f'"{sha256}"'
+
+    # Mark responses no-store (sensitive scripts), but still allow conditional requests.
+    # The agent may use ETag + If-None-Match for safe local caching.
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["ETag"] = etag
+
+    if request is not None:
+        inm = request.headers.get("if-none-match")
+        if inm:
+            # If-None-Match can be a comma-separated list; handle quotes/W/ prefix.
+            candidates = [c.strip() for c in inm.split(",")]
+            norm = {c.lstrip("W/").strip() for c in candidates if c}
+            if etag in norm or sha256 in norm or f'"{sha256}"' in norm:
+                return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
+
+    return SoftwareLibraryScriptResponse(id=str(item.id), kind=kind_norm, script=script, sha256=sha256)
 
 
 @router.post(

@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from datetime import datetime, timezone
 
 from baseliner_server.api.deps import hash_admin_key
-from baseliner_server.db.models import AdminKey, AdminScope, Tenant
+from baseliner_server.db.models import (
+    AdminKey,
+    AdminScope,
+    SoftwareLibraryItem,
+    SoftwareLibraryScope,
+    SoftwareSourceType,
+    Tenant,
+)
 from fastapi.testclient import TestClient
 
 
@@ -142,3 +150,207 @@ def test_policy_upsert_rejects_invalid_swlib_reference(client: TestClient, db) -
     detail = r.json().get("detail")
     assert isinstance(detail, dict)
     assert detail.get("errors")
+
+
+def test_powershell_swlib_scripts_are_fetched_via_device_endpoint(client: TestClient, db) -> None:
+    tenant = _create_tenant_with_admin(db, name="t_pol_swlib_ps", admin_key="t-pol-swlib-ps")
+    headers = {"X-Admin-Key": "t-pol-swlib-ps", "X-Tenant-ID": str(tenant.id)}
+
+    item_id = uuid.uuid4()
+    db.add(
+        SoftwareLibraryItem(
+            id=item_id,
+            scope=SoftwareLibraryScope.tenant,
+            tenant_id=tenant.id,
+            name="LOB App",
+            publisher="Acme",
+            category="lob",
+            source_type=SoftwareSourceType.powershell,
+            ps_script="Write-Output 'install'; exit 0",
+            detect_script="exit 1",
+            install_timeout_seconds=60,
+            active=True,
+        )
+    )
+    db.commit()
+
+    policy = {
+        "name": "uses-lob",
+        "description": "uses tenant powershell swlib item",
+        "schema_version": "1.0",
+        "document": {
+            "resources": [
+                {
+                    "type": "software.library_item",
+                    "id": str(item_id),
+                    "ensure": "present",
+                }
+            ]
+        },
+        "is_active": True,
+    }
+    r = client.post("/api/v1/admin/policies", headers=headers, json=policy)
+    assert r.status_code == 200, r.text
+
+    tok = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    assert tok.status_code == 200, tok.text
+    enroll = client.post(
+        "/api/v1/enroll",
+        headers=headers,
+        json=_make_enroll_payload(tok.json()["token"], device_key="SWLIB-PS1"),
+    )
+    assert enroll.status_code == 200, enroll.text
+    device = enroll.json()
+
+    assign = client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={
+            "device_id": device["device_id"],
+            "policy_name": "uses-lob",
+            "priority": 10,
+            "mode": "enforce",
+        },
+    )
+    assert assign.status_code == 200, assign.text
+
+    eff = client.get("/api/v1/device/policy", headers=_device_headers(device["device_token"]))
+    assert eff.status_code == 200, eff.text
+    body = eff.json()
+    resources = body["effective_policy"]["document"]["resources"]
+    ps = [r for r in resources if r.get("type") == "script.powershell"]
+    assert ps, resources
+    ps_res = ps[0]
+    assert isinstance(ps_res.get("detect_ref"), dict)
+    assert isinstance(ps_res.get("remediate_ref"), dict)
+    assert "detect" not in ps_res
+    assert "script" not in ps_res
+    assert "remediate" not in ps_res
+
+    # Device fetch endpoint returns script bodies and marks responses no-store.
+    det = client.get(
+        f"/api/v1/device/software-library/items/{item_id}/script?kind=detect",
+        headers=_device_headers(device["device_token"]),
+    )
+    assert det.status_code == 200, det.text
+    assert det.headers.get("Cache-Control") == "no-store"
+    det_body = det.json()
+    assert "exit 1" in det_body.get("script", "")
+    det_sha = hashlib.sha256(det_body["script"].encode("utf-8")).hexdigest()
+    assert det_body["sha256"] == det_sha
+    assert det.headers.get("ETag") is not None
+
+    inst = client.get(
+        f"/api/v1/device/software-library/items/{item_id}/script?kind=install",
+        headers=_device_headers(device["device_token"]),
+    )
+    assert inst.status_code == 200, inst.text
+    assert inst.headers.get("Cache-Control") == "no-store"
+    inst_body = inst.json()
+    assert "install" in inst_body.get("script", "")
+    inst_sha = hashlib.sha256(inst_body["script"].encode("utf-8")).hexdigest()
+    assert inst_body["sha256"] == inst_sha
+    etag = inst.headers.get("ETag")
+    assert etag is not None
+
+    # If-None-Match short-circuit (agent caching)
+    not_modified = client.get(
+        f"/api/v1/device/software-library/items/{item_id}/script?kind=install",
+        headers={**_device_headers(device["device_token"]), "If-None-Match": etag},
+    )
+    assert not_modified.status_code == 304
+
+
+def test_swlib_powershell_uses_script_refs_and_device_can_fetch_scripts(
+    client: TestClient, db
+) -> None:
+    tenant = _create_tenant_with_admin(db, name="t_pol_swlib_ps", admin_key="t-pol-swlib-ps")
+    headers = {"X-Admin-Key": "t-pol-swlib-ps", "X-Tenant-ID": str(tenant.id)}
+
+    item_id = uuid.uuid4()
+    db.add(
+        SoftwareLibraryItem(
+            id=item_id,
+            scope=SoftwareLibraryScope.tenant,
+            tenant_id=tenant.id,
+            name="LOB Tool",
+            publisher="Acme",
+            category="lob",
+            source_type=SoftwareSourceType.powershell,
+            ps_script="Write-Output 'install'; exit 0",
+            detect_script="exit 1",
+            install_timeout_seconds=60,
+            active=True,
+        )
+    )
+    db.commit()
+
+    policy = {
+        "name": "uses-lob-tool",
+        "description": "uses tenant swlib ps item",
+        "schema_version": "1.0",
+        "document": {
+            "resources": [
+                {
+                    "type": "software.library_item",
+                    "id": str(item_id),
+                    "ensure": "present",
+                }
+            ]
+        },
+        "is_active": True,
+    }
+    r = client.post("/api/v1/admin/policies", headers=headers, json=policy)
+    assert r.status_code == 200, r.text
+
+    tok = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    assert tok.status_code == 200, tok.text
+    enroll = client.post(
+        "/api/v1/enroll",
+        headers=headers,
+        json=_make_enroll_payload(tok.json()["token"], device_key="SWLIB-PS-1"),
+    )
+    assert enroll.status_code == 200, enroll.text
+    device = enroll.json()
+
+    assign = client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={
+            "device_id": device["device_id"],
+            "policy_name": "uses-lob-tool",
+            "priority": 10,
+            "mode": "enforce",
+        },
+    )
+    assert assign.status_code == 200, assign.text
+
+    eff = client.get("/api/v1/device/policy", headers=_device_headers(device["device_token"]))
+    assert eff.status_code == 200, eff.text
+    resources = eff.json()["effective_policy"]["document"]["resources"]
+
+    ps = next((r for r in resources if r.get("type") == "script.powershell"), None)
+    assert ps is not None
+    assert ps.get("id") == str(item_id)
+    assert isinstance(ps.get("detect_ref"), dict)
+    assert isinstance(ps.get("remediate_ref"), dict)
+    assert "detect" not in ps
+    assert "script" not in ps
+    assert "remediate" not in ps
+
+    # Device can fetch scripts via device-auth endpoint.
+    det = client.get(
+        f"/api/v1/device/software-library/items/{item_id}/script?kind=detect",
+        headers=_device_headers(device["device_token"]),
+    )
+    assert det.status_code == 200, det.text
+    assert det.headers.get("cache-control") == "no-store"
+    assert det.json().get("script") == "exit 1"
+
+    inst = client.get(
+        f"/api/v1/device/software-library/items/{item_id}/script?kind=install",
+        headers=_device_headers(device["device_token"]),
+    )
+    assert inst.status_code == 200, inst.text
+    assert inst.headers.get("cache-control") == "no-store"
+    assert "install" in inst.json().get("script", "")

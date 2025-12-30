@@ -130,6 +130,131 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _has_any_nonempty_str(d: dict[str, Any], *keys: str) -> bool:
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, str) and v.strip():
+            return True
+    return False
+
+
+def _hydrate_powershell_script_refs(
+    resources: list[dict[str, Any]],
+    *,
+    client: ApiClient,
+    run_log: str,
+    local_run_id: str,
+    http_log_fn: LogFn | None,
+) -> list[dict[str, Any]]:
+    """Replace detect_ref/remediate_ref with inline scripts.
+
+    Server-compiled policies can reference Software Library scripts by id to avoid
+    embedding script bodies in policy JSON. The agent resolves these references
+    just-in-time using device auth.
+    """
+
+    cache: dict[tuple[str, str], dict[str, str]] = {}
+
+    def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
+        key = (item_id, kind)
+        cached = cache.get(key)
+        extra_headers: dict[str, str] | None = None
+        if cached and cached.get("etag"):
+            extra_headers = {"If-None-Match": cached["etag"]}
+        try:
+            resp = client.request_json(
+                "GET",
+                f"/api/v1/device/software-library/items/{item_id}/script?kind={kind}",
+                retries=1,
+                expected_statuses={200, 304},
+                extra_headers=extra_headers,
+                log_fn=http_log_fn,
+                correlation_id=local_run_id,
+            )
+
+            # 304 = use cached content (agent-controlled cache, server sends no body).
+            if resp.status == 304 and cached and cached.get("script"):
+                return cached["script"]
+
+            data = resp.data
+            if isinstance(data, dict) and isinstance(data.get("script"), str):
+                script = str(data["script"])
+                sha_from_server = str(data.get("sha256") or "").strip()
+                sha_actual = hashlib.sha256(script.encode("utf-8")).hexdigest()
+
+                if sha_from_server and sha_from_server != sha_actual:
+                    raise RuntimeError("swlib script sha256 mismatch (server vs content)")
+                if expected_sha256 and expected_sha256 != sha_actual:
+                    raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
+
+                etag = resp.headers.get("ETag") or f'"{sha_actual}"'
+                cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
+                return script
+        except Exception as e:
+            log_event(
+                run_log,
+                {
+                    "ts": utcnow_iso(),
+                    "level": "warning",
+                    "event": "swlib_script_fetch_failed",
+                    "local_run_id": local_run_id,
+                    "correlation_id": local_run_id,
+                    "item_id": item_id,
+                    "kind": kind,
+                    "expected_sha256": expected_sha256,
+                    "error": str(e),
+                },
+            )
+        return None
+
+    for res in resources or []:
+        if not isinstance(res, dict):
+            continue
+        if (res.get("type") or "").strip() != "script.powershell":
+            continue
+
+        detect_ref = res.get("detect_ref")
+        remediate_ref = res.get("remediate_ref")
+
+        # Resolve detect script if not provided inline or as a path.
+        if isinstance(detect_ref, dict) and not (
+            _has_any_nonempty_str(res, "detect", "script", "check", "test")
+            or _has_any_nonempty_str(res, "detect_path", "detectPath", "path")
+        ):
+            item_id = str(detect_ref.get("id") or "").strip()
+            kind = str(detect_ref.get("kind") or "detect").strip().lower() or "detect"
+            expected_sha256 = str(detect_ref.get("sha256") or "").strip() or None
+            if item_id:
+                script = _fetch(item_id, kind, expected_sha256)
+                if isinstance(script, str) and script.strip():
+                    res["detect"] = script
+                    res.pop("detect_ref", None)
+
+        # Resolve remediation script if not provided inline or as a path.
+        if isinstance(remediate_ref, dict) and not (
+            _has_any_nonempty_str(res, "remediate", "remediation", "fix", "remediate_script")
+            or _has_any_nonempty_str(
+                res,
+                "remediate_path",
+                "remediatePath",
+                "remediation_path",
+                "remediationPath",
+                "fix_path",
+                "fixPath",
+            )
+        ):
+            item_id = str(remediate_ref.get("id") or "").strip()
+            kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
+            expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
+            if item_id:
+                script = _fetch(item_id, kind, expected_sha256)
+                if isinstance(script, str) and script.strip():
+                    res["remediate"] = script
+                    res.pop("remediate_ref", None)
+
+    return resources
+
+
 def enroll_device(
     server: str, enroll_token: str, device_key: str, tags: dict[str, Any], state_dir: str
 ) -> None:
@@ -289,6 +414,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     mode = pol.get("mode", "enforce") or "enforce"
     doc = pol.get("document") or {}
     resources = doc.get("resources") or []
+
+    # Resolve PowerShell script references (software library) into inline scripts.
+    if isinstance(resources, list) and resources:
+        resources = _hydrate_powershell_script_refs(
+            resources,
+            client=client,
+            run_log=run_log,
+            local_run_id=local_run_id,
+            http_log_fn=http_log,
+        )
 
     no_policy_assigned = (
         len(resources) == 0

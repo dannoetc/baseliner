@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from typing import Any, cast
 
@@ -7,6 +8,10 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import SoftwareLibraryItem, SoftwareLibraryScope, SoftwareSourceType
+
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _raw_session(db: Any) -> Session:
@@ -186,17 +191,31 @@ def expand_software_library_resource(
         }
         return [expanded], meta, []
 
-    # PowerShell: compile into a standard script.powershell resource.
+    # PowerShell: compile into a standard script.powershell resource, but do not inline scripts.
+    # The agent will fetch scripts on-demand using device auth.
     timeout = item.install_timeout_seconds or 600
-    detect = item.detect_script or "exit 1"
+
+    # Deterministic integrity: embed expected digests in the policy so the agent
+    # can verify fetched script bodies.
+    detect_script = item.detect_script or "exit 1"
+    install_script = (item.ps_script or "").strip()
+    uninstall_script = (item.ps_uninstall_script or "").strip()
+
     expanded_ps: dict[str, Any] = {
         "type": "script.powershell",
         "id": str(item.id),
         "name": item.name,
         "timeout_seconds": timeout,
-        "script": detect,
-        "remediate": item.ps_script or "",
+        "detect_ref": {"id": str(item.id), "kind": "detect", "sha256": _sha256(detect_script)},
+        "remediate_ref": {"id": str(item.id), "kind": "install", "sha256": _sha256(install_script)},
     }
+
+    if uninstall_script:
+        expanded_ps["uninstall_ref"] = {
+            "id": str(item.id),
+            "kind": "uninstall",
+            "sha256": _sha256(uninstall_script),
+        }
 
     meta = {
         "from": {"type": "software.library_item", "id": str(item.id)},

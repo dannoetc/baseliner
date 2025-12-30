@@ -50,13 +50,20 @@ class ApiClient:
         self.timeout_s = timeout_s
         self.correlation_id = correlation_id
 
-    def _headers(self, *, correlation_id: str | None = None) -> dict[str, str]:
+    def _headers(
+        self,
+        *,
+        correlation_id: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ) -> dict[str, str]:
         h = {"Accept": "application/json"}
         if self.device_token:
             h["Authorization"] = f"Bearer {self.device_token}"
         cid = correlation_id or self.correlation_id
         if cid:
             h["X-Correlation-ID"] = str(cid)
+        if extra_headers:
+            h.update(extra_headers)
         return h
 
     def _request_json(
@@ -90,7 +97,10 @@ class ApiClient:
                     method,
                     url,
                     json=payload,
-                    headers=self._headers(correlation_id=correlation_id),
+                    headers=self._headers(
+                        correlation_id=correlation_id,
+                        extra_headers=extra_headers,
+                    ),
                     timeout=self.timeout_s,
                 )
                 request_id = _request_id_from_headers(resp.headers)
@@ -152,6 +162,7 @@ class ApiClient:
         payload: Any | None = None,
         retries: int = 2,
         expected_statuses: set[int] | None = None,
+        extra_headers: dict[str, str] | None = None,
         log_fn: LogFn | None = None,
         correlation_id: str | None = None,
     ) -> ApiResponse:
@@ -183,7 +194,10 @@ class ApiClient:
                     method,
                     url,
                     json=payload,
-                    headers=self._headers(correlation_id=correlation_id),
+                    headers=self._headers(
+                        correlation_id=correlation_id,
+                        extra_headers=extra_headers,
+                    ),
                     timeout=self.timeout_s,
                 )
                 request_id = _request_id_from_headers(resp.headers)
@@ -201,11 +215,11 @@ class ApiClient:
                     },
                 )
 
-                # Treat 204 as a successful no-content response.
-                if resp.status_code == 204:
+                # Treat 204/304 as successful no-content responses.
+                if resp.status_code in {204, 304}:
                     return ApiResponse(
                         data=None,
-                        status=204,
+                        status=resp.status_code,
                         headers=dict(resp.headers),
                         request_id=request_id,
                     )

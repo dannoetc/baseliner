@@ -80,6 +80,13 @@ class SoftwareLibraryItemResponse(BaseModel):
     item: SoftwareLibraryItemDetail
 
 
+class SoftwareLibraryScriptResponse(BaseModel):
+    id: str
+    kind: Literal["detect", "install", "uninstall"]
+    script: str
+    sha256: str
+
+
 class SoftwareLibraryValidationResult(BaseModel):
     ok: bool
     errors: list[str] = []
