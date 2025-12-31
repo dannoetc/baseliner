@@ -240,6 +240,12 @@ def _hydrate_powershell_script_refs(
     local_run_id: str,
     http_log_fn: LogFn | None,
 ) -> list[dict[str, Any]]:
+    """Replace detect_ref/remediate_ref with inline scripts.
+
+    Server-compiled policies can reference Software Library scripts by id to avoid
+    embedding script bodies in policy JSON. The agent resolves these references
+    just-in-time using device auth.
+    """
     raw_cache = _load_swlib_script_cache(state_dir)
     cache_raw_entries = raw_cache.get("entries") if isinstance(raw_cache, dict) else None
     cache: dict[str, dict[str, Any]] = (
@@ -261,10 +267,20 @@ def _hydrate_powershell_script_refs(
             cache.pop(key, None)
             cache_changed = True
 
+    # Bound cache even if it was loaded huge.
+    _prune_cache()
+
     def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
         nonlocal cache_changed
         key = f"{item_id}:{kind}"
         cached = cache.get(key)
+        # If policy expects a sha256, but our cache doesn't match, treat as cache miss.
+        if cached and expected_sha256:
+            cached_sha = str(cached.get("sha256") or "").strip()
+            if not cached_sha or cached_sha != expected_sha256:
+                cache.pop(key, None)
+                cache_changed = True
+                cached = None
         extra_headers: dict[str, str] | None = None
         if cached and cached.get("etag"):
             extra_headers = {"If-None-Match": cached["etag"]}
@@ -295,14 +311,7 @@ def _hydrate_powershell_script_refs(
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
                 etag = resp.headers.get("ETag") or f'"{sha_actual}"'
-                cache[key] = {
-                    "script": script,
-                    "sha256": sha_actual,
-                    "etag": etag,
-                    "updated_at": utcnow_iso(),
-                }
-                cache_changed = True
-                _prune_cache()
+                cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
                 return script
         except Exception as e:
             log_event(
@@ -1096,6 +1105,17 @@ def _flush_queue(
 
 
 def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) -> dict[str, Any]:
+    """Lightweight 'I'm alive' run.
+
+    Behavior:
+      - Fetch /api/v1/device/policy (auth check + policy hash, updates last_seen_at server-side)
+      - POST /api/v1/device/reports with run_kind="heartbeat" (best-effort)
+      - Update local state + health.json
+
+    Returns a small dict:
+      {"ok": bool, "post_ok": bool, "policy_changed": bool, "effective_policy_hash": str|None}
+    """
+
     state = AgentState.load(state_dir)
     state.last_server_url = server
 
