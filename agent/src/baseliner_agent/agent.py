@@ -390,6 +390,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
         if pol_resp.status_code == 304:
             policy_not_modified = True
+            policy_http_status_final = pol_resp.status_code
             pol = None
             policy_hash = state.last_polled_policy_hash
             # Persist any ETag the server echoed back.
