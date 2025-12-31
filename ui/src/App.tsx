@@ -9,6 +9,7 @@ import DashboardPage from './pages/DashboardPage'
 import RunsPage from './pages/RunsPage'
 import ReportsPage from './pages/ReportsPage'
 import SettingsPage from './pages/SettingsPage'
+import SoftwareLibraryPage from './pages/SoftwareLibraryPage'
 import Shell from './layout/Shell'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -93,7 +94,18 @@ export default function App() {
         element={
           <RequireAuth>
             <Shell title="Runs">
-              <RunsPage />
+            <RunsPage />
+            </Shell>
+          </RequireAuth>
+        }
+      />
+
+      <Route
+        path="/software-library"
+        element={
+          <RequireAuth>
+            <Shell title="Software Library">
+              <SoftwareLibraryPage />
             </Shell>
           </RequireAuth>
         }
