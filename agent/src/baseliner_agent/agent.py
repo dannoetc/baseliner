@@ -98,6 +98,28 @@ def _canonical_policy_hash(pol: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _normalize_etag(value: Any | None) -> str | None:
+    if value is None:
+        return None
+    # requests/httpx may surface headers as a list in some edge cases; be defensive
+    if isinstance(value, list | tuple):
+        value = value[0] if value else None
+    if value is None:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    # strip weak validator prefix if present
+    if v.startswith("W/"):
+        v = v[2:].strip()
+    return v
+
+
+def _strong_etag_from_sha256(sha256: str) -> str:
+    # RFC 9110: entity-tags are quoted strings
+    return f'"{sha256}"'
+
+
 def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     fps: list[dict[str, Any]] = []
 
@@ -339,13 +361,67 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         )
 
     policy_request_id = None
+    policy_not_modified = False
+    policy_etag: str | None = None
+    policy_hash: str | None = None
     # Fetch effective policy (MUST NOT hard-crash the whole run)
     try:
-        pol_resp = client.get_json(
-            "/api/v1/device/policy", log_fn=http_log, correlation_id=local_run_id
+        extra = {}
+        if state.last_polled_policy_etag:
+            extra["If-None-Match"] = state.last_polled_policy_etag
+
+        pol_resp = client.request_json(
+            "GET",
+            "/api/v1/device/policy",
+            expected_statuses={200, 304},
+            correlation_id=local_run_id,
+            extra_headers=extra or None,
+            log_fn=http_log,
         )
-        pol = pol_resp.data
         policy_request_id = pol_resp.request_id
+        policy_etag = _normalize_etag(pol_resp.headers.get("etag"))
+
+        if pol_resp.status_code == 304:
+            policy_not_modified = True
+            pol = None
+            policy_hash = state.last_polled_policy_hash
+            # Persist any ETag the server echoed back.
+            if policy_etag:
+                state.last_polled_policy_etag = policy_etag
+
+            # A 304 means "snapshot unchanged", but if we haven't applied the
+            # current snapshot yet (or this is a forced run) we still need the
+            # full document to execute the run.
+            if force or (policy_hash and policy_hash != state.last_applied_policy_hash):
+                pol_resp2 = client.request_json(
+                    "GET",
+                    "/api/v1/device/policy",
+                    expected_statuses={200},
+                    correlation_id=local_run_id,
+                    log_fn=http_log,
+                )
+                policy_request_id = pol_resp2.request_id
+                policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
+                pol = pol_resp2.data
+                policy_not_modified = False  # we fetched the full body
+        else:
+            pol = pol_resp.data
+
+        if pol is not None:
+            policy_hash = (
+                pol.get("effectivePolicyHash")
+                or pol.get("effective_policy_hash")
+                or pol.get("effectivePolicy", {}).get("effectivePolicyHash")
+            )
+
+        # Update local cache markers (even when policy is unchanged)
+        state.last_policy_poll_at = utcnow_iso()
+        if policy_hash:
+            state.last_polled_policy_hash = str(policy_hash)
+            if not policy_etag:
+                policy_etag = f'"{policy_hash}"'
+        if policy_etag:
+            state.last_polled_policy_etag = policy_etag
     except Exception as e:
         run_ended_dt = datetime.now(timezone.utc)
         ended = run_ended_dt.isoformat()
@@ -408,6 +484,51 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             )
 
         print(f"[ERROR] {err}")
+        return
+
+    # Fast-path: if the server says the policy is Not Modified and we've already
+    # successfully applied that exact policy hash, skip the heavy run entirely.
+    if (
+        policy_not_modified
+        and policy_hash
+        and not force
+        and state.last_applied_policy_hash == policy_hash
+    ):
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "policy_not_modified_skip",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                "effective_policy_hash": policy_hash,
+                "etag": policy_etag,
+                "request_id": policy_request_id,
+            },
+        )
+
+        # Still report liveness to the server so UI can show the device is active.
+        client.post_json(
+            "/api/v1/device/report",
+            {
+                "kind": "heartbeat",
+                "status": "success",
+                "started_at": started,
+                "finished_at": utcnow_iso(),
+                "effective_policy_hash": policy_hash,
+                "items_total": 0,
+                "items_success": 0,
+                "items_failed": 0,
+                "summary": {
+                    "reason": "policy_not_modified",
+                    "etag": policy_etag,
+                },
+            },
+            log_fn=http_log,
+            correlation_id=local_run_id,
+        )
+        state.last_success_at = utcnow_iso()
         return
     server_hash = pol.get("effective_policy_hash")
     effective_hash = server_hash or _canonical_policy_hash(pol)
@@ -876,21 +997,54 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
     post_ok = False
     err: str | None = None
 
+    # Policy fetch metadata (used for tracing / health output)
+    policy_not_modified = False
+    policy_etag: str | None = None
+
     # Fetch policy (this updates last_seen_at server-side).
     try:
-        pol_resp = client.get_json("/api/v1/device/policy", retries=0, correlation_id=local_run_id)
-        pol = pol_resp.data or {}
-        effective_hash = pol.get("effective_policy_hash") or None
-        if not effective_hash:
-            effective_hash = _canonical_policy_hash(pol)
+        extra_headers: dict[str, str] | None = None
+        if state.last_polled_policy_etag:
+            extra_headers = {"If-None-Match": state.last_polled_policy_etag}
 
-        mode = (pol.get("mode") or None) if isinstance(pol, dict) else None
-        policy_doc = (pol.get("document") or {}) if isinstance(pol, dict) else {}
+        pol_resp = client.request_json(
+            "GET",
+            "/api/v1/device/policy",
+            correlation_id=local_run_id,
+            expected_statuses={200, 304},
+            extra_headers=extra_headers,
+            retries=0,
+        )
 
-        state.last_policy_poll_at = started
-        state.last_polled_policy_hash = effective_hash
-        state.last_http_ok_at = started
-        ok = True
+        if pol_resp.status_code == 304:
+            # Not Modified: do not assume we have a policy snapshot here.
+            effective_hash = state.last_polled_policy_hash
+            state.last_policy_poll_at = started
+            state.last_http_ok_at = started
+            etag = _normalize_etag(pol_resp.headers.get("etag"))
+            if etag:
+                state.last_polled_policy_etag = etag
+            policy_not_modified = True
+            policy_etag = etag
+            ok = True
+        else:
+            pol = pol_resp.data or {}
+            effective_hash = pol.get("effective_policy_hash") or None
+            if not effective_hash:
+                effective_hash = _canonical_policy_hash(pol)
+
+            mode = (pol.get("mode") or None) if isinstance(pol, dict) else None
+            policy_doc = (pol.get("document") or {}) if isinstance(pol, dict) else {}
+
+            state.last_policy_poll_at = started
+            state.last_polled_policy_hash = effective_hash
+            state.last_http_ok_at = started
+            etag = _normalize_etag(pol_resp.headers.get("etag"))
+            if etag:
+                state.last_polled_policy_etag = etag
+            policy_not_modified = False
+            policy_etag = etag
+            ok = True
     except Exception as e:
         err = str(e)
         ended = utcnow_iso()
@@ -934,6 +1088,8 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             "run_kind": "heartbeat",
             "duration_ms": duration_ms,
             "policy_changed": bool(policy_changed),
+            "policy_cache": "not_modified" if policy_not_modified else "fetched",
+            "policy_etag": policy_etag,
             "items_total": 0,
             "items_failed": 0,
             "items_changed": 0,
@@ -947,6 +1103,8 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
                 "data": {
                     "effective_policy_hash": effective_hash,
                     "policy_changed": bool(policy_changed),
+                    "policy_cache": "not_modified" if policy_not_modified else "fetched",
+                    "policy_etag": policy_etag,
                     "mode": mode,
                 },
             }

@@ -49,6 +49,10 @@ class AgentState:
     last_heartbeat_status: str | None = None
     last_policy_poll_at: str | None = None
     last_polled_policy_hash: str | None = None
+    # Strong ETag (including quotes) from /api/v1/device/policy.
+    # Used for conditional GET (If-None-Match) to avoid re-downloading the policy
+    # when it is unchanged.
+    last_polled_policy_etag: str | None = None
 
     # Most recent run status/exit (best-effort; useful for debugging)
     last_run_status: str | None = None  # "succeeded"/"failed" etc
@@ -99,6 +103,7 @@ class AgentState:
         st.last_heartbeat_status = data.get("last_heartbeat_status")
         st.last_policy_poll_at = data.get("last_policy_poll_at")
         st.last_polled_policy_hash = data.get("last_polled_policy_hash")
+        st.last_polled_policy_etag = data.get("last_polled_policy_etag")
         st.last_run_status = data.get("last_run_status")
         st.last_run_exit = data.get("last_run_exit")
         st.last_server_url = data.get("last_server_url")
