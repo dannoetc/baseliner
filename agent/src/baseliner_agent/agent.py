@@ -171,6 +171,34 @@ def _policy_cache_path(state_dir: str | Path) -> Path:
     return Path(state_dir) / "policy_cache.json"
 
 
+def _swlib_script_cache_path(state_dir: str | Path) -> Path:
+    return Path(state_dir) / "swlib_script_cache.json"
+
+
+def _write_swlib_script_cache(state_dir: str | Path, cache: dict[str, Any]) -> None:
+    path = _swlib_script_cache_path(state_dir)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(
+        json.dumps(cache, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
+def _load_swlib_script_cache(state_dir: str | Path) -> dict[str, Any]:
+    path = _swlib_script_cache_path(state_dir)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        return {}
+    return {}
+
+
 def _write_policy_cache(state_dir: str | Path, policy: dict[str, Any]) -> None:
     path = _policy_cache_path(state_dir)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -206,15 +234,36 @@ def _has_any_nonempty_str(d: dict[str, Any], *keys: str) -> bool:
 def _hydrate_powershell_script_refs(
     resources: list[dict[str, Any]],
     *,
+    state_dir: str | Path,
     client: ApiClient,
     run_log: Path,
     local_run_id: str,
     http_log_fn: LogFn | None,
 ) -> list[dict[str, Any]]:
-    cache: dict[tuple[str, str], dict[str, str]] = {}
+    raw_cache = _load_swlib_script_cache(state_dir)
+    cache_raw_entries = raw_cache.get("entries") if isinstance(raw_cache, dict) else None
+    cache: dict[str, dict[str, Any]] = (
+        {k: v for k, v in cache_raw_entries.items() if isinstance(v, dict)}
+        if isinstance(cache_raw_entries, dict)
+        else {}
+    )
+    cache_changed = False
+
+    def _prune_cache(limit: int = 100) -> None:
+        nonlocal cache_changed, cache
+        if len(cache) <= limit:
+            return
+        sorted_items = sorted(
+            cache.items(),
+            key=lambda kv: str(kv[1].get("updated_at") or ""),
+        )
+        for key, _ in sorted_items[:-limit]:
+            cache.pop(key, None)
+            cache_changed = True
 
     def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
-        key = (item_id, kind)
+        nonlocal cache_changed
+        key = f"{item_id}:{kind}"
         cached = cache.get(key)
         extra_headers: dict[str, str] | None = None
         if cached and cached.get("etag"):
@@ -246,7 +295,14 @@ def _hydrate_powershell_script_refs(
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
                 etag = resp.headers.get("ETag") or f'"{sha_actual}"'
-                cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
+                cache[key] = {
+                    "script": script,
+                    "sha256": sha_actual,
+                    "etag": etag,
+                    "updated_at": utcnow_iso(),
+                }
+                cache_changed = True
+                _prune_cache()
                 return script
         except Exception as e:
             log_event(
@@ -309,6 +365,12 @@ def _hydrate_powershell_script_refs(
                 if isinstance(script, str) and script.strip():
                     res["remediate"] = script
                     res.pop("remediate_ref", None)
+
+    if cache_changed:
+        try:
+            _write_swlib_script_cache(state_dir, {"entries": cache})
+        except Exception:
+            pass
 
     return resources
 
@@ -622,6 +684,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     if isinstance(resources, list) and resources:
         resources = _hydrate_powershell_script_refs(
             resources,
+            state_dir=state_dir,
             client=client,
             run_log=run_log,
             local_run_id=local_run_id,
