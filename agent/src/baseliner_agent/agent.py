@@ -316,6 +316,11 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     local_run_id = str(uuid.uuid4())
     token = state.load_device_token(state_dir)
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
+    tracked_http_requests = 0
+    policy_refetched_after_304 = False
+    policy_http_status_initial: int | None = None
+    policy_http_status_final: int | None = None
+    used_skip_fast_path = False
     started = utcnow_iso()
     run_started_dt = datetime.fromisoformat(started)
     run_log = new_run_log_path(state_dir, started, local_run_id)
@@ -378,11 +383,14 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             extra_headers=extra or None,
             log_fn=http_log,
         )
+        tracked_http_requests += 1
+        policy_http_status_initial = pol_resp.status_code
         policy_request_id = pol_resp.request_id
         policy_etag = _normalize_etag(pol_resp.headers.get("etag"))
 
         if pol_resp.status_code == 304:
             policy_not_modified = True
+            policy_http_status_final = pol_resp.status_code
             pol = None
             policy_hash = state.last_polled_policy_hash
             # Persist any ETag the server echoed back.
@@ -400,12 +408,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                     correlation_id=local_run_id,
                     log_fn=http_log,
                 )
+                tracked_http_requests += 1
+                policy_http_status_final = pol_resp2.status_code
                 policy_request_id = pol_resp2.request_id
                 policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
                 pol = pol_resp2.data
+                policy_refetched_after_304 = True
                 policy_not_modified = False  # we fetched the full body
         else:
             pol = pol_resp.data
+            policy_http_status_final = pol_resp.status_code
 
         if pol is not None:
             policy_hash = (
@@ -494,6 +506,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         and not force
         and state.last_applied_policy_hash == policy_hash
     ):
+        used_skip_fast_path = True
         log_event(
             run_log,
             {
@@ -505,6 +518,13 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "effective_policy_hash": policy_hash,
                 "etag": policy_etag,
                 "request_id": policy_request_id,
+                "policy_http_status_initial": policy_http_status_initial,
+                "policy_http_status_final": policy_http_status_final,
+                "policy_not_modified": policy_not_modified,
+                "policy_refetched_after_304": policy_refetched_after_304,
+                "policy_hash_present": bool(policy_hash),
+                "used_skip_fast_path": used_skip_fast_path,
+                "tracked_http_requests": tracked_http_requests,
             },
         )
 
@@ -528,6 +548,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             log_fn=http_log,
             correlation_id=local_run_id,
         )
+        tracked_http_requests += 1
         state.last_success_at = utcnow_iso()
         return
 
@@ -539,9 +560,12 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             correlation_id=local_run_id,
             log_fn=http_log,
         )
+        tracked_http_requests += 1
+        policy_http_status_final = pol_resp2.status_code
         policy_request_id = pol_resp2.request_id
         policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
         pol = pol_resp2.data
+        policy_refetched_after_304 = True
         if isinstance(pol, dict):
             new_hash = (
                 pol.get("effectivePolicyHash")
@@ -595,6 +619,13 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "policy_id": pol_data.get("policy_id"),
             "policy_name": pol_data.get("policy_name"),
             "request_id": policy_request_id,
+            "policy_http_status_initial": policy_http_status_initial,
+            "policy_http_status_final": policy_http_status_final,
+            "policy_not_modified": policy_not_modified,
+            "policy_refetched_after_304": policy_refetched_after_304,
+            "policy_hash_present": bool(policy_hash),
+            "used_skip_fast_path": used_skip_fast_path,
+            "tracked_http_requests": tracked_http_requests,
         },
     )
 
@@ -794,6 +825,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             log_fn=http_log,
             correlation_id=local_run_id,
         )
+        tracked_http_requests += 1
         run_id = resp.data.get("run_id")
         report_request_id = resp.request_id
         print(f"[OK] Posted report run_id={run_id}")
