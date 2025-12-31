@@ -11,7 +11,8 @@ from baseliner_server.db.models import (
     User,
 )
 from sqlalchemy.orm import sessionmaker
-from test_auth_oidc import configure_oidc, make_token
+
+from .test_auth_oidc import configure_oidc, make_token
 
 
 def _create_user(db, email: str, *, issuer: str | None = None, subject: str | None = None) -> User:

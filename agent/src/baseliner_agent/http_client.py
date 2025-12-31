@@ -62,9 +62,9 @@ class ApiClient:
     def _require_requests(self) -> Any:
         if requests is None:
             raise RuntimeError(
-            "The 'requests' package is required for Baseliner agent HTTP operations. "
-            "Install it (pip install requests) or include it in the agent environment."
-        )
+                "The 'requests' package is required for Baseliner agent HTTP operations. "
+                "Install it (pip install requests) or include it in the agent environment."
+            )
         return requests
 
     def _headers(
