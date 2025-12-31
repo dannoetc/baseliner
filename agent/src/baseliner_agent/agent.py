@@ -167,16 +167,31 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _policy_cache_path(state_dir: str | Path) -> Path:
+def _cache_suffix_for_server(server: str) -> str:
+    normalized = str(server).strip().lower().rstrip("/")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+
+
+def _policy_cache_path(state_dir: str | Path, server: str) -> Path:
+    suffix = _cache_suffix_for_server(server)
+    return Path(state_dir) / f"policy_cache_{suffix}.json"
+
+
+def _legacy_policy_cache_path(state_dir: str | Path) -> Path:
     return Path(state_dir) / "policy_cache.json"
 
 
-def _swlib_script_cache_path(state_dir: str | Path) -> Path:
+def _swlib_script_cache_path(state_dir: str | Path, server: str) -> Path:
+    suffix = _cache_suffix_for_server(server)
+    return Path(state_dir) / f"swlib_script_cache_{suffix}.json"
+
+
+def _legacy_swlib_script_cache_path(state_dir: str | Path) -> Path:
     return Path(state_dir) / "swlib_script_cache.json"
 
 
-def _write_swlib_script_cache(state_dir: str | Path, cache: dict[str, Any]) -> None:
-    path = _swlib_script_cache_path(state_dir)
+def _write_swlib_script_cache(state_dir: str | Path, server: str, cache: dict[str, Any]) -> None:
+    path = _swlib_script_cache_path(state_dir, server)
     tmp = path.with_suffix(path.suffix + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(
@@ -186,21 +201,28 @@ def _write_swlib_script_cache(state_dir: str | Path, cache: dict[str, Any]) -> N
     tmp.replace(path)
 
 
-def _load_swlib_script_cache(state_dir: str | Path) -> dict[str, Any]:
-    path = _swlib_script_cache_path(state_dir)
-    if not path.exists():
+def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
+    path = _swlib_script_cache_path(state_dir, server)
+    fallback_path = _legacy_swlib_script_cache_path(state_dir)
+    chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
+    if chosen_path is None:
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(chosen_path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
+            if chosen_path == fallback_path:
+                try:
+                    _write_swlib_script_cache(state_dir, server, data)
+                except Exception:
+                    pass
             return data
     except Exception:
         return {}
     return {}
 
 
-def _write_policy_cache(state_dir: str | Path, policy: dict[str, Any]) -> None:
-    path = _policy_cache_path(state_dir)
+def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
+    path = _policy_cache_path(state_dir, server)
     tmp = path.with_suffix(path.suffix + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_text(
@@ -210,13 +232,20 @@ def _write_policy_cache(state_dir: str | Path, policy: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _load_policy_cache(state_dir: str | Path) -> dict[str, Any] | None:
-    path = _policy_cache_path(state_dir)
-    if not path.exists():
+def _load_policy_cache(state_dir: str | Path, server: str) -> dict[str, Any] | None:
+    path = _policy_cache_path(state_dir, server)
+    fallback_path = _legacy_policy_cache_path(state_dir)
+    chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
+    if chosen_path is None:
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(chosen_path.read_text(encoding="utf-8"))
         if isinstance(data, dict):
+            if chosen_path == fallback_path:
+                try:
+                    _write_policy_cache(state_dir, server, data)
+                except Exception:
+                    pass
             return data
     except Exception:
         return None
@@ -235,6 +264,7 @@ def _hydrate_powershell_script_refs(
     resources: list[dict[str, Any]],
     *,
     state_dir: str | Path,
+    server: str,
     client: ApiClient,
     run_log: Path,
     local_run_id: str,
@@ -246,7 +276,7 @@ def _hydrate_powershell_script_refs(
     embedding script bodies in policy JSON. The agent resolves these references
     just-in-time using device auth.
     """
-    raw_cache = _load_swlib_script_cache(state_dir)
+    raw_cache = _load_swlib_script_cache(state_dir, server)
     cache_raw_entries = raw_cache.get("entries") if isinstance(raw_cache, dict) else None
     cache: dict[str, dict[str, Any]] = (
         {k: v for k, v in cache_raw_entries.items() if isinstance(v, dict)}
@@ -377,7 +407,7 @@ def _hydrate_powershell_script_refs(
 
     if cache_changed:
         try:
-            _write_swlib_script_cache(state_dir, {"entries": cache})
+            _write_swlib_script_cache(state_dir, server, {"entries": cache})
         except Exception:
             pass
 
@@ -509,7 +539,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
         if pol_resp.status_code != 304 and isinstance(pol, dict):
             try:
-                _write_policy_cache(state_dir, pol)
+                _write_policy_cache(state_dir, server, pol)
             except Exception:
                 pass
 
@@ -647,7 +677,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     # snapshot yet (or this is a forced run) we still need the full document to
     # execute the run.
     if policy_not_modified and pol is None:
-        cached_pol = _load_policy_cache(state_dir)
+        cached_pol = _load_policy_cache(state_dir, server)
         if cached_pol is not None:
             pol = cached_pol
             policy_used_local_cache = True
@@ -674,7 +704,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 if new_hash:
                     policy_hash = new_hash
                 try:
-                    _write_policy_cache(state_dir, pol)
+                    _write_policy_cache(state_dir, server, pol)
                 except Exception:
                     pass
             policy_not_modified = False
@@ -694,6 +724,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         resources = _hydrate_powershell_script_refs(
             resources,
             state_dir=state_dir,
+            server=server,
             client=client,
             run_log=run_log,
             local_run_id=local_run_id,
