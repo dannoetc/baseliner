@@ -316,6 +316,11 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     local_run_id = str(uuid.uuid4())
     token = state.load_device_token(state_dir)
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
+    tracked_http_requests = 0
+    policy_refetched_after_304 = False
+    policy_http_status_initial: int | None = None
+    policy_http_status_final: int | None = None
+    used_skip_fast_path = False
     started = utcnow_iso()
     run_started_dt = datetime.fromisoformat(started)
     run_log = new_run_log_path(state_dir, started, local_run_id)
@@ -378,6 +383,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             extra_headers=extra or None,
             log_fn=http_log,
         )
+        tracked_http_requests += 1
+        policy_http_status_initial = pol_resp.status_code
         policy_request_id = pol_resp.request_id
         policy_etag = _normalize_etag(pol_resp.headers.get("etag"))
 
@@ -400,12 +407,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                     correlation_id=local_run_id,
                     log_fn=http_log,
                 )
+                tracked_http_requests += 1
+                policy_http_status_final = pol_resp2.status_code
                 policy_request_id = pol_resp2.request_id
                 policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
                 pol = pol_resp2.data
+                policy_refetched_after_304 = True
                 policy_not_modified = False  # we fetched the full body
         else:
             pol = pol_resp.data
+            policy_http_status_final = pol_resp.status_code
 
         if pol is not None:
             policy_hash = (
@@ -494,6 +505,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         and not force
         and state.last_applied_policy_hash == policy_hash
     ):
+        used_skip_fast_path = True
         log_event(
             run_log,
             {
@@ -505,6 +517,13 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "effective_policy_hash": policy_hash,
                 "etag": policy_etag,
                 "request_id": policy_request_id,
+                "policy_http_status_initial": policy_http_status_initial,
+                "policy_http_status_final": policy_http_status_final,
+                "policy_not_modified": policy_not_modified,
+                "policy_refetched_after_304": policy_refetched_after_304,
+                "policy_hash_present": bool(policy_hash),
+                "used_skip_fast_path": used_skip_fast_path,
+                "tracked_http_requests": tracked_http_requests,
             },
         )
 
@@ -528,13 +547,42 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             log_fn=http_log,
             correlation_id=local_run_id,
         )
+        tracked_http_requests += 1
         state.last_success_at = utcnow_iso()
         return
-    server_hash = pol.get("effective_policy_hash")
-    effective_hash = server_hash or _canonical_policy_hash(pol)
 
-    mode = pol.get("mode", "enforce") or "enforce"
-    doc = pol.get("document") or {}
+    if policy_not_modified and pol is None:
+        pol_resp2 = client.request_json(
+            "GET",
+            "/api/v1/device/policy",
+            expected_statuses={200},
+            correlation_id=local_run_id,
+            log_fn=http_log,
+        )
+        tracked_http_requests += 1
+        policy_http_status_final = pol_resp2.status_code
+        policy_request_id = pol_resp2.request_id
+        policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
+        pol = pol_resp2.data
+        policy_refetched_after_304 = True
+        if isinstance(pol, dict):
+            new_hash = (
+                pol.get("effectivePolicyHash")
+                or pol.get("effective_policy_hash")
+                or pol.get("effectivePolicy", {}).get("effectivePolicyHash")
+            )
+            if new_hash:
+                policy_hash = new_hash
+        policy_not_modified = False
+    pol_data: dict[str, Any] = pol if isinstance(pol, dict) else {}
+
+    server_hash = pol_data.get("effective_policy_hash")
+    effective_hash = server_hash or _canonical_policy_hash(pol_data)
+
+    mode = pol_data.get("mode", "enforce") or "enforce"
+    doc: dict[str, Any] = pol_data.get("document") or {}
+    if not isinstance(doc, dict):
+        doc = {}
     resources = doc.get("resources") or []
 
     # Resolve PowerShell script references (software library) into inline scripts.
@@ -549,9 +597,9 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
     no_policy_assigned = (
         len(resources) == 0
-        and not pol.get("policy_name")
-        and not pol.get("policy_id")
-        and not (pol.get("sources") or [])
+        and not pol_data.get("policy_name")
+        and not pol_data.get("policy_id")
+        and not (pol_data.get("sources") or [])
     )
 
     log_event(
@@ -567,9 +615,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "run_kind": "apply",
             "resources_count": len(resources),
             "no_policy_assigned": bool(no_policy_assigned),
-            "policy_id": pol.get("policy_id"),
-            "policy_name": pol.get("policy_name"),
+            "policy_id": pol_data.get("policy_id"),
+            "policy_name": pol_data.get("policy_name"),
             "request_id": policy_request_id,
+            "policy_http_status_initial": policy_http_status_initial,
+            "policy_http_status_final": policy_http_status_final,
+            "policy_not_modified": policy_not_modified,
+            "policy_refetched_after_304": policy_refetched_after_304,
+            "policy_hash_present": bool(policy_hash),
+            "used_skip_fast_path": used_skip_fast_path,
+            "tracked_http_requests": tracked_http_requests,
         },
     )
 
@@ -707,8 +762,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "effective_policy_hash": effective_hash,
         "run_kind": "apply",
         "policy_snapshot": {
-            "policy_id": pol.get("policy_id"),
-            "policy_name": pol.get("policy_name"),
+            "policy_id": pol_data.get("policy_id"),
+            "policy_name": pol_data.get("policy_name"),
             "effective_policy_hash": effective_hash,
             "run_kind": "apply",
         },
@@ -769,6 +824,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             log_fn=http_log,
             correlation_id=local_run_id,
         )
+        tracked_http_requests += 1
         run_id = resp.data.get("run_id")
         report_request_id = resp.request_id
         print(f"[OK] Posted report run_id={run_id}")
