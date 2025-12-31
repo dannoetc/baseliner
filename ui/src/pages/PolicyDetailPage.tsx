@@ -2,12 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Badge,
+  Accordion,
   Box,
   Button,
-  Card,
   Group,
-  MultiSelect,
+  NumberInput,
+  Select,
   Stack,
   Switch,
   Tabs,
@@ -17,6 +17,7 @@ import {
   Title
 } from '@mantine/core'
 import { api } from '../lib/api'
+import { loadSession } from '../lib/auth'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -26,32 +27,73 @@ type WingetResource = {
   type: 'winget.package'
   resource_id: string
   package_id: string
+  ensure?: 'present' | 'absent'
   version?: string
+  allow_upgrade?: boolean
+}
+
+type ScriptRef = {
+  id: string
+  kind?: string
+  sha256?: string
 }
 
 type ScriptResource = {
   type: 'script.powershell'
   resource_id: string
+  name?: string
   detect?: string
   remediate?: string
-  detect_ref?: { id?: string; sha256?: string } | null
-  remediate_ref?: { id?: string; sha256?: string } | null
+  detect_ref?: ScriptRef
+  remediate_ref?: ScriptRef
+}
+
+type RegistryResource = {
+  type: 'registry.dword'
+  resource_id: string
+  path: string
+  name: string
+  value: number
+  ensure?: 'present' | 'absent'
 }
 
 type PolicyDocument = {
-  resources?: (WingetResource | ScriptResource)[]
+  resources?: (WingetResource | ScriptResource | RegistryResource)[]
   [key: string]: any
+}
+
+type LibraryItem = {
+  id: string
+  name: string
+  kind?: string
+  sha256_detect?: string
+  sha256_install?: string
+  sha256_uninstall?: string
+  updated_at?: string
+  source?: 'tenant' | 'global'
 }
 
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
   const nav = useNavigate()
   const isNew = policyId === 'new'
+  const session = loadSession()
 
   const q = useQuery({
     queryKey: ['policy', policyId],
     enabled: !!policyId && !isNew,
     queryFn: () => api.getPolicy(policyId!)
+  })
+
+  const tenantLibrary = useQuery({
+    queryKey: ['software-library', 'tenant', session?.tenantId],
+    enabled: !!session?.tenantId,
+    queryFn: () => api.listTenantSoftwareLibrary({ limit: 100, offset: 0 })
+  })
+
+  const globalLibrary = useQuery({
+    queryKey: ['software-library', 'global'],
+    queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
   const [name, setName] = useState('')
@@ -62,9 +104,8 @@ export default function PolicyDetailPage() {
   const [documentText, setDocumentText] = useState(pretty({ resources: [] }))
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [status, setStatus] = useState<string>('')
+  const [resourceType, setResourceType] = useState<string | null>(null)
   const resourceCounter = useRef(1)
-  const [softwareLibrary, setSoftwareLibrary] = useState<Record<string, boolean>>({})
-  const [pendingResources, setPendingResources] = useState<string[]>([])
 
   useEffect(() => {
     if (!q.data) return
@@ -80,13 +121,6 @@ export default function PolicyDetailPage() {
     setDocumentValue(normalizedDoc)
     setDocumentText(pretty(normalizedDoc))
     setJsonError(null)
-    const initialLibraryState: Record<string, boolean> = {}
-    normalizedDoc.resources?.forEach((r) => {
-      if (r.type === 'script.powershell') {
-        initialLibraryState[r.resource_id] = !!(r.detect_ref || r.remediate_ref)
-      }
-    })
-    setSoftwareLibrary(initialLibraryState)
   }, [q.data])
 
   const parsedDoc = useMemo(() => {
@@ -95,6 +129,20 @@ export default function PolicyDetailPage() {
   }, [documentValue, jsonError])
 
   const resources = useMemo(() => documentValue.resources ?? [], [documentValue.resources])
+
+  const combinedLibrary: LibraryItem[] = useMemo(() => {
+    const tenantItems = (tenantLibrary.data?.items || []).map((item) => ({ ...item, source: 'tenant' as const }))
+    const globalItems = (globalLibrary.data?.items || []).map((item) => ({ ...item, source: 'global' as const }))
+    return [...tenantItems, ...globalItems]
+  }, [tenantLibrary.data?.items, globalLibrary.data?.items])
+
+  const libraryById = useMemo(() => {
+    const map = new Map<string, LibraryItem>()
+    combinedLibrary.forEach((item) => {
+      map.set(item.id, item)
+    })
+    return map
+  }, [combinedLibrary])
 
   const syncDocument = (doc: PolicyDocument) => {
     const normalizedDoc = {
@@ -120,79 +168,66 @@ export default function PolicyDetailPage() {
     }
   }
 
-  const addResource = (type: string) => {
-    const resourceId = `${type}-${resourceCounter.current++}`
-    let resource: WingetResource | ScriptResource
-    if (type === 'winget.package') {
+  const addResource = () => {
+    if (!resourceType) return
+    const resourceId = `${resourceType}-${resourceCounter.current++}`
+    let resource: WingetResource | ScriptResource | RegistryResource
+
+    if (resourceType === 'winget.package') {
       resource = {
         type: 'winget.package',
         resource_id: resourceId,
         package_id: '',
-        version: ''
+        ensure: 'present',
+        version: '',
+        allow_upgrade: true
+      }
+    } else if (resourceType === 'registry.dword') {
+      resource = {
+        type: 'registry.dword',
+        resource_id: resourceId,
+        path: '',
+        name: '',
+        value: 0,
+        ensure: 'present'
       }
     } else {
       resource = {
         type: 'script.powershell',
         resource_id: resourceId,
+        name: '',
         detect: '',
         remediate: ''
       }
     }
-    const next = [...resources, resource]
-    syncDocument({ ...documentValue, resources: next })
-    if (resource.type === 'script.powershell') {
-      setSoftwareLibrary((prev) => ({ ...prev, [resourceId]: false }))
-    }
+
+    syncDocument({ ...documentValue, resources: [...resources, resource] })
   }
 
   const removeResource = (resourceId: string) => {
     const confirmed = window.confirm('Remove this resource?')
     if (!confirmed) return
     const next = resources.filter((r) => r.resource_id !== resourceId)
-    const { [resourceId]: _, ...rest } = softwareLibrary
     syncDocument({ ...documentValue, resources: next })
-    setSoftwareLibrary(rest)
   }
 
   const updateResource = (
     resourceId: string,
-    updates: Partial<WingetResource> | Partial<ScriptResource>
+    updates: Partial<WingetResource> | Partial<ScriptResource> | Partial<RegistryResource>
   ) => {
     const next = resources.map((r) =>
-      r.resource_id === resourceId ? ({ ...r, ...(updates as any) } as WingetResource | ScriptResource) : r
+      r.resource_id === resourceId ? ({ ...r, ...(updates as any) } as any) : r
     )
     syncDocument({ ...documentValue, resources: next })
   }
 
-  const toggleSoftwareLibrary = (resource: ScriptResource, enabled: boolean) => {
-    setSoftwareLibrary((prev) => ({ ...prev, [resource.resource_id]: enabled }))
-    if (enabled) {
-      updateResource(resource.resource_id, {
-        detect: undefined,
-        remediate: undefined,
-        detect_ref: { id: '', sha256: '' },
-        remediate_ref: { id: '', sha256: '' }
-      })
-    } else {
-      updateResource(resource.resource_id, {
-        detect_ref: undefined,
-        remediate_ref: undefined,
-        detect: resource.detect || '',
-        remediate: resource.remediate || ''
-      })
-    }
-  }
-
-  const updateScriptRef = (
-    resource: ScriptResource,
-    field: 'detect_ref' | 'remediate_ref',
-    refField: 'id' | 'sha256',
-    value: string
-  ) => {
-    const currentRef = resource[field] || { id: '', sha256: '' }
-    updateResource(resource.resource_id, {
-      [field]: { ...currentRef, [refField]: value }
-    } as Partial<ScriptResource>)
+  const libraryOptions = (kind: string) => {
+    return combinedLibrary
+      .filter((item) => !kind || item.kind === kind)
+      .map((item) => ({
+        value: item.id,
+        label: `${item.name} (${item.kind || 'unknown'})${item.source ? ` [${item.source}]` : ''}`
+      }))
   }
 
   const m = useMutation({
@@ -225,15 +260,183 @@ export default function PolicyDetailPage() {
   if (!isNew && q.isLoading) return <Text>Loading…</Text>
   if (!isNew && q.isError) return <Text>{JSON.stringify(q.error)}</Text>
 
-  const resourceOptions = [
-    { value: 'winget.package', label: 'winget.package' },
-    { value: 'script.powershell', label: 'script.powershell' }
-  ]
-
-  const summary = {
-    resources: resources.length,
-    mode: (documentValue as any)?.mode || 'n/a'
+  const handleScriptRefChange = (
+    resource: ScriptResource,
+    field: 'detect_ref' | 'remediate_ref',
+    value: string | null,
+    kind: string
+  ) => {
+    if (!value) {
+      updateResource(resource.resource_id, { [field]: undefined } as Partial<ScriptResource>)
+      return
+    }
+    const item = libraryById.get(value)
+    const shaField = kind === 'detect' ? item?.sha256_detect : item?.sha256_install || item?.sha256_uninstall
+    updateResource(resource.resource_id, {
+      [field]: {
+        id: value,
+        kind: item?.kind || kind,
+        sha256: shaField
+      }
+    } as Partial<ScriptResource>)
   }
+
+  const renderWinget = (resource: WingetResource) => (
+    <Stack gap="sm">
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Package ID"
+        value={resource.package_id}
+        onChange={(e) => updateResource(resource.resource_id, { package_id: e.currentTarget.value })}
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+      <TextInput
+        label="Version"
+        value={resource.version || ''}
+        onChange={(e) => updateResource(resource.resource_id, { version: e.currentTarget.value })}
+      />
+      <Switch
+        label="Allow upgrade"
+        checked={resource.allow_upgrade ?? false}
+        onChange={(e) => updateResource(resource.resource_id, { allow_upgrade: e.currentTarget.checked })}
+      />
+    </Stack>
+  )
+
+  const renderScript = (resource: ScriptResource) => {
+    const useDetectRef = !!resource.detect_ref
+    const useRemediateRef = !!resource.remediate_ref
+
+    return (
+      <Stack gap="sm">
+        <TextInput
+          label="Resource ID"
+          value={resource.resource_id}
+          onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Name"
+          value={resource.name || ''}
+          onChange={(e) => updateResource(resource.resource_id, { name: e.currentTarget.value })}
+        />
+
+        <Stack gap="xs">
+          <Group justify="space-between" align="center">
+            <Text fw={500}>Detect</Text>
+            <Switch
+              label="Use Software Library ref"
+              checked={useDetectRef}
+              onChange={(e) =>
+                e.currentTarget.checked
+                  ? updateResource(resource.resource_id, {
+                      detect: undefined,
+                      detect_ref: { id: '', kind: 'detect', sha256: undefined }
+                    })
+                  : updateResource(resource.resource_id, { detect_ref: undefined, detect: resource.detect || '' })
+              }
+            />
+          </Group>
+          {useDetectRef ? (
+            <Select
+              label="Detect reference"
+              placeholder="Select library item"
+              data={libraryOptions('detect')}
+              value={resource.detect_ref?.id || ''}
+              onChange={(value) => handleScriptRefChange(resource, 'detect_ref', value, 'detect')}
+              searchable
+              clearable
+            />
+          ) : (
+            <Textarea
+              label="Detect"
+              minRows={3}
+              value={resource.detect || ''}
+              onChange={(e) => updateResource(resource.resource_id, { detect: e.currentTarget.value })}
+            />
+          )}
+        </Stack>
+
+        <Stack gap="xs">
+          <Group justify="space-between" align="center">
+            <Text fw={500}>Remediate</Text>
+            <Switch
+              label="Use Software Library ref"
+              checked={useRemediateRef}
+              onChange={(e) =>
+                e.currentTarget.checked
+                  ? updateResource(resource.resource_id, {
+                      remediate: undefined,
+                      remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
+                    })
+                  : updateResource(resource.resource_id, {
+                      remediate_ref: undefined,
+                      remediate: resource.remediate || ''
+                    })
+              }
+            />
+          </Group>
+          {useRemediateRef ? (
+            <Select
+              label="Remediate reference"
+              placeholder="Select library item"
+              data={libraryOptions('remediate')}
+              value={resource.remediate_ref?.id || ''}
+              onChange={(value) => handleScriptRefChange(resource, 'remediate_ref', value, 'remediate')}
+              searchable
+              clearable
+            />
+          ) : (
+            <Textarea
+              label="Remediate"
+              minRows={3}
+              value={resource.remediate || ''}
+              onChange={(e) => updateResource(resource.resource_id, { remediate: e.currentTarget.value })}
+            />
+          )}
+        </Stack>
+      </Stack>
+    )
+  }
+
+  const renderRegistry = (resource: RegistryResource) => (
+    <Stack gap="sm">
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Path"
+        value={resource.path}
+        onChange={(e) => updateResource(resource.resource_id, { path: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Name"
+        value={resource.name}
+        onChange={(e) => updateResource(resource.resource_id, { name: e.currentTarget.value })}
+      />
+      <NumberInput
+        label="Value"
+        value={resource.value}
+        onChange={(value) => updateResource(resource.resource_id, { value: Number(value) || 0 })}
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
 
   return (
     <Box maw={1080}>
@@ -241,8 +444,8 @@ export default function PolicyDetailPage() {
         {isNew ? 'New policy' : 'Policy'}
       </Title>
 
-      <Stack gap="sm">
-        <Stack gap={4}>
+      <Stack gap="md">
+        <Stack gap="xs">
           <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
           <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
           <Group align="flex-end">
@@ -260,146 +463,65 @@ export default function PolicyDetailPage() {
           <Tabs.List>
             <Tabs.Tab value="builder">Builder</Tabs.Tab>
             <Tabs.Tab value="json">JSON</Tabs.Tab>
-            <Tabs.Tab value="preview">Preview</Tabs.Tab>
           </Tabs.List>
 
           <Tabs.Panel value="builder" pt="md">
             <Stack gap="md">
-              <MultiSelect
-                data={resourceOptions}
-                label="Add resources"
-                placeholder="Select resource types"
-                value={pendingResources}
-                onChange={(values) => {
-                  const newValues = values.filter((v) => !pendingResources.includes(v))
-                  newValues.forEach((v) => addResource(v))
-                  setPendingResources([])
-                }}
-                searchable
-              />
+              <Group align="flex-end">
+                <Select
+                  label="Resource type"
+                  placeholder="Choose type"
+                  data={[
+                    { value: 'winget.package', label: 'winget.package' },
+                    { value: 'script.powershell', label: 'script.powershell' },
+                    { value: 'registry.dword', label: 'registry.dword' }
+                  ]}
+                  value={resourceType}
+                  onChange={setResourceType}
+                  maw={260}
+                />
+                <Button onClick={addResource} disabled={!resourceType}>
+                  Add resource
+                </Button>
+              </Group>
+
               {jsonError ? (
                 <Text c="red" size="sm">
                   JSON out of sync / invalid. Builder is using the last valid document.
                 </Text>
               ) : null}
 
-              <Stack gap="sm">
-                {resources.length === 0 ? <Text c="dimmed">No resources added yet.</Text> : null}
-                {resources.map((resource) => {
-                  if (resource.type === 'winget.package') {
-                    const winget = resource as WingetResource
-                    return (
-                      <Card key={winget.resource_id} withBorder shadow="xs">
-                        <Group justify="space-between" mb="sm">
-                          <div>
-                            <Text fw={600}>{winget.type}</Text>
-                            <Text size="sm" c="dimmed">
-                              {winget.resource_id}
-                            </Text>
-                          </div>
-                          <Button variant="subtle" color="red" onClick={() => removeResource(winget.resource_id)}>
-                            Remove
-                          </Button>
-                        </Group>
-                        <Stack gap="sm">
-                          <TextInput
-                            label="Package Id"
-                            value={winget.package_id}
-                            onChange={(e) =>
-                              updateResource(winget.resource_id, { package_id: e.currentTarget.value })
-                            }
-                          />
-                          <TextInput
-                            label="Version"
-                            value={winget.version || ''}
-                            onChange={(e) => updateResource(winget.resource_id, { version: e.currentTarget.value })}
-                          />
-                        </Stack>
-                      </Card>
-                    )
-                  }
+              {resources.length === 0 ? <Text c="dimmed">No resources added yet.</Text> : null}
 
-                  const script = resource as ScriptResource
-                  const isLibrary = softwareLibrary[script.resource_id] || false
-                  return (
-                    <Card key={script.resource_id} withBorder shadow="xs">
-                      <Group justify="space-between" mb="sm">
-                        <div>
-                          <Text fw={600}>{script.type}</Text>
-                          <Text size="sm" c="dimmed">
-                            {script.resource_id}
-                          </Text>
-                        </div>
-                        <Button variant="subtle" color="red" onClick={() => removeResource(script.resource_id)}>
+              <Accordion variant="separated" multiple>
+                {resources.map((resource) => (
+                  <Accordion.Item key={resource.resource_id} value={resource.resource_id}>
+                    <Accordion.Control>
+                      <Group justify="space-between" align="center">
+                        <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
+                        <Button
+                          variant="subtle"
+                          color="red"
+                          size="xs"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            removeResource((resource as any).resource_id)
+                          }}
+                        >
                           Remove
                         </Button>
                       </Group>
-
-                      <Stack gap="sm">
-                        <Switch
-                          label="Use Software Library references"
-                          checked={isLibrary}
-                          onChange={(e) => toggleSoftwareLibrary(script, e.currentTarget.checked)}
-                        />
-                        {isLibrary ? (
-                          <Stack gap="sm">
-                            <Text fw={500}>Detect reference</Text>
-                            <Group grow>
-                              <TextInput
-                                label="detect_ref.id"
-                                value={script.detect_ref?.id || ''}
-                                onChange={(e) =>
-                                  updateScriptRef(script, 'detect_ref', 'id', e.currentTarget.value)
-                                }
-                              />
-                              <TextInput
-                                label="detect_ref.sha256"
-                                value={script.detect_ref?.sha256 || ''}
-                                onChange={(e) =>
-                                  updateScriptRef(script, 'detect_ref', 'sha256', e.currentTarget.value)
-                                }
-                              />
-                            </Group>
-
-                            <Text fw={500}>Remediate reference</Text>
-                            <Group grow>
-                              <TextInput
-                                label="remediate_ref.id"
-                                value={script.remediate_ref?.id || ''}
-                                onChange={(e) =>
-                                  updateScriptRef(script, 'remediate_ref', 'id', e.currentTarget.value)
-                                }
-                              />
-                              <TextInput
-                                label="remediate_ref.sha256"
-                                value={script.remediate_ref?.sha256 || ''}
-                                onChange={(e) =>
-                                  updateScriptRef(script, 'remediate_ref', 'sha256', e.currentTarget.value)
-                                }
-                              />
-                            </Group>
-                          </Stack>
-                        ) : (
-                          <Stack gap="sm">
-                            <Textarea
-                              label="Detect"
-                              minRows={3}
-                              value={script.detect || ''}
-                              onChange={(e) => updateResource(script.resource_id, { detect: e.currentTarget.value })}
-                            />
-                            <Textarea
-                              label="Remediate"
-                              minRows={3}
-                              value={script.remediate || ''}
-                              onChange={(e) => updateResource(script.resource_id, { remediate: e.currentTarget.value })}
-                            />
-                          </Stack>
-                        )}
-                      </Stack>
-                    </Card>
-                  )
-                })}
-              </Stack>
+                    </Accordion.Control>
+                    <Accordion.Panel>
+                      {resource.type === 'winget.package'
+                        ? renderWinget(resource as WingetResource)
+                        : resource.type === 'registry.dword'
+                        ? renderRegistry(resource as RegistryResource)
+                        : renderScript(resource as ScriptResource)}
+                    </Accordion.Panel>
+                  </Accordion.Item>
+                ))}
+              </Accordion>
             </Stack>
           </Tabs.Panel>
 
@@ -407,7 +529,7 @@ export default function PolicyDetailPage() {
             <Stack gap="sm">
               <Textarea
                 autosize
-                minRows={12}
+                minRows={14}
                 value={documentText}
                 onChange={(e) => handleDocumentTextChange(e.currentTarget.value)}
                 styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace' } }}
@@ -417,22 +539,6 @@ export default function PolicyDetailPage() {
                   JSON parse error: {jsonError}
                 </Text>
               ) : null}
-            </Stack>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="preview" pt="md">
-            <Stack gap="sm">
-              <Group>
-                <Badge>Resources: {summary.resources}</Badge>
-                <Badge>Mode: {summary.mode}</Badge>
-              </Group>
-              <Textarea
-                readOnly
-                autosize
-                minRows={12}
-                value={pretty(documentValue)}
-                styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace' } }}
-              />
             </Stack>
           </Tabs.Panel>
         </Tabs>
@@ -447,11 +553,11 @@ export default function PolicyDetailPage() {
         </Group>
 
         {status ? (
-          <Card withBorder p="sm">
+          <Box p="sm" style={{ border: '1px solid #E1E4DE', borderRadius: 8 }}>
             <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
               {status}
             </Text>
-          </Card>
+          </Box>
         ) : null}
       </Stack>
     </Box>
