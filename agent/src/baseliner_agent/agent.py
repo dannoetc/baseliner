@@ -188,7 +188,7 @@ def _hydrate_powershell_script_refs(
                 if expected_sha256 and expected_sha256 != sha_actual:
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
-                etag = resp.headers.get("ETag") or f"\"{sha_actual}\""
+                etag = resp.headers.get("ETag") or f'"{sha_actual}"'
                 cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
                 return script
         except Exception as e:
