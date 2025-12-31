@@ -543,11 +543,13 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
         pol = pol_resp2.data
         if isinstance(pol, dict):
-            policy_hash = (
+            new_hash = (
                 pol.get("effectivePolicyHash")
                 or pol.get("effective_policy_hash")
                 or pol.get("effectivePolicy", {}).get("effectivePolicyHash")
             )
+            if new_hash:
+                policy_hash = new_hash
         policy_not_modified = False
     pol_data: dict[str, Any] = pol if isinstance(pol, dict) else {}
 
