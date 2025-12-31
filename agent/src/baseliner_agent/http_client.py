@@ -21,7 +21,6 @@ class ApiResponse:
         return self.status
 
 
-
 def _request_id_from_headers(headers: Mapping[str, str] | None) -> str | None:
     if not headers:
         return None
