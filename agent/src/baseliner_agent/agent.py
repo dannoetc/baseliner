@@ -285,6 +285,16 @@ def _hydrate_powershell_script_refs(
     )
     cache_changed = False
 
+    metrics = {
+        "swlib_requests": 0,
+        "swlib_fetched_200": 0,
+        "swlib_cache_hit_304": 0,
+        "swlib_cache_miss_304": 0,
+        "swlib_errors": 0,
+        "swlib_cache_entries": 0,
+        "swlib_cache_changed": False,
+    }
+
     def _prune_cache(limit: int = 100) -> None:
         nonlocal cache_changed, cache
         if len(cache) <= limit:
@@ -315,6 +325,7 @@ def _hydrate_powershell_script_refs(
         if cached and cached.get("etag"):
             extra_headers = {"If-None-Match": cached["etag"]}
         try:
+            metrics["swlib_requests"] += 1
             resp = client.request_json(
                 "GET",
                 f"/api/v1/device/software-library/items/{item_id}/script?kind={kind}",
@@ -326,8 +337,14 @@ def _hydrate_powershell_script_refs(
             )
 
             # 304 = use cached content (agent-controlled cache, server sends no body).
-            if resp.status == 304 and cached and cached.get("script"):
-                return cached["script"]
+            if resp.status == 304:
+                if cached and cached.get("script"):
+                    metrics["swlib_cache_hit_304"] += 1
+                    cached["updated_at"] = utcnow_iso()
+                    cache_changed = True
+                    return cached["script"]
+                metrics["swlib_cache_miss_304"] += 1
+                return None
 
             data = resp.data
             if isinstance(data, dict) and isinstance(data.get("script"), str):
@@ -340,10 +357,21 @@ def _hydrate_powershell_script_refs(
                 if expected_sha256 and expected_sha256 != sha_actual:
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
-                etag = resp.headers.get("ETag") or f'"{sha_actual}"'
-                cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
+                etag = _normalize_etag(resp.headers.get("ETag")) or _strong_etag_from_sha256(
+                    sha_actual
+                )
+                cache[key] = {
+                    "script": script,
+                    "sha256": sha_actual,
+                    "etag": etag,
+                    "updated_at": utcnow_iso(),
+                }
+                cache_changed = True
+                metrics["swlib_fetched_200"] += 1
+                _prune_cache()
                 return script
         except Exception as e:
+            metrics["swlib_errors"] += 1
             log_event(
                 run_log,
                 {
@@ -405,11 +433,27 @@ def _hydrate_powershell_script_refs(
                     res["remediate"] = script
                     res.pop("remediate_ref", None)
 
+    _prune_cache()
     if cache_changed:
         try:
             _write_swlib_script_cache(state_dir, server, {"entries": cache})
         except Exception:
             pass
+
+    metrics["swlib_cache_entries"] = len(cache)
+    metrics["swlib_cache_changed"] = bool(cache_changed)
+    if metrics["swlib_requests"] > 0:
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "swlib_cache_summary",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                **metrics,
+            },
+        )
 
     return resources
 
