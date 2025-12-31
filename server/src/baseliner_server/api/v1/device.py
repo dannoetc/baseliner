@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 import uuid
+import hashlib
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -21,8 +21,8 @@ from baseliner_server.db.models import (
     RunItem,
     RunKind,
     RunStatus,
-    SoftwareSourceType,
     StepStatus,
+    SoftwareSourceType,
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
 from baseliner_server.observability.metrics import record_report_ingest
@@ -34,13 +34,11 @@ from baseliner_server.schemas.policy import (
     DevicePolicyEnvelopeResponse,
     EffectivePolicyResponse,
 )
-from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
+from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
-from baseliner_server.services.software_library_resolution import (
-    resolve_visible_software_library_item,
-)
+from baseliner_server.services.software_library_resolution import resolve_visible_software_library_item
 
 router = APIRouter(tags=["device"])
 
@@ -248,13 +246,9 @@ def get_software_library_script(
             candidates = [c.strip() for c in inm.split(",")]
             norm = {c.lstrip("W/").strip() for c in candidates if c}
             if etag in norm or sha256 in norm or f'"{sha256}"' in norm:
-                return Response(
-                    status_code=304, headers={"Cache-Control": "no-store", "ETag": etag}
-                )
+                return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
 
-    return SoftwareLibraryScriptResponse(
-        id=str(item.id), kind=kind_norm, script=script, sha256=sha256
-    )
+    return SoftwareLibraryScriptResponse(id=str(item.id), kind=kind_norm, script=script, sha256=sha256)
 
 
 @router.post(

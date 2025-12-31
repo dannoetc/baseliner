@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import hashlib
 import uuid
+import hashlib
 from datetime import datetime, timezone
 
 from baseliner_server.api.deps import hash_admin_key
@@ -152,7 +152,9 @@ def test_policy_upsert_rejects_invalid_swlib_reference(client: TestClient, db) -
     assert detail.get("errors")
 
 
-def test_powershell_swlib_scripts_are_fetched_via_device_endpoint(client: TestClient, db) -> None:
+def test_powershell_swlib_scripts_are_fetched_via_device_endpoint(
+    client: TestClient, db
+) -> None:
     tenant = _create_tenant_with_admin(db, name="t_pol_swlib_ps", admin_key="t-pol-swlib-ps")
     headers = {"X-Admin-Key": "t-pol-swlib-ps", "X-Tenant-ID": str(tenant.id)}
 
