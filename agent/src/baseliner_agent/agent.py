@@ -175,7 +175,10 @@ def _write_policy_cache(state_dir: str | Path, policy: dict[str, Any]) -> None:
     path = _policy_cache_path(state_dir)
     tmp = path.with_suffix(path.suffix + ".tmp")
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp.write_text(json.dumps(policy, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(
+        json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
     tmp.replace(path)
 
 
@@ -208,13 +211,6 @@ def _hydrate_powershell_script_refs(
     local_run_id: str,
     http_log_fn: LogFn | None,
 ) -> list[dict[str, Any]]:
-    """Replace detect_ref/remediate_ref with inline scripts.
-
-    Server-compiled policies can reference Software Library scripts by id to avoid
-    embedding script bodies in policy JSON. The agent resolves these references
-    just-in-time using device auth.
-    """
-
     cache: dict[tuple[str, str], dict[str, str]] = {}
 
     def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
@@ -584,6 +580,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         if cached_pol is not None:
             pol = cached_pol
             policy_used_local_cache = True
+            if isinstance(pol, dict):
+                new_hash = _extract_effective_policy_hash(pol)
+                if new_hash:
+                    policy_hash = new_hash
         else:
             pol_resp2 = client.request_json(
                 "GET",
@@ -1033,17 +1033,6 @@ def _flush_queue(
 
 
 def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) -> dict[str, Any]:
-    """Lightweight 'I'm alive' run.
-
-    Behavior:
-      - Fetch /api/v1/device/policy (auth check + policy hash, updates last_seen_at server-side)
-      - POST /api/v1/device/reports with run_kind="heartbeat" (best-effort)
-      - Update local state + health.json
-
-    Returns a small dict:
-      {"ok": bool, "post_ok": bool, "policy_changed": bool, "effective_policy_hash": str|None}
-    """
-
     state = AgentState.load(state_dir)
     state.last_server_url = server
 
