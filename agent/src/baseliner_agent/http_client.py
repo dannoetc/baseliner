@@ -14,6 +14,13 @@ class ApiResponse:
     headers: dict[str, str]
     request_id: str | None
 
+    # Compatibility alias: some callers expect `status_code`
+    # like `requests.Response.status_code`.
+    @property
+    def status_code(self) -> int:
+        return self.status
+
+
 
 def _request_id_from_headers(headers: Mapping[str, str] | None) -> str | None:
     if not headers:
