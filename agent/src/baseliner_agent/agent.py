@@ -98,6 +98,20 @@ def _canonical_policy_hash(pol: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _extract_effective_policy_hash(pol: dict[str, Any]) -> str | None:
+    for candidate in (
+        pol.get("effectivePolicyHash"),
+        pol.get("effective_policy_hash"),
+        (pol.get("effectivePolicy") or {}).get("effectivePolicyHash"),
+    ):
+        if candidate is None:
+            continue
+        v = str(candidate).strip()
+        if v:
+            return v
+    return None
+
+
 def _normalize_etag(value: Any | None) -> str | None:
     if value is None:
         return None
@@ -396,35 +410,12 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             # Persist any ETag the server echoed back.
             if policy_etag:
                 state.last_polled_policy_etag = policy_etag
-
-            # A 304 means "snapshot unchanged", but if we haven't applied the
-            # current snapshot yet (or this is a forced run) we still need the
-            # full document to execute the run.
-            if force or (policy_hash and policy_hash != state.last_applied_policy_hash):
-                pol_resp2 = client.request_json(
-                    "GET",
-                    "/api/v1/device/policy",
-                    expected_statuses={200},
-                    correlation_id=local_run_id,
-                    log_fn=http_log,
-                )
-                tracked_http_requests += 1
-                policy_http_status_final = pol_resp2.status_code
-                policy_request_id = pol_resp2.request_id
-                policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
-                pol = pol_resp2.data
-                policy_refetched_after_304 = True
-                policy_not_modified = False  # we fetched the full body
         else:
             pol = pol_resp.data
             policy_http_status_final = pol_resp.status_code
 
-        if pol is not None:
-            policy_hash = (
-                pol.get("effectivePolicyHash")
-                or pol.get("effective_policy_hash")
-                or pol.get("effectivePolicy", {}).get("effectivePolicyHash")
-            )
+        if isinstance(pol, dict):
+            policy_hash = _extract_effective_policy_hash(pol)
 
         # Update local cache markers (even when policy is unchanged)
         state.last_policy_poll_at = utcnow_iso()
@@ -552,6 +543,9 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         state.last_success_at = utcnow_iso()
         return
 
+    # A 304 means "snapshot unchanged", but if we haven't applied the current
+    # snapshot yet (or this is a forced run) we still need the full document to
+    # execute the run.
     if policy_not_modified and pol is None:
         pol_resp2 = client.request_json(
             "GET",
@@ -567,18 +561,14 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         pol = pol_resp2.data
         policy_refetched_after_304 = True
         if isinstance(pol, dict):
-            new_hash = (
-                pol.get("effectivePolicyHash")
-                or pol.get("effective_policy_hash")
-                or pol.get("effectivePolicy", {}).get("effectivePolicyHash")
-            )
+            new_hash = _extract_effective_policy_hash(pol)
             if new_hash:
                 policy_hash = new_hash
         policy_not_modified = False
     pol_data: dict[str, Any] = pol if isinstance(pol, dict) else {}
 
-    server_hash = pol_data.get("effective_policy_hash")
-    effective_hash = server_hash or _canonical_policy_hash(pol_data)
+    server_hash = _extract_effective_policy_hash(pol_data)
+    effective_hash = server_hash or (_canonical_policy_hash(pol_data) if pol_data else None)
 
     mode = pol_data.get("mode", "enforce") or "enforce"
     doc: dict[str, Any] = pol_data.get("document") or {}
@@ -775,7 +765,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
     # Update local state regardless of report POST success
     state.last_run_at = ended
-    state.last_applied_policy_hash = effective_hash
+    if status == "succeeded" and effective_hash:
+        state.last_applied_policy_hash = effective_hash
     state.last_observed_state_hash = observed_state_hash
     state.last_run_status = status
     state.last_run_exit = 0 if status == "succeeded" else 1
