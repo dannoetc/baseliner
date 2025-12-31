@@ -167,6 +167,31 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _policy_cache_path(state_dir: str | Path) -> Path:
+    return Path(state_dir) / "policy_cache.json"
+
+
+def _write_policy_cache(state_dir: str | Path, policy: dict[str, Any]) -> None:
+    path = _policy_cache_path(state_dir)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(json.dumps(policy, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _load_policy_cache(state_dir: str | Path) -> dict[str, Any] | None:
+    path = _policy_cache_path(state_dir)
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        return None
+    return None
+
+
 def _has_any_nonempty_str(d: dict[str, Any], *keys: str) -> bool:
     for k in keys:
         v = d.get(k)
@@ -335,6 +360,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     policy_http_status_initial: int | None = None
     policy_http_status_final: int | None = None
     used_skip_fast_path = False
+    policy_used_local_cache = False
     started = utcnow_iso()
     run_started_dt = datetime.fromisoformat(started)
     run_log = new_run_log_path(state_dir, started, local_run_id)
@@ -413,6 +439,12 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         else:
             pol = pol_resp.data
             policy_http_status_final = pol_resp.status_code
+
+        if pol_resp.status_code != 304 and isinstance(pol, dict):
+            try:
+                _write_policy_cache(state_dir, pol)
+            except Exception:
+                pass
 
         if isinstance(pol, dict):
             policy_hash = _extract_effective_policy_hash(pol)
@@ -515,6 +547,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "policy_refetched_after_304": policy_refetched_after_304,
                 "policy_hash_present": bool(policy_hash),
                 "used_skip_fast_path": used_skip_fast_path,
+                "policy_used_local_cache": policy_used_local_cache,
                 "tracked_http_requests": tracked_http_requests,
             },
         )
@@ -547,24 +580,33 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     # snapshot yet (or this is a forced run) we still need the full document to
     # execute the run.
     if policy_not_modified and pol is None:
-        pol_resp2 = client.request_json(
-            "GET",
-            "/api/v1/device/policy",
-            expected_statuses={200},
-            correlation_id=local_run_id,
-            log_fn=http_log,
-        )
-        tracked_http_requests += 1
-        policy_http_status_final = pol_resp2.status_code
-        policy_request_id = pol_resp2.request_id
-        policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
-        pol = pol_resp2.data
-        policy_refetched_after_304 = True
-        if isinstance(pol, dict):
-            new_hash = _extract_effective_policy_hash(pol)
-            if new_hash:
-                policy_hash = new_hash
-        policy_not_modified = False
+        cached_pol = _load_policy_cache(state_dir)
+        if cached_pol is not None:
+            pol = cached_pol
+            policy_used_local_cache = True
+        else:
+            pol_resp2 = client.request_json(
+                "GET",
+                "/api/v1/device/policy",
+                expected_statuses={200},
+                correlation_id=local_run_id,
+                log_fn=http_log,
+            )
+            tracked_http_requests += 1
+            policy_http_status_final = pol_resp2.status_code
+            policy_request_id = pol_resp2.request_id
+            policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
+            pol = pol_resp2.data
+            policy_refetched_after_304 = True
+            if isinstance(pol, dict):
+                new_hash = _extract_effective_policy_hash(pol)
+                if new_hash:
+                    policy_hash = new_hash
+                try:
+                    _write_policy_cache(state_dir, pol)
+                except Exception:
+                    pass
+            policy_not_modified = False
     pol_data: dict[str, Any] = pol if isinstance(pol, dict) else {}
 
     server_hash = _extract_effective_policy_hash(pol_data)
@@ -615,6 +657,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "policy_refetched_after_304": policy_refetched_after_304,
             "policy_hash_present": bool(policy_hash),
             "used_skip_fast_path": used_skip_fast_path,
+            "policy_used_local_cache": policy_used_local_cache,
             "tracked_http_requests": tracked_http_requests,
         },
     )
