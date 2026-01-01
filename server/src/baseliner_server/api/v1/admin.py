@@ -5,6 +5,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
 
@@ -918,7 +919,7 @@ def _get_device_group_or_404(
 )
 def list_device_groups(
     tenant_id: uuid.UUID,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> list[DeviceGroupOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -939,7 +940,7 @@ def list_device_groups(
 def create_device_group(
     tenant_id: uuid.UUID,
     payload: DeviceGroupCreate,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupOut:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -964,7 +965,7 @@ def update_device_group(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     payload: DeviceGroupUpdate,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupOut:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -990,7 +991,7 @@ def update_device_group(
 def delete_device_group(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> None:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -1007,7 +1008,7 @@ def delete_device_group(
 def list_device_group_memberships(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> list[DeviceGroupMembershipOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -1045,7 +1046,7 @@ def add_device_group_memberships(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     payload: DeviceGroupAddMembers,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> list[DeviceGroupMembershipOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -1106,7 +1107,7 @@ def remove_device_group_membership(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     device_id: uuid.UUID,
-    db: Session = Depends(get_session),
+    db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> None:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
@@ -2500,7 +2501,8 @@ def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
     db: Session = Depends(get_scoped_session),
-    principal: Principal = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    principal: AdminPrincipal = Depends(require_admin),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
 ) -> PolicyAssignTargetResponse:
     """Assign a policy to either a device or a device group.
 
