@@ -77,10 +77,19 @@ export const api = {
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
-  listGlobalSoftwareLibrary: (params: Record<string, any> = {}) =>
-    apiFetch<SoftwareLibraryListResponse>(
-      `/api/v1/admin/software-library/global${buildQueryString(params)}`
-    ),
+  listGlobalSoftwareLibrary: (params: Record<string, any> = {}) => {
+    const s = loadSession()
+    // Prefer tenant-scoped "global visible to tenant" endpoint when tenantId is present.
+    if (s?.tenantId) {
+      return apiFetch<SoftwareLibraryListResponse>(
+        `/api/v1/admin/tenants/${s.tenantId}/software-library/global${buildQueryString(params)}`
+      )
+    }
+    // Fallback for superadmin/no-tenant flows: list global-scoped items.
+    return apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/software-library/items${buildQueryString(params)}`
+    )
+  },
   listTenantSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
     if (!s?.tenantId) throw new Error('Tenant ID required for tenant software library')
