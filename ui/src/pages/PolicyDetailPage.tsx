@@ -78,7 +78,10 @@ export default function PolicyDetailPage() {
   const nav = useNavigate()
   const isNew = policyId === 'new'
   const session = loadSession()
+<<<<<<< HEAD
   const hasTenant = !!session?.tenantId
+=======
+>>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
 
   const q = useQuery({
     queryKey: ['policy', policyId],
@@ -88,13 +91,21 @@ export default function PolicyDetailPage() {
 
   const tenantLibrary = useQuery({
     queryKey: ['software-library', 'tenant', session?.tenantId],
+<<<<<<< HEAD
     enabled: hasTenant,
+=======
+    enabled: !!session?.tenantId,
+>>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
     queryFn: () => api.listTenantSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
   const globalLibrary = useQuery({
+<<<<<<< HEAD
     queryKey: ['software-library', 'global', session?.tenantId],
     enabled: hasTenant,
+=======
+    queryKey: ['software-library', 'global'],
+>>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
     queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
@@ -479,7 +490,11 @@ export default function PolicyDetailPage() {
                     { value: 'registry.dword', label: 'registry.dword' }
                   ]}
                   value={resourceType}
+<<<<<<< HEAD
                   onChange={(value) => setResourceType(value)}
+=======
+                  onChange={setResourceType}
+>>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
                   maw={260}
                 />
                 <Button onClick={addResource} disabled={!resourceType}>

@@ -16,6 +16,7 @@ import {
   IconActivity,
   IconDeviceDesktop,
   IconFileAnalytics,
+  IconBook,
   IconLayoutDashboard,
   IconLogout,
   IconNotes,
@@ -34,6 +35,7 @@ const NAV = [
   { label: 'Dashboard', to: '/dashboard', icon: IconLayoutDashboard },
   { label: 'Devices', to: '/devices', icon: IconDeviceDesktop },
   { label: 'Policies', to: '/policies', icon: IconNotes },
+  { label: 'Software Library', to: '/software-library', icon: IconBook },
   { label: 'Runs', to: '/runs', icon: IconActivity },
   { label: 'Reports', to: '/reports', icon: IconFileAnalytics }
 ]
