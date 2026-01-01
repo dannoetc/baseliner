@@ -250,9 +250,7 @@ class DeviceGroup(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
@@ -293,9 +291,7 @@ class DeviceGroupMembership(Base):
         index=True,
     )
 
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
     tenant: Mapped["Tenant"] = relationship()
     group: Mapped["DeviceGroup"] = relationship(back_populates="memberships")
@@ -916,3 +912,7 @@ class LogEvent(Base):
         Index("ix_log_events_run_id_ts", "run_id", "ts"),
         Index("ix_log_events_run_item_id", "run_item_id"),
     )
+
+# Backwards-compatible alias: older code/tests referred to group assignments separately.
+# Group assignments are represented by PolicyAssignment rows with group_id set.
+PolicyGroupAssignment = PolicyAssignment
