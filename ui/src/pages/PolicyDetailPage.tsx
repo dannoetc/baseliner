@@ -78,10 +78,7 @@ export default function PolicyDetailPage() {
   const nav = useNavigate()
   const isNew = policyId === 'new'
   const session = loadSession()
-<<<<<<< HEAD
   const hasTenant = !!session?.tenantId
-=======
->>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
 
   const q = useQuery({
     queryKey: ['policy', policyId],
@@ -91,21 +88,13 @@ export default function PolicyDetailPage() {
 
   const tenantLibrary = useQuery({
     queryKey: ['software-library', 'tenant', session?.tenantId],
-<<<<<<< HEAD
     enabled: hasTenant,
-=======
-    enabled: !!session?.tenantId,
->>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
     queryFn: () => api.listTenantSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
   const globalLibrary = useQuery({
-<<<<<<< HEAD
     queryKey: ['software-library', 'global', session?.tenantId],
     enabled: hasTenant,
-=======
-    queryKey: ['software-library', 'global'],
->>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
     queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
@@ -351,9 +340,9 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      detect: undefined,
-                      detect_ref: { id: '', kind: 'detect', sha256: undefined }
-                    })
+                    detect: undefined,
+                    detect_ref: { id: '', kind: 'detect', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, { detect_ref: undefined, detect: resource.detect || '' })
               }
             />
@@ -387,13 +376,13 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      remediate: undefined,
-                      remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
-                    })
+                    remediate: undefined,
+                    remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, {
-                      remediate_ref: undefined,
-                      remediate: resource.remediate || ''
-                    })
+                    remediate_ref: undefined,
+                    remediate: resource.remediate || ''
+                  })
               }
             />
           </Group>
@@ -490,11 +479,7 @@ export default function PolicyDetailPage() {
                     { value: 'registry.dword', label: 'registry.dword' }
                   ]}
                   value={resourceType}
-<<<<<<< HEAD
                   onChange={(value) => setResourceType(value)}
-=======
-                  onChange={setResourceType}
->>>>>>> ad912e4e6d137e11f9db5694d86908b14cb9899d
                   maw={260}
                 />
                 <Button onClick={addResource} disabled={!resourceType}>
@@ -533,8 +518,8 @@ export default function PolicyDetailPage() {
                       {resource.type === 'winget.package'
                         ? renderWinget(resource as WingetResource)
                         : resource.type === 'registry.dword'
-                        ? renderRegistry(resource as RegistryResource)
-                        : renderScript(resource as ScriptResource)}
+                          ? renderRegistry(resource as RegistryResource)
+                          : renderScript(resource as ScriptResource)}
                     </Accordion.Panel>
                   </Accordion.Item>
                 ))}
