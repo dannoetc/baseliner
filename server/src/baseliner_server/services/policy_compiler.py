@@ -2,20 +2,18 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Iterable
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.policy_hash import compute_effective_policy_hash
 from baseliner_server.db.models import (
-    AssignmentMode,
     Device,
+    DeviceGroup,
     DeviceGroupMembership,
     Policy,
     PolicyAssignment,
-    PolicyGroupAssignment,
 )
 from baseliner_server.services.software_library_resolution import expand_software_library_resource
 
@@ -25,16 +23,6 @@ class PolicySnapshot:
     mode: str
     policy: dict[str, Any]
     meta: dict[str, Any]
-
-
-@dataclass(frozen=True)
-class _GroupAssignmentShim:
-    id: uuid.UUID
-    created_at: datetime
-    priority: int
-    mode: AssignmentMode
-    group_id: uuid.UUID
-    updated_at: datetime
 
 
 def _as_uuid(value: object) -> uuid.UUID:
@@ -96,12 +84,6 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     Software Library integration:
       - resources of type "software.library_item" are expanded into concrete agent resources
         (winget.package or script.powershell) during compilation.
-
-    Assignment precedence:
-      - Device-level assignments are used when present (backwards compatible behavior).
-      - If a device has no direct assignments but belongs to groups with policy targets, the
-        newest group assignment wins (ordered by updated_at DESC, then id ASC) and is used
-        for compilation.
     """
     # Accept either a Device object or a device id
     if isinstance(device, Device):
@@ -118,11 +100,33 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     #   1) priority ASC (lower wins)
     #   2) assignment created_at ASC
     #   3) assignment id ASC
-    direct_stmt = (
+    group_name_by_id: dict[str, str] = {}
+    group_ids: list[uuid.UUID] = []
+    if tenant_id is not None:
+        g_rows = db.execute(
+            select(DeviceGroupMembership.group_id, DeviceGroup.name)
+            .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
+            .where(
+                DeviceGroupMembership.device_id == device_id,
+                DeviceGroupMembership.tenant_id == tenant_id,
+                DeviceGroup.is_active.is_(True),
+            )
+        ).all()
+        group_ids = [r[0] for r in g_rows if r[0] is not None]
+        group_name_by_id = {str(r[0]): r[1] for r in g_rows if r[0] is not None and r[1]}
+
+    assignment_target_clause = (
+        or_(PolicyAssignment.device_id == device_id, PolicyAssignment.group_id.in_(group_ids))
+        if group_ids
+        else (PolicyAssignment.device_id == device_id)
+    )
+
+    stmt = (
         select(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
         .where(
-            PolicyAssignment.device_id == device_id,
+            assignment_target_clause,
+            PolicyAssignment.active.is_(True),
             Policy.is_active.is_(True),
             (PolicyAssignment.tenant_id == tenant_id) if tenant_id is not None else True,
             (Policy.tenant_id == tenant_id) if tenant_id is not None else True,
@@ -134,42 +138,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         )
     )
 
-    rows = db.execute(direct_stmt).all()
-
-    if not rows:
-        # Fallback to a single group assignment if no device-level assignments exist.
-        group_stmt = (
-            select(PolicyGroupAssignment, Policy)
-            .join(Policy, Policy.id == PolicyGroupAssignment.policy_id)
-            .join(
-                DeviceGroupMembership,
-                DeviceGroupMembership.group_id == PolicyGroupAssignment.group_id,
-            )
-            .where(
-                DeviceGroupMembership.device_id == device_id,
-                Policy.is_active.is_(True),
-                (PolicyGroupAssignment.tenant_id == tenant_id) if tenant_id is not None else True,
-                (DeviceGroupMembership.tenant_id == tenant_id) if tenant_id is not None else True,
-                (Policy.tenant_id == tenant_id) if tenant_id is not None else True,
-            )
-            .order_by(
-                PolicyGroupAssignment.updated_at.desc(),
-                PolicyGroupAssignment.id.asc(),
-            )
-        )
-
-        group_row = db.execute(group_stmt.limit(1)).first()
-        if group_row:
-            g_assignment, g_policy = group_row
-            shim = _GroupAssignmentShim(
-                id=g_assignment.id,
-                created_at=g_assignment.created_at,
-                priority=100,
-                mode=AssignmentMode.enforce,
-                group_id=g_assignment.group_id,
-                updated_at=g_assignment.updated_at,
-            )
-            rows = [(shim, g_policy)]
+    rows = db.execute(stmt).all()
 
     # No assignments => empty effective policy
     if not rows:
@@ -233,6 +202,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         return f"{key[0]}:{key[1]}"
 
     for a, p in rows:
+        target_type = "device" if a.device_id is not None else "device_group"
         src = {
             "assignment_id": str(a.id),
             "created_at": a.created_at,
@@ -241,10 +211,16 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "priority": int(a.priority),
             "assignment_mode": a.mode,
             "schema_version": p.schema_version,
+            "target_type": target_type,
+            "device_id": str(a.device_id) if a.device_id is not None else None,
+            "device_key": (
+                a.device.device_key
+                if a.device_id is not None and getattr(a, "device", None) is not None
+                else None
+            ),
+            "group_id": str(a.group_id) if a.group_id is not None else None,
+            "group_name": group_name_by_id.get(str(a.group_id)) if a.group_id is not None else None,
         }
-        group_id = getattr(a, "group_id", None)
-        if group_id:
-            src["group_id"] = str(group_id)
         sources.append({k: v for k, v in src.items() if k != "assignment_id" and k != "created_at"})
         compile_assignments.append(src)
 

@@ -6,6 +6,7 @@ from sqlalchemy import (
     CHAR,
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -151,21 +152,14 @@ class Tenant(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     devices: Mapped[list["Device"]] = relationship(back_populates="tenant")
+    device_groups: Mapped[list["DeviceGroup"]] = relationship(back_populates="tenant")
     auth_tokens: Mapped[list["DeviceAuthToken"]] = relationship(back_populates="tenant")
     enroll_tokens: Mapped[list["EnrollToken"]] = relationship(back_populates="tenant")
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="tenant")
     policies: Mapped[list["Policy"]] = relationship(back_populates="tenant")
     assignments: Mapped[list["PolicyAssignment"]] = relationship(back_populates="tenant")
-    device_groups: Mapped[list["DeviceGroup"]] = relationship(back_populates="tenant")
-    device_group_memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
-        back_populates="tenant"
-    )
-    policy_group_assignments: Mapped[list["PolicyGroupAssignment"]] = relationship(
-        back_populates="tenant"
-    )
     runs: Mapped[list["Run"]] = relationship(back_populates="tenant")
     run_items: Mapped[list["RunItem"]] = relationship(back_populates="tenant")
     log_events: Mapped[list["LogEvent"]] = relationship(back_populates="tenant")
@@ -226,6 +220,7 @@ class Device(Base):
     assignments: Mapped[list["PolicyAssignment"]] = relationship(
         back_populates="device", cascade="all, delete-orphan"
     )
+
     group_memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
         back_populates="device", cascade="all, delete-orphan"
     )
@@ -236,6 +231,80 @@ class Device(Base):
         Index("ix_devices_last_seen_at", "last_seen_at"),
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
+    )
+
+
+class DeviceGroup(Base):
+    __tablename__ = "device_groups"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="device_groups")
+    memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+    assignments: Mapped[list["PolicyAssignment"]] = relationship(back_populates="group")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),
+        Index("ix_device_groups_tenant_id", "tenant_id"),
+    )
+
+
+class DeviceGroupMembership(Base):
+    __tablename__ = "device_group_memberships"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("device_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("devices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+    group: Mapped["DeviceGroup"] = relationship(back_populates="memberships")
+    device: Mapped["Device"] = relationship(back_populates="group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "device_id", name="uq_device_group_memberships_group_device"),
+        Index("ix_device_group_memberships_group_id", "group_id"),
+        Index("ix_device_group_memberships_device_id", "device_id"),
     )
 
 
@@ -640,9 +709,6 @@ class Policy(Base):
     assignments: Mapped[list["PolicyAssignment"]] = relationship(
         back_populates="policy", cascade="all, delete-orphan"
     )
-    group_assignments: Mapped[list["PolicyGroupAssignment"]] = relationship(
-        back_populates="policy", cascade="all, delete-orphan"
-    )
 
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_policies_tenant_id_name"),
@@ -664,11 +730,14 @@ class PolicyAssignment(Base):
 
     tenant: Mapped["Tenant"] = relationship(back_populates="assignments")
 
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("devices.id", ondelete="CASCADE")
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("device_groups.id", ondelete="CASCADE"), nullable=True
     )
     policy_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("policies.id", ondelete="CASCADE")
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
     )
 
     mode: Mapped[AssignmentMode] = mapped_column(
@@ -680,119 +749,21 @@ class PolicyAssignment(Base):
         DateTime(timezone=True), nullable=False, default=utcnow
     )
 
-    device: Mapped["Device"] = relationship(back_populates="assignments")
+    device: Mapped["Device" | None] = relationship(back_populates="assignments")
+    group: Mapped["DeviceGroup" | None] = relationship(back_populates="assignments")
     policy: Mapped["Policy"] = relationship(back_populates="assignments")
 
     __table_args__ = (
         Index("ix_policy_assignments_tenant_id", "tenant_id"),
+        CheckConstraint(
+            "(device_id IS NOT NULL AND group_id IS NULL) OR (device_id IS NULL AND group_id IS NOT NULL)",
+            name="ck_policy_assignments_one_target",
+        ),
         UniqueConstraint("device_id", "policy_id", name="uq_policy_assignment_device_policy"),
+        UniqueConstraint("group_id", "policy_id", name="uq_policy_assignment_group_policy"),
         Index("ix_policy_assignments_device_id", "device_id"),
+        Index("ix_policy_assignments_group_id", "group_id"),
         Index("ix_policy_assignments_policy_id", "policy_id"),
-    )
-
-
-class DeviceGroup(Base):
-    __tablename__ = "device_groups"
-
-    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(),
-        ForeignKey("tenants.id", ondelete="RESTRICT"),
-        nullable=False,
-        default=DEFAULT_TENANT_ID,
-    )
-
-    tenant: Mapped["Tenant"] = relationship(back_populates="device_groups")
-
-    name: Mapped[str] = mapped_column(String(200), nullable=False)
-    description: Mapped[str | None] = mapped_column(Text, nullable=True)
-
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
-
-    memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
-        back_populates="group", cascade="all, delete-orphan"
-    )
-    policy_assignments: Mapped[list["PolicyGroupAssignment"]] = relationship(
-        back_populates="group", cascade="all, delete-orphan"
-    )
-
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_id_name"),
-        Index("ix_device_groups_tenant_id", "tenant_id"),
-    )
-
-
-class DeviceGroupMembership(Base):
-    __tablename__ = "device_group_memberships"
-
-    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(),
-        ForeignKey("tenants.id", ondelete="RESTRICT"),
-        nullable=False,
-        default=DEFAULT_TENANT_ID,
-    )
-
-    tenant: Mapped["Tenant"] = relationship(back_populates="device_group_memberships")
-
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("device_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
-    )
-
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
-
-    group: Mapped["DeviceGroup"] = relationship(back_populates="memberships")
-    device: Mapped["Device"] = relationship(back_populates="group_memberships")
-
-    __table_args__ = (
-        UniqueConstraint("group_id", "device_id", name="uq_device_group_memberships_group_device"),
-        Index("ix_device_group_memberships_tenant_id", "tenant_id"),
-    )
-
-
-class PolicyGroupAssignment(Base):
-    __tablename__ = "policy_group_assignments"
-
-    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
-    tenant_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(),
-        ForeignKey("tenants.id", ondelete="RESTRICT"),
-        nullable=False,
-        default=DEFAULT_TENANT_ID,
-    )
-
-    tenant: Mapped["Tenant"] = relationship(back_populates="policy_group_assignments")
-
-    group_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("device_groups.id", ondelete="CASCADE"), nullable=False
-    )
-    policy_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
-    )
-
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
-    updated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False, default=utcnow
-    )
-
-    group: Mapped["DeviceGroup"] = relationship(back_populates="policy_assignments")
-    policy: Mapped["Policy"] = relationship(back_populates="group_assignments")
-
-    __table_args__ = (
-        UniqueConstraint("group_id", "policy_id", name="uq_policy_group_assignments_group_policy"),
-        Index("ix_policy_group_assignments_tenant_id", "tenant_id"),
     )
 
 
