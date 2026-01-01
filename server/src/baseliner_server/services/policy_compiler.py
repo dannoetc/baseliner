@@ -2,13 +2,21 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Iterable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.policy_hash import compute_effective_policy_hash
-from baseliner_server.db.models import Device, Policy, PolicyAssignment
+from baseliner_server.db.models import (
+    AssignmentMode,
+    Device,
+    DeviceGroupMembership,
+    Policy,
+    PolicyAssignment,
+    PolicyGroupAssignment,
+)
 from baseliner_server.services.software_library_resolution import expand_software_library_resource
 
 
@@ -17,6 +25,16 @@ class PolicySnapshot:
     mode: str
     policy: dict[str, Any]
     meta: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class _GroupAssignmentShim:
+    id: uuid.UUID
+    created_at: datetime
+    priority: int
+    mode: AssignmentMode
+    group_id: uuid.UUID
+    updated_at: datetime
 
 
 def _as_uuid(value: object) -> uuid.UUID:
@@ -78,6 +96,12 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     Software Library integration:
       - resources of type "software.library_item" are expanded into concrete agent resources
         (winget.package or script.powershell) during compilation.
+
+    Assignment precedence:
+      - Device-level assignments are used when present (backwards compatible behavior).
+      - If a device has no direct assignments but belongs to groups with policy targets, the
+        newest group assignment wins (ordered by updated_at DESC, then id ASC) and is used
+        for compilation.
     """
     # Accept either a Device object or a device id
     if isinstance(device, Device):
@@ -94,7 +118,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     #   1) priority ASC (lower wins)
     #   2) assignment created_at ASC
     #   3) assignment id ASC
-    stmt = (
+    direct_stmt = (
         select(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
         .where(
@@ -110,7 +134,42 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         )
     )
 
-    rows = db.execute(stmt).all()
+    rows = db.execute(direct_stmt).all()
+
+    if not rows:
+        # Fallback to a single group assignment if no device-level assignments exist.
+        group_stmt = (
+            select(PolicyGroupAssignment, Policy)
+            .join(Policy, Policy.id == PolicyGroupAssignment.policy_id)
+            .join(
+                DeviceGroupMembership,
+                DeviceGroupMembership.group_id == PolicyGroupAssignment.group_id,
+            )
+            .where(
+                DeviceGroupMembership.device_id == device_id,
+                Policy.is_active.is_(True),
+                (PolicyGroupAssignment.tenant_id == tenant_id) if tenant_id is not None else True,
+                (DeviceGroupMembership.tenant_id == tenant_id) if tenant_id is not None else True,
+                (Policy.tenant_id == tenant_id) if tenant_id is not None else True,
+            )
+            .order_by(
+                PolicyGroupAssignment.updated_at.desc(),
+                PolicyGroupAssignment.id.asc(),
+            )
+        )
+
+        group_row = db.execute(group_stmt.limit(1)).first()
+        if group_row:
+            g_assignment, g_policy = group_row
+            shim = _GroupAssignmentShim(
+                id=g_assignment.id,
+                created_at=g_assignment.created_at,
+                priority=100,
+                mode=AssignmentMode.enforce,
+                group_id=g_assignment.group_id,
+                updated_at=g_assignment.updated_at,
+            )
+            rows = [(shim, g_policy)]
 
     # No assignments => empty effective policy
     if not rows:
@@ -183,6 +242,9 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "assignment_mode": a.mode,
             "schema_version": p.schema_version,
         }
+        group_id = getattr(a, "group_id", None)
+        if group_id:
+            src["group_id"] = str(group_id)
         sources.append({k: v for k, v in src.items() if k != "assignment_id" and k != "created_at"})
         compile_assignments.append(src)
 
