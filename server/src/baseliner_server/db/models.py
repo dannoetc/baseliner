@@ -749,8 +749,8 @@ class PolicyAssignment(Base):
         DateTime(timezone=True), nullable=False, default=utcnow
     )
 
-    device: Mapped["Device" | None] = relationship(back_populates="assignments")
-    group: Mapped["DeviceGroup" | None] = relationship(back_populates="assignments")
+    device: Mapped["Device | None"] = relationship(back_populates="assignments")
+    group: Mapped["DeviceGroup | None"] = relationship(back_populates="assignments")
     policy: Mapped["Policy"] = relationship(back_populates="assignments")
 
     __table_args__ = (
