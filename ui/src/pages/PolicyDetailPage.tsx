@@ -340,9 +340,9 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                    detect: undefined,
-                    detect_ref: { id: '', kind: 'detect', sha256: undefined }
-                  })
+                      detect: undefined,
+                      detect_ref: { id: '', kind: 'detect', sha256: undefined }
+                    })
                   : updateResource(resource.resource_id, { detect_ref: undefined, detect: resource.detect || '' })
               }
             />
@@ -376,13 +376,13 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                    remediate: undefined,
-                    remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
-                  })
+                      remediate: undefined,
+                      remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
+                    })
                   : updateResource(resource.resource_id, {
-                    remediate_ref: undefined,
-                    remediate: resource.remediate || ''
-                  })
+                      remediate_ref: undefined,
+                      remediate: resource.remediate || ''
+                    })
               }
             />
           </Group>
@@ -518,8 +518,8 @@ export default function PolicyDetailPage() {
                       {resource.type === 'winget.package'
                         ? renderWinget(resource as WingetResource)
                         : resource.type === 'registry.dword'
-                          ? renderRegistry(resource as RegistryResource)
-                          : renderScript(resource as ScriptResource)}
+                        ? renderRegistry(resource as RegistryResource)
+                        : renderScript(resource as ScriptResource)}
                     </Accordion.Panel>
                   </Accordion.Item>
                 ))}
