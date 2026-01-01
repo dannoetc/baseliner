@@ -23,6 +23,41 @@ function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
 }
 
+function normalizeResources(raw: any[]): any[] {
+  const out: any[] = []
+  const used = new Set<string>()
+
+  for (let i = 0; i < (raw || []).length; i++) {
+    const r = raw[i]
+    if (!r || typeof r !== 'object') continue
+
+    const baseType =
+      (typeof (r as any).type === 'string' && (r as any).type.trim()) ||
+      (typeof (r as any).resource_type === 'string' && (r as any).resource_type.trim()) ||
+      'resource'
+
+    let baseId =
+      (typeof (r as any).resource_id === 'string' && (r as any).resource_id.trim()) ||
+      `${baseType}-${i + 1}`
+
+    // Ensure uniqueness and non-empty.
+    baseId = String(baseId).trim()
+    if (!baseId) baseId = `${baseType}-${i + 1}`
+
+    let id = baseId
+    let n = 1
+    while (!id || used.has(id)) {
+      id = `${baseId}-${n++}`
+    }
+    used.add(id)
+
+    out.push({ ...(r as any), resource_id: id })
+  }
+
+  return out
+}
+
+
 type WingetResource = {
   type: 'winget.package'
   resource_id: string
@@ -78,7 +113,6 @@ export default function PolicyDetailPage() {
   const nav = useNavigate()
   const isNew = policyId === 'new'
   const session = loadSession()
-  const hasTenant = !!session?.tenantId
 
   const q = useQuery({
     queryKey: ['policy', policyId],
@@ -88,13 +122,12 @@ export default function PolicyDetailPage() {
 
   const tenantLibrary = useQuery({
     queryKey: ['software-library', 'tenant', session?.tenantId],
-    enabled: hasTenant,
+    enabled: !!session?.tenantId,
     queryFn: () => api.listTenantSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
   const globalLibrary = useQuery({
-    queryKey: ['software-library', 'global', session?.tenantId],
-    enabled: hasTenant,
+    queryKey: ['software-library', 'global'],
     queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
 
@@ -114,7 +147,7 @@ export default function PolicyDetailPage() {
     const doc = (q.data.document as PolicyDocument) ?? { resources: [] }
     const normalizedDoc = {
       ...doc,
-      resources: Array.isArray(doc.resources) ? doc.resources : []
+      resources: normalizeResources(Array.isArray(doc.resources) ? doc.resources : [])
     }
     setName(q.data.name || '')
     setDescription(q.data.description || '')
@@ -149,7 +182,7 @@ export default function PolicyDetailPage() {
   const syncDocument = (doc: PolicyDocument) => {
     const normalizedDoc = {
       ...doc,
-      resources: Array.isArray(doc.resources) ? doc.resources : []
+      resources: normalizeResources(Array.isArray(doc.resources) ? doc.resources : [])
     }
     setDocumentValue(normalizedDoc)
     setDocumentText(pretty(normalizedDoc))
@@ -162,7 +195,7 @@ export default function PolicyDetailPage() {
       const parsed = JSON.parse(value || '{}') as PolicyDocument
       setDocumentValue({
         ...parsed,
-        resources: Array.isArray(parsed.resources) ? parsed.resources : []
+        resources: normalizeResources(Array.isArray(parsed.resources) ? parsed.resources : [])
       })
       setJsonError(null)
     } catch (e: any) {
@@ -172,7 +205,11 @@ export default function PolicyDetailPage() {
 
   const addResource = () => {
     if (!resourceType) return
-    const resourceId = `${resourceType}-${resourceCounter.current++}`
+    let resourceId = `${resourceType}-${resourceCounter.current++}`
+    const existingIds = new Set((documentValue.resources || []).map((r: any) => String((r as any)?.resource_id || '').trim()).filter(Boolean))
+    while (existingIds.has(resourceId)) {
+      resourceId = `${resourceType}-${resourceCounter.current++}`
+    }
     let resource: WingetResource | ScriptResource | RegistryResource
 
     if (resourceType === 'winget.package') {
@@ -479,7 +516,7 @@ export default function PolicyDetailPage() {
                     { value: 'registry.dword', label: 'registry.dword' }
                   ]}
                   value={resourceType}
-                  onChange={(value) => setResourceType(value)}
+                  onChange={setResourceType}
                   maw={260}
                 />
                 <Button onClick={addResource} disabled={!resourceType}>
@@ -496,8 +533,8 @@ export default function PolicyDetailPage() {
               {resources.length === 0 ? <Text c="dimmed">No resources added yet.</Text> : null}
 
               <Accordion variant="separated" multiple>
-                {resources.map((resource) => (
-                  <Accordion.Item key={resource.resource_id} value={resource.resource_id}>
+                {resources.map((resource, i) => (
+                  <Accordion.Item key={resource.resource_id || String(i)} value={resource.resource_id || String(i)}>
                     <Accordion.Control>
                       <Group justify="space-between" align="center">
                         <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
