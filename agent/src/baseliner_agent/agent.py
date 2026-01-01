@@ -337,11 +337,9 @@ def _hydrate_powershell_script_refs(
             )
 
             # 304 = use cached content (agent-controlled cache, server sends no body).
-            if resp.status == 304:
+            if resp.status_code == 304:
                 if cached and cached.get("script"):
                     metrics["swlib_cache_hit_304"] += 1
-                    cached["updated_at"] = utcnow_iso()
-                    cache_changed = True
                     return cached["script"]
                 metrics["swlib_cache_miss_304"] += 1
                 return None
@@ -357,9 +355,9 @@ def _hydrate_powershell_script_refs(
                 if expected_sha256 and expected_sha256 != sha_actual:
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
-                etag = _normalize_etag(resp.headers.get("ETag")) or _strong_etag_from_sha256(
-                    sha_actual
-                )
+                etag = _normalize_etag(
+                    resp.headers.get("etag") or resp.headers.get("ETag") or resp.headers.get("Etag")
+                ) or _strong_etag_from_sha256(sha_actual)
                 cache[key] = {
                     "script": script,
                     "sha256": sha_actual,
