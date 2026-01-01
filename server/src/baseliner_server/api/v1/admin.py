@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -47,12 +47,15 @@ from baseliner_server.db.models import (
     DeviceCommand,
     DeviceCommandStatus,
     DeviceCommandType,
+    DeviceGroup,
+    DeviceGroupMembership,
     DeviceStatus,
     EnrollToken,
     LogEvent,
     MembershipRole,
     Policy,
     PolicyAssignment,
+    PolicyGroupAssignment,
     Run,
     RunItem,
     ServiceApiKey,
@@ -74,12 +77,20 @@ from baseliner_server.schemas.admin import (
     DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
+    DeviceGroupCreateRequest,
+    DeviceGroupListResponse,
+    DeviceGroupMembersRequest,
+    DeviceGroupMembersResponse,
+    DeviceGroupOut,
+    DeviceGroupUpdateRequest,
     DeviceLifecycleRequest,
     DeviceTokensListResponse,
     EnrollTokensListResponse,
     EnrollTokenSummary,
     PolicyAssignmentDebugOut,
     PolicyAssignmentOut,
+    PolicyGroupTargetsRequest,
+    PolicyTargetsResponse,
     ReactivateDeviceResponse,
     RemoveAssignmentResponse,
     RestoreDeviceResponse,
@@ -1743,6 +1754,373 @@ def remove_tenant_member(
     db.commit()
 
     return RemoveTenantMemberResponse(removed=True, user_id=user_id, tenant_id=tenant.id)
+
+
+def _get_group_or_404(db: Session, tenant_id: uuid.UUID, group_id: uuid.UUID) -> DeviceGroup:
+    group = db.get(DeviceGroup, group_id)
+    if not group or group.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="Device group not found")
+    return group
+
+
+def _group_to_out(group: DeviceGroup) -> DeviceGroupOut:
+    return DeviceGroupOut(
+        id=str(group.id),
+        tenant_id=str(group.tenant_id),
+        name=group.name,
+        description=group.description,
+        created_at=group.created_at,
+        updated_at=group.updated_at,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups",
+    response_model=DeviceGroupListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_device_groups(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupListResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    groups = db.scalars(
+        select(DeviceGroup)
+        .where(DeviceGroup.tenant_id == tenant.id)
+        .order_by(DeviceGroup.created_at.asc(), DeviceGroup.id.asc())
+    ).all()
+    return DeviceGroupListResponse(items=[_group_to_out(g) for g in groups])
+
+
+@router.post(
+    "/tenants/{tenant_id}/device-groups",
+    response_model=DeviceGroupOut,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def create_device_group(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    payload: DeviceGroupCreateRequest = Body(...),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+
+    existing = db.scalar(
+        select(DeviceGroup).where(
+            DeviceGroup.tenant_id == tenant.id, DeviceGroup.name == payload.name
+        )
+    )
+    if existing:
+        raise HTTPException(status_code=409, detail="Device group with that name exists")
+
+    group = DeviceGroup(
+        tenant_id=tenant.id,
+        name=payload.name,
+        description=payload.description,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(group)
+    db.commit()
+    db.refresh(group)
+    return _group_to_out(group)
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups/{group_id}",
+    response_model=DeviceGroupOut,
+    dependencies=[Depends(require_admin)],
+)
+def get_device_group(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_group_or_404(db, tenant.id, group_id)
+    return _group_to_out(group)
+
+
+@router.patch(
+    "/tenants/{tenant_id}/device-groups/{group_id}",
+    response_model=DeviceGroupOut,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def update_device_group(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    payload: DeviceGroupUpdateRequest = Body(...),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_group_or_404(db, tenant.id, group_id)
+
+    if payload.name and payload.name != group.name:
+        dupe = db.scalar(
+            select(DeviceGroup).where(
+                DeviceGroup.tenant_id == tenant.id, DeviceGroup.name == payload.name
+            )
+        )
+        if dupe:
+            raise HTTPException(status_code=409, detail="Device group with that name exists")
+        group.name = payload.name
+
+    if payload.description is not None:
+        group.description = payload.description
+
+    group.updated_at = utcnow()
+    db.add(group)
+    db.commit()
+    db.refresh(group)
+    return _group_to_out(group)
+
+
+@router.delete(
+    "/tenants/{tenant_id}/device-groups/{group_id}",
+    response_model=DeviceGroupOut,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def delete_device_group(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_group_or_404(db, tenant.id, group_id)
+    out = _group_to_out(group)
+    db.delete(group)
+    db.commit()
+    return out
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members",
+    response_model=DeviceGroupMembersResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_device_group_members(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    _get_group_or_404(db, tenant.id, group_id)
+    members = db.scalars(
+        select(DeviceGroupMembership.device_id).where(
+            DeviceGroupMembership.group_id == group_id,
+            DeviceGroupMembership.tenant_id == tenant.id,
+        )
+    ).all()
+    return DeviceGroupMembersResponse(group_id=str(group_id), members=[str(m) for m in members])
+
+
+@router.post(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members",
+    response_model=DeviceGroupMembersResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def add_device_group_members(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    payload: DeviceGroupMembersRequest = Body(...),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_group_or_404(db, tenant.id, group_id)
+
+    device_ids = {uuid.UUID(str(did)) for did in payload.device_ids}
+    if not device_ids:
+        return DeviceGroupMembersResponse(group_id=str(group.id), members=[])
+
+    devices = db.scalars(
+        select(Device.id).where(Device.id.in_(device_ids), Device.tenant_id == tenant.id)
+    ).all()
+    missing = device_ids - set(devices)
+    if missing:
+        raise HTTPException(status_code=404, detail="Device not found for tenant")
+
+    existing = set(
+        db.scalars(
+            select(DeviceGroupMembership.device_id).where(
+                DeviceGroupMembership.group_id == group.id,
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.device_id.in_(device_ids),
+            )
+        ).all()
+    )
+
+    now = utcnow()
+    for dev_id in device_ids - existing:
+        db.add(
+            DeviceGroupMembership(
+                tenant_id=tenant.id,
+                group_id=group.id,
+                device_id=dev_id,
+                created_at=now,
+            )
+        )
+
+    db.commit()
+    members = db.scalars(
+        select(DeviceGroupMembership.device_id).where(
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.tenant_id == tenant.id,
+        )
+    ).all()
+    return DeviceGroupMembersResponse(group_id=str(group.id), members=[str(m) for m in members])
+
+
+@router.delete(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members/{device_id}",
+    response_model=DeviceGroupMembersResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def remove_device_group_member(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    _get_group_or_404(db, tenant.id, group_id)
+
+    db.query(DeviceGroupMembership).filter(
+        DeviceGroupMembership.group_id == group_id,
+        DeviceGroupMembership.device_id == device_id,
+        DeviceGroupMembership.tenant_id == tenant.id,
+    ).delete(synchronize_session=False)
+    db.commit()
+    members = db.scalars(
+        select(DeviceGroupMembership.device_id).where(
+            DeviceGroupMembership.group_id == group_id,
+            DeviceGroupMembership.tenant_id == tenant.id,
+        )
+    ).all()
+    return DeviceGroupMembersResponse(group_id=str(group_id), members=[str(m) for m in members])
+
+
+@router.get(
+    "/tenants/{tenant_id}/policies/{policy_id}/targets",
+    response_model=PolicyTargetsResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_policy_targets(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> PolicyTargetsResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    policy = db.get(Policy, policy_id)
+    if not policy or policy.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    device_ids = db.scalars(
+        select(PolicyAssignment.device_id).where(
+            PolicyAssignment.policy_id == policy.id,
+            PolicyAssignment.tenant_id == tenant.id,
+        )
+    ).all()
+    group_ids = db.scalars(
+        select(PolicyGroupAssignment.group_id).where(
+            PolicyGroupAssignment.policy_id == policy.id,
+            PolicyGroupAssignment.tenant_id == tenant.id,
+        )
+    ).all()
+    return PolicyTargetsResponse(
+        policy_id=str(policy.id),
+        device_ids=[str(d) for d in device_ids],
+        group_ids=[str(g) for g in group_ids],
+    )
+
+
+@router.post(
+    "/tenants/{tenant_id}/policies/{policy_id}/targets/groups",
+    response_model=PolicyTargetsResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def add_policy_group_targets(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    payload: PolicyGroupTargetsRequest = Body(...),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> PolicyTargetsResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    policy = db.get(Policy, policy_id)
+    if not policy or policy.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    group_ids = {uuid.UUID(str(gid)) for gid in payload.group_ids}
+    if not group_ids:
+        return list_policy_targets(tenant_id, policy_id, principal, db)
+
+    groups = db.scalars(
+        select(DeviceGroup.id).where(
+            DeviceGroup.id.in_(group_ids), DeviceGroup.tenant_id == tenant.id
+        )
+    ).all()
+    missing = group_ids - set(groups)
+    if missing:
+        raise HTTPException(status_code=404, detail="Device group not found")
+
+    now = utcnow()
+    existing = set(
+        db.scalars(
+            select(PolicyGroupAssignment.group_id).where(
+                PolicyGroupAssignment.policy_id == policy.id,
+                PolicyGroupAssignment.tenant_id == tenant.id,
+                PolicyGroupAssignment.group_id.in_(group_ids),
+            )
+        ).all()
+    )
+
+    for gid in group_ids - existing:
+        db.add(
+            PolicyGroupAssignment(
+                tenant_id=tenant.id,
+                group_id=gid,
+                policy_id=policy.id,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+
+    db.commit()
+    return list_policy_targets(tenant_id, policy_id, principal, db)
+
+
+@router.delete(
+    "/tenants/{tenant_id}/policies/{policy_id}/targets/groups/{group_id}",
+    response_model=PolicyTargetsResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def remove_policy_group_target(
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    group_id: uuid.UUID = Path(..., description="Group UUID"),
+    principal: AdminPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> PolicyTargetsResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    policy = db.get(Policy, policy_id)
+    if not policy or policy.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    db.query(PolicyGroupAssignment).filter(
+        PolicyGroupAssignment.policy_id == policy.id,
+        PolicyGroupAssignment.group_id == group_id,
+        PolicyGroupAssignment.tenant_id == tenant.id,
+    ).delete(synchronize_session=False)
+    db.commit()
+    return list_policy_targets(tenant_id, policy_id, principal, db)
 
 
 # ---------------------------------------------------------------------------

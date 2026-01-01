@@ -116,6 +116,48 @@ class RemoveAssignmentResponse(BaseModel):
     removed: int
 
 
+class DeviceGroupCreateRequest(BaseModel):
+    name: str
+    description: str | None = None
+
+
+class DeviceGroupUpdateRequest(BaseModel):
+    name: str | None = None
+    description: str | None = None
+
+
+class DeviceGroupOut(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    description: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeviceGroupListResponse(BaseModel):
+    items: list[DeviceGroupOut]
+
+
+class DeviceGroupMembersRequest(BaseModel):
+    device_ids: list[str]
+
+
+class DeviceGroupMembersResponse(BaseModel):
+    group_id: str
+    members: list[str]
+
+
+class PolicyTargetsResponse(BaseModel):
+    policy_id: str
+    device_ids: list[str]
+    group_ids: list[str]
+
+
+class PolicyGroupTargetsRequest(BaseModel):
+    group_ids: list[str]
+
+
 class DeleteDeviceResponse(BaseModel):
     device_id: str
     status: str
@@ -242,6 +284,14 @@ __all__ = [
     "DeviceAssignmentsResponse",
     "ClearAssignmentsResponse",
     "RemoveAssignmentResponse",
+    "DeviceGroupCreateRequest",
+    "DeviceGroupUpdateRequest",
+    "DeviceGroupOut",
+    "DeviceGroupListResponse",
+    "DeviceGroupMembersRequest",
+    "DeviceGroupMembersResponse",
+    "PolicyTargetsResponse",
+    "PolicyGroupTargetsRequest",
     "DeleteDeviceResponse",
     "RestoreDeviceResponse",
     "DeviceLifecycleRequest",
