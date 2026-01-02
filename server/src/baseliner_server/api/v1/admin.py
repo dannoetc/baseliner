@@ -77,15 +77,22 @@ from baseliner_server.schemas.admin import (
     DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
+    DeviceGroupAddMembers,
+    DeviceGroupCreateRequest,
     DeviceGroupListResponse,
+    DeviceGroupMembershipOut,
     DeviceGroupMembersRequest,
     DeviceGroupMembersResponse,
+    DeviceGroupOut,
+    DeviceGroupUpdateRequest,
     DeviceLifecycleRequest,
     DeviceTokensListResponse,
     EnrollTokensListResponse,
     EnrollTokenSummary,
     PolicyAssignmentDebugOut,
     PolicyAssignmentOut,
+    PolicyAssignTargetRequest,
+    PolicyAssignTargetResponse,
     ReactivateDeviceResponse,
     RemoveAssignmentResponse,
     RestoreDeviceResponse,
@@ -105,15 +112,6 @@ from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
 from baseliner_server.schemas.device_commands import (
     DeviceCommandRecord,
     EnqueueDeviceCommandRequest,
-)
-from baseliner_server.schemas.device_groups import (
-    DeviceGroupAddMembers,
-    DeviceGroupCreate,
-    DeviceGroupMembershipOut,
-    DeviceGroupOut,
-    DeviceGroupUpdate,
-    PolicyAssignTargetRequest,
-    PolicyAssignTargetResponse,
 )
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
@@ -919,15 +917,15 @@ def _get_device_group_or_404(
 def _device_group_members_response(
     db: Session, tenant: Tenant, group: DeviceGroup
 ) -> DeviceGroupMembersResponse:
-    member_ids = db.execute(
-        select(DeviceGroupMembership.device_id).where(
-            DeviceGroupMembership.tenant_id == tenant.id,
-            DeviceGroupMembership.group_id == group.id,
-        )
-    ).scalars()
-    return DeviceGroupMembersResponse(
-        group_id=str(group.id), members=[str(device_id) for device_id in member_ids]
+    member_ids = list(
+        db.execute(
+            select(DeviceGroupMembership.device_id).where(
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.group_id == group.id,
+            )
+        ).scalars()
     )
+    return DeviceGroupMembersResponse(group_id=group.id, members=member_ids)
 
 
 @router.get(
@@ -1061,7 +1059,7 @@ def remove_device_group_member(
 )
 def create_device_group(
     tenant_id: uuid.UUID,
-    payload: DeviceGroupCreate,
+    payload: DeviceGroupCreateRequest,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupOut:
@@ -1101,7 +1099,7 @@ def get_device_group(
 def update_device_group(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
-    payload: DeviceGroupUpdate,
+    payload: DeviceGroupUpdateRequest,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupOut:
@@ -2698,7 +2696,7 @@ def assign_policy_target(
             )
             db.add(assignment)
     else:
-        group = _get_device_group_or_404(db, tenant.id, data.group_id)
+        group = _get_device_group_or_404(db, tenant, data.group_id)
         target_type = "device_group"
         target_id = group.id
         existing = db.exec(
