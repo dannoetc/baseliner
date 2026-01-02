@@ -976,12 +976,12 @@ def _list_device_group_memberships(
 
 def _set_members_endpoints_deprecation_headers(response: Response, *, days: int = 90) -> None:
     response.headers["Deprecation"] = "true"
-    response.headers[
-        "Deprecation-Reason"
-    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
-    response.headers["Sunset"] = (
-        utcnow() + timedelta(days=days)
-    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    response.headers["Deprecation-Reason"] = (
+        "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
+    )
+    response.headers["Sunset"] = (utcnow() + timedelta(days=days)).strftime(
+        "%a, %d %b %Y %H:%M:%S GMT"
+    )
 
 
 def _add_device_group_memberships(

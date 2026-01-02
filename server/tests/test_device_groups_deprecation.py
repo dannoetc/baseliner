@@ -46,18 +46,14 @@ def test_device_group_members_endpoints_are_deprecated(client, db):
     )
     assert add_resp.status_code == 200
     assert add_resp.headers.get("Deprecation") == "true"
-    assert "Use /memberships endpoints instead" in add_resp.headers.get(
-        "Deprecation-Reason", ""
-    )
+    assert "Use /memberships endpoints instead" in add_resp.headers.get("Deprecation-Reason", "")
     assert add_resp.headers.get("Sunset")
     assert str(device.id) in add_resp.json()["members"]
 
     list_resp = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members")
     assert list_resp.status_code == 200
     assert list_resp.headers.get("Deprecation") == "true"
-    assert "Use /memberships endpoints instead" in list_resp.headers.get(
-        "Deprecation-Reason", ""
-    )
+    assert "Use /memberships endpoints instead" in list_resp.headers.get("Deprecation-Reason", "")
     assert list_resp.headers.get("Sunset")
     assert list_resp.json()["members"] == [str(device.id)]
 
@@ -66,8 +62,6 @@ def test_device_group_members_endpoints_are_deprecated(client, db):
     )
     assert delete_resp.status_code == 200
     assert delete_resp.headers.get("Deprecation") == "true"
-    assert "Use /memberships endpoints instead" in delete_resp.headers.get(
-        "Deprecation-Reason", ""
-    )
+    assert "Use /memberships endpoints instead" in delete_resp.headers.get("Deprecation-Reason", "")
     assert delete_resp.headers.get("Sunset")
     assert delete_resp.json()["members"] == []
