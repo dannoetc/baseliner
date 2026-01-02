@@ -61,7 +61,7 @@ def db_engine():
         os.environ["database_url"] = sqlite_url
         try:
             alembic_cfg.attributes["connection"] = connection
-            alembic_command.stamp(alembic_cfg, "head")
+            alembic_command.stamp(alembic_cfg, "heads")
         finally:
             if prev_db_url is None:
                 os.environ.pop("DATABASE_URL", None)

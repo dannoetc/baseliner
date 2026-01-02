@@ -131,14 +131,20 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             (PolicyAssignment.tenant_id == tenant_id) if tenant_id is not None else True,
             (Policy.tenant_id == tenant_id) if tenant_id is not None else True,
         )
-        .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
-        )
     )
 
     rows = db.execute(stmt).all()
+
+    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, float, int]:
+        assignment, _ = row
+        created = assignment.updated_at or assignment.created_at
+        created_key = (
+            -created.timestamp() if assignment.group_id is not None else created.timestamp()
+        )
+        id_key = -assignment.id.int if assignment.group_id is not None else assignment.id.int
+        return (assignment.priority, created_key, id_key)
+
+    rows.sort(key=_sort_key)
 
     # No assignments => empty effective policy
     if not rows:

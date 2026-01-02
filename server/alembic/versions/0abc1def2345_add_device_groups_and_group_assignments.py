@@ -19,41 +19,58 @@ depends_on: str | None = None
 
 
 def upgrade() -> None:
-    op.create_table(
-        "device_groups",
-        sa.Column("id", sa.String(length=36), nullable=False),
-        sa.Column("tenant_id", sa.String(length=36), nullable=False),
-        sa.Column("name", sa.String(length=200), nullable=False),
-        sa.Column("description", sa.Text(), nullable=True),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_id_name"),
-    )
-    op.create_index("ix_device_groups_tenant_id", "device_groups", ["tenant_id"], unique=False)
+    bind = op.get_bind()
+    insp = sa.inspect(bind)
 
-    op.create_table(
-        "device_group_memberships",
-        sa.Column("id", sa.String(length=36), nullable=False),
-        sa.Column("tenant_id", sa.String(length=36), nullable=False),
-        sa.Column("group_id", sa.String(length=36), nullable=False),
-        sa.Column("device_id", sa.String(length=36), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["group_id"], ["device_groups.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
-        sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint(
-            "group_id", "device_id", name="uq_device_group_memberships_group_device"
-        ),
-    )
-    op.create_index(
-        "ix_device_group_memberships_tenant_id",
-        "device_group_memberships",
-        ["tenant_id"],
-        unique=False,
-    )
+    if not insp.has_table("device_groups"):
+        op.create_table(
+            "device_groups",
+            sa.Column("id", sa.String(length=36), nullable=False),
+            sa.Column("tenant_id", sa.String(length=36), nullable=False),
+            sa.Column("name", sa.String(length=200), nullable=False),
+            sa.Column("description", sa.Text(), nullable=True),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+            sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_id_name"),
+        )
+        op.create_index("ix_device_groups_tenant_id", "device_groups", ["tenant_id"], unique=False)
+
+    if not insp.has_table("device_group_memberships"):
+        op.create_table(
+            "device_group_memberships",
+            sa.Column("id", sa.String(length=36), nullable=False),
+            sa.Column("tenant_id", sa.String(length=36), nullable=False),
+            sa.Column("group_id", sa.String(length=36), nullable=False),
+            sa.Column("device_id", sa.String(length=36), nullable=False),
+            sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+            sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
+            sa.ForeignKeyConstraint(["group_id"], ["device_groups.id"], ondelete="CASCADE"),
+            sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
+            sa.PrimaryKeyConstraint("id"),
+            sa.UniqueConstraint(
+                "group_id", "device_id", name="uq_device_group_memberships_group_device"
+            ),
+        )
+        op.create_index(
+            "ix_device_group_memberships_tenant_id",
+            "device_group_memberships",
+            ["tenant_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_device_group_memberships_tenant_device",
+            "device_group_memberships",
+            ["tenant_id", "device_id"],
+            unique=False,
+        )
+        op.create_index(
+            "ix_device_group_memberships_tenant_group",
+            "device_group_memberships",
+            ["tenant_id", "group_id"],
+            unique=False,
+        )
 
     op.create_table(
         "policy_group_assignments",

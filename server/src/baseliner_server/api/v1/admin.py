@@ -77,6 +77,9 @@ from baseliner_server.schemas.admin import (
     DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
+    DeviceGroupListResponse,
+    DeviceGroupMembersRequest,
+    DeviceGroupMembersResponse,
     DeviceLifecycleRequest,
     DeviceTokensListResponse,
     EnrollTokensListResponse,
@@ -913,29 +916,148 @@ def _get_device_group_or_404(
     return group
 
 
+def _device_group_members_response(
+    db: Session, tenant: Tenant, group: DeviceGroup
+) -> DeviceGroupMembersResponse:
+    member_ids = db.execute(
+        select(DeviceGroupMembership.device_id).where(
+            DeviceGroupMembership.tenant_id == tenant.id,
+            DeviceGroupMembership.group_id == group.id,
+        )
+    ).scalars()
+    return DeviceGroupMembersResponse(
+        group_id=str(group.id), members=[str(device_id) for device_id in member_ids]
+    )
+
+
 @router.get(
     "/tenants/{tenant_id}/device-groups",
-    response_model=list[DeviceGroupOut],
+    response_model=DeviceGroupListResponse,
 )
 def list_device_groups(
     tenant_id: uuid.UUID,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
-) -> list[DeviceGroupOut]:
+) -> DeviceGroupListResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
 
-    groups = db.exec(
-        select(DeviceGroup)
-        .where(DeviceGroup.tenant_id == tenant.id)
-        .order_by(DeviceGroup.name.asc())
-    ).all()
-    return [DeviceGroupOut.model_validate(g) for g in groups]
+    groups = (
+        db.execute(
+            select(DeviceGroup)
+            .where(DeviceGroup.tenant_id == tenant.id)
+            .order_by(DeviceGroup.name.asc())
+        )
+        .scalars()
+        .all()
+    )
+    return DeviceGroupListResponse.model_validate(
+        {
+            "items": [
+                DeviceGroupOut.model_validate(g, from_attributes=True).model_dump(mode="json")
+                for g in groups
+            ]
+        }
+    )
+
+
+@router.post(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members",
+    response_model=DeviceGroupMembersResponse,
+)
+def add_device_group_members(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    payload: DeviceGroupMembersRequest,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+
+    for device_id in payload.device_ids:
+        device = db.get(Device, device_id)
+        if device is None or device.tenant_id != tenant.id:
+            continue
+        existing = (
+            db.execute(
+                select(DeviceGroupMembership)
+                .where(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.group_id == group.id,
+                    DeviceGroupMembership.device_id == device.id,
+                )
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            continue
+        db.add(
+            DeviceGroupMembership(
+                tenant_id=tenant.id,
+                group_id=group.id,
+                device_id=device.id,
+            )
+        )
+
+    db.commit()
+    return _device_group_members_response(db, tenant, group)
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members",
+    response_model=DeviceGroupMembersResponse,
+)
+def list_device_group_members(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    return _device_group_members_response(db, tenant, group)
+
+
+@router.delete(
+    "/tenants/{tenant_id}/device-groups/{group_id}/members/{device_id}",
+    response_model=DeviceGroupMembersResponse,
+)
+def remove_device_group_member(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    device_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupMembersResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+
+    membership = (
+        db.execute(
+            select(DeviceGroupMembership)
+            .where(
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.group_id == group.id,
+                DeviceGroupMembership.device_id == device_id,
+            )
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if membership is not None:
+        db.delete(membership)
+        db.commit()
+
+    return _device_group_members_response(db, tenant, group)
 
 
 @router.post(
     "/tenants/{tenant_id}/device-groups",
     response_model=DeviceGroupOut,
-    status_code=status.HTTP_201_CREATED,
+    status_code=status.HTTP_200_OK,
 )
 def create_device_group(
     tenant_id: uuid.UUID,
@@ -954,7 +1076,22 @@ def create_device_group(
     db.add(group)
     db.commit()
     db.refresh(group)
-    return DeviceGroupOut.model_validate(group)
+    return DeviceGroupOut.model_validate(group, from_attributes=True)
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups/{group_id}",
+    response_model=DeviceGroupOut,
+)
+def get_device_group(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    return DeviceGroupOut.model_validate(group, from_attributes=True)
 
 
 @router.patch(
@@ -981,24 +1118,26 @@ def update_device_group(
     db.add(group)
     db.commit()
     db.refresh(group)
-    return DeviceGroupOut.model_validate(group)
+    return DeviceGroupOut.model_validate(group, from_attributes=True)
 
 
 @router.delete(
     "/tenants/{tenant_id}/device-groups/{group_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=DeviceGroupOut,
+    status_code=status.HTTP_200_OK,
 )
 def delete_device_group(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
-) -> None:
+) -> DeviceGroupOut:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    group_out = DeviceGroupOut.model_validate(group, from_attributes=True)
     db.delete(group)
     db.commit()
-    return None
+    return group_out
 
 
 @router.get(
