@@ -86,8 +86,8 @@ def _compiled_first_resource_name(snap) -> str:
     return str(first.get("name") or "")
 
 
-def test_compiler_priority_lower_number_wins(db):
-    """Lower priority number should win (priority ASC)."""
+def test_compiler_priority_higher_number_wins(db):
+    """Higher priority number should win (priority DESC)."""
     d = _create_device(db, device_key="D-DET-PRIO")
     p_a = _create_policy(db, name="pol-a", resource_name="FROM-A")
     p_b = _create_policy(db, name="pol-b", resource_name="FROM-B")
@@ -98,7 +98,7 @@ def test_compiler_priority_lower_number_wins(db):
     db.commit()
 
     snap = compile_effective_policy(db, d)
-    assert _compiled_first_resource_name(snap) == "FROM-A"
+    assert _compiled_first_resource_name(snap) == "FROM-B"
 
     compile_meta = (snap.meta or {}).get("compile") or {}
     # conflicts should include at least one entry
@@ -107,8 +107,8 @@ def test_compiler_priority_lower_number_wins(db):
     assert len(conflicts) >= 1
 
 
-def test_compiler_created_at_tiebreaker_earlier_wins(db):
-    """If priorities tie, earlier assignment.created_at wins."""
+def test_compiler_timestamp_tiebreaker_latest_wins(db):
+    """If priorities tie, most recent timestamp wins."""
     d = _create_device(db, device_key="D-DET-CT")
     p_a = _create_policy(db, name="pol-a", resource_name="FROM-A")
     p_b = _create_policy(db, name="pol-b", resource_name="FROM-B")
@@ -119,17 +119,17 @@ def test_compiler_created_at_tiebreaker_earlier_wins(db):
     db.commit()
 
     snap = compile_effective_policy(db, d)
-    assert _compiled_first_resource_name(snap) == "FROM-A"
+    assert _compiled_first_resource_name(snap) == "FROM-B"
 
     compile_meta = (snap.meta or {}).get("compile") or {}
     assigns = compile_meta.get("assignments") or []
     assert isinstance(assigns, list)
-    # First assignment in compile list should be pol-a
-    assert assigns[0].get("policy_name") in ("pol-a", "pol-a")  # tolerate exact key naming
+    # First assignment in compile list should be the most recent (pol-b)
+    assert assigns[0].get("policy_name") in ("pol-b", "pol-b")  # tolerate exact key naming
 
 
-def test_compiler_assignment_id_tiebreaker_lower_uuid_wins(db):
-    """If priority + created_at tie, assignment_id ASC should win."""
+def test_compiler_assignment_id_tiebreaker_desc(db):
+    """If priority + timestamp tie, higher UUID should win for determinism."""
     d = _create_device(db, device_key="D-DET-ID")
     p_a = _create_policy(db, name="pol-a", resource_name="FROM-A")
     p_b = _create_policy(db, name="pol-b", resource_name="FROM-B")
@@ -144,7 +144,7 @@ def test_compiler_assignment_id_tiebreaker_lower_uuid_wins(db):
     db.commit()
 
     snap = compile_effective_policy(db, d)
-    assert _compiled_first_resource_name(snap) == "FROM-A"
+    assert _compiled_first_resource_name(snap) == "FROM-B"
 
     compile_meta = (snap.meta or {}).get("compile") or {}
     conflicts = compile_meta.get("conflicts") or []

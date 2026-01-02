@@ -74,8 +74,10 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     """Compile effective policy for a device based on active assignments.
 
     Priority semantics:
-      - Lower numeric priority wins (0 beats 100 beats 9999).
-      - We apply policies in ascending priority order and "first writer wins" per (type,id).
+      - Higher numeric priority wins.
+      - We apply policies in descending priority order and "first writer wins" per (type,id).
+      - Device-targeted assignments win over group-targeted assignments at the same priority.
+      - If priority + target type tie, most-recent updated_at (or created_at) wins.
 
     Mode semantics:
       - "audit" only if *all* included assignments are audit
@@ -97,9 +99,10 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         tenant_id = getattr(dev, "tenant_id", None) if dev else None
 
     # Deterministic ordering is critical for operator trust:
-    #   1) priority ASC (lower wins)
-    #   2) assignment created_at ASC
-    #   3) assignment id ASC
+    #   1) priority DESC (higher wins)
+    #   2) device assignments before group assignments
+    #   3) assignment updated_at DESC (fallback created_at DESC)
+    #   4) assignment id DESC
     group_name_by_id: dict[str, str] = {}
     group_ids: list[uuid.UUID] = []
     if tenant_id is not None:
@@ -109,6 +112,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             .where(
                 DeviceGroupMembership.device_id == device_id,
                 DeviceGroupMembership.tenant_id == tenant_id,
+                DeviceGroup.tenant_id == tenant_id,
                 DeviceGroup.is_active.is_(True),
             )
         ).all()
@@ -135,14 +139,16 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
 
     rows = db.execute(stmt).all()
 
-    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, float, int]:
+    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
         assignment, _ = row
-        created = assignment.updated_at or assignment.created_at
-        created_key = (
-            -created.timestamp() if assignment.group_id is not None else created.timestamp()
+        timestamp = assignment.updated_at or assignment.created_at
+        device_first = 0 if assignment.device_id is not None else 1
+        return (
+            -assignment.priority,
+            device_first,
+            -(timestamp.timestamp()),
+            -assignment.id.int,
         )
-        id_key = -assignment.id.int if assignment.group_id is not None else assignment.id.int
-        return (assignment.priority, created_key, id_key)
 
     rows.sort(key=_sort_key)
 
@@ -170,8 +176,12 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 "effective_hash": effective_hash,
                 "compile": {
                     "merge": {
-                        "priority": "lower numeric priority wins (processed first)",
-                        "tie_breakers": ["assignment.created_at asc", "assignment.id asc"],
+                        "priority": "higher numeric priority wins (processed first)",
+                        "tie_breakers": [
+                            "device assignments before group assignments",
+                            "assignment.updated_at desc",
+                            "assignment.id desc",
+                        ],
                         "dedupe": "first-wins per resource key (type,id); winget.package de-duped by catalog id when present",
                         "mode": "audit only if all active assignments are audit; otherwise enforce",
                     },
@@ -312,8 +322,12 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "effective_hash": effective_hash,
             "compile": {
                 "merge": {
-                    "priority": "lower numeric priority wins (processed first)",
-                    "tie_breakers": ["assignment.created_at asc", "assignment.id asc"],
+                    "priority": "higher numeric priority wins (processed first)",
+                    "tie_breakers": [
+                        "device assignments before group assignments",
+                        "assignment.updated_at desc",
+                        "assignment.id desc",
+                    ],
                     "dedupe": "first-wins per resource key (type,id); winget.package de-duped by catalog id when present",
                     "mode": "audit only if all active assignments are audit; otherwise enforce",
                 },

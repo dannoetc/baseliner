@@ -161,6 +161,7 @@ def test_policy_resolution_prefers_device_assignment(db):
             tenant_id=device.tenant_id,
             group_id=group.id,
             policy_id=group_policy.id,
+            priority=50,
             created_at=_utcnow(),
             updated_at=_utcnow(),
         )
