@@ -974,6 +974,16 @@ def _list_device_group_memberships(
     ]
 
 
+def _set_members_endpoints_deprecation_headers(response: Response, *, days: int = 90) -> None:
+    response.headers["Deprecation"] = "true"
+    response.headers[
+        "Deprecation-Reason"
+    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
+    response.headers["Sunset"] = (
+        utcnow() + timedelta(days=days)
+    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
+
+
 def _add_device_group_memberships(
     db: Session,
     tenant: Tenant,
@@ -1084,13 +1094,7 @@ def add_device_group_members(
     """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-    response.headers["Deprecation"] = "true"
-    response.headers[
-        "Deprecation-Reason"
-    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
-    response.headers["Sunset"] = (
-        datetime.now(timezone.utc) + timedelta(days=90)
-    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    _set_members_endpoints_deprecation_headers(response)
 
     _add_device_group_memberships(db, tenant, group, payload.device_ids)
 
@@ -1112,13 +1116,7 @@ def list_device_group_members(
     """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-    response.headers["Deprecation"] = "true"
-    response.headers[
-        "Deprecation-Reason"
-    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
-    response.headers["Sunset"] = (
-        datetime.now(timezone.utc) + timedelta(days=90)
-    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    _set_members_endpoints_deprecation_headers(response)
     memberships = _device_group_memberships(db, tenant, group)
     return _device_group_members_response(db, tenant, group, memberships=memberships)
 
@@ -1138,13 +1136,7 @@ def remove_device_group_member(
     """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-    response.headers["Deprecation"] = "true"
-    response.headers[
-        "Deprecation-Reason"
-    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
-    response.headers["Sunset"] = (
-        datetime.now(timezone.utc) + timedelta(days=90)
-    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    _set_members_endpoints_deprecation_headers(response)
     _remove_device_group_membership(db, tenant, group, device_id)
 
     memberships = _device_group_memberships(db, tenant, group)
