@@ -18,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB as PG_JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 from sqlalchemy.types import TypeDecorator
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
@@ -148,6 +148,7 @@ class Tenant(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -263,10 +264,10 @@ class DeviceGroup(Base):
     )
     assignments: Mapped[list["PolicyAssignment"]] = relationship(back_populates="group")
 
-    __table_args__ = (
-        UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),
-        Index("ix_device_groups_tenant_id", "tenant_id"),
-    )
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),)
+
+    # Backwards compatibility alias used by API payloads
+    active = synonym("is_active")
 
 
 class DeviceGroupMembership(Base):
@@ -303,8 +304,6 @@ class DeviceGroupMembership(Base):
 
     __table_args__ = (
         UniqueConstraint("group_id", "device_id", name="uq_device_group_memberships_group_device"),
-        Index("ix_device_group_memberships_group_id", "group_id"),
-        Index("ix_device_group_memberships_device_id", "device_id"),
     )
 
 
@@ -748,6 +747,10 @@ class PolicyAssignment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     device: Mapped["Device | None"] = relationship(back_populates="assignments")
     group: Mapped["DeviceGroup | None"] = relationship(back_populates="assignments")

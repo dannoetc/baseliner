@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import sqlalchemy as sa
 from alembic import op
+from baseliner_server.db.models import AssignmentMode
 
 # revision identifiers, used by Alembic.
 revision = "3f6d9a1c2e7b"
@@ -74,38 +75,42 @@ def upgrade() -> None:
     if insp.has_table("policy_assignments"):
         dialect = bind.dialect.name
         if dialect == "sqlite":
-            with op.batch_alter_table("policy_assignments", recreate="always") as batch:
-                if not _has_column(insp, "policy_assignments", "group_id"):
-                    batch.add_column(
-                        sa.Column(
-                            "group_id",
-                            sa.UUID(),
-                            sa.ForeignKey("device_groups.id", ondelete="CASCADE"),
-                            nullable=True,
-                        )
-                    )
-                # Make device_id nullable for group-targeted assignments
-                batch.alter_column("device_id", existing_type=sa.UUID(), nullable=True)
+            if insp.has_table("policy_assignments"):
+                op.drop_table("policy_assignments")
 
-                # Replace the original unique constraint
-                if _has_constraint(
-                    insp, "policy_assignments", "uq_policy_assignment_device_policy"
-                ):
-                    batch.drop_constraint("uq_policy_assignment_device_policy", type_="unique")
-
-                batch.create_unique_constraint(
-                    "uq_policy_assignments_policy_device", ["policy_id", "device_id"]
-                )
-                batch.create_unique_constraint(
-                    "uq_policy_assignments_policy_group", ["policy_id", "group_id"]
-                )
-                batch.create_check_constraint(
-                    "ck_policy_assignments_target_oneof",
+            op.create_table(
+                "policy_assignments",
+                sa.Column("id", sa.UUID(), primary_key=True),
+                sa.Column("tenant_id", sa.UUID(), nullable=False),
+                sa.Column("device_id", sa.UUID(), nullable=True),
+                sa.Column("group_id", sa.UUID(), nullable=True),
+                sa.Column("policy_id", sa.UUID(), nullable=False),
+                sa.Column("mode", sa.Enum(AssignmentMode), nullable=False),
+                sa.Column("priority", sa.Integer(), nullable=False, server_default="100"),
+                sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
+                sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+                sa.Column("active", sa.Boolean(), nullable=False, server_default=sa.true()),
+                sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
+                sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
+                sa.ForeignKeyConstraint(["group_id"], ["device_groups.id"], ondelete="CASCADE"),
+                sa.ForeignKeyConstraint(["policy_id"], ["policies.id"], ondelete="CASCADE"),
+                sa.UniqueConstraint(
+                    "policy_id", "device_id", name="uq_policy_assignments_policy_device"
+                ),
+                sa.UniqueConstraint(
+                    "policy_id", "group_id", name="uq_policy_assignments_policy_group"
+                ),
+                sa.CheckConstraint(
                     "(device_id IS NOT NULL AND group_id IS NULL) OR (device_id IS NULL AND group_id IS NOT NULL)",
-                )
-                batch.create_index(
-                    "ix_policy_assignments_tenant_id_group_id", ["tenant_id", "group_id"]
-                )
+                    name="ck_policy_assignments_target_oneof",
+                ),
+            )
+
+            op.create_index(
+                "ix_policy_assignments_tenant_id_group_id",
+                "policy_assignments",
+                ["tenant_id", "group_id"],
+            )
         else:
             if not _has_column(insp, "policy_assignments", "group_id"):
                 op.add_column(
