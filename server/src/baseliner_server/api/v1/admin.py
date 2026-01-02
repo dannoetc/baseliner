@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -77,7 +77,6 @@ from baseliner_server.schemas.admin import (
     DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
-    DeviceGroupAddMembers,
     DeviceGroupCreateRequest,
     DeviceGroupListResponse,
     DeviceGroupMembershipOut,
@@ -1078,11 +1077,20 @@ def add_device_group_members(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     payload: DeviceGroupMembersRequest,
+    response: Response,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupMembersResponse:
+    """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    response.headers["Deprecation"] = "true"
+    response.headers[
+        "Deprecation-Reason"
+    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
+    response.headers["Sunset"] = (
+        datetime.now(timezone.utc) + timedelta(days=90)
+    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
 
     _add_device_group_memberships(db, tenant, group, payload.device_ids)
 
@@ -1097,11 +1105,20 @@ def add_device_group_members(
 def list_device_group_members(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
+    response: Response,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupMembersResponse:
+    """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    response.headers["Deprecation"] = "true"
+    response.headers[
+        "Deprecation-Reason"
+    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
+    response.headers["Sunset"] = (
+        datetime.now(timezone.utc) + timedelta(days=90)
+    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
     memberships = _device_group_memberships(db, tenant, group)
     return _device_group_members_response(db, tenant, group, memberships=memberships)
 
@@ -1114,11 +1131,20 @@ def remove_device_group_member(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
     device_id: uuid.UUID,
+    response: Response,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupMembersResponse:
+    """Deprecated; use /memberships instead."""
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    response.headers["Deprecation"] = "true"
+    response.headers[
+        "Deprecation-Reason"
+    ] = "Use /memberships endpoints instead; /members is deprecated and will be removed in a future release."
+    response.headers["Sunset"] = (
+        datetime.now(timezone.utc) + timedelta(days=90)
+    ).strftime("%a, %d %b %Y %H:%M:%S GMT")
     _remove_device_group_membership(db, tenant, group, device_id)
 
     memberships = _device_group_memberships(db, tenant, group)
@@ -1234,7 +1260,7 @@ def list_device_group_memberships(
 def add_device_group_memberships(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
-    payload: DeviceGroupAddMembers,
+    payload: DeviceGroupMembersRequest,
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> list[DeviceGroupMembershipOut]:
