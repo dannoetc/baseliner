@@ -610,37 +610,38 @@ def device_group_memberships_list(
     group_id: str = typer.Argument(..., help="Device group UUID"),
 ) -> None:
     tenant_id = _require_tenant(ctx)
-    c = _client(ctx)
     console = _console()
+    c = _client(ctx)
     try:
         payload = c.device_group_memberships_list(tenant_id=tenant_id, group_id=group_id)
-    except ApiError as e:
-        _handle_api_error(e)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
     if ctx.obj.get("json"):
         console.print_json(data=payload)
         return
     render_device_group_memberships(console, payload)
+    return
 
 
 @device_group_memberships_app.command("add")
 def device_group_memberships_add(
     ctx: typer.Context,
     group_id: str = typer.Argument(..., help="Device group UUID"),
-    device_id: list[str] = typer.Option(
-        ..., "--device-id", "-d", help="Device UUID (repeatable)", multiple=True
-    ),
+    device_ids: list[str] = typer.Option(..., "--device-id", "-d", help="Device UUID (repeatable)"),
 ) -> None:
-    if not device_id:
-        raise typer.BadParameter("At least one --device-id is required")
     tenant_id = _require_tenant(ctx)
-    c = _client(ctx)
+    if not device_ids:
+        raise typer.BadParameter("At least one --device-id is required")
     console = _console()
+    c = _client(ctx)
     try:
         payload = c.device_group_memberships_add(
-            tenant_id=tenant_id, group_id=group_id, device_ids=list(device_id)
+            tenant_id=tenant_id, group_id=group_id, device_ids=list(device_ids)
         )
-    except ApiError as e:
-        _handle_api_error(e)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
     if ctx.obj.get("json"):
         console.print_json(data=payload)
         return
@@ -648,6 +649,7 @@ def device_group_memberships_add(
         render_device_group_memberships(console, payload)
     else:
         console.print("No memberships added.")
+    return
 
 
 @device_group_memberships_app.command("remove")
@@ -657,18 +659,20 @@ def device_group_memberships_remove(
     device_id: str = typer.Argument(..., help="Device UUID"),
 ) -> None:
     tenant_id = _require_tenant(ctx)
-    c = _client(ctx)
     console = _console()
+    c = _client(ctx)
     try:
-        payload = c.device_group_membership_remove(
+        c.device_group_membership_remove(
             tenant_id=tenant_id, group_id=group_id, device_id=device_id
         )
-    except ApiError as e:
-        _handle_api_error(e)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
     if ctx.obj.get("json"):
-        console.print_json(data=payload)
+        console.print_json(data=None)
         return
     console.print("Removed.")
+    return
 
 
 @devices_app.command("debug")
