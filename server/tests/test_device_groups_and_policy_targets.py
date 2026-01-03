@@ -131,6 +131,30 @@ def test_device_group_crud_and_membership(client, db):
     assert r.json()["items"] == []
 
 
+def test_device_group_membership_rejects_cross_tenant_devices(client, db):
+    tenant_id = DEFAULT_TENANT_ID
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups",
+        json={"name": "isolation", "description": None},
+    )
+    assert r.status_code == 200
+    group_id = r.json()["id"]
+
+    other_device = _create_device(db, key="CROSS", tenant_id=uuid.uuid4())
+    db.commit()
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        json={"device_ids": [str(other_device.id)]},
+    )
+    assert r.status_code == 404
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
 def test_device_group_members_endpoint_removed(client, db):
     tenant_id = DEFAULT_TENANT_ID
     r = client.post(

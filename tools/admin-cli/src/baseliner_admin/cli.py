@@ -12,6 +12,7 @@ from baseliner_admin.client import ApiError, BaselinerAdminClient, ClientConfig
 from baseliner_admin.render import (
     render_assignments_list,
     render_assignments_plan,
+    render_device_groups_list,
     render_devices_list,
     render_policies_list,
     render_policy_detail,
@@ -26,6 +27,10 @@ devices_app = typer.Typer(add_completion=False, help="Device administration")
 runs_app = typer.Typer(add_completion=False, help="Run inspection")
 policies_app = typer.Typer(add_completion=False, help="Policy administration")
 assignments_app = typer.Typer(add_completion=False, help="Policy assignment management")
+device_groups_app = typer.Typer(add_completion=False, help="Device group administration")
+device_group_memberships_app = typer.Typer(
+    add_completion=False, help="Device group membership management"
+)
 admin_keys_app = typer.Typer(add_completion=False, help="Admin key management")
 enroll_tokens_app = typer.Typer(add_completion=False, help="Enroll token lifecycle")
 
@@ -33,8 +38,10 @@ app.add_typer(devices_app, name="devices")
 app.add_typer(runs_app, name="runs")
 app.add_typer(policies_app, name="policies")
 app.add_typer(assignments_app, name="assignments")
+app.add_typer(device_groups_app, name="device-groups")
 app.add_typer(admin_keys_app, name="admin-keys")
 app.add_typer(enroll_tokens_app, name="enroll-tokens")
+device_groups_app.add_typer(device_group_memberships_app, name="memberships")
 
 
 @app.callback()
@@ -82,6 +89,13 @@ def _client(ctx: typer.Context) -> BaselinerAdminClient:
             tenant_id=o.get("tenant_id"),
         )
     )
+
+
+def _require_tenant(ctx: typer.Context) -> str:
+    tid = (ctx.obj or {}).get("tenant_id")
+    if not tid:
+        raise typer.BadParameter("Tenant context required (--tenant or BASELINER_TENANT_ID)")
+    return str(tid)
 
 
 def _console() -> Console:
@@ -593,6 +607,131 @@ def devices_revoke_token(
     _console().print_json(data=payload)
 
 
+@device_groups_app.command("list")
+def device_groups_list_cmd(ctx: typer.Context) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_groups_list(tenant_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    render_device_groups_list(_console(), payload)
+
+
+@device_groups_app.command("create")
+def device_groups_create_cmd(
+    ctx: typer.Context,
+    name: str,
+    description: str | None = typer.Option(None, "--description"),
+    active: bool = typer.Option(True, "--active/--inactive"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_groups_create(
+            tenant_id, name=name, description=description, active=bool(active)
+        )
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_groups_app.command("update")
+def device_groups_update_cmd(
+    ctx: typer.Context,
+    group_id: str,
+    name: str | None = typer.Option(None, "--name"),
+    description: str | None = typer.Option(None, "--description"),
+    active: bool | None = typer.Option(None, "--active/--inactive"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_groups_update(
+            tenant_id, group_id, name=name, description=description, active=active
+        )
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_groups_app.command("get")
+def device_groups_get_cmd(ctx: typer.Context, group_id: str) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_groups_get(tenant_id, group_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_group_memberships_app.command("list")
+def device_group_memberships_list_cmd(ctx: typer.Context, group_id: str) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_group_memberships_list(tenant_id, group_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_group_memberships_app.command("add")
+def device_group_memberships_add_cmd(
+    ctx: typer.Context,
+    group_id: str,
+    device_ids: list[str] = typer.Option(
+        [], "--device-id", help="Device UUID to add (repeatable)", multiple=True
+    ),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    if not device_ids:
+        raise typer.BadParameter("At least one --device-id is required")
+    c = _client(ctx)
+    try:
+        payload = c.device_group_memberships_add(tenant_id, group_id, list(device_ids))
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_group_memberships_app.command("remove")
+def device_group_memberships_remove_cmd(
+    ctx: typer.Context,
+    group_id: str,
+    device_id: str = typer.Argument(..., help="Device UUID to remove"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    try:
+        payload = c.device_group_membership_remove(tenant_id, group_id, device_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
 @runs_app.command("list")
 def runs_list(
     ctx: typer.Context,
@@ -765,6 +904,46 @@ def policies_upsert(
     _console().print_json(data=resp)
 
 
+@policies_app.command("assign")
+def policies_assign_cmd(
+    ctx: typer.Context,
+    policy_name: str = typer.Option(..., "--policy-name", help="Policy name to assign"),
+    group_id: str | None = typer.Option(
+        None, "--group-id", help="Device group UUID (mutually exclusive with --device-key)"
+    ),
+    device_key: str | None = typer.Option(
+        None,
+        "--device-key",
+        help="Device key (mutually exclusive with --group-id). Provided for convenience.",
+    ),
+    priority: int = typer.Option(50, "--priority", help="Higher numeric priority wins"),
+    mode: str = typer.Option("enforce", "--mode", help="enforce or audit"),
+    active: bool = typer.Option(True, "--active/--inactive", help="Assignment active flag"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    if bool(group_id) == bool(device_key):
+        raise typer.BadParameter("Exactly one of --group-id or --device-key is required")
+    mode_n = _normalize_mode(mode)
+    assert mode_n is not None
+    c = _client(ctx)
+    try:
+        payload = c.policy_assign_target(
+            tenant_id=tenant_id,
+            policy_name=policy_name,
+            priority=int(priority),
+            mode=mode_n,
+            active=bool(active),
+            group_id=group_id,
+            device_key=device_key,
+        )
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
 @assignments_app.command("list")
 def assignments_list(
     ctx: typer.Context,
@@ -838,7 +1017,7 @@ def assignments_update(
     ctx: typer.Context,
     device: str = typer.Argument(..., help="Device UUID, device_key, or hostname substring"),
     policy: str = typer.Argument(..., help="Policy UUID or name (substring ok)"),
-    priority: int | None = typer.Option(None, "--priority", help="New priority (lower wins)"),
+    priority: int | None = typer.Option(None, "--priority", help="New priority (higher wins)"),
     mode: str | None = typer.Option(None, "--mode", help="enforce or audit"),
     include_deleted: bool = typer.Option(True, "--include-deleted/--active-only"),
     include_inactive_policies: bool = typer.Option(

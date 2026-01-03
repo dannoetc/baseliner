@@ -967,11 +967,23 @@ def _add_device_group_memberships(
     group: DeviceGroup,
     device_ids: list[uuid.UUID],
 ) -> list[DeviceGroupMembership]:
+    unique_ids: list[uuid.UUID] = list(dict.fromkeys(device_ids))
+    if not unique_ids:
+        return []
+
+    devices = {
+        d.id: d
+        for d in db.scalars(
+            select(Device).where(Device.id.in_(unique_ids), Device.tenant_id == tenant.id)
+        ).all()
+    }
+    missing = [d for d in unique_ids if d not in devices]
+    if missing:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
     created: list[DeviceGroupMembership] = []
-    for device_id in device_ids:
-        device = db.get(Device, device_id)
-        if device is None or device.tenant_id != tenant.id:
-            continue
+    for device_id in unique_ids:
+        device = devices[device_id]
         existing = (
             db.execute(
                 select(DeviceGroupMembership)
@@ -2702,7 +2714,7 @@ def list_device_assignments(
         raise HTTPException(status_code=404, detail="Device not found")
 
     # Keep ordering consistent with the policy compiler:
-    # priority asc (lower wins), then created_at asc, then assignment id asc.
+    # priority desc (higher wins), then updated_at desc, then assignment id desc.
     rows = (
         db.query(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
@@ -2712,9 +2724,10 @@ def list_device_assignments(
             Policy.tenant_id == tenant.id,
         )
         .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
+            PolicyAssignment.priority.desc(),
+            PolicyAssignment.updated_at.desc(),
+            PolicyAssignment.created_at.desc(),
+            PolicyAssignment.id.desc(),
         )
         .all()
     )
@@ -3299,9 +3312,10 @@ def debug_device_bundle(
             Policy.tenant_id == tenant.id,
         )
         .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
+            PolicyAssignment.priority.desc(),
+            PolicyAssignment.updated_at.desc(),
+            PolicyAssignment.created_at.desc(),
+            PolicyAssignment.id.desc(),
         )
         .all()
     )

@@ -145,6 +145,61 @@ class BaselinerAdminClient:
             f"/api/v1/admin/devices/{device_id}/assignments/{policy_id}",
         )
 
+    def device_groups_list(self, tenant_id: str) -> Any:
+        return self.request("GET", f"/api/v1/tenants/{tenant_id}/device-groups")
+
+    def device_groups_create(
+        self, tenant_id: str, *, name: str, description: str | None = None, active: bool = True
+    ) -> Any:
+        payload = {"name": name, "description": description, "active": bool(active)}
+        return self.request("POST", f"/api/v1/tenants/{tenant_id}/device-groups", json_body=payload)
+
+    def device_groups_get(self, tenant_id: str, group_id: str) -> Any:
+        return self.request("GET", f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}")
+
+    def device_groups_update(
+        self,
+        tenant_id: str,
+        group_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        active: bool | None = None,
+    ) -> Any:
+        payload: dict[str, Any] = {}
+        if name is not None:
+            payload["name"] = name
+        if description is not None:
+            payload["description"] = description
+        if active is not None:
+            payload["active"] = bool(active)
+        return self.request(
+            "PATCH",
+            f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}",
+            json_body=payload,
+        )
+
+    def device_group_memberships_list(self, tenant_id: str, group_id: str) -> Any:
+        return self.request(
+            "GET", f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships"
+        )
+
+    def device_group_memberships_add(
+        self, tenant_id: str, group_id: str, device_ids: list[str]
+    ) -> Any:
+        payload = {"device_ids": device_ids}
+        return self.request(
+            "POST",
+            f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+            json_body=payload,
+        )
+
+    def device_group_membership_remove(self, tenant_id: str, group_id: str, device_id: str) -> Any:
+        return self.request(
+            "DELETE",
+            f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}",
+        )
+
     def assignment_set(
         self,
         *,
@@ -160,6 +215,30 @@ class BaselinerAdminClient:
             "mode": mode,
         }
         return self.request("POST", "/api/v1/admin/assign-policy", json_body=payload)
+
+    def policy_assign_target(
+        self,
+        *,
+        tenant_id: str,
+        policy_name: str,
+        priority: int = 50,
+        mode: str = "enforce",
+        active: bool = True,
+        device_key: str | None = None,
+        group_id: str | None = None,
+    ) -> Any:
+        if bool(device_key) == bool(group_id):
+            raise ValueError("Exactly one of device_key or group_id is required")
+        payload: dict[str, Any] = {
+            "tenant_id": tenant_id,
+            "policy_name": policy_name,
+            "priority": int(priority),
+            "active": bool(active),
+            "mode": mode,
+            "device_key": device_key,
+            "group_id": group_id,
+        }
+        return self.request("POST", "/api/v1/assign-policy-target", json_body=payload)
 
     def policies_list(
         self,
