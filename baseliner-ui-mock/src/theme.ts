@@ -1,0 +1,93 @@
+import { createTheme } from '@mantine/core';
+
+export const theme = createTheme({
+  primaryColor: 'olive',
+  primaryShade: 6,
+
+  fontFamily:
+    'IBM Plex Sans, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif',
+  fontFamilyMonospace:
+    'IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+
+  headings: {
+    fontFamily:
+      'IBM Plex Sans, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif',
+    fontWeight: '700',
+  },
+
+  colors: {
+    gray: [
+      '#F8F7F7',
+      '#F1EFF0',
+      '#EBE7E8',
+      '#E2E2DD',
+      '#D9D8D5',
+      '#C2BEC0',
+      '#A4A3A0',
+      '#7E8380',
+      '#515751',
+      '#353A36',
+    ],
+    olive: [
+      '#F4F5F1',
+      '#E7E9DC',
+      '#D4D8B7',
+      '#BDC697',
+      '#A6B57A',
+      '#8C9177',
+      '#74815C',
+      '#61685C',
+      '#515751',
+      '#3B423D',
+    ],
+    red: [
+      '#FFF0EF',
+      '#FFD8D6',
+      '#F6B0AA',
+      '#EE8880',
+      '#E66459',
+      '#D94D40',
+      '#C63F34',
+      '#B45753',
+      '#91312C',
+      '#6A211F',
+    ],
+    orange: [
+      '#FFF6EC',
+      '#FFE8CF',
+      '#FFD2A6',
+      '#FFB975',
+      '#F79D4D',
+      '#DE843B',
+      '#C96F2C',
+      '#A75922',
+      '#844415',
+      '#5C2C06',
+    ],
+    dark: [
+      '#eE8EEE9',
+      '#D8E0DA',
+      '#B7C1BA',
+      '#8D988F',
+      '#657066',
+      '#465048',
+      '#2C342F',
+      '#1B241F', // surface2
+      '#151C18', // surface
+      '#0F1412', // bg
+    ],
+  },
+black:'#0F1412',
+
+  defaultRadius: 'md',
+
+  components: {
+    Card: {
+      defaultProps: {
+        withBorder: true,
+        shadow: 'sm',
+        radius: 'md',
+      },
+    },
+  },
+});
