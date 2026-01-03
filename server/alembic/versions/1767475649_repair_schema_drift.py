@@ -10,6 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
+DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
+
 # revision identifiers, used by Alembic.
 revision = "1767475649"
 down_revision = "4b9f0d0e5abc"
@@ -66,6 +68,41 @@ def upgrade() -> None:
         if has_index(insp, "device_groups", index_name):
             op.execute(f"DROP INDEX IF EXISTS {index_name}")
         op.create_index(index_name, "device_groups", ["tenant_id", "active"], unique=False)
+
+    # ------------------------------------------------------------------
+    # device_auth_tokens: ensure tenant_id exists (table was created after
+    # tenancy plumbing on some graphs).
+    # ------------------------------------------------------------------
+    if has_table(insp, "device_auth_tokens") and not has_column(
+        insp, "device_auth_tokens", "tenant_id"
+    ):
+        op.add_column("device_auth_tokens", sa.Column("tenant_id", sa.UUID(), nullable=True))
+        op.execute(
+            sa.text(
+                "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
+            ).bindparams(tid=DEFAULT_TENANT_ID)
+        )
+        if not has_index(insp, "device_auth_tokens", "ix_device_auth_tokens_tenant_id"):
+            op.create_index(
+                "ix_device_auth_tokens_tenant_id",
+                "device_auth_tokens",
+                ["tenant_id"],
+                unique=False,
+            )
+        if dialect == "postgresql":
+            op.alter_column("device_auth_tokens", "tenant_id", nullable=False)
+            try:
+                op.create_foreign_key(
+                    "fk_device_auth_tokens_tenant_id",
+                    source_table="device_auth_tokens",
+                    referent_table="tenants",
+                    local_cols=["tenant_id"],
+                    remote_cols=["id"],
+                    ondelete="RESTRICT",
+                )
+            except Exception:
+                # If the FK already exists, keep going.
+                pass
 
     # ------------------------------------------------------------------
     # policy_assignments: add updated_at/active if missing
