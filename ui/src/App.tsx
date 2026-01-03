@@ -22,116 +22,24 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
-
       <Route
-        path="/"
         element={
           <RequireAuth>
-            <Shell>
-              <Navigate to="/dashboard" replace />
-            </Shell>
+            <Shell />
           </RequireAuth>
         }
-      />
-
-      <Route
-        path="/dashboard"
-        element={
-          <RequireAuth>
-            <Shell title="Dashboard">
-              <DashboardPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/devices"
-        element={
-          <RequireAuth>
-            <Shell title="Devices">
-              <DevicesPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/devices/:deviceId"
-        element={
-          <RequireAuth>
-            <Shell title="Devices">
-              <DeviceDetailPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/policies"
-        element={
-          <RequireAuth>
-            <Shell title="Policies">
-              <PoliciesPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/policies/:policyId"
-        element={
-          <RequireAuth>
-            <Shell title="Policies">
-              <PolicyDetailPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/runs"
-        element={
-          <RequireAuth>
-            <Shell title="Runs">
-            <RunsPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/software-library"
-        element={
-          <RequireAuth>
-            <Shell title="Software Library">
-              <SoftwareLibraryPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/reports"
-        element={
-          <RequireAuth>
-            <Shell title="Reports">
-              <ReportsPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
-
-      <Route
-        path="/settings"
-        element={
-          <RequireAuth>
-            <Shell title="Settings">
-              <SettingsPage />
-            </Shell>
-          </RequireAuth>
-        }
-      />
+      >
+        <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="devices" element={<DevicesPage />} />
+        <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
+        <Route path="policies" element={<PoliciesPage />} />
+        <Route path="policies/:policyId" element={<PolicyDetailPage />} />
+        <Route path="runs" element={<RunsPage />} />
+        <Route path="software-library" element={<SoftwareLibraryPage />} />
+        <Route path="reports" element={<ReportsPage />} />
+        <Route path="settings" element={<SettingsPage />} />
+      </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

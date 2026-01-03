@@ -1,377 +1,563 @@
-import { useMemo } from "react";
+import type React from 'react'
+import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem } from '@mantine/core'
+import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
-  Badge,
-  Box,
-  Card,
-  Divider,
-  Group,
-  RingProgress,
-  SimpleGrid,
-  Stack,
-  Text,
-  Title,
-  rem,
-} from "@mantine/core";
-import {
-  IconAlertTriangle,
-  IconArrowDownRight,
-  IconArrowUpRight,
-  IconCheck,
-  IconCloudOff,
-  IconDeviceDesktop,
-  IconShieldCheck,
-  IconTool,
-} from "@tabler/icons-react";
+  Chart as ChartJS,
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  BarController,
+  PointElement,
+  LineElement,
+  LineController,
+  Tooltip,
+  Filler,
+  ArcElement,
+  DoughnutController,
+  type ChartData,
+  type ChartOptions,
+} from 'chart.js'
+import { IconAlertTriangle } from '@tabler/icons-react'
+import { Link } from 'react-router-dom'
 
-function SparkArea({ points }: { points: number[] }) {
-  const width = 200;
-  const height = 52;
-  const pad = 6;
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  BarController,
+  PointElement,
+  LineElement,
+  LineController,
+  Tooltip,
+  Filler,
+  ArcElement,
+  DoughnutController,
+)
 
-  const max = Math.max(...points);
-  const min = Math.min(...points);
-  const range = Math.max(1, max - min);
+type Severity = 'Critical' | 'Warning' | 'Info'
+type SparkVariant = 'default' | 'failures'
 
-  const d = points
-    .map((v, i) => {
-      const x = pad + (i / (points.length - 1)) * (width - pad * 2);
-      const y = pad + ((max - v) / range) * (height - pad * 2);
-      return `${i === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
-    })
-    .join(" ");
+function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
+  const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
+  const max = Math.max(...dataPoints) + 2
 
-  const area = `${d} L ${width - pad} ${height - pad} L ${pad} ${height - pad} Z`;
+  const data = {
+    labels: dataPoints.map((_, idx) => idx + 1),
+    datasets: [
+      {
+        data: dataPoints,
+        fill: true,
+        tension: 0.42,
+        borderWidth: 1.2,
+        pointRadius: 0,
+        borderColor: variant === 'failures' ? 'rgba(180, 87, 83, 0.95)' : 'rgba(116, 129, 92, 0.75)',
+        backgroundColor: (ctx: any) => {
+          const { ctx: canvas, chartArea } = ctx.chart
+          if (!chartArea) return 'rgba(116, 129, 92, 0.32)'
+          const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
+          gradient.addColorStop(0, variant === 'failures' ? 'rgba(180, 87, 83, 0.25)' : 'rgba(116, 129, 92, 0.35)')
+          gradient.addColorStop(1, 'rgba(255,255,255,0.00)')
+          return gradient
+        },
+      },
+    ],
+  }
+
+  const options = {
+    responsive: false,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+    scales: {
+      x: { display: false },
+      y: { display: false, min: 0, max },
+    },
+  }
 
   return (
     <Box
-      component="svg"
-      viewBox={`0 0 ${width} ${height}`}
-      style={{ width: "100%", height: rem(52) }}
+      style={{
+        width: 176,
+        height: 70,
+        borderRadius: 10,
+        overflow: 'hidden',
+        border: '1px solid var(--mantine-color-gray-4)',
+        background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-2))',
+        position: 'relative',
+      }}
     >
-      <path d={area} fill="rgba(169, 189, 117, 0.18)" />
-      <path d={d} fill="none" stroke="rgba(223, 57, 57, 0.80)" strokeWidth="1" />
-      {points.map((v, i) => {
-        const x = pad + (i / (points.length - 1)) * (width - pad * 2);
-        const y = pad + ((max - v) / range) * (height - pad * 2);
-        return (
-          <circle
-            key={i}
-            cx={x}
-            cy={y}
-            r={3.2}
-            fill="rgba(223, 57, 57, 0.95)"
-            stroke="white"
-            strokeWidth={1.4}
-          />
-        );
-      })}
-    </Box>
-  );
-}
+      <Line data={data} options={options} width={176} height={70} />
 
-function BarRow({ label, value, max }: { label: string; value: number; max: number }) {
-  const pct = Math.max(0, Math.min(1, value / Math.max(1, max)));
-  return (
-    <Group gap="sm" wrap="nowrap" align="center">
-      <Text size="xs" c="dimmed" style={{ width: rem(72) }}>
-        {label}
-      </Text>
       <Box
         style={{
-          flex: 1,
-          height: rem(10),
-          borderRadius: rem(999),
-          overflow: "hidden",
-          background: "rgba(255,255,255,0.07)",
-          border: "1px solid rgba(255,255,255,0.10)",
+          position: 'absolute',
+          left: 12,
+          right: 12,
+          top: 38,
+          height: 2,
+          borderRadius: 2,
+          background: 'rgba(116, 129, 92, 0.35)',
         }}
-      >
+      />
+
+      {variant === 'failures' && (
         <Box
           style={{
-            width: `${Math.round(pct * 100)}%`,
-            height: "100%",
-            background:
-              label === "Failed"
-                ? "linear-gradient(90deg, rgba(223,57,57,0.85), rgba(223,57,57,0.55))"
-                : "linear-gradient(90deg, rgba(90,102,58,0.95), rgba(120,135,74,0.60))",
+            position: 'absolute',
+            right: 10,
+            top: 10,
+            width: 28,
+            height: 28,
+            borderRadius: 999,
+            background: 'rgba(180, 87, 83, 0.16)',
+            border: '1px solid rgba(180, 87, 83, 0.25)',
+            display: 'grid',
+            placeItems: 'center',
           }}
-        />
-      </Box>
-      <Text size="xs" fw={700} style={{ width: rem(32), textAlign: "right" }}>
-        {value}
-      </Text>
-    </Group>
-  );
+          aria-label="Failures indicator"
+        >
+          <IconAlertTriangle size={16} color="rgba(180, 87, 83, 0.95)" />
+        </Box>
+      )}
+    </Box>
+  )
 }
 
-function KpiCard(props: {
-  title: string;
-  value: string;
-  sub: string;
-  icon: React.ReactNode;
-  tone?: "olive" | "red" | "neutral";
+function MiniRing({
+  labelValue = '91%',
+  variant = 'compliance',
+  size = 104,
+}: {
+  labelValue?: string
+  variant?: 'compliance' | 'drift'
+  size?: number
 }) {
-  const { title, value, sub, icon, tone = "neutral" } = props;
-  const accent =
-    tone === "olive"
-      ? "linear-gradient(135deg, rgba(88,98,54,0.65), rgba(41,49,29,0.25))"
-      : tone === "red"
-        ? "linear-gradient(135deg, rgba(223,57,57,0.35), rgba(0,0,0,0.08))"
-        : "linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))";
+  const values =
+    variant === 'compliance'
+      ? [91, 9]
+      : [78, 13, 9]
 
-  const border =
-    tone === "olive"
-      ? "1px solid rgba(169, 189, 117, 0.24)"
-      : tone === "red"
-        ? "1px solid rgba(223,57,57,0.28)"
-        : "1px solid rgba(255,255,255,0.10)";
+  const colors =
+    variant === 'compliance'
+      ? ['var(--mantine-color-olive-6)', 'var(--mantine-color-gray-3)']
+      : ['var(--mantine-color-olive-6)', 'var(--mantine-color-gray-3)', 'var(--mantine-color-red-7)']
+
+  const data = {
+    labels: values.map((_, idx) => `segment-${idx}`),
+    datasets: [
+      {
+        data: values,
+        backgroundColor: colors,
+        borderWidth: 0,
+        cutout: '72%',
+      },
+    ],
+  }
+
+  const options = { responsive: false, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+
+  return (
+    <Box style={{ width: size, height: size, position: 'relative' }}>
+      <Doughnut data={data} options={options} width={size} height={size} />
+      <Text fw={800} ta="center" fz={18} c="gray.9" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+        {labelValue}
+      </Text>
+    </Box>
+  )
+}
+
+function KpiCard({
+  title,
+  value,
+  subtitle,
+  right,
+  subtitleAccent,
+  tone = 'default',
+}: {
+  title: string
+  value: string
+  subtitle?: string
+  right: React.ReactNode
+  subtitleAccent?: React.ReactNode
+  tone?: 'default' | 'devices'
+}) {
+  const isDevices = tone === 'devices'
 
   return (
     <Card
-      radius="xl"
-      p="lg"
+      radius="md"
+      shadow="sm"
+      withBorder
       style={{
-        background: accent,
-        border,
-        boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
+        height: 132,
+        background: isDevices
+          ? 'linear-gradient(135deg, rgba(116,129,92,0.14) 0%, rgba(53,58,54,0.10) 55%, rgba(116,129,92,0.10) 100%)'
+          : 'var(--mantine-color-gray-0)',
+        borderColor: isDevices ? 'rgba(116,129,92,0.32)' : 'var(--mantine-color-gray-4)',
       }}
     >
-      <Group justify="space-between" align="flex-start">
-        <Box>
-          <Text size="xs" c="dimmed" fw={700} style={{ letterSpacing: "0.04em" }}>
-            {title}
-          </Text>
-          <Group gap="sm" align="baseline" mt={6}>
-            <Text size="xl" fw={900}>
+      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
+        <Stack gap={8} style={{ minWidth: 175, height: '100%' }}>
+          <Group gap={10} align="baseline" wrap="nowrap">
+            <Text fw={800} fz={32} lh={1}>
               {value}
             </Text>
-            <Text size="sm" c="dimmed" fw={600}>
-              {sub}
+            <Text fz={18} c="gray.9" fw={500}>
+              {title}
             </Text>
           </Group>
-        </Box>
-        <Box
-          style={{
-            width: rem(42),
-            height: rem(42),
-            borderRadius: rem(14),
-            display: "grid",
-            placeItems: "center",
-            background: "rgba(0,0,0,0.22)",
-            border: "1px solid rgba(255,255,255,0.12)",
-          }}
-        >
-          {icon}
-        </Box>
+
+          {subtitle && (
+            <Group gap={6}>
+              {subtitleAccent}
+              <Text fz={14} c="gray.7">
+                {subtitle}
+              </Text>
+            </Group>
+          )}
+
+          <Button
+            variant="subtle"
+            color="olive"
+            size="xs"
+            radius="md"
+            px={0}
+            style={{ marginTop: 'auto', alignSelf: 'flex-start' }}
+          >
+            View all
+          </Button>
+        </Stack>
+
+        <Box>{right}</Box>
       </Group>
     </Card>
-  );
+  )
+}
+
+function SeverityBadge({ severity }: { severity: Severity }) {
+  const common = {
+    variant: 'filled' as const,
+    radius: 'sm' as const,
+    styles: {
+      label: {
+        fontSize: rem(11),
+        fontWeight: 700,
+        letterSpacing: rem(0.2),
+      },
+    },
+  }
+
+  if (severity === 'Critical') {
+    return (
+      <Badge color="red.7" {...common}>
+        Critical
+      </Badge>
+    )
+  }
+  if (severity === 'Warning') {
+    return (
+      <Badge color="orange.5" {...common}>
+        Warning
+      </Badge>
+    )
+  }
+  return (
+    <Badge color="gray.7" {...common}>
+      Info
+    </Badge>
+  )
+}
+
+function DevicePill({ n }: { n: number }) {
+  const bg =
+    n === 1 ? 'red.7' : n === 2 ? 'orange.5' : 'var(--mantine-color-gray-7)'
+
+  return (
+    <Box
+      style={{
+        width: 18,
+        height: 18,
+        borderRadius: 5,
+        background: bg,
+        display: 'grid',
+        placeItems: 'center',
+        color: 'white',
+        fontSize: 12,
+        fontWeight: 800,
+      }}
+    >
+      {n}
+    </Box>
+  )
+}
+
+function OverviewChart() {
+  const bars = [6, 4, 3, 7, 14, 12, 16, 13, 18, 22, 17, 14, 9, 7]
+  const line = [2, 2, 3, 4, 7, 6, 8, 9, 11, 10, 12, 14, 16, 18]
+  const max = Math.max(...bars, ...line) + 5
+  const highlightIdx = [6, 9, 12]
+
+  const data = {
+    labels: bars.map((_, i) => `p-${i}`),
+    datasets: [
+      {
+        type: 'bar' as const,
+        data: bars,
+        borderRadius: 4,
+        backgroundColor: (ctx: any) => {
+          const { ctx: canvas, chartArea } = ctx.chart
+          if (!chartArea) return 'rgba(116, 129, 92, 0.78)'
+          const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
+          const isDark = ctx.dataIndex % 2 === 0
+          if (isDark) {
+            gradient.addColorStop(0, 'rgba(116, 129, 92, 0.28)')
+            gradient.addColorStop(1, 'rgba(116, 129, 92, 0.78)')
+          } else {
+            gradient.addColorStop(0, 'rgba(140, 145, 119, 0.24)')
+            gradient.addColorStop(1, 'rgba(140, 145, 119, 0.70)')
+          }
+          return gradient
+        },
+        borderSkipped: false,
+      },
+      {
+        type: 'line' as const,
+        data: line,
+        borderColor: 'rgba(180, 87, 83, 0.92)',
+        borderWidth: 1.15,
+        fill: false,
+        tension: 0.36,
+        pointRadius: (ctx: any) => (highlightIdx.includes(ctx.dataIndex) || ctx.dataIndex === line.length - 1 ? 3.2 : 0),
+        pointBackgroundColor: 'rgba(180, 87, 83, 0.95)',
+        pointBorderColor: 'white',
+        pointBorderWidth: 1.2,
+      },
+    ],
+  } satisfies ChartData<'bar' | 'line', number[], string>
+
+  const options: ChartOptions<'bar' | 'line'> = {
+    responsive: true,
+    maintainAspectRatio: false,
+    scales: {
+      x: { display: false, stacked: false, grid: { display: false }, ticks: { display: false } },
+      y: { display: false, min: 0, max, grid: { display: false }, ticks: { display: false } },
+    },
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+  }
+
+  return (
+    <Box
+      style={{
+        position: 'relative',
+        height: 148,
+        borderRadius: 10,
+        border: '1px solid var(--mantine-color-gray-4)',
+        background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-1))',
+        padding: 12,
+        overflow: 'hidden',
+      }}
+    >
+      <ChartComponent type="bar" data={data} options={options} />
+    </Box>
+  )
+}
+
+function ViewAllButton({
+  to,
+  children,
+}: {
+  to: string
+  children: React.ReactNode
+}) {
+  return (
+    <Button
+      component={Link}
+      to={to}
+      radius="md"
+      size="xs"
+      styles={{
+        root: {
+          height: rem(28),
+          paddingInline: rem(12),
+          backgroundColor: 'rgba(116,129,92,0.10)',
+          border: '1px solid rgba(116,129,92,0.16)',
+        },
+        label: {
+          color: 'var(--mantine-color-gray-9)',
+          fontWeight: 600,
+        },
+      }}
+    >
+      {children}
+    </Button>
+  )
 }
 
 export default function DashboardPage() {
-  const spark = useMemo(() => [21, 18, 23, 26, 19, 29, 24, 27, 31, 28, 26, 30], []);
-
-  const maxBar = 44;
-
   return (
     <Stack gap="lg">
-      <Group justify="space-between" align="flex-end" wrap="nowrap">
-        <Box>
-          <Title order={2} c="white" fw={900}>
-            Overview
-          </Title>
-          <Text c="dimmed" size="sm">
-            Quick posture summary and recent run health
-          </Text>
-        </Box>
-        <Badge
-          radius="xl"
-          variant="light"
-          color="gray"
-          style={{
-            background: "rgba(255,255,255,0.06)",
-            border: "1px solid rgba(255,255,255,0.10)",
-          }}
-        >
-          Last run: 6 min ago
-        </Badge>
-      </Group>
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg" verticalSpacing="lg">
+        <KpiCard tone="devices" title="Devices" value="384" subtitle="30 online, 21 stale" right={<SparkArea />} />
 
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg">
         <KpiCard
-          title="Devices"
-          value="30"
-          sub="online"
-          icon={<IconDeviceDesktop size={22} stroke={1.8} />}
-          tone="olive"
+          title="Compliance"
+          value="91%"
+          subtitle="+ 2% last 24h"
+          subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
+          right={<MiniRing labelValue="91%" variant="compliance" />}
         />
-        <KpiCard
-          title="Stale"
-          value="21"
-          sub="not checked in"
-          icon={<IconCloudOff size={22} stroke={1.8} />}
-          tone="neutral"
-        />
-        <KpiCard
-          title="Compliant"
-          value="118"
-          sub="items ok"
-          icon={<IconShieldCheck size={22} stroke={1.8} />}
-          tone="olive"
-        />
+
         <KpiCard
           title="Failures"
-          value="7"
-          sub="need attention"
-          icon={<IconAlertTriangle size={22} stroke={1.8} />}
-          tone="red"
+          value="4"
+          subtitle="+ 1 vs previous"
+          subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
+          right={<SparkArea variant="failures" />}
+        />
+
+        <KpiCard
+          title="Drift"
+          value="9"
+          subtitle="+ 3 vs previous"
+          subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
+          right={<MiniRing labelValue="91%" variant="drift" />}
         />
       </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
-        <Card
-          radius="xl"
-          p="lg"
-          style={{
-            background: "rgba(255,255,255,0.04)",
-            border: "1px solid rgba(255,255,255,0.10)",
-            boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
-          }}
-        >
-          <Group justify="space-between" align="center" mb="sm">
-            <Group gap="sm">
-              <Box
-                style={{
-                  width: rem(38),
-                  height: rem(38),
-                  borderRadius: rem(14),
-                  display: "grid",
-                  placeItems: "center",
-                  background: "rgba(0,0,0,0.22)",
-                  border: "1px solid rgba(255,255,255,0.12)",
-                }}
-              >
-                <IconTool size={18} stroke={1.8} />
-              </Box>
-              <Box>
-                <Text fw={800} c="white">
-                  Run health
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Failures over the last 12 runs
-                </Text>
-              </Box>
-            </Group>
-            <Group gap="xs">
-              <Badge color="red" radius="xl" variant="light">
-                +4%
-              </Badge>
-              <IconArrowUpRight size={18} color="rgba(223,57,57,0.95)" />
-            </Group>
+        <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
+          <Group justify="space-between" mb="sm" wrap="nowrap">
+            <Text fw={700} size="lg">Needs Attention</Text>
+            <ViewAllButton to="/devices">View all ›</ViewAllButton>
           </Group>
 
-          <SparkArea points={spark} />
+          <Tabs defaultValue="all" variant="pills" color="olive">
+            <Tabs.List>
+              <Tabs.Tab value="all">All</Tabs.Tab>
+              <Tabs.Tab value="critical">Critical</Tabs.Tab>
+              <Tabs.Tab value="warning">Warning</Tabs.Tab>
+              <Tabs.Tab value="info">Info</Tabs.Tab>
+            </Tabs.List>
 
-          <Divider my="md" color="rgba(255,255,255,0.08)" />
-
-          <Stack gap="xs">
-            <BarRow label="Ok" value={37} max={maxBar} />
-            <BarRow label="Failed" value={7} max={maxBar} />
-            <BarRow label="Changed" value={12} max={maxBar} />
-          </Stack>
+            <Tabs.Panel value="all" pt="sm">
+              <ScrollArea h={260} type="auto">
+                <Table verticalSpacing="sm">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Device</Table.Th>
+                      <Table.Th>Reason</Table.Th>
+                      <Table.Th>Severity</Table.Th>
+                      <Table.Th>Last Seen</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {[
+                      { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
+                      { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
+                      { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
+                      { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
+                      { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
+                      { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
+                    ].map((row, idx) => (
+                      <Table.Tr key={idx}>
+                        <Table.Td>
+                          <Group gap={10}>
+                            <DevicePill n={row.pill} />
+                            <Text fw={600}>{row.device}</Text>
+                          </Group>
+                        </Table.Td>
+                        <Table.Td c="gray.8">{row.reason}</Table.Td>
+                        <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
+                        <Table.Td c="gray.7">{row.seen}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+          </Tabs>
         </Card>
 
-        <Card
-          radius="xl"
-          p="lg"
-          style={{
-            background: "linear-gradient(135deg, rgba(88,98,54,0.28), rgba(255,255,255,0.03))",
-            border: "1px solid rgba(169, 189, 117, 0.20)",
-            boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
-          }}
-        >
-          <Group justify="space-between" align="center" mb="sm">
-            <Group gap="sm">
-              <Box
-                style={{
-                  width: rem(38),
-                  height: rem(38),
-                  borderRadius: rem(14),
-                  display: "grid",
-                  placeItems: "center",
-                  background: "rgba(0,0,0,0.22)",
-                  border: "1px solid rgba(255,255,255,0.12)",
-                }}
-              >
-                <IconCheck size={18} stroke={1.8} />
-              </Box>
-              <Box>
-                <Text fw={800} c="white">
-                  Compliance
-                </Text>
-                <Text size="xs" c="dimmed">
-                  Current overall compliance
-                </Text>
-              </Box>
+        <Stack style={{ flex: 1 }} gap="lg">
+          <Card bg="gray.0" radius="md" shadow="sm" withBorder>
+            <Group justify="space-between" mb="sm" wrap="nowrap">
+              <Text fw={700} size="lg">Organization Overview</Text>
+              <ViewAllButton to="/reports">View all ›</ViewAllButton>
             </Group>
-            <Group gap="xs">
-              <Badge color="green" radius="xl" variant="light">
-                -2%
-              </Badge>
-              <IconArrowDownRight size={18} color="rgba(169,189,117,0.95)" />
+
+            <Group gap="lg" mb="sm">
+              <Group gap={8}>
+                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'rgba(116, 129, 92, 0.75)' }} />
+                <Text size="sm" c="gray.8">Scans completed</Text>
+              </Group>
+              <Group gap={8}>
+                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'rgba(180, 87, 83, 0.85)' }} />
+                <Text size="sm" c="gray.8">Failed</Text>
+              </Group>
             </Group>
-          </Group>
 
-          <Group align="center" justify="space-between" mt="md">
-            <Box style={{ width: rem(120) }}>
-              <RingProgress
-                sections={[{ value: 84, color: "rgba(169,189,117,0.95)" }]}
-                thickness={12}
-                roundCaps
-                label={
-                  <Text c="white" fw={900} ta="center">
-                    84%
-                  </Text>
-                }
-              />
-            </Box>
+            <OverviewChart />
 
-            <Stack gap={6} style={{ flex: 1 }}>
-              <Group justify="space-between">
-                <Text size="sm" c="dimmed" fw={600}>
-                  Passing
-                </Text>
-                <Text size="sm" fw={800} c="white">
-                  118
-                </Text>
-              </Group>
-              <Group justify="space-between">
-                <Text size="sm" c="dimmed" fw={600}>
-                  Failing
-                </Text>
-                <Text size="sm" fw={800} c="white">
-                  22
-                </Text>
-              </Group>
-              <Group justify="space-between">
-                <Text size="sm" c="dimmed" fw={600}>
-                  Pending
-                </Text>
-                <Text size="sm" fw={800} c="white">
-                  9
-                </Text>
-              </Group>
-            </Stack>
-          </Group>
+            <Group justify="space-between" mt="sm">
+              <Text size="sm" c="gray.7">Last Run: <Text span c="gray.9" fw={600}>2 mins ago</Text></Text>
+              <Text size="sm" c="gray.7">Online: <Text span c="gray.9" fw={600}>30</Text></Text>
+              <Text size="sm" c="gray.7">Stale: <Text span c="gray.9" fw={600}>21</Text></Text>
+              <Text size="sm" c="gray.7">Unhealthy: <Text span c="gray.9" fw={600}>5</Text></Text>
+            </Group>
+          </Card>
 
-          <Divider my="md" color="rgba(255,255,255,0.08)" />
+          <Card bg="gray.0" radius="md" shadow="sm" withBorder>
+            <Group justify="space-between" mb="sm" wrap="nowrap">
+              <Text fw={700} size="lg">Recent Runs</Text>
+              <ViewAllButton to="/runs">View all ›</ViewAllButton>
+            </Group>
 
-          <Text size="sm" c="dimmed">
-            Compliance is trending upward. Review the <Text span c="white" fw={700}>Failures</Text>{" "}
-            card to prioritize remediation.
-          </Text>
-        </Card>
+            <Table verticalSpacing="sm">
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Hostname</Table.Th>
+                  <Table.Th>OS</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th>Time</Table.Th>
+                  <Table.Th>Duration</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {[
+                  { host: 'alpha-server', os: 'Linux', status: 'Healthy', time: '26s', dur: '26s' },
+                  { host: 'beta-laptop', os: 'Windows', status: 'Stale', time: '1m 11s', dur: '1m 11s' },
+                  { host: 'gamma-web', os: 'Windows', status: 'Unknown', time: '35s', dur: '40s' },
+                  { host: 'gamma-web', os: 'Windows', status: 'Unknown', time: '59s', dur: '59s' },
+                ].map((r, idx) => (
+                  <Table.Tr key={idx}>
+                    <Table.Td fw={600}>{r.host}</Table.Td>
+                    <Table.Td c="gray.8">{r.os}</Table.Td>
+                    <Table.Td>
+                      <Badge
+                        radius="sm"
+                        variant="filled"
+                        styles={{
+                          label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.2) },
+                        }}
+                        color={
+                          r.status === 'Healthy'
+                            ? 'olive.6'
+                            : r.status === 'Stale'
+                              ? 'orange.5'
+                              : 'gray.7'
+                        }
+                      >
+                        {r.status}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td c="gray.8">{r.time}</Table.Td>
+                    <Table.Td c="gray.8">{r.dur}</Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        </Stack>
       </SimpleGrid>
     </Stack>
-  );
+  )
 }
