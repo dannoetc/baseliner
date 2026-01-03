@@ -142,17 +142,8 @@ class DeviceGroupListResponse(BaseModel):
     items: list[DeviceGroupOut]
 
 
-class DeviceGroupMembersRequest(BaseModel):
-    device_ids: list[uuid.UUID]
-
-
 class DeviceGroupAddMembers(BaseModel):
     device_ids: list[uuid.UUID]
-
-
-class DeviceGroupMembersResponse(BaseModel):
-    group_id: uuid.UUID
-    members: list[uuid.UUID]
 
 
 class DeviceGroupMembershipOut(BaseModel):
@@ -325,9 +316,7 @@ __all__ = [
     "DeviceGroupUpdateRequest",
     "DeviceGroupOut",
     "DeviceGroupListResponse",
-    "DeviceGroupMembersRequest",
     "DeviceGroupAddMembers",
-    "DeviceGroupMembersResponse",
     "DeviceGroupMembershipOut",
     "PolicyTargetsResponse",
     "PolicyGroupTargetsRequest",
