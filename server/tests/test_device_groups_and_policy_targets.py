@@ -83,21 +83,29 @@ def test_device_group_crud_and_membership(client, db):
     db.commit()
 
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members",
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(dev.id)]},
     )
-    assert r.status_code == 200
-    assert str(dev.id) in r.json()["members"]
+    assert r.status_code == 201
+    created = r.json()
+    assert len(created) == 1
+    assert created[0]["device_id"] == str(dev.id)
+    assert created[0]["group_id"] == group_id
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members")
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert r.status_code == 200
-    assert r.json()["members"] == [str(dev.id)]
+    memberships = r.json()
+    assert len(memberships) == 1
+    assert memberships[0]["device_id"] == str(dev.id)
 
     r = client.delete(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members/{dev.id}",
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships/{dev.id}",
     )
+    assert r.status_code == 204
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert r.status_code == 200
-    assert r.json()["members"] == []
+    assert r.json() == []
 
     # Isolation: a group from a different tenant should not be visible
     other_tenant = uuid.uuid4()
@@ -121,6 +129,33 @@ def test_device_group_crud_and_membership(client, db):
     r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups")
     assert r.status_code == 200
     assert r.json()["items"] == []
+
+
+def test_device_group_members_endpoint_removed(client, db):
+    tenant_id = DEFAULT_TENANT_ID
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups",
+        json={"name": "obsolete", "description": None},
+    )
+    assert r.status_code == 200
+    group_id = r.json()["id"]
+
+    device = _create_device(db, key="MISSING-MEMBERS-ROUTE")
+    db.commit()
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members")
+    assert r.status_code == 404
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members",
+        json={"device_ids": [str(device.id)]},
+    )
+    assert r.status_code == 404
+
+    r = client.delete(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members/{device.id}",
+    )
+    assert r.status_code == 404
 
 
 def test_policy_resolution_prefers_device_assignment(db):

@@ -81,8 +81,6 @@ from baseliner_server.schemas.admin import (
     DeviceGroupCreateRequest,
     DeviceGroupListResponse,
     DeviceGroupMembershipOut,
-    DeviceGroupMembersRequest,
-    DeviceGroupMembersResponse,
     DeviceGroupOut,
     DeviceGroupUpdateRequest,
     DeviceLifecycleRequest,
@@ -929,18 +927,6 @@ def _device_group_memberships(
     )
 
 
-def _device_group_members_response(
-    db: Session,
-    tenant: Tenant,
-    group: DeviceGroup,
-    *,
-    memberships: list[DeviceGroupMembership] | None = None,
-) -> DeviceGroupMembersResponse:
-    memberships = memberships or _device_group_memberships(db, tenant, group)
-    member_ids = [m.device_id for m in memberships]
-    return DeviceGroupMembersResponse(group_id=group.id, members=member_ids)
-
-
 def _device_group_membership_device_keys(
     db: Session,
     memberships: list[DeviceGroupMembership],
@@ -1068,61 +1054,6 @@ def list_device_groups(
             ]
         }
     )
-
-
-@router.post(
-    "/tenants/{tenant_id}/device-groups/{group_id}/members",
-    response_model=DeviceGroupMembersResponse,
-)
-def add_device_group_members(
-    tenant_id: uuid.UUID,
-    group_id: uuid.UUID,
-    payload: DeviceGroupMembersRequest,
-    db: Session = Depends(get_scoped_session),
-    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
-) -> DeviceGroupMembersResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    group = _get_device_group_or_404(db, tenant, group_id)
-
-    _add_device_group_memberships(db, tenant, group, payload.device_ids)
-
-    memberships = _device_group_memberships(db, tenant, group)
-    return _device_group_members_response(db, tenant, group, memberships=memberships)
-
-
-@router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}/members",
-    response_model=DeviceGroupMembersResponse,
-)
-def list_device_group_members(
-    tenant_id: uuid.UUID,
-    group_id: uuid.UUID,
-    db: Session = Depends(get_scoped_session),
-    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
-) -> DeviceGroupMembersResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    group = _get_device_group_or_404(db, tenant, group_id)
-    memberships = _device_group_memberships(db, tenant, group)
-    return _device_group_members_response(db, tenant, group, memberships=memberships)
-
-
-@router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}/members/{device_id}",
-    response_model=DeviceGroupMembersResponse,
-)
-def remove_device_group_member(
-    tenant_id: uuid.UUID,
-    group_id: uuid.UUID,
-    device_id: uuid.UUID,
-    db: Session = Depends(get_scoped_session),
-    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
-) -> DeviceGroupMembersResponse:
-    tenant = _get_tenant_or_404(db, tenant_id, principal)
-    group = _get_device_group_or_404(db, tenant, group_id)
-    _remove_device_group_membership(db, tenant, group, device_id)
-
-    memberships = _device_group_memberships(db, tenant, group)
-    return _device_group_members_response(db, tenant, group, memberships=memberships)
 
 
 @router.post(
