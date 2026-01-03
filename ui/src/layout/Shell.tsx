@@ -1,196 +1,312 @@
+import { useMemo } from "react";
+import { NavLink as RouterNavLink, Outlet, useLocation } from "react-router-dom";
 import {
+  ActionIcon,
   AppShell,
+  Avatar,
   Box,
   Burger,
+  Divider,
   Group,
-  NavLink,
+  Menu,
+  ScrollArea,
+  Stack,
   Text,
   TextInput,
   UnstyledButton,
-  Badge,
-  Divider,
-  rem
-} from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+  rem,
+} from "@mantine/core";
+import { useDisclosure } from "@mantine/hooks";
 import {
-  IconActivity,
-  IconDeviceDesktop,
-  IconFileAnalytics,
-  IconBook,
+  IconBell,
+  IconChevronDown,
+  IconHelpCircle,
   IconLayoutDashboard,
-  IconLogout,
-  IconNotes,
+  IconReportAnalytics,
+  IconSettings,
+  IconTool,
+  IconUsers,
+  IconPlayerPlay,
   IconSearch,
-  IconSettings
-} from '@tabler/icons-react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { clearSession, loadSession } from '../lib/auth'
+} from "@tabler/icons-react";
 
-type ShellProps = {
-  children: React.ReactNode
-  title?: string
+function makeNavBackground(): string {
+  // Base olive + gunmetal diagonal blend (no images; safe for static builds).
+  const NAV_BASE = "linear-gradient(135deg, rgba(58,66,35,1) 0%, rgba(49,56,31,1) 42%, rgba(33,39,27,1) 100%)";
+  const NAV_TOP_SHADE = "linear-gradient(180deg, rgba(22,26,18,0.55) 0%, rgba(22,26,18,0) 60%)";
+  const NAV_GRAIN =
+    "radial-gradient(circle at 20% 10%, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 50%), radial-gradient(circle at 80% 70%, rgba(0,0,0,0.22) 0%, rgba(0,0,0,0) 55%)";
+  const NAV_CRINKLE =
+    "linear-gradient(120deg, rgba(255,255,255,0.06) 0%, rgba(255,255,255,0) 18%, rgba(0,0,0,0.18) 46%, rgba(255,255,255,0.04) 70%, rgba(0,0,0,0.22) 100%)";
+  return [NAV_GRAIN, NAV_CRINKLE, NAV_TOP_SHADE, NAV_BASE].join(",");
 }
 
-const NAV = [
-  { label: 'Dashboard', to: '/dashboard', icon: IconLayoutDashboard },
-  { label: 'Devices', to: '/devices', icon: IconDeviceDesktop },
-  { label: 'Policies', to: '/policies', icon: IconNotes },
-  { label: 'Software Library', to: '/software-library', icon: IconBook },
-  { label: 'Runs', to: '/runs', icon: IconActivity },
-  { label: 'Reports', to: '/reports', icon: IconFileAnalytics }
-]
+type NavItem = {
+  label: string;
+  to: string;
+  icon: React.ComponentType<{ size?: number; stroke?: number }>;
+};
 
-export default function Shell({ children, title }: ShellProps) {
-  const [opened, { toggle }] = useDisclosure(false)
-  const loc = useLocation()
-  const nav = useNavigate()
-  const session = loadSession()
+function SideNavLink({ item, active }: { item: NavItem; active: boolean }) {
+  const Icon = item.icon;
+  return (
+    <UnstyledButton
+      component={RouterNavLink}
+      to={item.to}
+      style={{
+        display: "block",
+        borderRadius: rem(10),
+        padding: `${rem(10)} ${rem(12)}`,
+        textDecoration: "none",
+        color: active ? "white" : "rgba(255,255,255,0.78)",
+        background: active ? "rgba(255,255,255,0.10)" : "transparent",
+        border: active ? "1px solid rgba(255,255,255,0.14)" : "1px solid transparent",
+      }}
+    >
+      <Group gap="sm" wrap="nowrap">
+        <Box
+          style={{
+            width: rem(30),
+            height: rem(30),
+            borderRadius: rem(10),
+            display: "grid",
+            placeItems: "center",
+            background: active ? "rgba(255,255,255,0.12)" : "rgba(0,0,0,0.18)",
+            border: "1px solid rgba(255,255,255,0.10)",
+          }}
+        >
+          <Icon size={18} stroke={1.8} />
+        </Box>
+        <Text size="sm" fw={600}>
+          {item.label}
+        </Text>
+      </Group>
+    </UnstyledButton>
+  );
+}
 
-  const apiText = session ? session.apiBaseUrl : ''
-  const tenantText = session?.tenantId ? `tenant ${session.tenantId}` : ''
+export function Shell() {
+  const [opened, { toggle }] = useDisclosure();
+  const location = useLocation();
+
+  const navItems: NavItem[] = useMemo(
+    () => [
+      { label: "Dashboard", to: "/", icon: IconLayoutDashboard },
+      { label: "Devices", to: "/devices", icon: IconUsers },
+      { label: "Policies", to: "/policies", icon: IconTool },
+      { label: "Software Library", to: "/software-library", icon: IconPlayerPlay },
+      { label: "Reports", to: "/reports", icon: IconReportAnalytics },
+      { label: "Runs", to: "/runs", icon: IconPlayerPlay },
+      { label: "Settings", to: "/settings", icon: IconSettings },
+    ],
+    []
+  );
 
   return (
     <AppShell
+      navbar={{
+        width: 280,
+        breakpoint: "sm",
+        collapsed: { mobile: !opened },
+      }}
       header={{ height: 72 }}
-      navbar={{ width: 260, breakpoint: 'sm', collapsed: { mobile: !opened } }}
-      padding="md"
+      padding={0}
       styles={{
         main: {
-          background: '#F3F4F2'
+          background: "linear-gradient(180deg, rgba(13,15,13,1) 0%, rgba(10,12,10,1) 100%)",
+          padding: rem(22),
         },
-        navbar: {
-          background: '#3F453B',
-          borderRight: `1px solid rgba(255,255,255,0.08)`
-        },
-        header: {
-          background: '#F3F4F2',
-          borderBottom: '1px solid #E1E4DE'
-        }
       }}
     >
-      <AppShell.Header>
-        <Group h="100%" px="md" justify="space-between">
-          <Group gap="sm">
-            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" aria-label="Toggle navigation" />
-            <Text fw={700} fz={18} c="#1F2937">
-              {title ?? 'Baseliner'}
-            </Text>
-            <TextInput
-              leftSection={<IconSearch style={{ width: rem(16), height: rem(16) }} />}
-              placeholder="Search devices, policies…"
-              w={420}
-              visibleFrom="sm"
-              styles={{ input: { borderRadius: 12 } }}
+      <AppShell.Navbar
+        p={0}
+        style={{
+          backgroundImage: makeNavBackground(),
+          color: "white",
+          borderRight: "1px solid rgba(255,255,255,0.10)",
+        }}
+      >
+        <Box p={rem(18)} pt={rem(20)}>
+          <Group justify="space-between" align="center" wrap="nowrap">
+            <Group gap="sm" wrap="nowrap">
+              <Box
+                style={{
+                  width: rem(36),
+                  height: rem(36),
+                  borderRadius: rem(12),
+                  display: "grid",
+                  placeItems: "center",
+                  background: "rgba(0,0,0,0.28)",
+                  border: "1px solid rgba(255,255,255,0.14)",
+                  boxShadow: "0 12px 24px rgba(0,0,0,0.35)",
+                }}
+              >
+                <Text fw={900} size="sm" style={{ letterSpacing: "0.06em" }}>
+                  B
+                </Text>
+              </Box>
+              <Text fw={800} size="md" style={{ letterSpacing: "0.02em" }}>
+                Baseliner
+              </Text>
+            </Group>
+
+            <Burger
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="sm"
+              size="sm"
+              color="rgba(255,255,255,0.85)"
             />
           </Group>
+        </Box>
 
-          <Group gap="sm">
-            {session ? (
-              <Group gap={8} visibleFrom="sm">
-                <Badge variant="light" color="olive">
-                  {apiText}
-                </Badge>
-                {tenantText ? (
-                  <Badge variant="light" color="gray">
-                    {tenantText}
-                  </Badge>
-                ) : null}
-              </Group>
-            ) : null}
-            <UnstyledButton
-              onClick={() => {
-                clearSession()
-                nav('/login')
+        <Divider color="rgba(255,255,255,0.10)" />
+
+        <ScrollArea style={{ flex: 1 }}>
+          <Stack gap={6} p={rem(14)} pt={rem(18)}>
+            {navItems.map((item) => {
+              const active =
+                item.to === "/"
+                  ? location.pathname === "/"
+                  : location.pathname === item.to || location.pathname.startsWith(item.to + "/");
+              return <SideNavLink key={item.to} item={item} active={active} />;
+            })}
+          </Stack>
+        </ScrollArea>
+
+        <Box p={rem(14)} pb={rem(18)}>
+          <Menu width={260} position="top-start" shadow="md">
+            <Menu.Target>
+              <UnstyledButton
+                style={{
+                  width: "100%",
+                  borderRadius: rem(12),
+                  padding: rem(12),
+                  background: "rgba(0,0,0,0.20)",
+                  border: "1px solid rgba(255,255,255,0.14)",
+                }}
+              >
+                <Group justify="space-between" wrap="nowrap">
+                  <Group gap="sm" wrap="nowrap">
+                    <Avatar radius="md" color="dark">
+                      T
+                    </Avatar>
+                    <Box>
+                      <Text size="xs" c="rgba(255,255,255,0.72)">
+                        Tenant
+                      </Text>
+                      <Text fw={700}>Default</Text>
+                    </Box>
+                  </Group>
+                  <IconChevronDown size={18} />
+                </Group>
+              </UnstyledButton>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item>Default</Menu.Item>
+              <Menu.Item>Acme Corp</Menu.Item>
+              <Menu.Item>Contoso</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Box>
+      </AppShell.Navbar>
+
+      <AppShell.Header
+        p={0}
+        style={{
+          background: "rgba(14,16,14,0.78)",
+          borderBottom: "1px solid rgba(255,255,255,0.08)",
+          backdropFilter: "blur(14px)",
+        }}
+      >
+        <Group h="100%" px={rem(22)} justify="space-between" wrap="nowrap">
+          <Group gap="sm" wrap="nowrap">
+            <Burger opened={opened} onClick={toggle} hiddenFrom="sm" size="sm" />
+            <Box>
+              <Text fw={800} size="lg">
+                Baseliner
+              </Text>
+              <Text size="xs" c="dimmed">
+                Device posture, policies, and software library
+              </Text>
+            </Box>
+          </Group>
+
+          <Group gap="sm" wrap="nowrap">
+            <TextInput
+              leftSection={<IconSearch size={16} />}
+              placeholder="Search devices, policies…"
+              radius="xl"
+              w={360}
+              styles={{
+                input: {
+                  background: "rgba(255,255,255,0.06)",
+                  borderColor: "rgba(255,255,255,0.10)",
+                  color: "white",
+                },
               }}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 10px',
-                borderRadius: 12,
-                border: '1px solid #E1E4DE',
-                background: '#FFFFFF'
-              }}
+            />
+
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="xl"
+              color="gray"
+              style={{ background: "rgba(255,255,255,0.06)" }}
             >
-              <IconLogout style={{ width: 16, height: 16 }} />
-              <Text fz={13}>Logout</Text>
-            </UnstyledButton>
+              <IconBell size={22} />
+            </ActionIcon>
+            <ActionIcon
+              variant="subtle"
+              size="lg"
+              radius="xl"
+              color="gray"
+              style={{ background: "rgba(255,255,255,0.06)" }}
+            >
+              <IconHelpCircle size={22} />
+            </ActionIcon>
+
+            <Menu shadow="md" width={220} position="bottom-end">
+              <Menu.Target>
+                <UnstyledButton
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: rem(10),
+                    padding: `${rem(8)} ${rem(10)}`,
+                    borderRadius: rem(999),
+                    background: "rgba(255,255,255,0.06)",
+                    border: "1px solid rgba(255,255,255,0.10)",
+                  }}
+                >
+                  <Avatar size={30} radius="xl">
+                    D
+                  </Avatar>
+                  <Box>
+                    <Text size="sm" fw={700} c="white">
+                      Dan
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      Admin
+                    </Text>
+                  </Box>
+                  <IconChevronDown size={16} />
+                </UnstyledButton>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Item>Profile</Menu.Item>
+                <Menu.Item>Billing</Menu.Item>
+                <Menu.Divider />
+                <Menu.Item color="red">Sign out</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
           </Group>
         </Group>
       </AppShell.Header>
 
-      <AppShell.Navbar p="md">
-        <Box>
-          <Group gap={10} mb="md">
-            <Box
-              style={{
-                width: 28,
-                height: 28,
-                borderRadius: 10,
-                background: 'rgba(255,255,255,0.12)'
-              }}
-            />
-            <Text c="#F4F5F3" fw={700} fz={16} style={{ letterSpacing: 0.6 }}>
-              BASELINER
-            </Text>
-          </Group>
-
-          <Divider color="rgba(255,255,255,0.10)" my="sm" />
-
-          <Box>
-            {NAV.map(({ label, to, icon: Icon }) => {
-              const active = loc.pathname === to || (to !== '/dashboard' && loc.pathname.startsWith(to))
-
-              // Mantine `styles` is a plain object literal; avoid duplicating keys
-              // via conditional spreads (TypeScript will complain).
-              const baseRoot = {
-                borderRadius: 12,
-                color: '#E6E8E3',
-                paddingTop: 10,
-                paddingBottom: 10
-              } as const
-
-              const stateRoot = active
-                ? ({ background: '#5A6454' } as const)
-                : ({ background: 'transparent' } as const)
-
-              return (
-                <NavLink
-                  key={to}
-                  component={Link}
-                  to={to}
-                  label={label}
-                  leftSection={<Icon style={{ width: 18, height: 18 }} />}
-                  active={active}
-                  variant="filled"
-                  styles={{
-                    root: { ...baseRoot, ...stateRoot },
-                    section: { color: '#E6E8E3' },
-                    label: { fontSize: 14 },
-                    // keep hover subtle on the dark sidebar
-                    description: { color: 'rgba(230,232,227,0.75)' }
-                  }}
-                />
-              )
-            })}
-          </Box>
-
-          <Divider color="rgba(255,255,255,0.10)" my="md" />
-
-          <NavLink
-            component={Link}
-            to="/settings"
-            label="Settings"
-            leftSection={<IconSettings style={{ width: 18, height: 18 }} />}
-            variant="filled"
-            styles={{ root: { borderRadius: 12, color: '#E6E8E3', paddingTop: 10, paddingBottom: 10 }, label: { fontSize: 14 }, section: { color: '#E6E8E3' } }}
-          />
-        </Box>
-      </AppShell.Navbar>
-
       <AppShell.Main>
-        <Box>{children}</Box>
+        <Outlet />
       </AppShell.Main>
     </AppShell>
-  )
+  );
 }
