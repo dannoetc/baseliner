@@ -914,18 +914,130 @@ def _get_device_group_or_404(
     return group
 
 
-def _device_group_members_response(
+def _device_group_memberships(
     db: Session, tenant: Tenant, group: DeviceGroup
-) -> DeviceGroupMembersResponse:
-    member_ids = list(
+) -> list[DeviceGroupMembership]:
+    return (
         db.execute(
-            select(DeviceGroupMembership.device_id).where(
+            select(DeviceGroupMembership).where(
                 DeviceGroupMembership.tenant_id == tenant.id,
                 DeviceGroupMembership.group_id == group.id,
             )
-        ).scalars()
+        )
+        .scalars()
+        .all()
     )
+
+
+def _device_group_members_response(
+    db: Session,
+    tenant: Tenant,
+    group: DeviceGroup,
+    *,
+    memberships: list[DeviceGroupMembership] | None = None,
+) -> DeviceGroupMembersResponse:
+    memberships = memberships or _device_group_memberships(db, tenant, group)
+    member_ids = [m.device_id for m in memberships]
     return DeviceGroupMembersResponse(group_id=group.id, members=member_ids)
+
+
+def _device_group_membership_device_keys(
+    db: Session,
+    memberships: list[DeviceGroupMembership],
+) -> dict[uuid.UUID, str]:
+    if not memberships:
+        return {}
+    device_ids = [m.device_id for m in memberships]
+    return {
+        row[0]: row[1]
+        for row in db.execute(
+            select(Device.id, Device.device_key).where(
+                Device.id.in_(device_ids),
+                Device.tenant_id == memberships[0].tenant_id,
+            )
+        )
+    }
+
+
+def _list_device_group_memberships(
+    db: Session, tenant: Tenant, group: DeviceGroup
+) -> list[DeviceGroupMembershipOut]:
+    memberships = _device_group_memberships(db, tenant, group)
+    device_key_map = _device_group_membership_device_keys(db, memberships)
+    return [
+        DeviceGroupMembershipOut(
+            group_id=m.group_id,
+            device_id=m.device_id,
+            device_key=device_key_map.get(m.device_id, ""),
+            created_at=m.created_at,
+        )
+        for m in memberships
+    ]
+
+
+def _add_device_group_memberships(
+    db: Session,
+    tenant: Tenant,
+    group: DeviceGroup,
+    device_ids: list[uuid.UUID],
+) -> list[DeviceGroupMembership]:
+    created: list[DeviceGroupMembership] = []
+    for device_id in device_ids:
+        device = db.get(Device, device_id)
+        if device is None or device.tenant_id != tenant.id:
+            continue
+        existing = (
+            db.execute(
+                select(DeviceGroupMembership)
+                .where(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.group_id == group.id,
+                    DeviceGroupMembership.device_id == device.id,
+                )
+                .limit(1)
+            )
+            .scalars()
+            .first()
+        )
+        if existing is not None:
+            continue
+        membership = DeviceGroupMembership(
+            tenant_id=tenant.id,
+            group_id=group.id,
+            device_id=device.id,
+        )
+        db.add(membership)
+        created.append(membership)
+
+    db.commit()
+    for membership in created:
+        db.refresh(membership)
+
+    return created
+
+
+def _remove_device_group_membership(
+    db: Session, tenant: Tenant, group: DeviceGroup, device_id: uuid.UUID
+) -> None:
+    membership = (
+        db.execute(
+            select(DeviceGroupMembership)
+            .where(
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.group_id == group.id,
+                DeviceGroupMembership.device_id == device_id,
+            )
+            .limit(1)
+        )
+        .scalars()
+        .first()
+    )
+    if membership is None:
+        return None
+
+    db.delete(membership)
+    db.commit()
+    return None
 
 
 @router.get(
@@ -972,35 +1084,10 @@ def add_device_group_members(
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
 
-    for device_id in payload.device_ids:
-        device = db.get(Device, device_id)
-        if device is None or device.tenant_id != tenant.id:
-            continue
-        existing = (
-            db.execute(
-                select(DeviceGroupMembership)
-                .where(
-                    DeviceGroupMembership.tenant_id == tenant.id,
-                    DeviceGroupMembership.group_id == group.id,
-                    DeviceGroupMembership.device_id == device.id,
-                )
-                .limit(1)
-            )
-            .scalars()
-            .first()
-        )
-        if existing is not None:
-            continue
-        db.add(
-            DeviceGroupMembership(
-                tenant_id=tenant.id,
-                group_id=group.id,
-                device_id=device.id,
-            )
-        )
+    _add_device_group_memberships(db, tenant, group, payload.device_ids)
 
-    db.commit()
-    return _device_group_members_response(db, tenant, group)
+    memberships = _device_group_memberships(db, tenant, group)
+    return _device_group_members_response(db, tenant, group, memberships=memberships)
 
 
 @router.get(
@@ -1015,7 +1102,8 @@ def list_device_group_members(
 ) -> DeviceGroupMembersResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-    return _device_group_members_response(db, tenant, group)
+    memberships = _device_group_memberships(db, tenant, group)
+    return _device_group_members_response(db, tenant, group, memberships=memberships)
 
 
 @router.delete(
@@ -1031,25 +1119,10 @@ def remove_device_group_member(
 ) -> DeviceGroupMembersResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    _remove_device_group_membership(db, tenant, group, device_id)
 
-    membership = (
-        db.execute(
-            select(DeviceGroupMembership)
-            .where(
-                DeviceGroupMembership.tenant_id == tenant.id,
-                DeviceGroupMembership.group_id == group.id,
-                DeviceGroupMembership.device_id == device_id,
-            )
-            .limit(1)
-        )
-        .scalars()
-        .first()
-    )
-    if membership is not None:
-        db.delete(membership)
-        db.commit()
-
-    return _device_group_members_response(db, tenant, group)
+    memberships = _device_group_memberships(db, tenant, group)
+    return _device_group_members_response(db, tenant, group, memberships=memberships)
 
 
 @router.post(
@@ -1150,28 +1223,7 @@ def list_device_group_memberships(
 ) -> list[DeviceGroupMembershipOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-
-    rows = db.exec(
-        select(DeviceGroupMembership, Device.device_key)
-        .join(Device, DeviceGroupMembership.device_id == Device.id)
-        .where(
-            DeviceGroupMembership.tenant_id == tenant.id,
-            DeviceGroupMembership.group_id == group.id,
-        )
-        .order_by(Device.device_key.asc())
-    ).all()
-
-    out: list[DeviceGroupMembershipOut] = []
-    for membership, device_key in rows:
-        out.append(
-            DeviceGroupMembershipOut(
-                group_id=membership.group_id,
-                device_id=membership.device_id,
-                device_key=device_key,
-                created_at=membership.created_at,
-            )
-        )
-    return out
+    return _list_device_group_memberships(db, tenant, group)
 
 
 @router.post(
@@ -1188,43 +1240,12 @@ def add_device_group_memberships(
 ) -> list[DeviceGroupMembershipOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    created = _add_device_group_memberships(db, tenant, group, payload.device_ids)
 
-    created: list[DeviceGroupMembership] = []
-    for device_id in payload.device_ids:
-        device = db.get(Device, device_id)
-        if device is None or device.tenant_id != tenant.id:
-            continue
-        existing = db.exec(
-            select(DeviceGroupMembership)
-            .where(
-                DeviceGroupMembership.tenant_id == tenant.id,
-                DeviceGroupMembership.group_id == group.id,
-                DeviceGroupMembership.device_id == device.id,
-            )
-            .limit(1)
-        ).first()
-        if existing is not None:
-            continue
-        m = DeviceGroupMembership(
-            tenant_id=tenant.id,
-            group_id=group.id,
-            device_id=device.id,
-        )
-        db.add(m)
-        created.append(m)
-
-    db.commit()
-    for m in created:
-        db.refresh(m)
-
-    # Return updated memberships (with device_key lookups).
     if not created:
         return []
 
-    device_key_map = {
-        d.id: d.device_key
-        for d in db.exec(select(Device).where(Device.id.in_([m.device_id for m in created]))).all()
-    }
+    device_key_map = _device_group_membership_device_keys(db, created)
     return [
         DeviceGroupMembershipOut(
             group_id=m.group_id,
@@ -1249,22 +1270,7 @@ def remove_device_group_membership(
 ) -> None:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-
-    membership = db.exec(
-        select(DeviceGroupMembership)
-        .where(
-            DeviceGroupMembership.tenant_id == tenant.id,
-            DeviceGroupMembership.group_id == group.id,
-            DeviceGroupMembership.device_id == device_id,
-        )
-        .limit(1)
-    ).first()
-    if membership is None:
-        return None
-
-    db.delete(membership)
-    db.commit()
-    return None
+    return _remove_device_group_membership(db, tenant, group, device_id)
 
 
 # ---------------------------------------------------------------------------
