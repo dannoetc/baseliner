@@ -6,6 +6,7 @@ from sqlalchemy import (
     CHAR,
     JSON,
     Boolean,
+    CheckConstraint,
     DateTime,
     Enum,
     ForeignKey,
@@ -17,7 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import JSONB as PG_JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, synonym
 from sqlalchemy.types import TypeDecorator
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
@@ -147,13 +148,14 @@ class Tenant(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
-    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
     devices: Mapped[list["Device"]] = relationship(back_populates="tenant")
+    device_groups: Mapped[list["DeviceGroup"]] = relationship(back_populates="tenant")
     auth_tokens: Mapped[list["DeviceAuthToken"]] = relationship(back_populates="tenant")
     enroll_tokens: Mapped[list["EnrollToken"]] = relationship(back_populates="tenant")
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="tenant")
@@ -220,12 +222,88 @@ class Device(Base):
         back_populates="device", cascade="all, delete-orphan"
     )
 
+    group_memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
+        back_populates="device", cascade="all, delete-orphan"
+    )
+
     __table_args__ = (
         UniqueConstraint("tenant_id", "device_key", name="uq_devices_tenant_id_device_key"),
         Index("ix_devices_tenant_id", "tenant_id"),
         Index("ix_devices_last_seen_at", "last_seen_at"),
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
+    )
+
+
+class DeviceGroup(Base):
+    __tablename__ = "device_groups"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="device_groups")
+    memberships: Mapped[list["DeviceGroupMembership"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+    assignments: Mapped[list["PolicyAssignment"]] = relationship(back_populates="group")
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),)
+
+    # Backwards compatibility alias used by API payloads
+    active = synonym("is_active")
+
+
+class DeviceGroupMembership(Base):
+    __tablename__ = "device_group_memberships"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("device_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("devices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+    group: Mapped["DeviceGroup"] = relationship(back_populates="memberships")
+    device: Mapped["Device"] = relationship(back_populates="group_memberships")
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "device_id", name="uq_device_group_memberships_group_device"),
     )
 
 
@@ -651,11 +729,14 @@ class PolicyAssignment(Base):
 
     tenant: Mapped["Tenant"] = relationship(back_populates="assignments")
 
-    device_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("devices.id", ondelete="CASCADE")
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
+    )
+    group_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("device_groups.id", ondelete="CASCADE"), nullable=True
     )
     policy_id: Mapped[uuid.UUID] = mapped_column(
-        GUID(), ForeignKey("policies.id", ondelete="CASCADE")
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
     )
 
     mode: Mapped[AssignmentMode] = mapped_column(
@@ -666,14 +747,25 @@ class PolicyAssignment(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
-    device: Mapped["Device"] = relationship(back_populates="assignments")
+    device: Mapped["Device | None"] = relationship(back_populates="assignments")
+    group: Mapped["DeviceGroup | None"] = relationship(back_populates="assignments")
     policy: Mapped["Policy"] = relationship(back_populates="assignments")
 
     __table_args__ = (
         Index("ix_policy_assignments_tenant_id", "tenant_id"),
+        CheckConstraint(
+            "(device_id IS NOT NULL AND group_id IS NULL) OR (device_id IS NULL AND group_id IS NOT NULL)",
+            name="ck_policy_assignments_one_target",
+        ),
         UniqueConstraint("device_id", "policy_id", name="uq_policy_assignment_device_policy"),
+        UniqueConstraint("group_id", "policy_id", name="uq_policy_assignment_group_policy"),
         Index("ix_policy_assignments_device_id", "device_id"),
+        Index("ix_policy_assignments_group_id", "group_id"),
         Index("ix_policy_assignments_policy_id", "policy_id"),
     )
 
@@ -827,3 +919,8 @@ class LogEvent(Base):
         Index("ix_log_events_run_id_ts", "run_id", "ts"),
         Index("ix_log_events_run_item_id", "run_item_id"),
     )
+
+
+# Backwards-compatible alias: older code/tests referred to group assignments separately.
+# Group assignments are represented by PolicyAssignment rows with group_id set.
+PolicyGroupAssignment = PolicyAssignment

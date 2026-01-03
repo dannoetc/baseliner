@@ -18,10 +18,11 @@ without having to know the internal module layout.
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # ---------------------------------------------------------------------------
 # Core admin request/response models (defined here)
@@ -114,6 +115,84 @@ class RemoveAssignmentResponse(BaseModel):
     device_id: str
     policy_id: str
     removed: int
+
+
+class DeviceGroupCreateRequest(BaseModel):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    active: bool = True
+
+
+class DeviceGroupUpdateRequest(BaseModel):
+    name: Annotated[str | None, Field(min_length=1, max_length=200)] = None
+    description: Annotated[str | None, Field(max_length=2000)] = None
+    active: bool | None = None
+
+
+class DeviceGroupOut(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    name: str
+    description: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class DeviceGroupListResponse(BaseModel):
+    items: list[DeviceGroupOut]
+
+
+class DeviceGroupMembersRequest(BaseModel):
+    device_ids: list[uuid.UUID]
+
+
+class DeviceGroupAddMembers(BaseModel):
+    device_ids: list[uuid.UUID]
+
+
+class DeviceGroupMembersResponse(BaseModel):
+    group_id: uuid.UUID
+    members: list[uuid.UUID]
+
+
+class DeviceGroupMembershipOut(BaseModel):
+    group_id: uuid.UUID
+    device_id: uuid.UUID
+    device_key: str | None = None
+    created_at: datetime
+
+
+class PolicyTargetsResponse(BaseModel):
+    policy_id: str
+    device_ids: list[str]
+    group_ids: list[str]
+
+
+class PolicyGroupTargetsRequest(BaseModel):
+    group_ids: list[uuid.UUID]
+
+
+class PolicyAssignTargetRequest(BaseModel):
+    tenant_id: uuid.UUID
+    policy_name: Annotated[str, Field(min_length=1, max_length=200)]
+
+    # Exactly one of these must be provided.
+    device_key: Annotated[str | None, Field(min_length=1, max_length=200)] = None
+    group_id: uuid.UUID | None = None
+
+    priority: int = 50
+    active: bool = True
+    mode: str = "enforce"
+
+    @model_validator(mode="after")
+    def _validate_oneof(self) -> "PolicyAssignTargetRequest":
+        if bool(self.device_key) == bool(self.group_id):
+            raise ValueError("Exactly one of device_key or group_id is required")
+        return self
+
+
+class PolicyAssignTargetResponse(BaseModel):
+    ok: bool
 
 
 class DeleteDeviceResponse(BaseModel):
@@ -242,6 +321,18 @@ __all__ = [
     "DeviceAssignmentsResponse",
     "ClearAssignmentsResponse",
     "RemoveAssignmentResponse",
+    "DeviceGroupCreateRequest",
+    "DeviceGroupUpdateRequest",
+    "DeviceGroupOut",
+    "DeviceGroupListResponse",
+    "DeviceGroupMembersRequest",
+    "DeviceGroupAddMembers",
+    "DeviceGroupMembersResponse",
+    "DeviceGroupMembershipOut",
+    "PolicyTargetsResponse",
+    "PolicyGroupTargetsRequest",
+    "PolicyAssignTargetRequest",
+    "PolicyAssignTargetResponse",
     "DeleteDeviceResponse",
     "RestoreDeviceResponse",
     "DeviceLifecycleRequest",

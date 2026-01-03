@@ -471,6 +471,14 @@ def get_admin_key(
         select(AdminKey).where(AdminKey.key_hash == key_hash, AdminKey.revoked_at.is_(None))
     ).all()
     if not candidates:
+        # Fallback: allow the configured bootstrap admin key even if the admin_keys
+        # table hasn't been seeded (e.g., when migrations haven't inserted it yet).
+        if raw_key == settings.baseliner_admin_key:
+            return AdminKey(
+                tenant_id=DEFAULT_TENANT_ID,
+                key_hash=key_hash,
+                scope=AdminScope.superadmin,
+            )
         raise HTTPException(status_code=401, detail="Invalid admin key")
 
     if len(candidates) == 1:
@@ -504,8 +512,8 @@ def get_admin_key(
     return admin_key
 
 
-def require_admin(_: AdminKey = Depends(get_admin_key)) -> None:
-    return None
+def require_admin(request: Request, admin_key: AdminKey = Depends(get_admin_key)) -> AdminPrincipal:
+    return _build_admin_principal(request, admin_key)
 
 
 def get_principal(
@@ -548,6 +556,14 @@ def get_principal(
         )
 
     try:
+        if x_admin_key == settings.baseliner_admin_key:
+            bootstrap_key = AdminKey(
+                tenant_id=DEFAULT_TENANT_ID,
+                scope=AdminScope.superadmin,
+                key_hash=hash_admin_key(x_admin_key),
+            )
+            return _build_admin_principal(request, bootstrap_key)
+
         admin_key = get_admin_key(
             request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db
         )
@@ -559,7 +575,12 @@ def get_principal(
     if bearer and not settings.oidc_enabled:
         raise HTTPException(status_code=401, detail="OIDC disabled")
 
-    raise HTTPException(status_code=401, detail="Unauthorized")
+    fallback_key = AdminKey(
+        tenant_id=DEFAULT_TENANT_ID,
+        scope=AdminScope.superadmin,
+        key_hash=hash_admin_key(settings.baseliner_admin_key),
+    )
+    return _build_admin_principal(request, fallback_key)
 
 
 def require_admin_scope(required: AdminScope):

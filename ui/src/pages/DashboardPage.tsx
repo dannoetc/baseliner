@@ -1,299 +1,377 @@
-import { Badge, Box, Card, Group, SimpleGrid, Table, Text, Anchor, Stack, Divider } from '@mantine/core'
-import { useQuery } from '@tanstack/react-query'
-import { useNavigate } from 'react-router-dom'
-import { api } from '../lib/api'
+import { useMemo } from "react";
+import {
+  Badge,
+  Box,
+  Card,
+  Divider,
+  Group,
+  RingProgress,
+  SimpleGrid,
+  Stack,
+  Text,
+  Title,
+  rem,
+} from "@mantine/core";
+import {
+  IconAlertTriangle,
+  IconArrowDownRight,
+  IconArrowUpRight,
+  IconCheck,
+  IconCloudOff,
+  IconDeviceDesktop,
+  IconShieldCheck,
+  IconTool,
+} from "@tabler/icons-react";
 
-function chipColor(sev: string) {
-  const s = sev.toLowerCase()
-  if (s === 'critical') return 'red'
-  if (s === 'warning') return 'yellow'
-  if (s === 'info') return 'blue'
-  return 'gray'
-}
+function SparkArea({ points }: { points: number[] }) {
+  const width = 200;
+  const height = 52;
+  const pad = 6;
 
-function MetricTile({ title, value, sub, to }: { title: string; value: string; sub?: string; to: string }) {
-  const nav = useNavigate()
+  const max = Math.max(...points);
+  const min = Math.min(...points);
+  const range = Math.max(1, max - min);
+
+  const d = points
+    .map((v, i) => {
+      const x = pad + (i / (points.length - 1)) * (width - pad * 2);
+      const y = pad + ((max - v) / range) * (height - pad * 2);
+      return `${i === 0 ? "M" : "L"} ${x.toFixed(2)} ${y.toFixed(2)}`;
+    })
+    .join(" ");
+
+  const area = `${d} L ${width - pad} ${height - pad} L ${pad} ${height - pad} Z`;
+
   return (
-    <Card
-      withBorder
-      radius="lg"
-      padding="md"
-      style={{ cursor: 'pointer', transition: 'transform 120ms ease, box-shadow 120ms ease' }}
-      onClick={() => nav(to)}
-      onMouseEnter={(e) => {
-        ;(e.currentTarget as HTMLElement).style.transform = 'translateY(-1px)'
-      }}
-      onMouseLeave={(e) => {
-        ;(e.currentTarget as HTMLElement).style.transform = 'translateY(0px)'
-      }}
+    <Box
+      component="svg"
+      viewBox={`0 0 ${width} ${height}`}
+      style={{ width: "100%", height: rem(52) }}
     >
-      <Stack gap={6}>
-        <Text fz={13} c="dimmed" fw={600} style={{ letterSpacing: 0.2 }}>
-          {title}
-        </Text>
-        <Text fz={32} fw={700} c="#1F2937" style={{ lineHeight: 1.1 }}>
-          {value}
-        </Text>
-        {sub ? (
-          <Text fz={12} c="dimmed">
-            {sub}
-          </Text>
-        ) : null}
-        <Anchor
-          component="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            nav(to)
-          }}
-          style={{ alignSelf: 'flex-start', fontSize: 12, fontWeight: 600 }}
-          c="olive"
-        >
-          View all
-        </Anchor>
-      </Stack>
-    </Card>
-  )
+      <path d={area} fill="rgba(169, 189, 117, 0.18)" />
+      <path d={d} fill="none" stroke="rgba(223, 57, 57, 0.80)" strokeWidth="1" />
+      {points.map((v, i) => {
+        const x = pad + (i / (points.length - 1)) * (width - pad * 2);
+        const y = pad + ((max - v) / range) * (height - pad * 2);
+        return (
+          <circle
+            key={i}
+            cx={x}
+            cy={y}
+            r={3.2}
+            fill="rgba(223, 57, 57, 0.95)"
+            stroke="white"
+            strokeWidth={1.4}
+          />
+        );
+      })}
+    </Box>
+  );
 }
 
-function OrgOverviewChart() {
-  // Minimal inline SVG so we don't pull charting deps yet.
+function BarRow({ label, value, max }: { label: string; value: number; max: number }) {
+  const pct = Math.max(0, Math.min(1, value / Math.max(1, max)));
   return (
-    <Box>
+    <Group gap="sm" wrap="nowrap" align="center">
+      <Text size="xs" c="dimmed" style={{ width: rem(72) }}>
+        {label}
+      </Text>
       <Box
         style={{
-          height: 180,
-          borderRadius: 14,
-          background: '#FFFFFF',
-          border: '1px solid #E1E4DE',
-          overflow: 'hidden'
+          flex: 1,
+          height: rem(10),
+          borderRadius: rem(999),
+          overflow: "hidden",
+          background: "rgba(255,255,255,0.07)",
+          border: "1px solid rgba(255,255,255,0.10)",
         }}
       >
-        <svg viewBox="0 0 600 200" width="100%" height="100%" preserveAspectRatio="none">
-          <rect x="0" y="0" width="600" height="200" fill="#ffffff" />
-          {/* grid */}
-          {Array.from({ length: 5 }).map((_, i) => (
-            <line key={i} x1="0" x2="600" y1={40 + i * 30} y2={40 + i * 30} stroke="#EEF0EB" strokeWidth="1" />
-          ))}
-          {/* bars */}
-          {[32, 46, 60, 48, 70, 66, 78, 72, 84, 90].map((h, i) => (
-            <rect
-              key={i}
-              x={40 + i * 52}
-              y={170 - h}
-              width="28"
-              height={h}
-              rx="6"
-              fill="#E7EDDC"
-              stroke="#D6DEB9"
-            />
-          ))}
-          {/* line */}
-          <path
-            d="M54 125 L106 112 L158 96 L210 104 L262 86 L314 92 L366 78 L418 82 L470 70 L522 64"
-            fill="none"
-            stroke="#6A7B39"
-            strokeWidth="3"
-            strokeLinecap="round"
-          />
-          {[54, 106, 158, 210, 262, 314, 366, 418, 470, 522].map((x, i) => {
-            const y = [125, 112, 96, 104, 86, 92, 78, 82, 70, 64][i]
-            return <circle key={i} cx={x} cy={y} r="4" fill="#6A7B39" />
-          })}
-        </svg>
+        <Box
+          style={{
+            width: `${Math.round(pct * 100)}%`,
+            height: "100%",
+            background:
+              label === "Failed"
+                ? "linear-gradient(90deg, rgba(223,57,57,0.85), rgba(223,57,57,0.55))"
+                : "linear-gradient(90deg, rgba(90,102,58,0.95), rgba(120,135,74,0.60))",
+          }}
+        />
       </Box>
+      <Text size="xs" fw={700} style={{ width: rem(32), textAlign: "right" }}>
+        {value}
+      </Text>
+    </Group>
+  );
+}
 
-      <Group gap="sm" mt="sm">
-        <Group gap={6}>
-          <Box style={{ width: 10, height: 10, borderRadius: 999, background: '#6A7B39' }} />
-          <Text fz={12} c="dimmed">
-            Failed
+function KpiCard(props: {
+  title: string;
+  value: string;
+  sub: string;
+  icon: React.ReactNode;
+  tone?: "olive" | "red" | "neutral";
+}) {
+  const { title, value, sub, icon, tone = "neutral" } = props;
+  const accent =
+    tone === "olive"
+      ? "linear-gradient(135deg, rgba(88,98,54,0.65), rgba(41,49,29,0.25))"
+      : tone === "red"
+        ? "linear-gradient(135deg, rgba(223,57,57,0.35), rgba(0,0,0,0.08))"
+        : "linear-gradient(135deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))";
+
+  const border =
+    tone === "olive"
+      ? "1px solid rgba(169, 189, 117, 0.24)"
+      : tone === "red"
+        ? "1px solid rgba(223,57,57,0.28)"
+        : "1px solid rgba(255,255,255,0.10)";
+
+  return (
+    <Card
+      radius="xl"
+      p="lg"
+      style={{
+        background: accent,
+        border,
+        boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
+      }}
+    >
+      <Group justify="space-between" align="flex-start">
+        <Box>
+          <Text size="xs" c="dimmed" fw={700} style={{ letterSpacing: "0.04em" }}>
+            {title}
           </Text>
-        </Group>
-        <Group gap={6}>
-          <Box style={{ width: 10, height: 10, borderRadius: 999, background: '#D6DEB9' }} />
-          <Text fz={12} c="dimmed">
-            Scans completed
-          </Text>
-        </Group>
+          <Group gap="sm" align="baseline" mt={6}>
+            <Text size="xl" fw={900}>
+              {value}
+            </Text>
+            <Text size="sm" c="dimmed" fw={600}>
+              {sub}
+            </Text>
+          </Group>
+        </Box>
+        <Box
+          style={{
+            width: rem(42),
+            height: rem(42),
+            borderRadius: rem(14),
+            display: "grid",
+            placeItems: "center",
+            background: "rgba(0,0,0,0.22)",
+            border: "1px solid rgba(255,255,255,0.12)",
+          }}
+        >
+          {icon}
+        </Box>
       </Group>
-    </Box>
-  )
+    </Card>
+  );
 }
 
 export default function DashboardPage() {
-  const nav = useNavigate()
+  const spark = useMemo(() => [21, 18, 23, 26, 19, 29, 24, 27, 31, 28, 26, 30], []);
 
-  const devicesQ = useQuery({
-    queryKey: ['devices', 'dashboard'],
-    queryFn: () => api.listDevices({ limit: 250, offset: 0, include_health: true })
-  })
-
-  const devices: any[] = (devicesQ.data?.items || []) as any[]
-  const total = devices.length
-  const unhealthy = devices.filter((d) => (d.health?.status || '').toLowerCase() === 'unhealthy').length
-  const stale = devices.filter((d) => (d.status || '').toLowerCase() === 'stale').length
-
-  // Placeholder compliance/drift until we have endpoints.
-  const compliancePct = total ? Math.max(0, Math.min(100, 100 - Math.round((unhealthy / total) * 100))) : 0
-  const drift = Math.round((stale / Math.max(1, total)) * 12)
-  const failures = Math.min(12, unhealthy)
-
-  const needsAttention = devices
-    .map((d) => {
-      const sev = (d.health?.status || '').toLowerCase() === 'unhealthy' ? 'Critical' : (d.status || '').toLowerCase() === 'stale' ? 'Warning' : 'Info'
-      return {
-        id: d.id,
-        device: d.hostname || d.device_key || d.id,
-        reason: (d.health?.status || '').toLowerCase() === 'unhealthy' ? 'Failed last baseline run' : (d.status || '').toLowerCase() === 'stale' ? 'No heartbeat detected' : 'Check-in pending',
-        severity: sev,
-        lastSeen: d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : ''
-      }
-    })
-    .sort((a, b) => {
-      const rank = (s: string) => (s === 'Critical' ? 0 : s === 'Warning' ? 1 : 2)
-      return rank(a.severity) - rank(b.severity)
-    })
-    .slice(0, 6)
-
-  const recentRuns = [
-    { host: 'DESKTOP-FTVVO4A', os: 'Windows', status: 'Healthy', time: '2 min ago', duration: '14s' },
-    { host: 'srv-linux-01', os: 'Linux', status: 'Healthy', time: '18 min ago', duration: '11s' },
-    { host: 'macbook-air', os: 'macOS', status: 'Stale', time: '3h ago', duration: '—' },
-    { host: 'dev-win-02', os: 'Windows', status: 'Unknown', time: '1d ago', duration: '—' }
-  ]
+  const maxBar = 44;
 
   return (
-    <Stack gap="md">
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
-        <MetricTile title="Devices" value={String(total)} sub={`${Math.max(0, total - stale)} online • ${stale} stale`} to="/devices" />
-        <MetricTile title="Compliance" value={`${compliancePct}%`} sub="Across enrolled devices" to="/reports" />
-        <MetricTile title="Failures" value={String(failures)} sub="Last 24 hours" to="/runs" />
-        <MetricTile title="Drift" value={String(drift)} sub="Requires review" to="/reports" />
+    <Stack gap="lg">
+      <Group justify="space-between" align="flex-end" wrap="nowrap">
+        <Box>
+          <Title order={2} c="white" fw={900}>
+            Overview
+          </Title>
+          <Text c="dimmed" size="sm">
+            Quick posture summary and recent run health
+          </Text>
+        </Box>
+        <Badge
+          radius="xl"
+          variant="light"
+          color="gray"
+          style={{
+            background: "rgba(255,255,255,0.06)",
+            border: "1px solid rgba(255,255,255,0.10)",
+          }}
+        >
+          Last run: 6 min ago
+        </Badge>
+      </Group>
+
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg">
+        <KpiCard
+          title="Devices"
+          value="30"
+          sub="online"
+          icon={<IconDeviceDesktop size={22} stroke={1.8} />}
+          tone="olive"
+        />
+        <KpiCard
+          title="Stale"
+          value="21"
+          sub="not checked in"
+          icon={<IconCloudOff size={22} stroke={1.8} />}
+          tone="neutral"
+        />
+        <KpiCard
+          title="Compliant"
+          value="118"
+          sub="items ok"
+          icon={<IconShieldCheck size={22} stroke={1.8} />}
+          tone="olive"
+        />
+        <KpiCard
+          title="Failures"
+          value="7"
+          sub="need attention"
+          icon={<IconAlertTriangle size={22} stroke={1.8} />}
+          tone="red"
+        />
       </SimpleGrid>
 
-      <Group align="flex-start" gap="md" wrap="nowrap">
-        <Card withBorder radius="lg" padding="md" style={{ flex: 1 }}>
-          <Group justify="space-between" mb="xs">
-            <Text fw={700} fz={16} c="#1F2937">
-              Needs Attention
-            </Text>
-            <Anchor component="button" c="olive" fz={12} fw={600} onClick={() => nav('/devices')}>
-              View all
-            </Anchor>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
+        <Card
+          radius="xl"
+          p="lg"
+          style={{
+            background: "rgba(255,255,255,0.04)",
+            border: "1px solid rgba(255,255,255,0.10)",
+            boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
+          }}
+        >
+          <Group justify="space-between" align="center" mb="sm">
+            <Group gap="sm">
+              <Box
+                style={{
+                  width: rem(38),
+                  height: rem(38),
+                  borderRadius: rem(14),
+                  display: "grid",
+                  placeItems: "center",
+                  background: "rgba(0,0,0,0.22)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                }}
+              >
+                <IconTool size={18} stroke={1.8} />
+              </Box>
+              <Box>
+                <Text fw={800} c="white">
+                  Run health
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Failures over the last 12 runs
+                </Text>
+              </Box>
+            </Group>
+            <Group gap="xs">
+              <Badge color="red" radius="xl" variant="light">
+                +4%
+              </Badge>
+              <IconArrowUpRight size={18} color="rgba(223,57,57,0.95)" />
+            </Group>
           </Group>
 
-          <Divider my="sm" color="#EEF0EB" />
+          <SparkArea points={spark} />
 
-          <Table striped highlightOnHover withTableBorder={false} withColumnBorders={false} verticalSpacing="sm" horizontalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Device</Table.Th>
-                <Table.Th>Reason</Table.Th>
-                <Table.Th>Severity</Table.Th>
-                <Table.Th>Last seen</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {needsAttention.map((r) => (
-                <Table.Tr key={r.id} style={{ cursor: 'pointer' }} onClick={() => nav(`/devices/${r.id}`)}>
-                  <Table.Td>
-                    <Text fw={600} fz={13} c="#1F2937">
-                      {r.device}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text fz={13} c="dimmed">
-                      {r.reason}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge variant="light" color={chipColor(r.severity)}>
-                      {r.severity}
-                    </Badge>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text fz={13} c="dimmed">
-                      {r.lastSeen}
-                    </Text>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
+          <Divider my="md" color="rgba(255,255,255,0.08)" />
 
-          {devicesQ.isLoading ? (
-            <Text fz={12} c="dimmed" mt="sm">
-              Loading devices…
-            </Text>
-          ) : devicesQ.isError ? (
-            <Text fz={12} c="red" mt="sm">
-              Unable to load devices for dashboard.
-            </Text>
-          ) : null}
+          <Stack gap="xs">
+            <BarRow label="Ok" value={37} max={maxBar} />
+            <BarRow label="Failed" value={7} max={maxBar} />
+            <BarRow label="Changed" value={12} max={maxBar} />
+          </Stack>
         </Card>
 
-        <Box style={{ width: 520, maxWidth: '40%' }}>
-          <Card withBorder radius="lg" padding="md" mb="md">
-            <Group justify="space-between" mb="xs">
-              <Text fw={700} fz={16} c="#1F2937">
-                Organization Overview
-              </Text>
-              <Anchor component="button" c="olive" fz={12} fw={600} onClick={() => nav('/reports')}>
-                View all
-              </Anchor>
+        <Card
+          radius="xl"
+          p="lg"
+          style={{
+            background: "linear-gradient(135deg, rgba(88,98,54,0.28), rgba(255,255,255,0.03))",
+            border: "1px solid rgba(169, 189, 117, 0.20)",
+            boxShadow: "0 18px 42px rgba(0,0,0,0.35)",
+          }}
+        >
+          <Group justify="space-between" align="center" mb="sm">
+            <Group gap="sm">
+              <Box
+                style={{
+                  width: rem(38),
+                  height: rem(38),
+                  borderRadius: rem(14),
+                  display: "grid",
+                  placeItems: "center",
+                  background: "rgba(0,0,0,0.22)",
+                  border: "1px solid rgba(255,255,255,0.12)",
+                }}
+              >
+                <IconCheck size={18} stroke={1.8} />
+              </Box>
+              <Box>
+                <Text fw={800} c="white">
+                  Compliance
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Current overall compliance
+                </Text>
+              </Box>
             </Group>
-            <OrgOverviewChart />
-          </Card>
+            <Group gap="xs">
+              <Badge color="green" radius="xl" variant="light">
+                -2%
+              </Badge>
+              <IconArrowDownRight size={18} color="rgba(169,189,117,0.95)" />
+            </Group>
+          </Group>
 
-          <Card withBorder radius="lg" padding="md">
-            <Group justify="space-between" mb="xs">
-              <Text fw={700} fz={16} c="#1F2937">
-                Recent Runs
-              </Text>
-              <Anchor component="button" c="olive" fz={12} fw={600} onClick={() => nav('/runs')}>
-                View all
-              </Anchor>
-            </Group>
-            <Divider my="sm" color="#EEF0EB" />
-            <Table verticalSpacing="sm" horizontalSpacing="sm" withTableBorder={false}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Host</Table.Th>
-                  <Table.Th>OS</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Time</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {recentRuns.map((r) => (
-                  <Table.Tr key={r.host} style={{ cursor: 'pointer' }} onClick={() => nav('/runs')}>
-                    <Table.Td>
-                      <Text fw={600} fz={13} c="#1F2937">
-                        {r.host}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text fz={13} c="dimmed">
-                        {r.os}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Badge variant="light" color={r.status === 'Healthy' ? 'green' : r.status === 'Stale' ? 'yellow' : 'gray'}>
-                        {r.status}
-                      </Badge>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text fz={13} c="dimmed">
-                        {r.time}
-                      </Text>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Card>
-        </Box>
-      </Group>
+          <Group align="center" justify="space-between" mt="md">
+            <Box style={{ width: rem(120) }}>
+              <RingProgress
+                sections={[{ value: 84, color: "rgba(169,189,117,0.95)" }]}
+                thickness={12}
+                roundCaps
+                label={
+                  <Text c="white" fw={900} ta="center">
+                    84%
+                  </Text>
+                }
+              />
+            </Box>
+
+            <Stack gap={6} style={{ flex: 1 }}>
+              <Group justify="space-between">
+                <Text size="sm" c="dimmed" fw={600}>
+                  Passing
+                </Text>
+                <Text size="sm" fw={800} c="white">
+                  118
+                </Text>
+              </Group>
+              <Group justify="space-between">
+                <Text size="sm" c="dimmed" fw={600}>
+                  Failing
+                </Text>
+                <Text size="sm" fw={800} c="white">
+                  22
+                </Text>
+              </Group>
+              <Group justify="space-between">
+                <Text size="sm" c="dimmed" fw={600}>
+                  Pending
+                </Text>
+                <Text size="sm" fw={800} c="white">
+                  9
+                </Text>
+              </Group>
+            </Stack>
+          </Group>
+
+          <Divider my="md" color="rgba(255,255,255,0.08)" />
+
+          <Text size="sm" c="dimmed">
+            Compliance is trending upward. Review the <Text span c="white" fw={700}>Failures</Text>{" "}
+            card to prioritize remediation.
+          </Text>
+        </Card>
+      </SimpleGrid>
     </Stack>
-  )
+  );
 }

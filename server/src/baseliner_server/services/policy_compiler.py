@@ -4,11 +4,17 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.policy_hash import compute_effective_policy_hash
-from baseliner_server.db.models import Device, Policy, PolicyAssignment
+from baseliner_server.db.models import (
+    Device,
+    DeviceGroup,
+    DeviceGroupMembership,
+    Policy,
+    PolicyAssignment,
+)
 from baseliner_server.services.software_library_resolution import expand_software_library_resource
 
 
@@ -68,8 +74,10 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     """Compile effective policy for a device based on active assignments.
 
     Priority semantics:
-      - Lower numeric priority wins (0 beats 100 beats 9999).
-      - We apply policies in ascending priority order and "first writer wins" per (type,id).
+      - Higher numeric priority wins.
+      - We apply policies in descending priority order and "first writer wins" per (type,id).
+      - Device-targeted assignments win over group-targeted assignments at the same priority.
+      - If priority + target type tie, most-recent updated_at (or created_at) wins.
 
     Mode semantics:
       - "audit" only if *all* included assignments are audit
@@ -91,26 +99,58 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         tenant_id = getattr(dev, "tenant_id", None) if dev else None
 
     # Deterministic ordering is critical for operator trust:
-    #   1) priority ASC (lower wins)
-    #   2) assignment created_at ASC
-    #   3) assignment id ASC
+    #   1) priority DESC (higher wins)
+    #   2) device assignments before group assignments
+    #   3) assignment updated_at DESC (fallback created_at DESC)
+    #   4) assignment id DESC
+    group_name_by_id: dict[str, str] = {}
+    group_ids: list[uuid.UUID] = []
+    if tenant_id is not None:
+        g_rows = db.execute(
+            select(DeviceGroupMembership.group_id, DeviceGroup.name)
+            .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
+            .where(
+                DeviceGroupMembership.device_id == device_id,
+                DeviceGroupMembership.tenant_id == tenant_id,
+                DeviceGroup.tenant_id == tenant_id,
+                DeviceGroup.is_active.is_(True),
+            )
+        ).all()
+        group_ids = [r[0] for r in g_rows if r[0] is not None]
+        group_name_by_id = {str(r[0]): r[1] for r in g_rows if r[0] is not None and r[1]}
+
+    assignment_target_clause = (
+        or_(PolicyAssignment.device_id == device_id, PolicyAssignment.group_id.in_(group_ids))
+        if group_ids
+        else (PolicyAssignment.device_id == device_id)
+    )
+
     stmt = (
         select(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
         .where(
-            PolicyAssignment.device_id == device_id,
+            assignment_target_clause,
+            PolicyAssignment.active.is_(True),
             Policy.is_active.is_(True),
             (PolicyAssignment.tenant_id == tenant_id) if tenant_id is not None else True,
             (Policy.tenant_id == tenant_id) if tenant_id is not None else True,
         )
-        .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
-        )
     )
 
     rows = db.execute(stmt).all()
+
+    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
+        assignment, _ = row
+        timestamp = assignment.updated_at or assignment.created_at
+        device_first = 0 if assignment.device_id is not None else 1
+        return (
+            -assignment.priority,
+            device_first,
+            -(timestamp.timestamp()),
+            -assignment.id.int,
+        )
+
+    rows.sort(key=_sort_key)
 
     # No assignments => empty effective policy
     if not rows:
@@ -136,8 +176,12 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 "effective_hash": effective_hash,
                 "compile": {
                     "merge": {
-                        "priority": "lower numeric priority wins (processed first)",
-                        "tie_breakers": ["assignment.created_at asc", "assignment.id asc"],
+                        "priority": "higher numeric priority wins (processed first)",
+                        "tie_breakers": [
+                            "device assignments before group assignments",
+                            "assignment.updated_at desc",
+                            "assignment.id desc",
+                        ],
                         "dedupe": "first-wins per resource key (type,id); winget.package de-duped by catalog id when present",
                         "mode": "audit only if all active assignments are audit; otherwise enforce",
                     },
@@ -174,6 +218,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         return f"{key[0]}:{key[1]}"
 
     for a, p in rows:
+        target_type = "device" if a.device_id is not None else "device_group"
         src = {
             "assignment_id": str(a.id),
             "created_at": a.created_at,
@@ -182,6 +227,15 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "priority": int(a.priority),
             "assignment_mode": a.mode,
             "schema_version": p.schema_version,
+            "target_type": target_type,
+            "device_id": str(a.device_id) if a.device_id is not None else None,
+            "device_key": (
+                a.device.device_key
+                if a.device_id is not None and getattr(a, "device", None) is not None
+                else None
+            ),
+            "group_id": str(a.group_id) if a.group_id is not None else None,
+            "group_name": group_name_by_id.get(str(a.group_id)) if a.group_id is not None else None,
         }
         sources.append({k: v for k, v in src.items() if k != "assignment_id" and k != "created_at"})
         compile_assignments.append(src)
@@ -268,8 +322,12 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "effective_hash": effective_hash,
             "compile": {
                 "merge": {
-                    "priority": "lower numeric priority wins (processed first)",
-                    "tie_breakers": ["assignment.created_at asc", "assignment.id asc"],
+                    "priority": "higher numeric priority wins (processed first)",
+                    "tie_breakers": [
+                        "device assignments before group assignments",
+                        "assignment.updated_at desc",
+                        "assignment.id desc",
+                    ],
                     "dedupe": "first-wins per resource key (type,id); winget.package de-duped by catalog id when present",
                     "mode": "audit only if all active assignments are audit; otherwise enforce",
                 },

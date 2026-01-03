@@ -98,6 +98,42 @@ def _canonical_policy_hash(pol: dict[str, Any]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _extract_effective_policy_hash(pol: dict[str, Any]) -> str | None:
+    for candidate in (
+        pol.get("effectivePolicyHash"),
+        pol.get("effective_policy_hash"),
+        (pol.get("effectivePolicy") or {}).get("effectivePolicyHash"),
+    ):
+        if candidate is None:
+            continue
+        v = str(candidate).strip()
+        if v:
+            return v
+    return None
+
+
+def _normalize_etag(value: Any | None) -> str | None:
+    if value is None:
+        return None
+    # requests/httpx may surface headers as a list in some edge cases; be defensive
+    if isinstance(value, list | tuple):
+        value = value[0] if value else None
+    if value is None:
+        return None
+    v = str(value).strip()
+    if not v:
+        return None
+    # strip weak validator prefix if present
+    if v.startswith("W/"):
+        v = v[2:].strip()
+    return v
+
+
+def _strong_etag_from_sha256(sha256: str) -> str:
+    # RFC 9110: entity-tags are quoted strings
+    return f'"{sha256}"'
+
+
 def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     fps: list[dict[str, Any]] = []
 
@@ -131,6 +167,91 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _cache_suffix_for_server(server: str) -> str:
+    normalized = str(server).strip().lower().rstrip("/")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
+
+
+def _policy_cache_path(state_dir: str | Path, server: str) -> Path:
+    suffix = _cache_suffix_for_server(server)
+    return Path(state_dir) / f"policy_cache_{suffix}.json"
+
+
+def _legacy_policy_cache_path(state_dir: str | Path) -> Path:
+    return Path(state_dir) / "policy_cache.json"
+
+
+def _swlib_script_cache_path(state_dir: str | Path, server: str) -> Path:
+    suffix = _cache_suffix_for_server(server)
+    return Path(state_dir) / f"swlib_script_cache_{suffix}.json"
+
+
+def _legacy_swlib_script_cache_path(state_dir: str | Path) -> Path:
+    return Path(state_dir) / "swlib_script_cache.json"
+
+
+def _write_swlib_script_cache(state_dir: str | Path, server: str, cache: dict[str, Any]) -> None:
+    path = _swlib_script_cache_path(state_dir, server)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(
+        json.dumps(cache, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
+def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
+    path = _swlib_script_cache_path(state_dir, server)
+    fallback_path = _legacy_swlib_script_cache_path(state_dir)
+    chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
+    if chosen_path is None:
+        return {}
+    try:
+        data = json.loads(chosen_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            if chosen_path == fallback_path:
+                try:
+                    _write_swlib_script_cache(state_dir, server, data)
+                except Exception:
+                    pass
+            return data
+    except Exception:
+        return {}
+    return {}
+
+
+def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
+    path = _policy_cache_path(state_dir, server)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(
+        json.dumps(policy, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
+def _load_policy_cache(state_dir: str | Path, server: str) -> dict[str, Any] | None:
+    path = _policy_cache_path(state_dir, server)
+    fallback_path = _legacy_policy_cache_path(state_dir)
+    chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
+    if chosen_path is None:
+        return None
+    try:
+        data = json.loads(chosen_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            if chosen_path == fallback_path:
+                try:
+                    _write_policy_cache(state_dir, server, data)
+                except Exception:
+                    pass
+            return data
+    except Exception:
+        return None
+    return None
+
+
 def _has_any_nonempty_str(d: dict[str, Any], *keys: str) -> bool:
     for k in keys:
         v = d.get(k)
@@ -142,6 +263,8 @@ def _has_any_nonempty_str(d: dict[str, Any], *keys: str) -> bool:
 def _hydrate_powershell_script_refs(
     resources: list[dict[str, Any]],
     *,
+    state_dir: str | Path,
+    server: str,
     client: ApiClient,
     run_log: Path,
     local_run_id: str,
@@ -153,16 +276,56 @@ def _hydrate_powershell_script_refs(
     embedding script bodies in policy JSON. The agent resolves these references
     just-in-time using device auth.
     """
+    raw_cache = _load_swlib_script_cache(state_dir, server)
+    cache_raw_entries = raw_cache.get("entries") if isinstance(raw_cache, dict) else None
+    cache: dict[str, dict[str, Any]] = (
+        {k: v for k, v in cache_raw_entries.items() if isinstance(v, dict)}
+        if isinstance(cache_raw_entries, dict)
+        else {}
+    )
+    cache_changed = False
 
-    cache: dict[tuple[str, str], dict[str, str]] = {}
+    metrics = {
+        "swlib_requests": 0,
+        "swlib_fetched_200": 0,
+        "swlib_cache_hit_304": 0,
+        "swlib_cache_miss_304": 0,
+        "swlib_errors": 0,
+        "swlib_cache_entries": 0,
+        "swlib_cache_changed": False,
+    }
+
+    def _prune_cache(limit: int = 100) -> None:
+        nonlocal cache_changed, cache
+        if len(cache) <= limit:
+            return
+        sorted_items = sorted(
+            cache.items(),
+            key=lambda kv: str(kv[1].get("updated_at") or ""),
+        )
+        for key, _ in sorted_items[:-limit]:
+            cache.pop(key, None)
+            cache_changed = True
+
+    # Bound cache even if it was loaded huge.
+    _prune_cache()
 
     def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
-        key = (item_id, kind)
+        nonlocal cache_changed
+        key = f"{item_id}:{kind}"
         cached = cache.get(key)
+        # If policy expects a sha256, but our cache doesn't match, treat as cache miss.
+        if cached and expected_sha256:
+            cached_sha = str(cached.get("sha256") or "").strip()
+            if not cached_sha or cached_sha != expected_sha256:
+                cache.pop(key, None)
+                cache_changed = True
+                cached = None
         extra_headers: dict[str, str] | None = None
         if cached and cached.get("etag"):
             extra_headers = {"If-None-Match": cached["etag"]}
         try:
+            metrics["swlib_requests"] += 1
             resp = client.request_json(
                 "GET",
                 f"/api/v1/device/software-library/items/{item_id}/script?kind={kind}",
@@ -174,8 +337,12 @@ def _hydrate_powershell_script_refs(
             )
 
             # 304 = use cached content (agent-controlled cache, server sends no body).
-            if resp.status == 304 and cached and cached.get("script"):
-                return cached["script"]
+            if resp.status_code == 304:
+                if cached and cached.get("script"):
+                    metrics["swlib_cache_hit_304"] += 1
+                    return cached["script"]
+                metrics["swlib_cache_miss_304"] += 1
+                return None
 
             data = resp.data
             if isinstance(data, dict) and isinstance(data.get("script"), str):
@@ -188,10 +355,21 @@ def _hydrate_powershell_script_refs(
                 if expected_sha256 and expected_sha256 != sha_actual:
                     raise RuntimeError("swlib script sha256 mismatch (policy vs content)")
 
-                etag = resp.headers.get("ETag") or f'"{sha_actual}"'
-                cache[key] = {"script": script, "sha256": sha_actual, "etag": etag}
+                etag = _normalize_etag(
+                    resp.headers.get("etag") or resp.headers.get("ETag") or resp.headers.get("Etag")
+                ) or _strong_etag_from_sha256(sha_actual)
+                cache[key] = {
+                    "script": script,
+                    "sha256": sha_actual,
+                    "etag": etag,
+                    "updated_at": utcnow_iso(),
+                }
+                cache_changed = True
+                metrics["swlib_fetched_200"] += 1
+                _prune_cache()
                 return script
         except Exception as e:
+            metrics["swlib_errors"] += 1
             log_event(
                 run_log,
                 {
@@ -253,6 +431,28 @@ def _hydrate_powershell_script_refs(
                     res["remediate"] = script
                     res.pop("remediate_ref", None)
 
+    _prune_cache()
+    if cache_changed:
+        try:
+            _write_swlib_script_cache(state_dir, server, {"entries": cache})
+        except Exception:
+            pass
+
+    metrics["swlib_cache_entries"] = len(cache)
+    metrics["swlib_cache_changed"] = bool(cache_changed)
+    if metrics["swlib_requests"] > 0:
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "swlib_cache_summary",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                **metrics,
+            },
+        )
+
     return resources
 
 
@@ -294,6 +494,12 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     local_run_id = str(uuid.uuid4())
     token = state.load_device_token(state_dir)
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
+    tracked_http_requests = 0
+    policy_refetched_after_304 = False
+    policy_http_status_initial: int | None = None
+    policy_http_status_final: int | None = None
+    used_skip_fast_path = False
+    policy_used_local_cache = False
     started = utcnow_iso()
     run_started_dt = datetime.fromisoformat(started)
     run_log = new_run_log_path(state_dir, started, local_run_id)
@@ -339,13 +545,57 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         )
 
     policy_request_id = None
+    policy_not_modified = False
+    policy_etag: str | None = None
+    policy_hash: str | None = None
     # Fetch effective policy (MUST NOT hard-crash the whole run)
     try:
-        pol_resp = client.get_json(
-            "/api/v1/device/policy", log_fn=http_log, correlation_id=local_run_id
+        extra = {}
+        if state.last_polled_policy_etag:
+            extra["If-None-Match"] = state.last_polled_policy_etag
+
+        pol_resp = client.request_json(
+            "GET",
+            "/api/v1/device/policy",
+            expected_statuses={200, 304},
+            correlation_id=local_run_id,
+            extra_headers=extra or None,
+            log_fn=http_log,
         )
-        pol = pol_resp.data
+        tracked_http_requests += 1
+        policy_http_status_initial = pol_resp.status_code
         policy_request_id = pol_resp.request_id
+        policy_etag = _normalize_etag(pol_resp.headers.get("etag"))
+
+        if pol_resp.status_code == 304:
+            policy_not_modified = True
+            policy_http_status_final = pol_resp.status_code
+            pol = None
+            policy_hash = state.last_polled_policy_hash
+            # Persist any ETag the server echoed back.
+            if policy_etag:
+                state.last_polled_policy_etag = policy_etag
+        else:
+            pol = pol_resp.data
+            policy_http_status_final = pol_resp.status_code
+
+        if pol_resp.status_code != 304 and isinstance(pol, dict):
+            try:
+                _write_policy_cache(state_dir, server, pol)
+            except Exception:
+                pass
+
+        if isinstance(pol, dict):
+            policy_hash = _extract_effective_policy_hash(pol)
+
+        # Update local cache markers (even when policy is unchanged)
+        state.last_policy_poll_at = utcnow_iso()
+        if policy_hash:
+            state.last_polled_policy_hash = str(policy_hash)
+            if not policy_etag:
+                policy_etag = f'"{policy_hash}"'
+        if policy_etag:
+            state.last_polled_policy_etag = policy_etag
     except Exception as e:
         run_ended_dt = datetime.now(timezone.utc)
         ended = run_ended_dt.isoformat()
@@ -409,17 +659,114 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
         print(f"[ERROR] {err}")
         return
-    server_hash = pol.get("effective_policy_hash")
-    effective_hash = server_hash or _canonical_policy_hash(pol)
 
-    mode = pol.get("mode", "enforce") or "enforce"
-    doc = pol.get("document") or {}
+    # Fast-path: if the server says the policy is Not Modified and we've already
+    # successfully applied that exact policy hash, skip the heavy run entirely.
+    if (
+        policy_not_modified
+        and policy_hash
+        and not force
+        and state.last_applied_policy_hash == policy_hash
+    ):
+        used_skip_fast_path = True
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "policy_not_modified_skip",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                "effective_policy_hash": policy_hash,
+                "etag": policy_etag,
+                "request_id": policy_request_id,
+                "policy_http_status_initial": policy_http_status_initial,
+                "policy_http_status_final": policy_http_status_final,
+                "policy_not_modified": policy_not_modified,
+                "policy_refetched_after_304": policy_refetched_after_304,
+                "policy_hash_present": bool(policy_hash),
+                "used_skip_fast_path": used_skip_fast_path,
+                "policy_used_local_cache": policy_used_local_cache,
+                "tracked_http_requests": tracked_http_requests,
+            },
+        )
+
+        # Still report liveness to the server so UI can show the device is active.
+        client.post_json(
+            "/api/v1/device/report",
+            {
+                "kind": "heartbeat",
+                "status": "success",
+                "started_at": started,
+                "finished_at": utcnow_iso(),
+                "effective_policy_hash": policy_hash,
+                "items_total": 0,
+                "items_success": 0,
+                "items_failed": 0,
+                "summary": {
+                    "reason": "policy_not_modified",
+                    "etag": policy_etag,
+                },
+            },
+            log_fn=http_log,
+            correlation_id=local_run_id,
+        )
+        tracked_http_requests += 1
+        state.last_success_at = utcnow_iso()
+        return
+
+    # A 304 means "snapshot unchanged", but if we haven't applied the current
+    # snapshot yet (or this is a forced run) we still need the full document to
+    # execute the run.
+    if policy_not_modified and pol is None:
+        cached_pol = _load_policy_cache(state_dir, server)
+        if cached_pol is not None:
+            pol = cached_pol
+            policy_used_local_cache = True
+            if isinstance(pol, dict):
+                new_hash = _extract_effective_policy_hash(pol)
+                if new_hash:
+                    policy_hash = new_hash
+        else:
+            pol_resp2 = client.request_json(
+                "GET",
+                "/api/v1/device/policy",
+                expected_statuses={200},
+                correlation_id=local_run_id,
+                log_fn=http_log,
+            )
+            tracked_http_requests += 1
+            policy_http_status_final = pol_resp2.status_code
+            policy_request_id = pol_resp2.request_id
+            policy_etag = _normalize_etag(pol_resp2.headers.get("etag")) or policy_etag
+            pol = pol_resp2.data
+            policy_refetched_after_304 = True
+            if isinstance(pol, dict):
+                new_hash = _extract_effective_policy_hash(pol)
+                if new_hash:
+                    policy_hash = new_hash
+                try:
+                    _write_policy_cache(state_dir, server, pol)
+                except Exception:
+                    pass
+            policy_not_modified = False
+    pol_data: dict[str, Any] = pol if isinstance(pol, dict) else {}
+
+    server_hash = _extract_effective_policy_hash(pol_data)
+    effective_hash = server_hash or (_canonical_policy_hash(pol_data) if pol_data else None)
+
+    mode = pol_data.get("mode", "enforce") or "enforce"
+    doc: dict[str, Any] = pol_data.get("document") or {}
+    if not isinstance(doc, dict):
+        doc = {}
     resources = doc.get("resources") or []
 
     # Resolve PowerShell script references (software library) into inline scripts.
     if isinstance(resources, list) and resources:
         resources = _hydrate_powershell_script_refs(
             resources,
+            state_dir=state_dir,
+            server=server,
             client=client,
             run_log=run_log,
             local_run_id=local_run_id,
@@ -428,9 +775,9 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
     no_policy_assigned = (
         len(resources) == 0
-        and not pol.get("policy_name")
-        and not pol.get("policy_id")
-        and not (pol.get("sources") or [])
+        and not pol_data.get("policy_name")
+        and not pol_data.get("policy_id")
+        and not (pol_data.get("sources") or [])
     )
 
     log_event(
@@ -446,9 +793,17 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "run_kind": "apply",
             "resources_count": len(resources),
             "no_policy_assigned": bool(no_policy_assigned),
-            "policy_id": pol.get("policy_id"),
-            "policy_name": pol.get("policy_name"),
+            "policy_id": pol_data.get("policy_id"),
+            "policy_name": pol_data.get("policy_name"),
             "request_id": policy_request_id,
+            "policy_http_status_initial": policy_http_status_initial,
+            "policy_http_status_final": policy_http_status_final,
+            "policy_not_modified": policy_not_modified,
+            "policy_refetched_after_304": policy_refetched_after_304,
+            "policy_hash_present": bool(policy_hash),
+            "used_skip_fast_path": used_skip_fast_path,
+            "policy_used_local_cache": policy_used_local_cache,
+            "tracked_http_requests": tracked_http_requests,
         },
     )
 
@@ -586,8 +941,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "effective_policy_hash": effective_hash,
         "run_kind": "apply",
         "policy_snapshot": {
-            "policy_id": pol.get("policy_id"),
-            "policy_name": pol.get("policy_name"),
+            "policy_id": pol_data.get("policy_id"),
+            "policy_name": pol_data.get("policy_name"),
             "effective_policy_hash": effective_hash,
             "run_kind": "apply",
         },
@@ -598,7 +953,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
     # Update local state regardless of report POST success
     state.last_run_at = ended
-    state.last_applied_policy_hash = effective_hash
+    if status == "succeeded" and effective_hash:
+        state.last_applied_policy_hash = effective_hash
     state.last_observed_state_hash = observed_state_hash
     state.last_run_status = status
     state.last_run_exit = 0 if status == "succeeded" else 1
@@ -648,6 +1004,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             log_fn=http_log,
             correlation_id=local_run_id,
         )
+        tracked_http_requests += 1
         run_id = resp.data.get("run_id")
         report_request_id = resp.request_id
         print(f"[OK] Posted report run_id={run_id}")
@@ -876,21 +1233,54 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
     post_ok = False
     err: str | None = None
 
+    # Policy fetch metadata (used for tracing / health output)
+    policy_not_modified = False
+    policy_etag: str | None = None
+
     # Fetch policy (this updates last_seen_at server-side).
     try:
-        pol_resp = client.get_json("/api/v1/device/policy", retries=0, correlation_id=local_run_id)
-        pol = pol_resp.data or {}
-        effective_hash = pol.get("effective_policy_hash") or None
-        if not effective_hash:
-            effective_hash = _canonical_policy_hash(pol)
+        extra_headers: dict[str, str] | None = None
+        if state.last_polled_policy_etag:
+            extra_headers = {"If-None-Match": state.last_polled_policy_etag}
 
-        mode = (pol.get("mode") or None) if isinstance(pol, dict) else None
-        policy_doc = (pol.get("document") or {}) if isinstance(pol, dict) else {}
+        pol_resp = client.request_json(
+            "GET",
+            "/api/v1/device/policy",
+            correlation_id=local_run_id,
+            expected_statuses={200, 304},
+            extra_headers=extra_headers,
+            retries=0,
+        )
 
-        state.last_policy_poll_at = started
-        state.last_polled_policy_hash = effective_hash
-        state.last_http_ok_at = started
-        ok = True
+        if pol_resp.status_code == 304:
+            # Not Modified: do not assume we have a policy snapshot here.
+            effective_hash = state.last_polled_policy_hash
+            state.last_policy_poll_at = started
+            state.last_http_ok_at = started
+            etag = _normalize_etag(pol_resp.headers.get("etag"))
+            if etag:
+                state.last_polled_policy_etag = etag
+            policy_not_modified = True
+            policy_etag = etag
+            ok = True
+        else:
+            pol = pol_resp.data or {}
+            effective_hash = pol.get("effective_policy_hash") or None
+            if not effective_hash:
+                effective_hash = _canonical_policy_hash(pol)
+
+            mode = (pol.get("mode") or None) if isinstance(pol, dict) else None
+            policy_doc = (pol.get("document") or {}) if isinstance(pol, dict) else {}
+
+            state.last_policy_poll_at = started
+            state.last_polled_policy_hash = effective_hash
+            state.last_http_ok_at = started
+            etag = _normalize_etag(pol_resp.headers.get("etag"))
+            if etag:
+                state.last_polled_policy_etag = etag
+            policy_not_modified = False
+            policy_etag = etag
+            ok = True
     except Exception as e:
         err = str(e)
         ended = utcnow_iso()
@@ -934,6 +1324,8 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             "run_kind": "heartbeat",
             "duration_ms": duration_ms,
             "policy_changed": bool(policy_changed),
+            "policy_cache": "not_modified" if policy_not_modified else "fetched",
+            "policy_etag": policy_etag,
             "items_total": 0,
             "items_failed": 0,
             "items_changed": 0,
@@ -947,6 +1339,8 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
                 "data": {
                     "effective_policy_hash": effective_hash,
                     "policy_changed": bool(policy_changed),
+                    "policy_cache": "not_modified" if policy_not_modified else "fetched",
+                    "policy_etag": policy_etag,
                     "mode": mode,
                 },
             }

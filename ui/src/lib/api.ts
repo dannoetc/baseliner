@@ -39,26 +39,62 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await parseJsonSafe(resp)) as T
 }
 
+type SoftwareLibraryItem = {
+  id: string
+  name: string
+  kind?: string
+  sha256_detect?: string
+  sha256_install?: string
+  sha256_uninstall?: string
+  updated_at?: string
+}
+
+type SoftwareLibraryListResponse = {
+  items: SoftwareLibraryItem[]
+  total?: number
+}
+
+const buildQueryString = (params: Record<string, any> = {}) => {
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null || v === '') continue
+    qs.set(k, String(v))
+  }
+  const queryString = qs.toString()
+  return queryString ? `?${queryString}` : ''
+}
+
 // Convenience helpers
 export const api = {
   whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
   listDevices: (params: Record<string, any> = {}) => {
-    const qs = new URLSearchParams()
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null || v === '') continue
-      qs.set(k, String(v))
-    }
-    return apiFetch<any>(`/api/v1/admin/devices?${qs.toString()}`)
+    return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),
   listPolicies: (params: Record<string, any> = {}) => {
-    const qs = new URLSearchParams()
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null || v === '') continue
-      qs.set(k, String(v))
-    }
-    return apiFetch<any>(`/api/v1/admin/policies?${qs.toString()}`)
+    return apiFetch<any>(`/api/v1/admin/policies${buildQueryString(params)}`)
   },
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
-  upsertPolicy: (payload: any) => apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) })
+  upsertPolicy: (payload: any) =>
+    apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
+  listGlobalSoftwareLibrary: (params: Record<string, any> = {}) => {
+    const s = loadSession()
+    // Prefer tenant-scoped "global visible to tenant" endpoint when tenantId is present.
+    if (s?.tenantId) {
+      return apiFetch<SoftwareLibraryListResponse>(
+        `/api/v1/admin/tenants/${s.tenantId}/software-library/global${buildQueryString(params)}`
+      )
+    }
+    // Fallback for superadmin/no-tenant flows: list global-scoped items.
+    return apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/software-library/items${buildQueryString(params)}`
+    )
+  },
+  listTenantSoftwareLibrary: (params: Record<string, any> = {}) => {
+    const s = loadSession()
+    if (!s?.tenantId) throw new Error('Tenant ID required for tenant software library')
+    return apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/tenants/${s.tenantId}/software-library/items${buildQueryString(params)}`
+    )
+  }
 }

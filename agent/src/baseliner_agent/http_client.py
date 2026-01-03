@@ -2,7 +2,10 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping
 
-import requests  # type: ignore[import-untyped]
+try:
+    import requests  # type: ignore[import-untyped]
+except ModuleNotFoundError:  # pragma: no cover - fallback for constrained envs
+    requests = None  # type: ignore[assignment]
 
 LogFn = Callable[[dict[str, Any]], None]
 
@@ -13,6 +16,12 @@ class ApiResponse:
     status: int
     headers: dict[str, str]
     request_id: str | None
+
+    # Compatibility alias: some callers expect `status_code`
+    # like `requests.Response.status_code`.
+    @property
+    def status_code(self) -> int:
+        return self.status
 
 
 def _request_id_from_headers(headers: Mapping[str, str] | None) -> str | None:
@@ -50,6 +59,14 @@ class ApiClient:
         self.timeout_s = timeout_s
         self.correlation_id = correlation_id
 
+    def _require_requests(self) -> Any:
+        if requests is None:
+            raise RuntimeError(
+                "The 'requests' package is required for Baseliner agent HTTP operations. "
+                "Install it (pip install requests) or include it in the agent environment."
+            )
+        return requests
+
     def _headers(
         self,
         *,
@@ -82,6 +99,7 @@ class ApiClient:
 
         for attempt in range(retries + 1):
             resp = None
+            req = self._require_requests()
             _emit_log(
                 log_fn,
                 {
@@ -94,7 +112,7 @@ class ApiClient:
                 },
             )
             try:
-                resp = requests.request(
+                resp = req.request(
                     method,
                     url,
                     json=payload,
@@ -179,6 +197,7 @@ class ApiClient:
 
         for attempt in range(retries + 1):
             resp = None
+            req = self._require_requests()
             _emit_log(
                 log_fn,
                 {
@@ -191,7 +210,7 @@ class ApiClient:
                 },
             )
             try:
-                resp = requests.request(
+                resp = req.request(
                     method,
                     url,
                     json=payload,

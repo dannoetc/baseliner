@@ -157,11 +157,40 @@ def _normalize_run_status(
     return RunStatus.failed if items_failed > 0 else RunStatus.succeeded
 
 
+def _etag_matches(if_none_match: str, etag: str) -> bool:
+    """Best-effort If-None-Match matcher.
+
+    We accept:
+      - exact matches
+      - weak validators (W/"...")
+      - unquoted hashes (clients sometimes send bare sha256)
+    """
+
+    def _strip_weak(v: str) -> str:
+        v = v.strip()
+        if v.startswith("W/"):
+            return v[2:].strip()
+        return v
+
+    want = etag.strip()
+    want_unquoted = want.strip('"')
+
+    for raw in (if_none_match or "").split(","):
+        cand = _strip_weak(raw)
+        if not cand:
+            continue
+        if cand == want or cand.strip('"') == want_unquoted:
+            return True
+    return False
+
+
 @router.get("/device/policy", response_model=DevicePolicyEnvelopeResponse)
 def get_effective_policy(
+    request: Request,
+    response: Response,
     device: Device = Depends(get_current_device),
     db: TenantScopedSession = Depends(get_scoped_session),
-) -> DevicePolicyEnvelopeResponse:
+) -> DevicePolicyEnvelopeResponse | Response:
     """Return the *effective* policy for this device.
 
     Devices can have multiple policy assignments. We compile them into a single
@@ -179,6 +208,28 @@ def get_effective_policy(
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
     )
+
+    # Use the effective policy hash as a stable ETag so devices can short-circuit
+    # when nothing has changed.
+    policy_hash = (eff.effective_policy_hash or "").strip()
+    etag = f'"{policy_hash}"'
+
+    # Allow client-side caching but require revalidation.
+    response.headers["Cache-Control"] = "private, max-age=0, must-revalidate"
+    response.headers["ETag"] = etag
+
+    inm = request.headers.get("if-none-match")
+    if inm and _etag_matches(inm, etag):
+        return Response(
+            status_code=304,
+            headers={
+                "Cache-Control": response.headers["Cache-Control"],
+                "ETag": etag,
+                "X-Baseliner-Cache": "hit",
+            },
+        )
+
+    response.headers["X-Baseliner-Cache"] = "miss"
 
     # Return both an envelope and flattened fields for compatibility.
     return DevicePolicyEnvelopeResponse(

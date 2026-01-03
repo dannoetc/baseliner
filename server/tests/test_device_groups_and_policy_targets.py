@@ -1,0 +1,256 @@
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
+from baseliner_server.db.models import (
+    AssignmentMode,
+    Device,
+    DeviceGroup,
+    DeviceGroupMembership,
+    Policy,
+    PolicyAssignment,
+    PolicyGroupAssignment,
+)
+from baseliner_server.services.policy_compiler import compile_effective_policy
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _create_device(db, *, key: str, tenant_id=DEFAULT_TENANT_ID) -> Device:
+    d = Device(
+        tenant_id=tenant_id,
+        device_key=key,
+        hostname=f"host-{key}",
+        os="windows",
+        os_version="10.0",
+        arch="x64",
+        agent_version="0.1.0",
+        tags={},
+        enrolled_at=_utcnow(),
+        last_seen_at=_utcnow(),
+        auth_token_hash="test",
+    )
+    db.add(d)
+    db.flush()
+    return d
+
+
+def _create_policy(db, *, name: str, resource_name: str, tenant_id=DEFAULT_TENANT_ID) -> Policy:
+    p = Policy(
+        tenant_id=tenant_id,
+        name=name,
+        description="",
+        schema_version="1.0",
+        is_active=True,
+        document={"resources": [{"type": "winget.package", "id": name, "name": resource_name}]},
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    db.add(p)
+    db.flush()
+    return p
+
+
+def _first_resource_name(snap) -> str:
+    return (snap.policy or {}).get("resources", [{}])[0].get("name")
+
+
+def test_device_group_crud_and_membership(client, db):
+    tenant_id = DEFAULT_TENANT_ID
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups",
+        json={"name": "eng", "description": "engineering"},
+    )
+    assert r.status_code == 200
+    group_id = r.json()["id"]
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["items"][0]["name"] == "eng"
+
+    r = client.patch(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}",
+        json={"name": "eng-updated", "description": "updated"},
+    )
+    assert r.status_code == 200
+    assert r.json()["name"] == "eng-updated"
+
+    dev = _create_device(db, key="DEV-GRP")
+    db.commit()
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members",
+        json={"device_ids": [str(dev.id)]},
+    )
+    assert r.status_code == 200
+    assert str(dev.id) in r.json()["members"]
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members")
+    assert r.status_code == 200
+    assert r.json()["members"] == [str(dev.id)]
+
+    r = client.delete(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members/{dev.id}",
+    )
+    assert r.status_code == 200
+    assert r.json()["members"] == []
+
+    # Isolation: a group from a different tenant should not be visible
+    other_tenant = uuid.uuid4()
+    other_group = DeviceGroup(
+        tenant_id=other_tenant,
+        name="other",
+        description=None,
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    db.add(other_group)
+    db.commit()
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{other_group.id}")
+    assert r.status_code == 404
+
+    r = client.delete(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}")
+    assert r.status_code == 200
+    assert r.json()["id"] == group_id
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups")
+    assert r.status_code == 200
+    assert r.json()["items"] == []
+
+
+def test_policy_resolution_prefers_device_assignment(db):
+    device = _create_device(db, key="RESOLVE-DEVICE")
+    group = DeviceGroup(
+        tenant_id=device.tenant_id,
+        name="prefers-device",
+        description=None,
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    db.add(group)
+    db.flush()
+    db.add(
+        DeviceGroupMembership(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            device_id=device.id,
+            created_at=_utcnow(),
+        )
+    )
+
+    direct_policy = _create_policy(db, name="direct", resource_name="DIRECT")
+    group_policy = _create_policy(db, name="group", resource_name="GROUP")
+
+    db.add(
+        PolicyAssignment(
+            tenant_id=device.tenant_id,
+            device_id=device.id,
+            policy_id=direct_policy.id,
+            mode=AssignmentMode.enforce,
+            priority=50,
+            created_at=_utcnow(),
+        )
+    )
+    db.add(
+        PolicyGroupAssignment(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            policy_id=group_policy.id,
+            priority=50,
+            created_at=_utcnow(),
+            updated_at=_utcnow(),
+        )
+    )
+    db.commit()
+
+    snap = compile_effective_policy(db, device)
+    assert _first_resource_name(snap) == "DIRECT"
+
+
+def test_policy_resolution_uses_latest_group_assignment(db):
+    device = _create_device(db, key="RESOLVE-GROUP")
+    group = DeviceGroup(
+        tenant_id=device.tenant_id,
+        name="group-only",
+        description=None,
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    db.add(group)
+    db.flush()
+    db.add(
+        DeviceGroupMembership(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            device_id=device.id,
+            created_at=_utcnow(),
+        )
+    )
+
+    old_policy = _create_policy(db, name="old", resource_name="OLD")
+    new_policy = _create_policy(db, name="new", resource_name="NEW")
+
+    base_time = _utcnow()
+    db.add(
+        PolicyGroupAssignment(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            policy_id=old_policy.id,
+            created_at=base_time,
+            updated_at=base_time,
+        )
+    )
+    db.add(
+        PolicyGroupAssignment(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            policy_id=new_policy.id,
+            created_at=base_time + timedelta(seconds=5),
+            updated_at=base_time + timedelta(seconds=5),
+        )
+    )
+    db.commit()
+
+    snap = compile_effective_policy(db, device)
+    assert _first_resource_name(snap) == "NEW"
+
+
+def test_group_assignment_applies_when_no_device_assignment(db):
+    device = _create_device(db, key="RESOLVE-GROUP-ONLY")
+    group = DeviceGroup(
+        tenant_id=device.tenant_id,
+        name="group-only-apply",
+        description=None,
+        created_at=_utcnow(),
+        updated_at=_utcnow(),
+    )
+    db.add(group)
+    db.flush()
+    db.add(
+        DeviceGroupMembership(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            device_id=device.id,
+            created_at=_utcnow(),
+        )
+    )
+
+    policy = _create_policy(db, name="group-only-policy", resource_name="FROM-GROUP")
+    db.add(
+        PolicyGroupAssignment(
+            tenant_id=device.tenant_id,
+            group_id=group.id,
+            policy_id=policy.id,
+            created_at=_utcnow(),
+            updated_at=_utcnow(),
+        )
+    )
+    db.commit()
+
+    snap = compile_effective_policy(db, device)
+    assert _first_resource_name(snap) == "FROM-GROUP"

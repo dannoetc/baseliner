@@ -57,6 +57,10 @@ def enroll(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
 
     now = datetime.now(timezone.utc)
+    # SQLite stores timestamps as naive values; keep DB comparisons/writes naive
+    # to avoid SQLAlchemy in-Python evaluation issues and SQLite string quirks.
+    dialect = scoped_db.get_bind().dialect.name
+    now_db = now.replace(tzinfo=None) if dialect == "sqlite" else now
     if enroll_token.revoked_at is not None:
         record_enroll_attempt(outcome="fail", reason="revoked")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
@@ -139,18 +143,26 @@ def enroll(
         scoped_db.add(device)
 
     # Mark token used atomically.
-    update_result = scoped_db.execute(
+    # IMPORTANT: disable ORM "evaluate" synchronization for this bulk update.
+    # In tests (and in some legacy DB states) EnrollToken.expires_at can be
+    # offset-naive while `now` is offset-aware, which causes SQLAlchemy's Python
+    # evaluator to raise "can't compare offset-naive and offset-aware datetimes".
+    # We don't rely on in-session synchronization here, so `synchronize_session=False`
+    # is safe and avoids the crash.
+    stmt = (
         update(EnrollToken)
         .where(
             and_(
                 EnrollToken.id == enroll_token.id,
                 EnrollToken.used_at.is_(None),
                 EnrollToken.revoked_at.is_(None),
-                or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now),
+                or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now_db),
             )
         )
-        .values(used_at=now, used_by_device_id=device.id)
+        .values(used_at=now_db, used_by_device_id=device.id)
+        .execution_options(synchronize_session=False)
     )
+    update_result = scoped_db.execute(stmt)
 
     if update_result.rowcount != 1:
         scoped_db.rollback()
