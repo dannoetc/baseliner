@@ -65,7 +65,7 @@ export const theme = createTheme({
       '#5C2C06',
     ],
     dark: [
-      '#eE8EEE9',
+      '#E8EEE9',
       '#D8E0DA',
       '#B7C1BA',
       '#8D988F',
@@ -77,7 +77,9 @@ export const theme = createTheme({
       '#0F1412', // bg
     ],
   },
-black:'#0F1412',
+
+  // Mantine uses this for default text/icon contrasts.
+  black: '#0F1412',
 
   defaultRadius: 'md',
 

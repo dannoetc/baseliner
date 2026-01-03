@@ -225,18 +225,35 @@ export default function Shell() {
               justifyContent: 'flex-end',
               paddingLeft: rem(28),
               paddingRight: rem(18),
-              background: 'rgba(255,255,255,0.70)',
+              // Keep the header bright and readable against the dashboard background.
+              background: 'rgba(255,255,255,0.92)',
               boxShadow:
                 'inset 0 -1px 0 rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.50), inset 1px 0 0 rgba(0,0,0,0.04)',
             }}
           >
-            <Group gap="sm" wrap="nowrap">
+            <Group gap="md" wrap="nowrap">
               <TextInput
                 placeholder="Search anywhere"
-                radius="md"
+                radius="xl"
                 size="md"
-                w={360}
-                leftSection={<IconSearch size={16} />}
+                w="clamp(280px, 34vw, 520px)"
+                leftSectionPointerEvents="none"
+                leftSection={<IconSearch size={18} />}
+                styles={{
+                  input: {
+                    backgroundColor: 'var(--mantine-color-dark-7)',
+                    border: '1px solid rgba(255,255,255,0.12)',
+                    color: 'var(--mantine-color-gray-0)',
+                    height: rem(40),
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+                    '&::placeholder': {
+                      color: 'rgba(255,255,255,0.62)',
+                    },
+                  },
+                  section: {
+                    color: 'rgba(255,255,255,0.72)',
+                  },
+                }}
               />
 
               <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
