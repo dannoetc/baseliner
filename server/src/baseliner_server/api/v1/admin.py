@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -967,30 +967,53 @@ def _add_device_group_memberships(
     group: DeviceGroup,
     device_ids: list[uuid.UUID],
 ) -> list[DeviceGroupMembership]:
-    created: list[DeviceGroupMembership] = []
+    # De-dupe while preserving input order (if present)
+    seen: set[uuid.UUID] = set()
+    unique_device_ids: list[uuid.UUID] = []
     for device_id in device_ids:
-        device = db.get(Device, device_id)
-        if device is None or device.tenant_id != tenant.id:
+        if device_id in seen:
             continue
-        existing = (
-            db.execute(
-                select(DeviceGroupMembership)
-                .where(
-                    DeviceGroupMembership.tenant_id == tenant.id,
-                    DeviceGroupMembership.group_id == group.id,
-                    DeviceGroupMembership.device_id == device.id,
-                )
-                .limit(1)
+        unique_device_ids.append(device_id)
+        seen.add(device_id)
+
+    if not unique_device_ids:
+        return []
+
+    devices = (
+        db.execute(
+            select(Device).where(
+                Device.id.in_(unique_device_ids),
+                Device.tenant_id == tenant.id,
             )
-            .scalars()
-            .first()
         )
-        if existing is not None:
+        .scalars()
+        .all()
+    )
+
+    found_ids = {d.id for d in devices}
+    if len(found_ids) != len(unique_device_ids):
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    device_map = {d.id: d for d in devices}
+    existing_memberships = {
+        row.device_id
+        for row in db.execute(
+            select(DeviceGroupMembership).where(
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.group_id == group.id,
+                DeviceGroupMembership.device_id.in_(unique_device_ids),
+            )
+        ).scalars()
+    }
+
+    created: list[DeviceGroupMembership] = []
+    for device_id in unique_device_ids:
+        if device_id in existing_memberships:
             continue
         membership = DeviceGroupMembership(
             tenant_id=tenant.id,
             group_id=group.id,
-            device_id=device.id,
+            device_id=device_map[device_id].id,
         )
         db.add(membership)
         created.append(membership)
@@ -2702,7 +2725,8 @@ def list_device_assignments(
         raise HTTPException(status_code=404, detail="Device not found")
 
     # Keep ordering consistent with the policy compiler:
-    # priority asc (lower wins), then created_at asc, then assignment id asc.
+    # priority DESC (higher wins), device targets before group targets at same priority,
+    # updated_at DESC (fallback created_at DESC), then assignment id DESC.
     rows = (
         db.query(PolicyAssignment, Policy)
         .join(Policy, Policy.id == PolicyAssignment.policy_id)
@@ -2712,9 +2736,11 @@ def list_device_assignments(
             Policy.tenant_id == tenant.id,
         )
         .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
+            PolicyAssignment.priority.desc(),
+            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
+            PolicyAssignment.updated_at.desc(),
+            PolicyAssignment.created_at.desc(),
+            PolicyAssignment.id.desc(),
         )
         .all()
     )
@@ -3299,9 +3325,11 @@ def debug_device_bundle(
             Policy.tenant_id == tenant.id,
         )
         .order_by(
-            PolicyAssignment.priority.asc(),
-            PolicyAssignment.created_at.asc(),
-            PolicyAssignment.id.asc(),
+            PolicyAssignment.priority.desc(),
+            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
+            PolicyAssignment.updated_at.desc(),
+            PolicyAssignment.created_at.desc(),
+            PolicyAssignment.id.desc(),
         )
         .all()
     )
