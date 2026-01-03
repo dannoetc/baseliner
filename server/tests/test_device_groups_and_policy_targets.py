@@ -158,6 +158,30 @@ def test_device_group_members_endpoint_removed(client, db):
     assert r.status_code == 404
 
 
+def test_device_group_membership_cross_tenant_rejected(client, db):
+    tenant_id = DEFAULT_TENANT_ID
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups",
+        json={"name": "cross-tenant", "description": None},
+    )
+    assert r.status_code == 200
+    group_id = r.json()["id"]
+
+    other_tenant = uuid.uuid4()
+    other_device = _create_device(db, key="OTHER-TENANT", tenant_id=other_tenant)
+    db.commit()
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        json={"device_ids": [str(other_device.id)]},
+    )
+    assert r.status_code == 404
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
 def test_policy_resolution_prefers_device_assignment(db):
     device = _create_device(db, key="RESOLVE-DEVICE")
     group = DeviceGroup(
