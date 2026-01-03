@@ -22,11 +22,13 @@ def upgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
 
+    UUID_COL = sa.UUID().with_variant(sa.String(length=36), "sqlite")
+
     if not insp.has_table("device_groups"):
         op.create_table(
             "device_groups",
-            sa.Column("id", sa.String(length=36), nullable=False),
-            sa.Column("tenant_id", sa.String(length=36), nullable=False),
+            sa.Column("id", UUID_COL, nullable=False),
+            sa.Column("tenant_id", UUID_COL, nullable=False),
             sa.Column("name", sa.String(length=200), nullable=False),
             sa.Column("description", sa.Text(), nullable=True),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
@@ -40,10 +42,10 @@ def upgrade() -> None:
     if not insp.has_table("device_group_memberships"):
         op.create_table(
             "device_group_memberships",
-            sa.Column("id", sa.String(length=36), nullable=False),
-            sa.Column("tenant_id", sa.String(length=36), nullable=False),
-            sa.Column("group_id", sa.String(length=36), nullable=False),
-            sa.Column("device_id", sa.String(length=36), nullable=False),
+            sa.Column("id", UUID_COL, nullable=False),
+            sa.Column("tenant_id", UUID_COL, nullable=False),
+            sa.Column("group_id", UUID_COL, nullable=False),
+            sa.Column("device_id", UUID_COL, nullable=False),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
             sa.ForeignKeyConstraint(["group_id"], ["device_groups.id"], ondelete="CASCADE"),
@@ -74,10 +76,10 @@ def upgrade() -> None:
 
     op.create_table(
         "policy_group_assignments",
-        sa.Column("id", sa.String(length=36), nullable=False),
-        sa.Column("tenant_id", sa.String(length=36), nullable=False),
-        sa.Column("group_id", sa.String(length=36), nullable=False),
-        sa.Column("policy_id", sa.String(length=36), nullable=False),
+        sa.Column("id", UUID_COL, nullable=False),
+        sa.Column("tenant_id", UUID_COL, nullable=False),
+        sa.Column("group_id", UUID_COL, nullable=False),
+        sa.Column("policy_id", UUID_COL, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["group_id"], ["device_groups.id"], ondelete="CASCADE"),
