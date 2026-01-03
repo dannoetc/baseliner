@@ -200,6 +200,34 @@ def render_device_groups_list(
     console.print(t)
 
 
+def render_device_group_memberships(
+    console: Console, payload: Any, *, title: str = "Memberships"
+) -> None:
+    """
+    Render a list of device group memberships. `payload` may be a plain list or a dict
+    with an 'items' list.
+    """
+    items = payload.get("items") if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        items = []
+
+    t = Table(title=title)
+    t.add_column("device_id", overflow="fold")
+    t.add_column("device_key")
+    t.add_column("created_at", overflow="fold")
+
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        t.add_row(
+            str(m.get("device_id") or ""),
+            str(m.get("device_key") or ""),
+            str(m.get("created_at") or ""),
+        )
+
+    console.print(t)
+
+
 def render_enroll_tokens_list(
     console: Console,
     payload: dict[str, Any],

@@ -12,6 +12,7 @@ from baseliner_admin.client import ApiError, BaselinerAdminClient, ClientConfig
 from baseliner_admin.render import (
     render_assignments_list,
     render_assignments_plan,
+    render_device_group_memberships,
     render_device_groups_list,
     render_devices_list,
     render_policies_list,
@@ -610,11 +611,15 @@ def device_group_memberships_list(
 ) -> None:
     tenant_id = _require_tenant(ctx)
     c = _client(ctx)
-    payload = c.device_group_memberships_list(tenant_id=tenant_id, group_id=group_id)
+    console = _console()
+    try:
+        payload = c.device_group_memberships_list(tenant_id=tenant_id, group_id=group_id)
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
+        console.print_json(data=payload)
         return
-    _console().print_json(data=payload)
+    render_device_group_memberships(console, payload)
 
 
 @device_group_memberships_app.command("add")
@@ -622,20 +627,27 @@ def device_group_memberships_add(
     ctx: typer.Context,
     group_id: str = typer.Argument(..., help="Device group UUID"),
     device_id: list[str] = typer.Option(
-        ..., "--device-id", help="Device UUID (repeatable)", multiple=True
+        ..., "--device-id", "-d", help="Device UUID (repeatable)", multiple=True
     ),
 ) -> None:
     if not device_id:
         raise typer.BadParameter("At least one --device-id is required")
     tenant_id = _require_tenant(ctx)
     c = _client(ctx)
-    payload = c.device_group_memberships_add(
-        tenant_id=tenant_id, group_id=group_id, device_ids=list(device_id)
-    )
+    console = _console()
+    try:
+        payload = c.device_group_memberships_add(
+            tenant_id=tenant_id, group_id=group_id, device_ids=list(device_id)
+        )
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
+        console.print_json(data=payload)
         return
-    _console().print_json(data=payload)
+    if payload:
+        render_device_group_memberships(console, payload)
+    else:
+        console.print("No memberships added.")
 
 
 @device_group_memberships_app.command("remove")
@@ -646,13 +658,17 @@ def device_group_memberships_remove(
 ) -> None:
     tenant_id = _require_tenant(ctx)
     c = _client(ctx)
-    payload = c.device_group_membership_remove(
-        tenant_id=tenant_id, group_id=group_id, device_id=device_id
-    )
+    console = _console()
+    try:
+        payload = c.device_group_membership_remove(
+            tenant_id=tenant_id, group_id=group_id, device_id=device_id
+        )
+    except ApiError as e:
+        _handle_api_error(e)
     if ctx.obj.get("json"):
-        print(c.pretty_json(payload))
+        console.print_json(data=payload)
         return
-    _console().print_json(data=payload)
+    console.print("Removed.")
 
 
 @devices_app.command("debug")

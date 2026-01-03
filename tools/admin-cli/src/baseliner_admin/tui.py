@@ -431,7 +431,6 @@ def _enroll_tokens_menu(*, client: BaselinerAdminClient, console: Console) -> No
 
             elif choice == "revoke":
                 raw = Prompt.ask("Token UUID")
-                reason = Prompt.ask("Reason (optional)", default="")
                 payload = client.enroll_tokens_revoke(raw)
                 console.print_json(data=payload)
                 _pause(console)
