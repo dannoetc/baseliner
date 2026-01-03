@@ -662,7 +662,9 @@ def device_group_memberships_remove(
     console = _console()
     c = _client(ctx)
     try:
-        c.device_group_membership_remove(tenant_id=tenant_id, group_id=group_id, device_id=device_id)
+        c.device_group_membership_remove(
+            tenant_id=tenant_id, group_id=group_id, device_id=device_id
+        )
     except ApiError as err:
         _handle_api_error(err)
         return

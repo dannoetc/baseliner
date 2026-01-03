@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from sqlalchemy import select
-
 from baseliner_server.db.models import DeviceGroup
+from sqlalchemy import select
 
 
 def test_device_group_active_column_key_and_sql():
