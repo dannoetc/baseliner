@@ -12,6 +12,8 @@ from baseliner_admin.client import ApiError, BaselinerAdminClient, ClientConfig
 from baseliner_admin.render import (
     render_assignments_list,
     render_assignments_plan,
+    render_device_group_memberships,
+    render_device_groups_list,
     render_devices_list,
     render_policies_list,
     render_policy_detail,
@@ -24,6 +26,10 @@ from baseliner_admin.util import read_json_file, try_parse_uuid
 app = typer.Typer(add_completion=False, help="Baseliner admin CLI")
 devices_app = typer.Typer(add_completion=False, help="Device administration")
 runs_app = typer.Typer(add_completion=False, help="Run inspection")
+device_groups_app = typer.Typer(add_completion=False, help="Device group administration")
+device_group_memberships_app = typer.Typer(
+    add_completion=False, help="Device group membership management"
+)
 policies_app = typer.Typer(add_completion=False, help="Policy administration")
 assignments_app = typer.Typer(add_completion=False, help="Policy assignment management")
 admin_keys_app = typer.Typer(add_completion=False, help="Admin key management")
@@ -31,6 +37,8 @@ enroll_tokens_app = typer.Typer(add_completion=False, help="Enroll token lifecyc
 
 app.add_typer(devices_app, name="devices")
 app.add_typer(runs_app, name="runs")
+app.add_typer(device_groups_app, name="device-groups")
+device_groups_app.add_typer(device_group_memberships_app, name="memberships")
 app.add_typer(policies_app, name="policies")
 app.add_typer(assignments_app, name="assignments")
 app.add_typer(admin_keys_app, name="admin-keys")
@@ -88,6 +96,13 @@ def _console() -> Console:
     # If output is redirected, avoid rich's color codes.
     no_color = not os.isatty(1)
     return Console(no_color=no_color)
+
+
+def _require_tenant(ctx: typer.Context) -> str:
+    tenant = (ctx.obj or {}).get("tenant_id")
+    if not tenant:
+        raise typer.BadParameter("Tenant required (--tenant or BASELINER_TENANT_ID)")
+    return str(tenant)
 
 
 def _resolve_device_id(
@@ -523,6 +538,139 @@ def devices_find(
     )
 
 
+@device_groups_app.command("list")
+def device_groups_list(ctx: typer.Context) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    payload = c.device_groups_list(tenant_id=tenant_id)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    render_device_groups_list(_console(), payload)
+
+
+@device_groups_app.command("create")
+def device_groups_create(
+    ctx: typer.Context,
+    name: str = typer.Option(..., "--name", help="Device group name"),
+    description: str | None = typer.Option(None, "--description"),
+    active: bool = typer.Option(True, "--active/--inactive"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    payload = c.device_groups_create(
+        tenant_id=tenant_id, name=name, description=description, active=active
+    )
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_groups_app.command("get")
+def device_groups_get(
+    ctx: typer.Context,
+    group_id: str = typer.Argument(..., help="Device group UUID"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    payload = c.device_groups_get(tenant_id=tenant_id, group_id=group_id)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_groups_app.command("update")
+def device_groups_update(
+    ctx: typer.Context,
+    group_id: str = typer.Argument(..., help="Device group UUID"),
+    name: str | None = typer.Option(None, "--name"),
+    description: str | None = typer.Option(None, "--description"),
+    active: bool | None = typer.Option(None, "--active/--inactive"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    payload = c.device_groups_update(
+        tenant_id=tenant_id,
+        group_id=group_id,
+        name=name,
+        description=description,
+        active=active,
+    )
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    _console().print_json(data=payload)
+
+
+@device_group_memberships_app.command("list")
+def device_group_memberships_list(
+    ctx: typer.Context,
+    group_id: str = typer.Argument(..., help="Device group UUID"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    console = _console()
+    try:
+        payload = c.device_group_memberships_list(tenant_id=tenant_id, group_id=group_id)
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        console.print_json(data=payload)
+        return
+    render_device_group_memberships(console, payload)
+
+
+@device_group_memberships_app.command("add")
+def device_group_memberships_add(
+    ctx: typer.Context,
+    group_id: str = typer.Argument(..., help="Device group UUID"),
+    device_id: list[str] = typer.Option(
+        ..., "--device-id", "-d", help="Device UUID (repeatable)", multiple=True
+    ),
+) -> None:
+    if not device_id:
+        raise typer.BadParameter("At least one --device-id is required")
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    console = _console()
+    try:
+        payload = c.device_group_memberships_add(
+            tenant_id=tenant_id, group_id=group_id, device_ids=list(device_id)
+        )
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        console.print_json(data=payload)
+        return
+    if payload:
+        render_device_group_memberships(console, payload)
+    else:
+        console.print("No memberships added.")
+
+
+@device_group_memberships_app.command("remove")
+def device_group_memberships_remove(
+    ctx: typer.Context,
+    group_id: str = typer.Argument(..., help="Device group UUID"),
+    device_id: str = typer.Argument(..., help="Device UUID"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    c = _client(ctx)
+    console = _console()
+    try:
+        payload = c.device_group_membership_remove(
+            tenant_id=tenant_id, group_id=group_id, device_id=device_id
+        )
+    except ApiError as e:
+        _handle_api_error(e)
+    if ctx.obj.get("json"):
+        console.print_json(data=payload)
+        return
+    console.print("Removed.")
+
+
 @devices_app.command("debug")
 def devices_debug(ctx: typer.Context, device_id: str) -> None:
     c = _client(ctx)
@@ -759,6 +907,43 @@ def policies_upsert(
     }
 
     resp = c.policies_upsert(payload)
+    if ctx.obj.get("json"):
+        print(c.pretty_json(resp))
+        return
+    _console().print_json(data=resp)
+
+
+@policies_app.command("assign")
+def policies_assign(
+    ctx: typer.Context,
+    policy_name: str = typer.Option(..., "--policy-name", help="Policy name"),
+    group_id: str | None = typer.Option(None, "--group-id", help="Target device group UUID"),
+    device_key: str | None = typer.Option(None, "--device-key", help="Target device key"),
+    priority: int = typer.Option(100, "--priority", help="Higher wins"),
+    mode: str = typer.Option("enforce", "--mode", help="enforce or audit"),
+    active: bool = typer.Option(True, "--active/--inactive", help="Assignment active flag"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    if bool(group_id) == bool(device_key):
+        raise typer.BadParameter("Specify exactly one of --group-id or --device-key")
+
+    mode_n = _normalize_mode(mode)
+    assert mode_n is not None
+
+    c = _client(ctx)
+    payload: dict[str, Any] = {
+        "tenant_id": tenant_id,
+        "policy_name": policy_name,
+        "priority": int(priority),
+        "mode": mode_n,
+        "active": bool(active),
+    }
+    if group_id:
+        payload["group_id"] = group_id
+    if device_key:
+        payload["device_key"] = device_key
+
+    resp = c.policy_assign_target(payload)
     if ctx.obj.get("json"):
         print(c.pretty_json(resp))
         return

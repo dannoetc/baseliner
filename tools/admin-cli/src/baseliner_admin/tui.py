@@ -211,7 +211,7 @@ def _device_detail_menu(
                 _pause(console)
 
             elif action == "tokens":
-                payload = client.devices_tokens(device_id)
+                payload = client.device_tokens(device_id)
                 render_device_tokens_list(
                     console,
                     payload,
@@ -283,7 +283,7 @@ def _device_assignments_menu(
 
         try:
             if action == "list":
-                payload = client.assignments_list(device_id=device_id)
+                payload = client.device_assignments_list(device_id=device_id)
                 console.clear()
                 render_assignments_list(console, payload, title=f"Assignments for {device_key}")
                 _pause(console)
@@ -423,16 +423,15 @@ def _enroll_tokens_menu(*, client: BaselinerAdminClient, console: Console) -> No
             elif choice == "create":
                 ttl = IntPrompt.ask("Expires in seconds (0 = none)", default=86400)
                 note = Prompt.ask("Note (optional)", default="")
-                payload = client.enroll_token_create(
-                    expires_in_seconds=ttl if ttl > 0 else None, note=note or None
+                payload = client.enroll_tokens_create(
+                    expires_in=ttl if ttl > 0 else None, note=note or None
                 )
                 console.print_json(data=payload)
                 _pause(console)
 
             elif choice == "revoke":
                 raw = Prompt.ask("Token UUID")
-                reason = Prompt.ask("Reason (optional)", default="")
-                payload = client.enroll_token_revoke(raw, reason=reason or None)
+                payload = client.enroll_tokens_revoke(raw)
                 console.print_json(data=payload)
                 _pause(console)
 
@@ -467,5 +466,8 @@ def _audit_menu(*, client: BaselinerAdminClient, console: Console) -> None:
             _pause(console)
 
 
-def die_tui_not_supported() -> None:
-    raise SystemExit("TUI is not supported in this environment.")
+def die_tui_not_supported(console: Console | None = None) -> None:
+    msg = "TUI is not supported in this environment."
+    if console is not None:
+        console.print(msg)
+    raise SystemExit(msg)
