@@ -31,13 +31,20 @@ def upgrade() -> None:
             sa.Column("tenant_id", UUID_COL, nullable=False),
             sa.Column("name", sa.String(length=200), nullable=False),
             sa.Column("description", sa.Text(), nullable=True),
+            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
             sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
             sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
             sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
             sa.PrimaryKeyConstraint("id"),
-            sa.UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_id_name"),
+            sa.UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),
         )
         op.create_index("ix_device_groups_tenant_id", "device_groups", ["tenant_id"], unique=False)
+        op.create_index(
+            "ix_device_groups_tenant_id_active",
+            "device_groups",
+            ["tenant_id", "is_active"],
+            unique=False,
+        )
 
     if not insp.has_table("device_group_memberships"):
         op.create_table(
@@ -111,5 +118,6 @@ def downgrade() -> None:
     )
     op.drop_table("device_group_memberships")
 
+    op.drop_index("ix_device_groups_tenant_id_active", table_name="device_groups")
     op.drop_index("ix_device_groups_tenant_id", table_name="device_groups")
     op.drop_table("device_groups")
