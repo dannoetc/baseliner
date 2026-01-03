@@ -203,17 +203,15 @@ def render_device_groups_list(
 def render_device_group_memberships(
     console: Console, payload: Any, *, title: str = "Memberships"
 ) -> None:
-    """
-    Render a list of device group memberships. `payload` may be a plain list or a dict
-    with an 'items' list.
-    """
-    items = payload.get("items") if isinstance(payload, dict) else payload
-    if not isinstance(items, list):
-        items = []
+    items = []
+    if isinstance(payload, dict):
+        items = payload.get("items") or []
+    elif isinstance(payload, list):
+        items = payload
 
     t = Table(title=title)
     t.add_column("device_id", overflow="fold")
-    t.add_column("device_key")
+    t.add_column("device_key", overflow="fold")
     t.add_column("created_at", overflow="fold")
 
     for m in items:
