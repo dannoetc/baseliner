@@ -6,18 +6,33 @@ import {
   CategoryScale,
   LinearScale,
   BarElement,
+  BarController,
   PointElement,
   LineElement,
+  LineController,
   Tooltip,
   Filler,
   ArcElement,
+  DoughnutController,
   type ChartData,
   type ChartOptions,
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
 
-ChartJS.register(CategoryScale, LinearScale, BarElement, PointElement, LineElement, Tooltip, Filler, ArcElement)
+ChartJS.register(
+  CategoryScale,
+  LinearScale,
+  BarElement,
+  BarController,
+  PointElement,
+  LineElement,
+  LineController,
+  Tooltip,
+  Filler,
+  ArcElement,
+  DoughnutController,
+)
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
