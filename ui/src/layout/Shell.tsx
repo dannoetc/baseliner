@@ -241,8 +241,8 @@ export default function Shell() {
                 leftSection={<IconSearch size={18} />}
                 styles={{
                   input: {
-                    backgroundColor: 'var(--mantine-color-dark-7)',
-                    border: '1px solid rgba(255,255,255,0.12)',
+                    backgroundColor: 'var(--mantine-color-olive-6)',
+                    border: '1px solid rgba(0,0,0,0.06)',
                     color: 'var(--mantine-color-gray-0)',
                     height: rem(40),
                     boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
@@ -257,10 +257,10 @@ export default function Shell() {
               />
 
               <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
-                <IconBell size={20} />
+                <IconBell size={23} />
               </ActionIcon>
               <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
-                <IconHelpCircle size={20} />
+                <IconHelpCircle size={23} />
               </ActionIcon>
 
               <Menu position="bottom-end" shadow="md" width={220}>
@@ -276,17 +276,10 @@ export default function Shell() {
                       border: '1px solid rgba(0,0,0,0.06)',
                     }}
                   >
-                    <Avatar size={30} radius="xl" color="olive">
+                    <Avatar size={37} radius="xl" color="olive">
                       B
                     </Avatar>
-                    <Box>
-                      <Text size="sm" fw={700} c="dark.9">
-                        Baseliner
-                      </Text>
-                      <Text size="xs" c="gray.7">
-                        Admin
-                      </Text>
-                    </Box>
+
                     <IconChevronDown size={16} />
                   </UnstyledButton>
                 </Menu.Target>

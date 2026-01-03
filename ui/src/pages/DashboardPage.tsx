@@ -136,10 +136,17 @@ function MiniRing({
       ? [91, 9]
       : [78, 13, 9]
 
+  const resolveVar = (name: string, fallback: string) => {
+    if (typeof window === 'undefined') return fallback
+    const v = getComputedStyle(document.documentElement).getPropertyValue(name)
+    return v ? v.trim() : fallback
+  }
+
   const colors =
     variant === 'compliance'
-      ? ['var(--mantine-color-olive-6)', 'var(--mantine-color-gray-3)']
-      : ['var(--mantine-color-olive-6)', 'var(--mantine-color-gray-3)', 'var(--mantine-color-red-7)']
+      ? [resolveVar('--mantine-color-olive-6', '#74815C'), resolveVar('--mantine-color-gray-3', '#EBE7E8')]
+      : [resolveVar('--mantine-color-olive-6', '#74815C'), resolveVar('--mantine-color-gray-3', '#EBE7E8'), resolveVar('--mantine-color-red-7', '#B45753')]
+
 
   const data = {
     labels: values.map((_, idx) => `segment-${idx}`),
