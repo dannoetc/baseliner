@@ -1,9 +1,9 @@
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import AssignmentMode, PolicyAssignment, Tenant
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from .test_device_groups_and_policy_targets import _create_policy
 from .test_policy_compiler_groups import _create_group
@@ -122,72 +122,49 @@ def test_group_assignment_remove_and_include_inactive(client, db):
     assert items[0]["active"] is False
 
 
-def test_group_assignment_ordering_by_updated_at(client, db):
+def test_group_assignment_ordering_coalesce_and_id_desc(client, db):
     group = _create_group(db, name="ordering-group")
     policy_a = _create_policy(db, name="policy-a", resource_name="A", tenant_id=group.tenant_id)
     policy_b = _create_policy(db, name="policy-b", resource_name="B", tenant_id=group.tenant_id)
     db.commit()
 
-    resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy_a.id}",
-        json={"priority": 50, "mode": "audit"},
-    )
-    assert resp.status_code == 200
-
-    resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy_b.id}",
-        json={"priority": 50, "mode": "audit"},
-    )
-    assert resp.status_code == 200
-
-    first_created = db.scalar(
-        select(PolicyAssignment).where(
-            PolicyAssignment.group_id == group.id, PolicyAssignment.policy_id == policy_a.id
+    for policy in (policy_a, policy_b):
+        resp = client.put(
+            f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+            json={"priority": 50, "mode": "audit"},
         )
+        assert resp.status_code == 200
+
+    base_time = datetime.now(tz=timezone.utc)
+    higher_id = uuid.UUID("00000000-0000-0000-0000-0000000000aa")
+    lower_id = uuid.UUID("00000000-0000-0000-0000-000000000009")
+
+    assignments = {
+        row.policy_id: row
+        for row in db.scalars(select(PolicyAssignment).where(PolicyAssignment.group_id == group.id))
+    }
+    assignment_a = assignments[policy_a.id]
+    assignment_b = assignments[policy_b.id]
+
+    db.execute(
+        update(PolicyAssignment)
+        .where(PolicyAssignment.id == assignment_a.id)
+        .values(id=higher_id, created_at=base_time, updated_at=base_time)
     )
-    second_created = db.scalar(
-        select(PolicyAssignment).where(
-            PolicyAssignment.group_id == group.id, PolicyAssignment.policy_id == policy_b.id
-        )
+    db.execute(
+        update(PolicyAssignment)
+        .where(PolicyAssignment.id == assignment_b.id)
+        .values(id=lower_id, created_at=base_time, updated_at=base_time)
     )
-    assert first_created and second_created
-    base_time = datetime.now(tz=first_created.created_at.tzinfo)
-    first_created.updated_at = base_time
-    second_created.updated_at = base_time
-    db.add(first_created)
-    db.add(second_created)
     db.commit()
-    db.refresh(first_created)
-    db.refresh(second_created)
-
-    resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy_a.id}",
-        json={"priority": 50, "mode": "enforce"},
-    )
-    assert resp.status_code == 200
-
-    refreshed_a = db.scalar(
-        select(PolicyAssignment).where(
-            PolicyAssignment.group_id == group.id, PolicyAssignment.policy_id == policy_a.id
-        )
-    )
-    refreshed_b = db.scalar(
-        select(PolicyAssignment).where(
-            PolicyAssignment.group_id == group.id, PolicyAssignment.policy_id == policy_b.id
-        )
-    )
-    assert refreshed_a and refreshed_b
-    # Force deterministic ordering with updated_at difference.
-    refreshed_a.updated_at = base_time + timedelta(microseconds=200000)
-    db.add(refreshed_a)
-    db.commit()
+    db.expire_all()
 
     resp = client.get(
         f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
     )
     assert resp.status_code == 200
     items = resp.json()
-    assert [it["policy_id"] for it in items] == [str(policy_a.id), str(policy_b.id)]
+    assert [uuid.UUID(it["id"]) for it in items] == [higher_id, lower_id]
 
 
 def test_group_assignment_active_omitted_preserves_state(client, db):
