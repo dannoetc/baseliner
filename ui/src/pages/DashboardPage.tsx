@@ -1,6 +1,6 @@
 import type React from 'react'
 import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, MantineTheme } from '@mantine/core'
-import { createStyles } from '@mantine/styles'
+import classes from './DashboardPage.module.css'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
   Chart as ChartJS,
@@ -38,6 +38,7 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
+
 
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
@@ -246,9 +247,14 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   const common = {
     variant: 'filled' as const,
     radius: 'sm' as const,
+    size: 'md' as const,
     styles: {
+      root: {
+        height: rem(22),
+        paddingInline: rem(10),
+      },
       label: {
-        fontSize: rem(11),
+        fontSize: rem(12),
         fontWeight: 700,
         letterSpacing: rem(0.2),
       },
@@ -283,14 +289,14 @@ function DevicePill({ n }: { n: number }) {
   return (
     <Box
       style={{
-        width: 18,
-        height: 18,
-        borderRadius: 5,
+        width: 20,
+        height: 20,
+        borderRadius: 6,
         background: bg,
         display: 'grid',
         placeItems: 'center',
         color: 'white',
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: 800,
       }}
     >
@@ -402,7 +408,6 @@ function ViewAllButton({
 }
 
 export default function DashboardPage() {
-  const { classes } = useStyles()
   return (
     <Stack gap="lg">
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg" verticalSpacing="lg">
@@ -433,14 +438,27 @@ export default function DashboardPage() {
         />
       </SimpleGrid>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg">
         <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
           <Group justify="space-between" mb="sm" wrap="nowrap">
-            <Text className={classes.needsAttention}>Needs Attention</Text>
+            <Text className={classes.needsAttentionTitle}>Needs Attention</Text>
             <ViewAllButton to="/devices">View all ›</ViewAllButton>
           </Group>
 
-          <Tabs defaultValue="all" variant="pills" color="olive">
+          <Tabs
+            defaultValue="all"
+            variant="pills"
+            color="olive"
+            styles={{
+              list: { gap: rem(8) },
+              tab: {
+                height: rem(32),
+                paddinInline: rem(14),
+                fontSize: rem(13),
+                fontWeight: 600,
+              },
+            }}
+          >
             <Tabs.List>
               <Tabs.Tab value="all">All</Tabs.Tab>
               <Tabs.Tab value="critical">Critical</Tabs.Tab>
@@ -450,7 +468,13 @@ export default function DashboardPage() {
 
             <Tabs.Panel value="all" pt="sm">
               <ScrollArea h={260} type="auto">
-                <Table verticalSpacing="sm">
+                <Table
+                  verticalSpacing="md"
+                  styles={{
+                    th: { fontSize: rem(13), fontWeight: 700 },
+                    td: { fontSize: rem(14) },
+                  }}
+                >
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>Device</Table.Th>
@@ -521,7 +545,13 @@ export default function DashboardPage() {
               <ViewAllButton to="/runs">View all ›</ViewAllButton>
             </Group>
 
-            <Table verticalSpacing="sm">
+            <Table
+              verticalSpacing="md"
+              styles={{
+                th: { fontSize: rem(13), fontWeight: 700 },
+                td: { fontSize: rem(14) },
+              }}
+            >
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Hostname</Table.Th>
@@ -544,9 +574,11 @@ export default function DashboardPage() {
                     <Table.Td>
                       <Badge
                         radius="sm"
+                        size='md'
                         variant="filled"
                         styles={{
-                          label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.2) },
+                          root: { height: rem(22), paddingInline: rem(10) },
+                          label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
                         }}
                         color={
                           r.status === 'Healthy'
