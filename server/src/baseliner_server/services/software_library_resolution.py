@@ -102,9 +102,17 @@ def validate_policy_software_library_refs(
             )
             continue
 
-        if item.source_type == SoftwareSourceType.powershell:
-            ensure = str(res.get("ensure") or "present").strip().lower()
+        ensure = str(res.get("ensure") or "present").strip().lower()
+        if ensure not in ("present", "absent"):
+            errors.append(
+                {
+                    "path": f"{path_prefix}.ensure",
+                    "message": "ensure must be 'present' or 'absent'",
+                }
+            )
+            continue
 
+        if item.source_type == SoftwareSourceType.powershell:
             if ensure == "absent":
                 if not item.ps_uninstall_script:
                     errors.append(
@@ -167,6 +175,8 @@ def expand_software_library_resource(
         return [resource], None, ["software library item not found (or not visible/active)"]
 
     ensure = str(resource.get("ensure") or "present").strip().lower()
+    if ensure not in ("present", "absent"):
+        ensure = "present"
 
     if item.source_type == SoftwareSourceType.winget:
         pkg_id = (item.winget_id or "").strip()
