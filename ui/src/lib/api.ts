@@ -39,19 +39,41 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await parseJsonSafe(resp)) as T
 }
 
-type SoftwareLibraryItem = {
+export type SoftwareLibraryItem = {
+  scope: string
+  tenant_id?: string | null
   id: string
   name: string
-  kind?: string
-  sha256_detect?: string
-  sha256_install?: string
-  sha256_uninstall?: string
-  updated_at?: string
+  publisher?: string | null
+  category?: string | null
+  source_type: string
+  winget_id?: string | null
+  winget_source?: string | null
+  winget_version?: string | null
+  install_timeout_seconds?: number | null
+  last_validated_at?: string | null
+  last_validation_error?: string | null
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type SoftwareLibraryItemDetail = SoftwareLibraryItem & {
+  description?: string | null
+  ps_script?: string | null
+  ps_uninstall_script?: string | null
+  detect_script?: string | null
+  created_by_actor_type?: string | null
+  created_by_actor_id?: string | null
 }
 
 type SoftwareLibraryListResponse = {
   items: SoftwareLibraryItem[]
   total?: number
+}
+
+type SoftwareLibraryItemResponse = {
+  item: SoftwareLibraryItemDetail
 }
 
 const buildQueryString = (params: Record<string, any> = {}) => {
@@ -96,5 +118,15 @@ export const api = {
     return apiFetch<SoftwareLibraryListResponse>(
       `/api/v1/admin/tenants/${s.tenantId}/software-library/items${buildQueryString(params)}`
     )
+  },
+  getSoftwareLibraryItem: (itemId: string, scope?: 'global' | 'tenant') => {
+    const s = loadSession()
+    if (scope === 'tenant' && s?.tenantId) {
+      return apiFetch<SoftwareLibraryItemResponse>(
+        `/api/v1/admin/tenants/${s.tenantId}/software-library/items/${itemId}`
+      )
+    }
+
+    return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`)
   }
 }

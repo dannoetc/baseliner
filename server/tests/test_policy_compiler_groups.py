@@ -237,3 +237,26 @@ def test_cross_tenant_group_memberships_ignored(db):
 
     snap = compile_effective_policy(db, d)
     assert (snap.policy or {}).get("resources") == []
+
+
+def test_compiler_and_admin_ordering_agree_on_top_assignment(
+    client, db, assignment_ordering_scenario
+):
+    device = assignment_ordering_scenario["device"]
+    assignments_by_id = assignment_ordering_scenario["assignments_by_id"]
+    top_expected_id = assignment_ordering_scenario["expected_order_ids"][0]
+    top_assignment = assignments_by_id[top_expected_id]
+
+    snap = compile_effective_policy(db, device)
+    compile_assignments = snap.meta.get("compile", {}).get("assignments") or []
+    assert compile_assignments, "compile metadata missing assignments"
+    assert compile_assignments[0]["assignment_id"] == str(top_expected_id)
+
+    resp = client.get(f"/api/v1/admin/devices/{device.id}/assignments")
+    assert resp.status_code == 200
+    assignments = resp.json()["assignments"]
+    assert assignments, "admin assignments empty"
+
+    first_admin = assignments[0]
+    assert first_admin["policy_id"] == str(top_assignment.policy_id)
+    assert int(first_admin["priority"]) == int(top_assignment.priority)

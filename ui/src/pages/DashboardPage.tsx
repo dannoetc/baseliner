@@ -1,5 +1,6 @@
-import type React from 'react'
-import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem } from '@mantine/core'
+import type { ReactNode } from 'react'
+import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, } from '@mantine/core'
+import classes from './DashboardPage.module.css'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
   Chart as ChartJS,
@@ -20,6 +21,7 @@ import {
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
 
+
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -36,6 +38,7 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
+
 
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
@@ -165,7 +168,7 @@ function MiniRing({
   return (
     <Box style={{ width: size, height: size, position: 'relative' }}>
       <Doughnut data={data} options={options} width={size} height={size} />
-      <Text fw={800} ta="center" fz={18} c="gray.9" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+      <Text fw={600} ta="center" fz={18} c="gray.8" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
         {labelValue}
       </Text>
     </Box>
@@ -183,8 +186,8 @@ function KpiCard({
   title: string
   value: string
   subtitle?: string
-  right: React.ReactNode
-  subtitleAccent?: React.ReactNode
+  right: ReactNode
+  subtitleAccent?: ReactNode
   tone?: 'default' | 'devices'
 }) {
   const isDevices = tone === 'devices'
@@ -208,7 +211,7 @@ function KpiCard({
             <Text fw={800} fz={32} lh={1}>
               {value}
             </Text>
-            <Text fz={18} c="gray.9" fw={500}>
+            <Text fz={18} c="gray.8" fw={600}>
               {title}
             </Text>
           </Group>
@@ -244,9 +247,14 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   const common = {
     variant: 'filled' as const,
     radius: 'sm' as const,
+    size: 'md' as const,
     styles: {
+      root: {
+        height: rem(22),
+        paddingInline: rem(10),
+      },
       label: {
-        fontSize: rem(11),
+        fontSize: rem(12),
         fontWeight: 700,
         letterSpacing: rem(0.2),
       },
@@ -281,14 +289,14 @@ function DevicePill({ n }: { n: number }) {
   return (
     <Box
       style={{
-        width: 18,
-        height: 18,
-        borderRadius: 5,
+        width: 20,
+        height: 20,
+        borderRadius: 6,
         background: bg,
         display: 'grid',
         placeItems: 'center',
         color: 'white',
-        fontSize: 12,
+        fontSize: 13,
         fontWeight: 800,
       }}
     >
@@ -373,7 +381,7 @@ function ViewAllButton({
   children,
 }: {
   to: string
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
     <Button
@@ -430,14 +438,27 @@ export default function DashboardPage() {
         />
       </SimpleGrid>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg">
         <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
           <Group justify="space-between" mb="sm" wrap="nowrap">
-            <Text fw={700} size="lg">Needs Attention</Text>
+            <Text className={classes.needsAttentionTitle}>Needs Attention</Text>
             <ViewAllButton to="/devices">View all ›</ViewAllButton>
           </Group>
 
-          <Tabs defaultValue="all" variant="pills" color="olive">
+          <Tabs
+            defaultValue="all"
+            variant="pills"
+            color="olive"
+            styles={{
+              list: { gap: rem(8) },
+              tab: {
+                height: rem(32),
+                paddingInline: rem(14),
+                fontSize: rem(13),
+                fontWeight: 600,
+              },
+            }}
+          >
             <Tabs.List>
               <Tabs.Tab value="all">All</Tabs.Tab>
               <Tabs.Tab value="critical">Critical</Tabs.Tab>
@@ -446,39 +467,47 @@ export default function DashboardPage() {
             </Tabs.List>
 
             <Tabs.Panel value="all" pt="sm">
-              <ScrollArea h={260} type="auto">
-                <Table verticalSpacing="sm">
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Device</Table.Th>
-                      <Table.Th>Reason</Table.Th>
-                      <Table.Th>Severity</Table.Th>
-                      <Table.Th>Last Seen</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {[
-                      { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
-                      { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
-                      { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
-                      { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
-                      { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
-                      { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
-                    ].map((row, idx) => (
-                      <Table.Tr key={idx}>
-                        <Table.Td>
-                          <Group gap={10}>
-                            <DevicePill n={row.pill} />
-                            <Text fw={600}>{row.device}</Text>
-                          </Group>
-                        </Table.Td>
-                        <Table.Td c="gray.8">{row.reason}</Table.Td>
-                        <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
-                        <Table.Td c="gray.7">{row.seen}</Table.Td>
+              <ScrollArea mah={220} type="auto" offsetScrollbars>
+                <Box pb="sm">
+                  <Table
+                    verticalSpacing="md"
+                    styles={{
+                      th: { fontSize: rem(13), fontWeight: 700 },
+                      td: { fontSize: rem(14) },
+                    }}
+                  >
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Reason</Table.Th>
+                        <Table.Th>Severity</Table.Th>
+                        <Table.Th>Last Seen</Table.Th>
                       </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {[
+                        { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
+                        { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
+                        { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
+                        { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
+                        { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
+                        { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
+                      ].map((row, idx) => (
+                        <Table.Tr key={idx}>
+                          <Table.Td>
+                            <Group gap={10}>
+                              <DevicePill n={row.pill} />
+                              <Text fw={600}>{row.device}</Text>
+                            </Group>
+                          </Table.Td>
+                          <Table.Td c="gray.8">{row.reason}</Table.Td>
+                          <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
+                          <Table.Td c="gray.7">{row.seen}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Box>
               </ScrollArea>
             </Tabs.Panel>
           </Tabs>
@@ -518,7 +547,13 @@ export default function DashboardPage() {
               <ViewAllButton to="/runs">View all ›</ViewAllButton>
             </Group>
 
-            <Table verticalSpacing="sm">
+            <Table
+              verticalSpacing="md"
+              styles={{
+                th: { fontSize: rem(13), fontWeight: 700 },
+                td: { fontSize: rem(14) },
+              }}
+            >
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Hostname</Table.Th>
@@ -543,7 +578,8 @@ export default function DashboardPage() {
                         radius="sm"
                         variant="filled"
                         styles={{
-                          label: { fontSize: rem(11), fontWeight: 700, letterSpacing: rem(0.2) },
+                          root: { height: rem(22), paddingInline: rem(10) },
+                          label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
                         }}
                         color={
                           r.status === 'Healthy'

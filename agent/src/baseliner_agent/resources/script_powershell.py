@@ -1,85 +1,33 @@
 from __future__ import annotations
 
-import os
+from pathlib import Path
 from typing import Any
 
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import run_ps, run_ps_file
-from baseliner_agent.reporting import truncate, utcnow_iso
 
 
-def _coerce_int(v: Any) -> int | None:
-    try:
-        if v is None or isinstance(v, bool):
-            return None
-        if isinstance(v, (int, float)):
-            return int(v)
-        if isinstance(v, str) and v.strip():
-            return int(float(v.strip()))
-    except Exception:
-        return None
-    return None
+def truncate(s: str, n: int = 2000) -> str:
+    s = s or ""
+    return s if len(s) <= n else s[: n - 3] + "..."
 
 
-def _timeout_seconds(res: dict[str, Any]) -> int:
-    """
-    Per-resource timeout for PowerShell remediation.
-
-    Supported keys:
-      - timeout_seconds / timeoutSeconds
-      - remediation_timeout_seconds / remediationTimeoutSeconds
-      - timeout_s / timeout
-
-    Fallback env: BASELINER_POWERSHELL_TIMEOUT_SECONDS
-    """
-    for k in (
-        "remediation_timeout_seconds",
-        "remediationTimeoutSeconds",
-        "timeout_seconds",
-        "timeoutSeconds",
-        "timeout_s",
-        "timeout",
-    ):
-        n = _coerce_int(res.get(k))
-        if n is not None:
-            return max(10, min(7200, n))
-
-    n = _coerce_int(os.environ.get("BASELINER_POWERSHELL_TIMEOUT_SECONDS"))
-    if n is not None:
-        return max(10, min(7200, n))
-
-    return 300
-
-
-def _pick_script(res: dict[str, Any], *keys: str) -> str:
+def _pick_script(res: dict[str, Any], *keys: str) -> str | None:
     for k in keys:
         v = res.get(k)
         if isinstance(v, str) and v.strip():
-            return v.strip()
-    return ""
+            return v
+    return None
 
 
-def _pick_path(res: dict[str, Any], *keys: str) -> str:
+def _pick_timeout(res: dict[str, Any], *keys: str, default: int) -> int:
     for k in keys:
         v = res.get(k)
-        if isinstance(v, str) and v.strip():
-            return v.strip()
-    return ""
-
-
-def _script_source(res: dict[str, Any], *, detect: bool) -> str | None:
-    if detect:
-        for k in ("detect", "script", "check", "test"):
-            v = res.get(k)
-            if isinstance(v, str) and v.strip():
-                return k
-        return None
-
-    for k in ("remediate", "remediation", "fix", "remediate_script"):
-        v = res.get(k)
-        if isinstance(v, str) and v.strip():
-            return k
-    return None
+        if isinstance(v, int) and v > 0:
+            return v
+        if isinstance(v, str) and v.strip().isdigit():
+            return int(v.strip())
+    return default
 
 
 class PowerShellScriptHandler:
@@ -89,179 +37,221 @@ class PowerShellScriptHandler:
         rid = str(res.get("id") or "").strip() or "powershell"
         name = res.get("name") or rid
 
+        ensure = str(res.get("ensure") or "present").strip().lower()
+        if ensure not in ("present", "absent"):
+            ensure = "present"
+
+        def is_compliant(exit_code: int) -> bool:
+            # 124 is our timeout sentinel; never treat timeouts as compliant.
+            if exit_code == 124:
+                return False
+            if ensure == "absent":
+                # Convention: detect should return 0 when present, 1 when absent.
+                return exit_code == 1
+            return exit_code == 0
+
         # Detect can be inline script or a script path.
         detect_script = _pick_script(res, "detect", "script", "check", "test")
-        detect_path = _pick_path(res, "detect_path", "detectPath", "path")
-
-        # Remediate can be inline script or a script path.
         remediate_script = _pick_script(res, "remediate", "remediation", "fix", "remediate_script")
-        remediate_path = _pick_path(
-            res,
-            "remediate_path",
-            "remediatePath",
-            "remediation_path",
-            "remediationPath",
-            "fix_path",
-            "fixPath",
+
+        detect_path = res.get("detect_path")
+        remediate_path = (
+            res.get("remediate_path") or res.get("remediation_path") or res.get("fix_path")
         )
 
-        detect_src = _script_source(res, detect=True)
-        remediate_src = _script_source(res, detect=False)
+        detect_timeout_s = _pick_timeout(
+            res,
+            "detect_timeout_seconds",
+            "detect_timeout_s",
+            default=_pick_timeout(res, "timeout_seconds", default=600),
+        )
+        remediate_timeout_s = _pick_timeout(
+            res,
+            "remediate_timeout_seconds",
+            "remediate_timeout_s",
+            default=_pick_timeout(res, "timeout_seconds", default=600),
+        )
+        validate_timeout_s = _pick_timeout(
+            res,
+            "validate_timeout_seconds",
+            "validate_timeout_s",
+            default=_pick_timeout(res, "timeout_seconds", default=600),
+        )
 
-        logs: list[dict[str, Any]] = []
-        started_at = utcnow_iso()
-
-        remediate_timeout_s = _timeout_seconds(res)
-        detect_timeout_s = min(120, remediate_timeout_s)
-        validate_timeout_s = detect_timeout_s
-
-        if not detect_script and not detect_path:
+        if not detect_script and not isinstance(detect_path, (str, Path)):
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "name": name,
+                "resource_name": name,
                 "ordinal": ordinal,
+                "status": "skip",
+                "changed": False,
                 "compliant_before": None,
                 "compliant_after": None,
-                "changed": False,
-                "reboot_required": False,
-                "status_detect": "failed",
-                "status_remediate": "skipped",
-                "status_validate": "skipped",
-                "started_at": started_at,
-                "ended_at": utcnow_iso(),
                 "evidence": {
-                    "meta": {"detect_source": detect_src, "remediate_source": remediate_src}
-                },
-                "error": {
-                    "type": "invalid_resource",
-                    "message": "script.powershell missing detect/script or path",
+                    "error": {"type": "missing_detect", "message": "missing detect script/path"}
                 },
             }
-            logs.append(
-                {
-                    "ts": utcnow_iso(),
-                    "level": "error",
-                    "message": "script.powershell missing detect/script or path",
-                    "data": {"id": rid},
-                    "run_item_ordinal": ordinal,
-                }
-            )
-            return ItemResult(item=item, logs=logs, success=False)
+            return ItemResult(item=item, logs=[], success=False)
 
-        # DETECT
+        # Detect
+        detect_kind = "inline"
         if detect_script:
             det = run_ps(detect_script, timeout_s=detect_timeout_s)
-            detect_kind = "inline"
         else:
-            det = run_ps_file(detect_path, timeout_s=detect_timeout_s)
+            det = run_ps_file(detect_path, timeout_s=detect_timeout_s)  # type: ignore[arg-type]
             detect_kind = "file"
-        compliant_before = det.exit_code == 0
+
+        if det.exit_code == 124:
+            item = {
+                "resource_type": self.resource_type,
+                "resource_id": rid,
+                "resource_name": name,
+                "ordinal": ordinal,
+                "status": "fail",
+                "changed": False,
+                "compliant_before": None,
+                "compliant_after": None,
+                "status_detect": "fail",
+                "evidence": {
+                    "meta": {"ensure": ensure},
+                    "detect": {
+                        "kind": detect_kind,
+                        "engine": det.engine,
+                        "exit_code": det.exit_code,
+                        "stdout": truncate(det.stdout),
+                        "stderr": truncate(det.stderr),
+                    },
+                    "error": {"type": "timeout", "message": "detect script timed out"},
+                },
+            }
+            return ItemResult(item=item, logs=[], success=False)
+
+        compliant_before = is_compliant(det.exit_code)
+        status_detect = "ok" if compliant_before else "fail"
 
         evidence: dict[str, Any] = {
             "meta": {
-                "detect_source": detect_src,
-                "remediate_source": remediate_src,
-                "detect_kind": detect_kind,
-                "timeouts": {
-                    "detect_seconds": detect_timeout_s,
-                    "remediate_seconds": remediate_timeout_s,
-                    "validate_seconds": validate_timeout_s,
-                },
+                "ensure": ensure,
+                "detect_timeout_seconds": detect_timeout_s,
+                "remediate_timeout_seconds": remediate_timeout_s,
+                "validate_timeout_seconds": validate_timeout_s,
             },
             "detect": {
+                "kind": detect_kind,
                 "engine": det.engine,
                 "exit_code": det.exit_code,
                 "stdout": truncate(det.stdout),
                 "stderr": truncate(det.stderr),
             },
         }
-        status_detect = "ok" if det.exit_code == 0 else "fail"
 
-        if det.exit_code == 124:
+        # If already compliant, we're done.
+        if compliant_before:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "name": name,
+                "resource_name": name,
                 "ordinal": ordinal,
-                "compliant_before": None,
-                "compliant_after": None,
+                "status": "ok",
                 "changed": False,
-                "reboot_required": False,
-                "status_detect": "fail",
-                "status_remediate": "skipped",
-                "status_validate": "skipped",
-                "started_at": started_at,
-                "ended_at": utcnow_iso(),
+                "compliant_before": True,
+                "compliant_after": True,
+                "status_detect": status_detect,
+                "status_remediate": "skip",
+                "status_validate": "skip",
                 "evidence": evidence,
-                "error": {
-                    "type": "timeout",
-                    "message": f"Detect timed out after {detect_timeout_s}s",
+            }
+            return ItemResult(item=item, logs=[], success=True)
+
+        # If not enforce, stop after detect.
+        if str(mode or "").lower() != "enforce":
+            item = {
+                "resource_type": self.resource_type,
+                "resource_id": rid,
+                "resource_name": name,
+                "ordinal": ordinal,
+                "status": "fail",
+                "changed": False,
+                "compliant_before": compliant_before,
+                "compliant_after": None,
+                "status_detect": status_detect,
+                "status_remediate": "skip",
+                "status_validate": "skip",
+                "evidence": evidence,
+            }
+            return ItemResult(item=item, logs=[], success=False)
+
+        # Remediate requires inline script or a file path.
+        if not remediate_script and not isinstance(remediate_path, (str, Path)):
+            item = {
+                "resource_type": self.resource_type,
+                "resource_id": rid,
+                "resource_name": name,
+                "ordinal": ordinal,
+                "status": "fail",
+                "changed": False,
+                "compliant_before": compliant_before,
+                "compliant_after": None,
+                "status_detect": status_detect,
+                "status_remediate": "fail",
+                "status_validate": "skip",
+                "evidence": {
+                    **evidence,
+                    "error": {
+                        "type": "missing_remediate",
+                        "message": "missing remediate script/path",
+                    },
                 },
             }
-            logs.append(
-                {
-                    "ts": utcnow_iso(),
-                    "level": "error",
-                    "message": "script.powershell detect timed out",
-                    "data": {"id": rid, "timeout_s": detect_timeout_s},
-                    "run_item_ordinal": ordinal,
-                }
-            )
-            return ItemResult(item=item, logs=logs, success=False)
+            return ItemResult(item=item, logs=[], success=False)
 
-        status_remediate = "skipped"
-        status_validate = "skipped"
-        changed = False
-        error: dict[str, Any] = {}
-        success = True
+        remediate_kind = "inline"
+        if remediate_script:
+            rem = run_ps(remediate_script, timeout_s=remediate_timeout_s)
+        else:
+            rem = run_ps_file(remediate_path, timeout_s=remediate_timeout_s)  # type: ignore[arg-type]
+            remediate_kind = "file"
 
-        # REMEDIATE
-        if not compliant_before and mode != "audit":
-            if not remediate_script and not remediate_path:
-                success = False
-                error = {
-                    "type": "no_remediate",
-                    "message": "Noncompliant but no remediate script/path provided",
-                }
-            else:
-                if remediate_script:
-                    rem = run_ps(remediate_script, timeout_s=remediate_timeout_s)
-                    remediate_kind = "inline"
-                else:
-                    rem = run_ps_file(remediate_path, timeout_s=remediate_timeout_s)
-                    remediate_kind = "file"
-                status_remediate = "ok" if rem.exit_code == 0 else "fail"
-                evidence["remediate"] = {
-                    "engine": rem.engine,
-                    "exit_code": rem.exit_code,
-                    "stdout": truncate(rem.stdout),
-                    "stderr": truncate(rem.stderr),
-                    "kind": remediate_kind,
-                }
-                changed = rem.exit_code == 0
+        status_remediate = "ok" if rem.exit_code == 0 else "fail"
+        changed = rem.exit_code == 0
 
-                if rem.exit_code == 124:
-                    success = False
-                    error = {
-                        "type": "timeout",
-                        "message": f"Remediate timed out after {remediate_timeout_s}s",
-                    }
-                elif rem.exit_code != 0:
-                    success = False
-                    error = {
-                        "type": "remediate_failed",
-                        "message": "Remediate script failed",
-                        "exit_code": rem.exit_code,
-                    }
+        evidence["remediate"] = {
+            "kind": remediate_kind,
+            "engine": rem.engine,
+            "exit_code": rem.exit_code,
+            "stdout": truncate(rem.stdout),
+            "stderr": truncate(rem.stderr),
+        }
 
-        # VALIDATE (re-run detect)
+        if rem.exit_code == 124:
+            item = {
+                "resource_type": self.resource_type,
+                "resource_id": rid,
+                "resource_name": name,
+                "ordinal": ordinal,
+                "status": "fail",
+                "changed": False,
+                "compliant_before": compliant_before,
+                "compliant_after": None,
+                "status_detect": status_detect,
+                "status_remediate": "fail",
+                "status_validate": "skip",
+                "evidence": {
+                    **evidence,
+                    "error": {"type": "timeout", "message": "remediate script timed out"},
+                },
+            }
+            return ItemResult(item=item, logs=[], success=False)
+
+        # Validate (re-run detect)
         if detect_script:
             val = run_ps(detect_script, timeout_s=validate_timeout_s)
         else:
-            val = run_ps_file(detect_path, timeout_s=validate_timeout_s)
-        compliant_after = val.exit_code == 0
-        status_validate = "ok" if val.exit_code == 0 else "fail"
+            val = run_ps_file(detect_path, timeout_s=validate_timeout_s)  # type: ignore[arg-type]
+
+        compliant_after = is_compliant(val.exit_code)
+        status_validate = "ok" if compliant_after else "fail"
         evidence["validate"] = {
             "engine": val.engine,
             "exit_code": val.exit_code,
@@ -269,49 +259,30 @@ class PowerShellScriptHandler:
             "stderr": truncate(val.stderr),
         }
 
+        success = bool(changed) and bool(compliant_after)
+        error: dict[str, Any] | None = None
         if val.exit_code == 124:
+            status_validate = "fail"
             success = False
+            error = {"type": "timeout", "message": "validate script timed out"}
+        elif not success:
             error = {
-                "type": "timeout",
-                "message": f"Validate timed out after {validate_timeout_s}s",
+                "type": "validation_failed",
+                "message": "remediation did not result in compliance",
             }
-        elif not compliant_after:
-            success = False
-            error = error or {
-                "type": "still_noncompliant",
-                "message": "Detect still failing after remediation",
-            }
-        else:
-            # If remediation timed out but validate proves compliance, clear the timeout error.
-            if error.get("type") == "timeout":
-                error = {}
-                success = True
 
         item = {
             "resource_type": self.resource_type,
             "resource_id": rid,
-            "name": name,
+            "resource_name": name,
             "ordinal": ordinal,
+            "status": "ok" if success else "fail",
+            "changed": changed,
             "compliant_before": compliant_before,
             "compliant_after": compliant_after,
-            "changed": changed,
-            "reboot_required": False,
             "status_detect": status_detect,
             "status_remediate": status_remediate,
             "status_validate": status_validate,
-            "started_at": started_at,
-            "ended_at": utcnow_iso(),
-            "evidence": evidence,
-            "error": error,
+            "evidence": evidence if error is None else {**evidence, "error": error},
         }
-
-        logs.append(
-            {
-                "ts": utcnow_iso(),
-                "level": "info" if success else "error",
-                "message": "script.powershell processed",
-                "data": {"id": rid, "success": success, "changed": changed},
-                "run_item_ordinal": ordinal,
-            }
-        )
-        return ItemResult(item=item, logs=logs, success=success)
+        return ItemResult(item=item, logs=[], success=success)

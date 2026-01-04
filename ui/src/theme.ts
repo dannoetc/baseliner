@@ -1,4 +1,4 @@
-import { createTheme } from '@mantine/core';
+import { createTheme, rem } from '@mantine/core';
 
 export const theme = createTheme({
   primaryColor: 'olive',
@@ -83,12 +83,61 @@ export const theme = createTheme({
 
   defaultRadius: 'md',
 
+
+
   components: {
     Card: {
       defaultProps: {
         withBorder: true,
         shadow: 'sm',
         radius: 'md',
+      },
+    },
+
+    Badge: {
+      defaultProps: {
+        radius: 'sm',
+        variant: 'filled',
+      },
+      styles: {
+        root: {
+          height: rem(22),
+          paddingInline: rem(10),
+        },
+        label: {
+          fontSize: rem(12),
+          fontWeight: 700,
+          letterSpacing: rem(0.2),
+        },
+      },
+    },
+
+    Tabs: {
+      styles: {
+        list: {
+          gap: rem(8),
+        },
+        tab: {
+          height: rem(32),
+          paddingInline: rem(14),
+          fontSize: rem(13),
+          fontWeight: 600,
+        },
+      },
+    },
+
+    Table: {
+      defaultProps: {
+        verticalSpacing: 'md',
+      },
+      styles: {
+        th: {
+          fontSize: rem(13),
+          fontWeight: 700,
+        },
+        td: {
+          fontSize: rem(14),
+        },
       },
     },
   },

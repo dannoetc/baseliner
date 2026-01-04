@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -87,6 +87,7 @@ from baseliner_server.schemas.admin import (
     DeviceTokensListResponse,
     EnrollTokensListResponse,
     EnrollTokenSummary,
+    GroupPolicyAssignmentOut,
     PolicyAssignmentDebugOut,
     PolicyAssignmentOut,
     PolicyAssignTargetRequest,
@@ -99,6 +100,7 @@ from baseliner_server.schemas.admin import (
     RevokeEnrollTokenResponse,
     RotateDeviceTokenResponse,
     RunDebugSummary,
+    UpsertGroupPolicyAssignmentRequest,
 )
 from baseliner_server.schemas.admin_list import (
     DevicesListResponse,
@@ -196,6 +198,49 @@ def _status(v: Any) -> Optional[str]:
     if v is None:
         return None
     return v.value if hasattr(v, "value") else str(v)
+
+
+def _ordered_device_assignments(
+    db: TenantScopedSession, *, tenant_id: uuid.UUID, device_id: uuid.UUID
+) -> list[tuple[PolicyAssignment, Policy]]:
+    group_rows = db.execute(
+        select(DeviceGroupMembership.group_id)
+        .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
+        .where(
+            DeviceGroupMembership.device_id == device_id,
+            DeviceGroupMembership.tenant_id == tenant_id,
+            DeviceGroup.tenant_id == tenant_id,
+            DeviceGroup.is_active.is_(True),
+        )
+    ).all()
+
+    group_ids = [r[0] for r in group_rows if r[0] is not None]
+
+    assignment_target_clause = (
+        or_(PolicyAssignment.device_id == device_id, PolicyAssignment.group_id.in_(group_ids))
+        if group_ids
+        else PolicyAssignment.device_id == device_id
+    )
+
+    stmt = (
+        select(PolicyAssignment, Policy)
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
+        .where(
+            assignment_target_clause,
+            PolicyAssignment.tenant_id == tenant_id,
+            PolicyAssignment.active.is_(True),
+            Policy.tenant_id == tenant_id,
+            Policy.is_active.is_(True),
+        )
+        .order_by(
+            PolicyAssignment.priority.desc(),
+            case((PolicyAssignment.device_id.isnot(None), 0), else_=1).asc(),
+            func.coalesce(PolicyAssignment.updated_at, PolicyAssignment.created_at).desc(),
+            PolicyAssignment.id.desc(),
+        )
+    )
+
+    return db.execute(stmt).all()
 
 
 def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
@@ -912,6 +957,13 @@ def _get_device_group_or_404(
     return group
 
 
+def _get_policy_or_404(db: Session, tenant: Tenant, policy_id: uuid.UUID) -> Policy:
+    policy = db.get(Policy, policy_id)
+    if policy is None or policy.tenant_id != tenant.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Policy not found")
+    return policy
+
+
 def _device_group_memberships(
     db: Session, tenant: Tenant, group: DeviceGroup
 ) -> list[DeviceGroupMembership]:
@@ -1225,6 +1277,186 @@ def remove_device_group_membership(
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
     return _remove_device_group_membership(db, tenant, group, device_id)
+
+
+# ---------------------------------------------------------------------------
+# Device group policy assignments
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/tenants/{tenant_id}/device-groups/{group_id}/assignments",
+    response_model=list[GroupPolicyAssignmentOut],
+)
+def list_device_group_policy_assignments(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    include_inactive: bool = Query(False, description="Include inactive assignments"),
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> list[GroupPolicyAssignmentOut]:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+
+    stmt = (
+        select(PolicyAssignment, Policy)
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
+        .where(
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.tenant_id == tenant.id,
+            Policy.tenant_id == tenant.id,
+        )
+    )
+    if not include_inactive:
+        stmt = stmt.where(PolicyAssignment.active.is_(True))
+
+    rows = db.execute(
+        stmt.order_by(
+            PolicyAssignment.priority.desc(),
+            func.coalesce(PolicyAssignment.updated_at, PolicyAssignment.created_at).desc(),
+            PolicyAssignment.id.desc(),
+        )
+    ).all()
+
+    return [
+        GroupPolicyAssignmentOut(
+            id=str(a.id),
+            tenant_id=str(a.tenant_id),
+            group_id=str(a.group_id),
+            policy_id=str(a.policy_id),
+            policy_name=policy.name,
+            priority=int(a.priority),
+            mode=_status(a.mode) or "enforce",
+            active=bool(a.active),
+            created_at=a.created_at,
+            updated_at=a.updated_at,
+        )
+        for a, policy in rows
+    ]
+
+
+@router.put(
+    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    response_model=GroupPolicyAssignmentOut,
+    status_code=status.HTTP_200_OK,
+)
+def upsert_device_group_policy_assignment(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    policy_id: uuid.UUID,
+    payload: UpsertGroupPolicyAssignmentRequest,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> GroupPolicyAssignmentOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    if not group.is_active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group is inactive")
+    policy = _get_policy_or_404(db, tenant, policy_id)
+
+    try:
+        priority = int(payload.priority)
+    except Exception as exc:  # pragma: no cover - pydantic guards ints but be safe
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid priority"
+        ) from exc
+    if priority < 0 or priority > 10000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Priority must be between 0 and 10000"
+        )
+
+    try:
+        mode = AssignmentMode(str(payload.mode))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid assignment mode"
+        ) from exc
+
+    assignment = db.scalar(
+        select(PolicyAssignment).where(
+            PolicyAssignment.tenant_id == tenant.id,
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.policy_id == policy_id,
+        )
+    )
+
+    now = utcnow()
+    if assignment is None:
+        assignment = PolicyAssignment(
+            tenant_id=tenant.id,
+            group_id=group.id,
+            device_id=None,
+            policy_id=policy_id,
+            priority=priority,
+            mode=mode,
+            active=True if payload.active is None else bool(payload.active),
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(assignment)
+    else:
+        assignment.priority = priority
+        assignment.mode = mode
+        if payload.active is not None:
+            assignment.active = bool(payload.active)
+        assignment.updated_at = now
+        db.add(assignment)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Assignment violates target constraints",
+        )
+
+    db.refresh(assignment)
+    return GroupPolicyAssignmentOut(
+        id=str(assignment.id),
+        tenant_id=str(assignment.tenant_id),
+        group_id=str(assignment.group_id),
+        policy_id=str(assignment.policy_id),
+        policy_name=policy.name,
+        priority=int(assignment.priority),
+        mode=_status(assignment.mode) or "enforce",
+        active=bool(assignment.active),
+        created_at=assignment.created_at,
+        updated_at=assignment.updated_at,
+    )
+
+
+@router.delete(
+    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_device_group_policy_assignment(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    policy_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> Response:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    _get_policy_or_404(db, tenant, policy_id)
+
+    assignment = db.scalar(
+        select(PolicyAssignment).where(
+            PolicyAssignment.tenant_id == tenant.id,
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.policy_id == policy_id,
+        )
+    )
+    if assignment:
+        assignment.active = False
+        assignment.updated_at = utcnow()
+        db.add(assignment)
+        db.commit()
+    else:
+        db.commit()
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------
@@ -2724,26 +2956,7 @@ def list_device_assignments(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    # Keep ordering consistent with the policy compiler:
-    # priority DESC (higher wins), device targets before group targets at same priority,
-    # updated_at DESC (fallback created_at DESC), then assignment id DESC.
-    rows = (
-        db.query(PolicyAssignment, Policy)
-        .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(
-            PolicyAssignment.device_id == device.id,
-            PolicyAssignment.tenant_id == tenant.id,
-            Policy.tenant_id == tenant.id,
-        )
-        .order_by(
-            PolicyAssignment.priority.desc(),
-            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
-            PolicyAssignment.updated_at.desc(),
-            PolicyAssignment.created_at.desc(),
-            PolicyAssignment.id.desc(),
-        )
-        .all()
-    )
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
 
     out: list[PolicyAssignmentOut] = []
     for a, pol in rows:
@@ -3316,23 +3529,7 @@ def debug_device_bundle(
         raise HTTPException(status_code=404, detail="Device not found")
 
     # Assignments (ordered exactly like the compiler)
-    rows = (
-        db.query(PolicyAssignment, Policy)
-        .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(
-            PolicyAssignment.device_id == device.id,
-            PolicyAssignment.tenant_id == tenant.id,
-            Policy.tenant_id == tenant.id,
-        )
-        .order_by(
-            PolicyAssignment.priority.desc(),
-            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
-            PolicyAssignment.updated_at.desc(),
-            PolicyAssignment.created_at.desc(),
-            PolicyAssignment.id.desc(),
-        )
-        .all()
-    )
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
 
     assignments_out: list[PolicyAssignmentDebugOut] = []
     for a, pol in rows:
