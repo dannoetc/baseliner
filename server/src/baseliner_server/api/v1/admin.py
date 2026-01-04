@@ -218,7 +218,7 @@ def _ordered_device_assignments(
     assignment_target_clause = (
         or_(PolicyAssignment.device_id == device_id, PolicyAssignment.group_id.in_(group_ids))
         if group_ids
-        else (PolicyAssignment.device_id == device_id)
+        else PolicyAssignment.device_id == device_id
     )
 
     stmt = (
@@ -1313,8 +1313,7 @@ def list_device_group_policy_assignments(
     rows = db.execute(
         stmt.order_by(
             PolicyAssignment.priority.desc(),
-            PolicyAssignment.updated_at.desc(),
-            PolicyAssignment.created_at.desc(),
+            func.coalesce(PolicyAssignment.updated_at, PolicyAssignment.created_at).desc(),
             PolicyAssignment.id.desc(),
         )
     ).all()
