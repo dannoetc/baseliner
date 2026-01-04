@@ -88,6 +88,12 @@ class PowerShellScriptHandler:
     def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
         rid = str(res.get("id") or "").strip() or "powershell"
         name = res.get("name") or rid
+        ensure = str(res.get("ensure") or "present").strip().lower()
+
+        def is_compliant(exit_code: int) -> bool:
+            if ensure == "absent":
+                return exit_code != 0
+            return exit_code == 0
 
         # Detect can be inline script or a script path.
         detect_script = _pick_script(res, "detect", "script", "check", "test")
@@ -156,7 +162,7 @@ class PowerShellScriptHandler:
         else:
             det = run_ps_file(detect_path, timeout_s=detect_timeout_s)
             detect_kind = "file"
-        compliant_before = det.exit_code == 0
+        compliant_before = is_compliant(det.exit_code)
 
         evidence: dict[str, Any] = {
             "meta": {
@@ -176,9 +182,10 @@ class PowerShellScriptHandler:
                 "stderr": truncate(det.stderr),
             },
         }
-        status_detect = "ok" if det.exit_code == 0 else "fail"
+        status_detect = "ok" if compliant_before else "fail"
 
         if det.exit_code == 124:
+            status_detect = "fail"
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
@@ -260,8 +267,8 @@ class PowerShellScriptHandler:
             val = run_ps(detect_script, timeout_s=validate_timeout_s)
         else:
             val = run_ps_file(detect_path, timeout_s=validate_timeout_s)
-        compliant_after = val.exit_code == 0
-        status_validate = "ok" if val.exit_code == 0 else "fail"
+        compliant_after = is_compliant(val.exit_code)
+        status_validate = "ok" if compliant_after else "fail"
         evidence["validate"] = {
             "engine": val.engine,
             "exit_code": val.exit_code,
@@ -270,6 +277,7 @@ class PowerShellScriptHandler:
         }
 
         if val.exit_code == 124:
+            status_validate = "fail"
             success = False
             error = {
                 "type": "timeout",

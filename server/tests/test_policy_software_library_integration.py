@@ -354,3 +354,127 @@ def test_swlib_powershell_uses_script_refs_and_device_can_fetch_scripts(
     assert inst.status_code == 200, inst.text
     assert inst.headers.get("cache-control") == "no-store"
     assert "install" in inst.json().get("script", "")
+
+
+def test_swlib_powershell_absent_requires_uninstall(client: TestClient, db) -> None:
+    tenant = _create_tenant_with_admin(
+        db, name="t_pol_swlib_ps_abs", admin_key="t-pol-swlib-ps-abs"
+    )
+    headers = {"X-Admin-Key": "t-pol-swlib-ps-abs", "X-Tenant-ID": str(tenant.id)}
+
+    item_id = uuid.uuid4()
+    db.add(
+        SoftwareLibraryItem(
+            id=item_id,
+            scope=SoftwareLibraryScope.tenant,
+            tenant_id=tenant.id,
+            name="LOB App",
+            publisher="Acme",
+            category="lob",
+            source_type=SoftwareSourceType.powershell,
+            ps_script="Write-Output 'install'; exit 0",
+            detect_script="exit 0",
+            active=True,
+        )
+    )
+    db.commit()
+
+    policy = {
+        "name": "uses-lob-absent",
+        "description": "uses tenant powershell swlib item",
+        "schema_version": "1.0",
+        "document": {
+            "resources": [
+                {
+                    "type": "software.library_item",
+                    "id": str(item_id),
+                    "ensure": "absent",
+                }
+            ]
+        },
+        "is_active": True,
+    }
+
+    r = client.post("/api/v1/admin/policies", headers=headers, json=policy)
+    assert r.status_code == 422, r.text
+    detail = r.json().get("detail")
+    assert isinstance(detail, dict)
+    messages = [er.get("message", "") for er in detail.get("errors", []) if isinstance(er, dict)]
+    assert any("uninstall" in msg for msg in messages)
+
+
+def test_swlib_powershell_absent_uses_uninstall_and_sets_ensure(client: TestClient, db) -> None:
+    tenant = _create_tenant_with_admin(
+        db, name="t_pol_swlib_ps_abs_ok", admin_key="t-pol-swlib-ps-abs-ok"
+    )
+    headers = {"X-Admin-Key": "t-pol-swlib-ps-abs-ok", "X-Tenant-ID": str(tenant.id)}
+
+    item_id = uuid.uuid4()
+    db.add(
+        SoftwareLibraryItem(
+            id=item_id,
+            scope=SoftwareLibraryScope.tenant,
+            tenant_id=tenant.id,
+            name="LOB App",
+            publisher="Acme",
+            category="lob",
+            source_type=SoftwareSourceType.powershell,
+            ps_script="Write-Output 'install'; exit 0",
+            ps_uninstall_script="Write-Output 'uninstall'; exit 0",
+            detect_script="exit 0",
+            install_timeout_seconds=30,
+            active=True,
+        )
+    )
+    db.commit()
+
+    policy = {
+        "name": "removes-lob",
+        "description": "removes tenant powershell swlib item",
+        "schema_version": "1.0",
+        "document": {
+            "resources": [
+                {
+                    "type": "software.library_item",
+                    "id": str(item_id),
+                    "ensure": "absent",
+                }
+            ]
+        },
+        "is_active": True,
+    }
+
+    r = client.post("/api/v1/admin/policies", headers=headers, json=policy)
+    assert r.status_code == 200, r.text
+
+    tok = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    assert tok.status_code == 200, tok.text
+    enroll = client.post(
+        "/api/v1/enroll",
+        headers=headers,
+        json=_make_enroll_payload(tok.json()["token"], device_key="SWLIB-PS-ABS-1"),
+    )
+    assert enroll.status_code == 200, enroll.text
+    device = enroll.json()
+
+    assign = client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={
+            "device_id": device["device_id"],
+            "policy_name": "removes-lob",
+            "priority": 10,
+            "mode": "enforce",
+        },
+    )
+    assert assign.status_code == 200, assign.text
+
+    eff = client.get("/api/v1/device/policy", headers=_device_headers(device["device_token"]))
+    assert eff.status_code == 200, eff.text
+    resources = eff.json()["effective_policy"]["document"]["resources"]
+
+    ps = next((r for r in resources if r.get("type") == "script.powershell"), None)
+    assert ps is not None
+    assert ps.get("ensure") == "absent"
+    assert isinstance(ps.get("remediate_ref"), dict)
+    assert ps.get("remediate_ref", {}).get("kind") == "uninstall"
