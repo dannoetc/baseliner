@@ -1,0 +1,14 @@
+.needsAttentionTitle {
+    font-weight: 700;
+    font-size: 1.125rem;
+    /* 18px */
+    line-height: 1.08rem;
+    /* 17.28px */
+}
+
+@media (max-width:48em) {
+    .needsAttentionTitle {
+        font-size: 1rem;
+        /* 16px */
+    }
+}

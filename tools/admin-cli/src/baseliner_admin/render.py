@@ -201,6 +201,56 @@ def render_device_tokens_list(
     console.print(t)
 
 
+def render_device_groups_list(
+    console: Console, payload: dict[str, Any], *, title: str = "Device groups"
+) -> None:
+    items = payload.get("items") or []
+    t = Table(title=title)
+    t.add_column("id", overflow="fold")
+    t.add_column("name")
+    t.add_column("active")
+    t.add_column("description", overflow="fold")
+    t.add_column("created_at", overflow="fold")
+    t.add_column("updated_at", overflow="fold")
+
+    for g in items:
+        t.add_row(
+            str(g.get("id") or ""),
+            str(g.get("name") or ""),
+            "yes" if g.get("active") else "no",
+            _trunc(str(g.get("description") or ""), 80),
+            str(g.get("created_at") or ""),
+            str(g.get("updated_at") or ""),
+        )
+    console.print(t)
+
+
+def render_device_group_memberships(
+    console: Console, payload: Any, *, title: str = "Memberships"
+) -> None:
+    items = []
+    if isinstance(payload, dict):
+        items = payload.get("items") or []
+    elif isinstance(payload, list):
+        items = payload
+
+    t = Table(title=title)
+    t.add_column("device_id", overflow="fold")
+    t.add_column("device_key", overflow="fold")
+    t.add_column("created_at", overflow="fold")
+
+    for m in items:
+        if not isinstance(m, dict):
+            continue
+        t.add_row(
+            str(m.get("device_id") or ""),
+            str(m.get("device_key") or ""),
+            str(m.get("created_at") or ""),
+        )
+
+    console.print(t)
+
+
 def render_enroll_tokens_list(
     console: Console,
     payload: dict[str, Any],

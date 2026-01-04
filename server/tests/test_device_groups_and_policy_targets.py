@@ -182,6 +182,30 @@ def test_device_group_members_endpoint_removed(client, db):
     assert r.status_code == 404
 
 
+def test_device_group_membership_cross_tenant_rejected(client, db):
+    tenant_id = DEFAULT_TENANT_ID
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups",
+        json={"name": "cross-tenant", "description": None},
+    )
+    assert r.status_code == 200
+    group_id = r.json()["id"]
+
+    other_tenant = uuid.uuid4()
+    other_device = _create_device(db, key="OTHER-TENANT", tenant_id=other_tenant)
+    db.commit()
+
+    r = client.post(
+        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        json={"device_ids": [str(other_device.id)]},
+    )
+    assert r.status_code == 404
+
+    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    assert r.status_code == 200
+    assert r.json() == []
+
+
 def test_policy_resolution_prefers_device_assignment(db):
     device = _create_device(db, key="RESOLVE-DEVICE")
     group = DeviceGroup(
@@ -313,3 +337,52 @@ def test_group_assignment_applies_when_no_device_assignment(db):
 
     snap = compile_effective_policy(db, device)
     assert _first_resource_name(snap) == "FROM-GROUP"
+
+
+def test_admin_list_device_assignments_ordering_matches_compiler(
+    client, db, assignment_ordering_scenario
+):
+    device = assignment_ordering_scenario["device"]
+    expected_ids = assignment_ordering_scenario["expected_order_ids"]
+    assignments_by_id = assignment_ordering_scenario["assignments_by_id"]
+
+    expected_policy_ids = [str(assignments_by_id[i].policy_id) for i in expected_ids]
+    expected_priorities = [int(assignments_by_id[i].priority) for i in expected_ids]
+
+    resp = client.get(f"/api/v1/admin/devices/{device.id}/assignments")
+    assert resp.status_code == 200
+    body = resp.json()
+    assignments = body["assignments"]
+
+    assert len(assignments) == len(expected_ids)
+    assert [a["policy_id"] for a in assignments] == expected_policy_ids
+    assert [a["priority"] for a in assignments] == expected_priorities
+
+    snap = compile_effective_policy(db, device)
+    compile_assignments = snap.meta.get("compile", {}).get("assignments") or []
+
+    assert [str(a["policy_id"]) for a in compile_assignments] == expected_policy_ids
+    assert [a["target_type"] for a in compile_assignments] == assignment_ordering_scenario[
+        "expected_target_types"
+    ]
+
+
+def test_admin_debug_device_bundle_assignment_ordering_matches_compiler(
+    client, assignment_ordering_scenario
+):
+    device = assignment_ordering_scenario["device"]
+    expected_ids = assignment_ordering_scenario["expected_order_ids"]
+    assignments_by_id = assignment_ordering_scenario["assignments_by_id"]
+
+    resp = client.get(f"/api/v1/admin/devices/{device.id}/debug")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assignments = payload["assignments"]
+
+    assert [a["assignment_id"] for a in assignments] == [str(i) for i in expected_ids]
+
+    resolved_target_types = [
+        "device" if assignments_by_id[uuid.UUID(a["assignment_id"])].device_id else "device_group"
+        for a in assignments
+    ]
+    assert resolved_target_types == assignment_ordering_scenario["expected_target_types"]

@@ -46,6 +46,12 @@ Database downgrades are **not supported**. If a release needs to be rolled back,
 known-good backup and redeploy the prior app version. For forward fixes, ship a new migration
 that repairs data/schema rather than attempting `alembic downgrade`.
 
+## Post-deploy repair reminder
+
+After deploying a new API image, run `alembic upgrade head` from the API container. The migration
+pipeline is idempotent and will repair any drift even if the database already reports the previous
+head.
+
 ## Pre-deploy checklist
 
 - **Backups**: Automated logical backups scheduled, monitored, and stored off-host with retention

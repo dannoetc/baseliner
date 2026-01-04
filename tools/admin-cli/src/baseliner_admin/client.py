@@ -338,5 +338,90 @@ class BaselinerAdminClient:
             params["status"] = status
         return self.request("GET", "/api/v1/admin/enroll-tokens", params=params)
 
+    # ---- Device group helpers ----
+
+    def device_groups_list(self, tenant_id: str | None = None) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request("GET", f"/api/v1/tenants/{tenant}/device-groups")
+
+    def device_groups_create(
+        self,
+        *,
+        tenant_id: str | None = None,
+        name: str,
+        description: str | None = None,
+        active: bool | None = None,
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        payload: dict[str, Any] = {"name": name, "description": description}
+        if active is not None:
+            payload["active"] = bool(active)
+        return self.request("POST", f"/api/v1/tenants/{tenant}/device-groups", json_body=payload)
+
+    def device_groups_get(self, *, tenant_id: str | None = None, group_id: str) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request("GET", f"/api/v1/tenants/{tenant}/device-groups/{group_id}")
+
+    def device_groups_update(
+        self,
+        *,
+        tenant_id: str | None = None,
+        group_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        active: bool | None = None,
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        payload: dict[str, Any] = {}
+        if name is not None:
+            payload["name"] = name
+        if description is not None:
+            payload["description"] = description
+        if active is not None:
+            payload["active"] = bool(active)
+        return self.request(
+            "PATCH", f"/api/v1/tenants/{tenant}/device-groups/{group_id}", json_body=payload
+        )
+
+    def device_group_memberships_list(self, *, tenant_id: str | None = None, group_id: str) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request("GET", f"/api/v1/tenants/{tenant}/device-groups/{group_id}/memberships")
+
+    def device_group_memberships_add(
+        self, *, tenant_id: str | None = None, group_id: str, device_ids: list[str]
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request(
+            "POST",
+            f"/api/v1/tenants/{tenant}/device-groups/{group_id}/memberships",
+            json_body={"device_ids": list(device_ids)},
+        )
+
+    def device_group_membership_remove(
+        self, *, tenant_id: str | None = None, group_id: str, device_id: str
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request(
+            "DELETE",
+            f"/api/v1/tenants/{tenant}/device-groups/{group_id}/memberships/{device_id}",
+        )
+
+    def policy_assign_target(self, payload: Mapping[str, Any]) -> Any:
+        return self.request("POST", "/api/v1/admin/assign-policy-target", json_body=dict(payload))
+
     def enroll_tokens_revoke(self, token_id: str) -> Any:
         return self.request("POST", f"/api/v1/admin/enroll-tokens/{token_id}/revoke", json_body={})
