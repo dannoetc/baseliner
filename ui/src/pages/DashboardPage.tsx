@@ -1,6 +1,5 @@
 import type React from 'react'
 import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, MantineTheme } from '@mantine/core'
-import { rem as mantineRem } from '@mantine/core'
 import { createStyles } from '@mantine/styles'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
@@ -46,7 +45,7 @@ const useStyles = createStyles((theme: any) => ({
     fontSize: rem(18),
     lineHeight: 1.08,
     // responsive override //
-    [theme.breakpoints.down('sm')]: {
+    [theme.fm.smallerThan('sm')]: {
       fontSize: rem(16),
     },
   },
@@ -415,6 +414,7 @@ function ViewAllButton({
 }
 
 export default function DashboardPage() {
+  const { classes } = useStyles()
   return (
     <Stack gap="lg">
       <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg" verticalSpacing="lg">
@@ -448,17 +448,7 @@ export default function DashboardPage() {
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
         <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
           <Group justify="space-between" mb="sm" wrap="nowrap">
-            <Text
-              fw={700}
-              sx={(theme: any) => ({
-                fontSize: rem(18),
-                [theme.fn.smallerThan('sm')]: {
-                  fontSize: rem(16),
-                },
-              })}
-            >
-              Needs Attention
-            </Text>
+            <Text className={classes.needsAttention}>Needs Attention</Text>
             <ViewAllButton to="/devices">View all ›</ViewAllButton>
           </Group>
 
