@@ -1,5 +1,5 @@
-import type React from 'react'
-import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, MantineTheme } from '@mantine/core'
+import type { ReactNode } from 'react'
+import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, } from '@mantine/core'
 import classes from './DashboardPage.module.css'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
@@ -168,7 +168,7 @@ function MiniRing({
   return (
     <Box style={{ width: size, height: size, position: 'relative' }}>
       <Doughnut data={data} options={options} width={size} height={size} />
-      <Text fw={800} ta="center" fz={18} c="gray.9" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+      <Text fw={600} ta="center" fz={18} c="gray.8" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
         {labelValue}
       </Text>
     </Box>
@@ -186,8 +186,8 @@ function KpiCard({
   title: string
   value: string
   subtitle?: string
-  right: React.ReactNode
-  subtitleAccent?: React.ReactNode
+  right: ReactNode
+  subtitleAccent?: ReactNode
   tone?: 'default' | 'devices'
 }) {
   const isDevices = tone === 'devices'
@@ -211,7 +211,7 @@ function KpiCard({
             <Text fw={800} fz={32} lh={1}>
               {value}
             </Text>
-            <Text fz={18} c="gray.9" fw={500}>
+            <Text fz={18} c="gray.8" fw={600}>
               {title}
             </Text>
           </Group>
@@ -381,7 +381,7 @@ function ViewAllButton({
   children,
 }: {
   to: string
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
     <Button
@@ -453,7 +453,7 @@ export default function DashboardPage() {
               list: { gap: rem(8) },
               tab: {
                 height: rem(32),
-                paddinInline: rem(14),
+                paddingInline: rem(14),
                 fontSize: rem(13),
                 fontWeight: 600,
               },
@@ -467,7 +467,7 @@ export default function DashboardPage() {
             </Tabs.List>
 
             <Tabs.Panel value="all" pt="sm">
-              <ScrollArea h={260} type="auto">
+              <ScrollArea mah={220} type="auto" offsetScrollbars>
                 <Table
                   verticalSpacing="md"
                   styles={{
@@ -574,7 +574,6 @@ export default function DashboardPage() {
                     <Table.Td>
                       <Badge
                         radius="sm"
-                        size='md'
                         variant="filled"
                         styles={{
                           root: { height: rem(22), paddingInline: rem(10) },
