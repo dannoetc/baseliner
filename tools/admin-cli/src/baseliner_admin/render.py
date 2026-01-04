@@ -203,7 +203,7 @@ def render_device_groups_list(
 def render_device_group_memberships(
     console: Console, payload: Any, *, title: str = "Memberships"
 ) -> None:
-    items: list[dict[str, Any]] = []
+    items = []
     if isinstance(payload, dict):
         items = payload.get("items") or []
     elif isinstance(payload, list):
