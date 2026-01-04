@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from sqlalchemy import and_, case, desc, func, or_, select
+from sqlalchemy import and_, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -198,6 +198,56 @@ def _status(v: Any) -> Optional[str]:
     if v is None:
         return None
     return v.value if hasattr(v, "value") else str(v)
+
+
+def _ordered_device_assignments(
+    db: TenantScopedSession, *, tenant_id: uuid.UUID, device_id: uuid.UUID
+) -> list[tuple[PolicyAssignment, Policy]]:
+    group_rows = db.execute(
+        select(DeviceGroupMembership.group_id)
+        .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
+        .where(
+            DeviceGroupMembership.device_id == device_id,
+            DeviceGroupMembership.tenant_id == tenant_id,
+            DeviceGroup.tenant_id == tenant_id,
+            DeviceGroup.is_active.is_(True),
+        )
+    ).all()
+    group_ids = [r[0] for r in group_rows if r[0] is not None]
+
+    assignment_target_clause = (
+        or_(PolicyAssignment.device_id == device_id, PolicyAssignment.group_id.in_(group_ids))
+        if group_ids
+        else (PolicyAssignment.device_id == device_id)
+    )
+
+    stmt = (
+        select(PolicyAssignment, Policy)
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
+        .where(
+            assignment_target_clause,
+            PolicyAssignment.tenant_id == tenant_id,
+            PolicyAssignment.active.is_(True),
+            Policy.tenant_id == tenant_id,
+            Policy.is_active.is_(True),
+        )
+    )
+
+    rows = list(db.execute(stmt).all())
+
+    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
+        assignment, _policy = row
+        ts = assignment.updated_at or assignment.created_at
+        device_first = 0 if assignment.device_id is not None else 1
+        return (
+            -assignment.priority,
+            device_first,
+            -(ts.timestamp() if ts else 0.0),
+            -assignment.id.int,
+        )
+
+    rows.sort(key=_sort_key)
+    return rows
 
 
 def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
@@ -2914,26 +2964,7 @@ def list_device_assignments(
     if not device:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    # Keep ordering consistent with the policy compiler:
-    # priority DESC (higher wins), device targets before group targets at same priority,
-    # updated_at DESC (fallback created_at DESC), then assignment id DESC.
-    rows = (
-        db.query(PolicyAssignment, Policy)
-        .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(
-            PolicyAssignment.device_id == device.id,
-            PolicyAssignment.tenant_id == tenant.id,
-            Policy.tenant_id == tenant.id,
-        )
-        .order_by(
-            PolicyAssignment.priority.desc(),
-            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
-            PolicyAssignment.updated_at.desc(),
-            PolicyAssignment.created_at.desc(),
-            PolicyAssignment.id.desc(),
-        )
-        .all()
-    )
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
 
     out: list[PolicyAssignmentOut] = []
     for a, pol in rows:
@@ -3506,23 +3537,7 @@ def debug_device_bundle(
         raise HTTPException(status_code=404, detail="Device not found")
 
     # Assignments (ordered exactly like the compiler)
-    rows = (
-        db.query(PolicyAssignment, Policy)
-        .join(Policy, Policy.id == PolicyAssignment.policy_id)
-        .filter(
-            PolicyAssignment.device_id == device.id,
-            PolicyAssignment.tenant_id == tenant.id,
-            Policy.tenant_id == tenant.id,
-        )
-        .order_by(
-            PolicyAssignment.priority.desc(),
-            case((PolicyAssignment.device_id.isnot(None), 1), else_=0).desc(),
-            PolicyAssignment.updated_at.desc(),
-            PolicyAssignment.created_at.desc(),
-            PolicyAssignment.id.desc(),
-        )
-        .all()
-    )
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
 
     assignments_out: list[PolicyAssignmentDebugOut] = []
     for a, pol in rows:
