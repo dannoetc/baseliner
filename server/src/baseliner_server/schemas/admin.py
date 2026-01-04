@@ -117,6 +117,25 @@ class RemoveAssignmentResponse(BaseModel):
     removed: int
 
 
+class GroupPolicyAssignmentOut(BaseModel):
+    id: str
+    tenant_id: str
+    group_id: str
+    policy_id: str
+    policy_name: str
+    priority: int
+    mode: str
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class UpsertGroupPolicyAssignmentRequest(BaseModel):
+    priority: int
+    mode: str
+    active: bool | None = None
+
+
 class DeviceGroupCreateRequest(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=200)]
     description: Annotated[str | None, Field(max_length=2000)] = None
@@ -312,6 +331,8 @@ __all__ = [
     "DeviceAssignmentsResponse",
     "ClearAssignmentsResponse",
     "RemoveAssignmentResponse",
+    "GroupPolicyAssignmentOut",
+    "UpsertGroupPolicyAssignmentRequest",
     "DeviceGroupCreateRequest",
     "DeviceGroupUpdateRequest",
     "DeviceGroupOut",
