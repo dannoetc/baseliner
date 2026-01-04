@@ -55,7 +55,9 @@ class PowerShellScriptHandler:
         remediate_script = _pick_script(res, "remediate", "remediation", "fix", "remediate_script")
 
         detect_path = res.get("detect_path")
-        remediate_path = res.get("remediate_path") or res.get("remediation_path") or res.get("fix_path")
+        remediate_path = (
+            res.get("remediate_path") or res.get("remediation_path") or res.get("fix_path")
+        )
 
         detect_timeout_s = _pick_timeout(
             res,
@@ -196,7 +198,10 @@ class PowerShellScriptHandler:
                 "status_validate": "skip",
                 "evidence": {
                     **evidence,
-                    "error": {"type": "missing_remediate", "message": "missing remediate script/path"},
+                    "error": {
+                        "type": "missing_remediate",
+                        "message": "missing remediate script/path",
+                    },
                 },
             }
             return ItemResult(item=item, logs=[], success=False)
@@ -232,7 +237,10 @@ class PowerShellScriptHandler:
                 "status_detect": status_detect,
                 "status_remediate": "fail",
                 "status_validate": "skip",
-                "evidence": {**evidence, "error": {"type": "timeout", "message": "remediate script timed out"}},
+                "evidence": {
+                    **evidence,
+                    "error": {"type": "timeout", "message": "remediate script timed out"},
+                },
             }
             return ItemResult(item=item, logs=[], success=False)
 
@@ -258,7 +266,10 @@ class PowerShellScriptHandler:
             success = False
             error = {"type": "timeout", "message": "validate script timed out"}
         elif not success:
-            error = {"type": "validation_failed", "message": "remediation did not result in compliance"}
+            error = {
+                "type": "validation_failed",
+                "message": "remediation did not result in compliance",
+            }
 
         item = {
             "resource_type": self.resource_type,
