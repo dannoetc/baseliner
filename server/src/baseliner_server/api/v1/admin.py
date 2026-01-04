@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -231,22 +231,15 @@ def _ordered_device_assignments(
             Policy.tenant_id == tenant_id,
             Policy.is_active.is_(True),
         )
+        .order_by(
+            PolicyAssignment.priority.desc(),
+            case((PolicyAssignment.device_id.isnot(None), 0), else_=1).asc(),
+            func.coalesce(PolicyAssignment.updated_at, PolicyAssignment.created_at).desc(),
+            PolicyAssignment.id.desc(),
+        )
     )
 
     rows = list(db.execute(stmt).all())
-
-    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
-        assignment, _policy = row
-        ts = assignment.updated_at or assignment.created_at
-        device_first = 0 if assignment.device_id is not None else 1
-        return (
-            -assignment.priority,
-            device_first,
-            -(ts.timestamp() if ts else 0.0),
-            -assignment.id.int,
-        )
-
-    rows.sort(key=_sort_key)
     return rows
 
 
