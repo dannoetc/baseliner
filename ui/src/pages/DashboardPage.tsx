@@ -39,18 +39,6 @@ ChartJS.register(
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
 
-const useStyles = createStyles((theme: any) => ({
-  needsAttention: {
-    fontWeight: 700,
-    fontSize: rem(18),
-    lineHeight: 1.08,
-    // responsive override //
-    [theme.fm.smallerThan('sm')]: {
-      fontSize: rem(16),
-    },
-  },
-}))
-
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
   const max = Math.max(...dataPoints) + 2
