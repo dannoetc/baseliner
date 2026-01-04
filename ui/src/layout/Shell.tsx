@@ -71,7 +71,7 @@ type NavItem = { label: string; icon: ElementType; to: string }
 const navItems: NavItem[] = [
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
-  { label: 'Runs', icon: IconPlayerPlay, to: '/runs' },
+  { label: 'Logs', icon: IconPlayerPlay, to: '/logs' },
   { label: 'Reports', icon: IconReportAnalytics, to: '/reports' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]

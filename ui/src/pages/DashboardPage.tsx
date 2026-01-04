@@ -1,5 +1,7 @@
 import type React from 'react'
-import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem } from '@mantine/core'
+import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, MantineTheme } from '@mantine/core'
+import { rem as mantineRem } from '@mantine/core'
+import { createStyles } from '@mantine/styles'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
   Chart as ChartJS,
@@ -20,6 +22,7 @@ import {
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
 
+
 ChartJS.register(
   CategoryScale,
   LinearScale,
@@ -36,6 +39,18 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
+
+const useStyles = createStyles((theme: any) => ({
+  needsAttention: {
+    fontWeight: 700,
+    fontSize: rem(18),
+    lineHeight: 1.08,
+    // responsive override //
+    [theme.breakpoints.down('sm')]: {
+      fontSize: rem(16),
+    },
+  },
+}))
 
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
@@ -433,7 +448,17 @@ export default function DashboardPage() {
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="lg">
         <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
           <Group justify="space-between" mb="sm" wrap="nowrap">
-            <Text fw={700} size="lg">Needs Attention</Text>
+            <Text
+              fw={700}
+              sx={(theme: any) => ({
+                fontSize: rem(18),
+                [theme.fn.smallerThan('sm')]: {
+                  fontSize: rem(16),
+                },
+              })}
+            >
+              Needs Attention
+            </Text>
             <ViewAllButton to="/devices">View all ›</ViewAllButton>
           </Group>
 
