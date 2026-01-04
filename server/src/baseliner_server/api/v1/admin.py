@@ -213,6 +213,7 @@ def _ordered_device_assignments(
             DeviceGroup.is_active.is_(True),
         )
     ).all()
+
     group_ids = [r[0] for r in group_rows if r[0] is not None]
 
     assignment_target_clause = (
@@ -239,8 +240,7 @@ def _ordered_device_assignments(
         )
     )
 
-    rows = list(db.execute(stmt).all())
-    return rows
+    return db.execute(stmt).all()
 
 
 def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
