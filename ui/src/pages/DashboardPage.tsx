@@ -468,44 +468,46 @@ export default function DashboardPage() {
 
             <Tabs.Panel value="all" pt="sm">
               <ScrollArea mah={220} type="auto" offsetScrollbars>
-                <Table
-                  verticalSpacing="md"
-                  styles={{
-                    th: { fontSize: rem(13), fontWeight: 700 },
-                    td: { fontSize: rem(14) },
-                  }}
-                >
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Device</Table.Th>
-                      <Table.Th>Reason</Table.Th>
-                      <Table.Th>Severity</Table.Th>
-                      <Table.Th>Last Seen</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {[
-                      { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
-                      { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
-                      { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
-                      { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
-                      { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
-                      { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
-                    ].map((row, idx) => (
-                      <Table.Tr key={idx}>
-                        <Table.Td>
-                          <Group gap={10}>
-                            <DevicePill n={row.pill} />
-                            <Text fw={600}>{row.device}</Text>
-                          </Group>
-                        </Table.Td>
-                        <Table.Td c="gray.8">{row.reason}</Table.Td>
-                        <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
-                        <Table.Td c="gray.7">{row.seen}</Table.Td>
+                <Box pb="sm">
+                  <Table
+                    verticalSpacing="md"
+                    styles={{
+                      th: { fontSize: rem(13), fontWeight: 700 },
+                      td: { fontSize: rem(14) },
+                    }}
+                  >
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Reason</Table.Th>
+                        <Table.Th>Severity</Table.Th>
+                        <Table.Th>Last Seen</Table.Th>
                       </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {[
+                        { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
+                        { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
+                        { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
+                        { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
+                        { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
+                        { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
+                      ].map((row, idx) => (
+                        <Table.Tr key={idx}>
+                          <Table.Td>
+                            <Group gap={10}>
+                              <DevicePill n={row.pill} />
+                              <Text fw={600}>{row.device}</Text>
+                            </Group>
+                          </Table.Td>
+                          <Table.Td c="gray.8">{row.reason}</Table.Td>
+                          <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
+                          <Table.Td c="gray.7">{row.seen}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Box>
               </ScrollArea>
             </Tabs.Panel>
           </Tabs>
