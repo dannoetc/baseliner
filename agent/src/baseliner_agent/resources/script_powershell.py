@@ -3,8 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import run_ps, run_ps_file
-from baseliner_agent.results import ItemResult, Status
 
 
 def truncate(s: str, n: int = 2000) -> str:
@@ -55,9 +55,7 @@ class PowerShellScriptHandler:
         remediate_script = _pick_script(res, "remediate", "remediation", "fix", "remediate_script")
 
         detect_path = res.get("detect_path")
-        remediate_path = (
-            res.get("remediate_path") or res.get("remediation_path") or res.get("fix_path")
-        )
+        remediate_path = res.get("remediate_path") or res.get("remediation_path") or res.get("fix_path")
 
         detect_timeout_s = _pick_timeout(
             res,
@@ -92,7 +90,7 @@ class PowerShellScriptHandler:
                     "error": {"type": "missing_detect", "message": "missing detect script/path"}
                 },
             }
-            return ItemResult(success=False, status=Status.error, item=item)
+            return ItemResult(item=item, logs=[], success=False)
 
         # Detect
         detect_kind = "inline"
@@ -125,7 +123,7 @@ class PowerShellScriptHandler:
                     "error": {"type": "timeout", "message": "detect script timed out"},
                 },
             }
-            return ItemResult(success=False, status=Status.error, item=item)
+            return ItemResult(item=item, logs=[], success=False)
 
         compliant_before = is_compliant(det.exit_code)
         status_detect = "ok" if compliant_before else "fail"
@@ -162,7 +160,7 @@ class PowerShellScriptHandler:
                 "status_validate": "skip",
                 "evidence": evidence,
             }
-            return ItemResult(success=True, status=Status.ok, item=item)
+            return ItemResult(item=item, logs=[], success=True)
 
         # If not enforce, stop after detect.
         if str(mode or "").lower() != "enforce":
@@ -180,7 +178,7 @@ class PowerShellScriptHandler:
                 "status_validate": "skip",
                 "evidence": evidence,
             }
-            return ItemResult(success=False, status=Status.fail, item=item)
+            return ItemResult(item=item, logs=[], success=False)
 
         # Remediate requires inline script or a file path.
         if not remediate_script and not isinstance(remediate_path, (str, Path)):
@@ -198,13 +196,10 @@ class PowerShellScriptHandler:
                 "status_validate": "skip",
                 "evidence": {
                     **evidence,
-                    "error": {
-                        "type": "missing_remediate",
-                        "message": "missing remediate script/path",
-                    },
+                    "error": {"type": "missing_remediate", "message": "missing remediate script/path"},
                 },
             }
-            return ItemResult(success=False, status=Status.fail, item=item)
+            return ItemResult(item=item, logs=[], success=False)
 
         remediate_kind = "inline"
         if remediate_script:
@@ -237,12 +232,9 @@ class PowerShellScriptHandler:
                 "status_detect": status_detect,
                 "status_remediate": "fail",
                 "status_validate": "skip",
-                "evidence": {
-                    **evidence,
-                    "error": {"type": "timeout", "message": "remediate script timed out"},
-                },
+                "evidence": {**evidence, "error": {"type": "timeout", "message": "remediate script timed out"}},
             }
-            return ItemResult(success=False, status=Status.fail, item=item)
+            return ItemResult(item=item, logs=[], success=False)
 
         # Validate (re-run detect)
         if detect_script:
@@ -266,10 +258,7 @@ class PowerShellScriptHandler:
             success = False
             error = {"type": "timeout", "message": "validate script timed out"}
         elif not success:
-            error = {
-                "type": "validation_failed",
-                "message": "remediation did not result in compliance",
-            }
+            error = {"type": "validation_failed", "message": "remediation did not result in compliance"}
 
         item = {
             "resource_type": self.resource_type,
@@ -285,4 +274,4 @@ class PowerShellScriptHandler:
             "status_validate": status_validate,
             "evidence": evidence if error is None else {**evidence, "error": error},
         }
-        return ItemResult(success=success, status=Status.ok if success else Status.fail, item=item)
+        return ItemResult(item=item, logs=[], success=success)
