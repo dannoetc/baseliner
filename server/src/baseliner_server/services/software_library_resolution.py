@@ -102,27 +102,36 @@ def validate_policy_software_library_refs(
             )
             continue
 
-        ensure = str(res.get("ensure") or "present").strip().lower()
-        if item.source_type == SoftwareSourceType.powershell and ensure == "absent":
-            errors.append(
-                {
-                    "path": f"{path_prefix}.ensure",
-                    "message": "powershell software library items do not support ensure=absent yet",
-                }
-            )
-
         if item.source_type == SoftwareSourceType.powershell:
-            if not item.ps_script:
-                errors.append(
-                    {
-                        "path": f"{path_prefix}",
-                        "message": "powershell software library item missing ps_script",
-                    }
-                )
-            if not item.detect_script:
-                warnings.append(
-                    f"{path_prefix}: powershell software library item has no detect_script; compilation will use a default"  # noqa: E501
-                )
+            ensure = str(res.get("ensure") or "present").strip().lower()
+
+            if ensure == "absent":
+                if not item.ps_uninstall_script:
+                    errors.append(
+                        {
+                            "path": f"{path_prefix}.ensure",
+                            "message": "ensure=absent requires an uninstall script for powershell software library items",
+                        }
+                    )
+                if not item.detect_script:
+                    errors.append(
+                        {
+                            "path": f"{path_prefix}.ensure",
+                            "message": "ensure=absent requires a detect_script for powershell software library items",
+                        }
+                    )
+            else:
+                if not item.ps_script:
+                    errors.append(
+                        {
+                            "path": f"{path_prefix}",
+                            "message": "powershell software library item missing ps_script",
+                        }
+                    )
+                if not item.detect_script:
+                    warnings.append(
+                        f"{path_prefix}: powershell software library item has no detect_script; compilation will use a default"  # noqa: E501
+                    )
 
     return errors, warnings
 
@@ -207,8 +216,21 @@ def expand_software_library_resource(
         "name": item.name,
         "timeout_seconds": timeout,
         "detect_ref": {"id": str(item.id), "kind": "detect", "sha256": _sha256(detect_script)},
-        "remediate_ref": {"id": str(item.id), "kind": "install", "sha256": _sha256(install_script)},
+        "ensure": ensure,
     }
+
+    if ensure == "absent":
+        expanded_ps["remediate_ref"] = {
+            "id": str(item.id),
+            "kind": "uninstall",
+            "sha256": _sha256(uninstall_script),
+        }
+    else:
+        expanded_ps["remediate_ref"] = {
+            "id": str(item.id),
+            "kind": "install",
+            "sha256": _sha256(install_script),
+        }
 
     if uninstall_script:
         expanded_ps["uninstall_ref"] = {
