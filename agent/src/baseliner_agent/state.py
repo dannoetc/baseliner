@@ -155,7 +155,9 @@ class AgentState:
         installed = get_installed_agent_version()
         stored = normalize_version(data.get("agent_version"))
 
-        st.agent_version = installed or stored or normalize_version(st.agent_version) or st.agent_version
+        st.agent_version = (
+            installed or stored or normalize_version(st.agent_version) or st.agent_version
+        )
         return st
 
     def save(self, state_dir: str | Path) -> None:
@@ -169,7 +171,9 @@ class AgentState:
         )
 
         self.agent_version = (
-            get_installed_agent_version() or normalize_version(self.agent_version) or self.agent_version
+            get_installed_agent_version()
+            or normalize_version(self.agent_version)
+            or self.agent_version
         )
 
         payload = asdict(self)
