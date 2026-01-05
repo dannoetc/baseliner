@@ -1,5 +1,4 @@
 import { createTheme, rem } from '@mantine/core';
-import { variant } from '@mantine/styles/lib/theme/functions/fns/variant/variant';
 
 export const theme = createTheme({
   primaryColor: 'olive',

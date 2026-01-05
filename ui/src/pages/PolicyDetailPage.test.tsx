@@ -1,0 +1,104 @@
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MantineProvider } from '@mantine/core'
+import PolicyDetailPage from './PolicyDetailPage'
+
+const mocks = vi.hoisted(() => ({
+  listGlobalSoftwareLibrary: vi.fn(),
+  listTenantSoftwareLibrary: vi.fn(),
+  getSoftwareLibraryItem: vi.fn()
+}))
+
+vi.mock('../lib/api', () => ({
+  api: {
+    listPolicies: vi.fn(),
+    getPolicy: vi.fn(),
+    upsertPolicy: vi.fn(),
+    listGlobalSoftwareLibrary: mocks.listGlobalSoftwareLibrary,
+    listTenantSoftwareLibrary: mocks.listTenantSoftwareLibrary,
+    getSoftwareLibraryItem: mocks.getSoftwareLibraryItem
+  }
+}))
+
+vi.mock('../lib/auth', () => ({
+  loadSession: () => ({ apiBaseUrl: 'http://example.com', adminKey: 'key', tenantId: 'tenant-1' })
+}))
+
+afterEach(() => {
+  cleanup()
+  mocks.listGlobalSoftwareLibrary.mockReset()
+  mocks.listTenantSoftwareLibrary.mockReset()
+  mocks.getSoftwareLibraryItem.mockReset()
+})
+
+const libraryItem = {
+  id: 'item-123',
+  scope: 'tenant',
+  tenant_id: 'tenant-1',
+  name: 'Example App',
+  publisher: null,
+  category: null,
+  source_type: 'powershell',
+  winget_id: null,
+  winget_source: null,
+  winget_version: null,
+  install_timeout_seconds: null,
+  last_validated_at: null,
+  last_validation_error: null,
+  active: true,
+  created_at: '2024-01-01',
+  updated_at: '2024-01-02'
+}
+
+function renderPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <MantineProvider>
+        <MemoryRouter initialEntries={['/policies/new']}>
+          <Routes>
+            <Route path="/policies/:policyId" element={<PolicyDetailPage />} />
+          </Routes>
+        </MemoryRouter>
+      </MantineProvider>
+    </QueryClientProvider>
+  )
+}
+
+describe('PolicyDetailPage library integration', () => {
+  test('Add to policy inserts a software.library_item resource', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [libraryItem] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.getSoftwareLibraryItem.mockResolvedValue({
+      item: { ...libraryItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
+    })
+
+    renderPage()
+
+    const openButton = await screen.findByRole('button', { name: /add from library/i })
+    await userEvent.click(openButton)
+
+    await screen.findAllByText('Example App')
+
+    const addButton = await screen.findByTestId('add-to-policy')
+    await waitFor(() => expect(addButton).toBeEnabled())
+    await userEvent.click(addButton)
+
+    await waitFor(() => expect(screen.queryByText('Software & Script Library')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('tab', { name: 'JSON' }))
+    const jsonPanel = screen.getByRole('tabpanel', { name: 'JSON' })
+    const textarea = within(jsonPanel)
+      .getAllByRole('textbox')
+      .find((el) => el.tagName.toLowerCase() === 'textarea') as HTMLTextAreaElement
+
+    await waitFor(() => {
+      expect(textarea?.value).toContain('"type": "software.library_item"')
+      expect(textarea?.value).toContain('"ensure": "present"')
+      expect(textarea?.value).toContain(libraryItem.id)
+    })
+  })
+})

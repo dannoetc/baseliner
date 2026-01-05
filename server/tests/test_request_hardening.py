@@ -45,7 +45,7 @@ def test_request_size_limit_rejects_oversized_body(client: TestClient):
         # Not valid JSON, but that doesn't matter: the size check happens before parsing.
         resp = client.post(
             "/api/v1/device/reports",
-            data=("x" * 200).encode("utf-8"),
+            content=("x" * 200).encode("utf-8"),
             headers={"Content-Type": "application/json"},
         )
         assert resp.status_code == 413, resp.text

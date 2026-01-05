@@ -8,6 +8,7 @@ import {
   Group,
   NumberInput,
   Select,
+  SegmentedControl,
   Stack,
   Switch,
   Tabs,
@@ -16,8 +17,9 @@ import {
   Textarea,
   Title
 } from '@mantine/core'
-import { api } from '../lib/api'
+import { api, SoftwareLibraryListItem } from '../lib/api'
 import { loadSession } from '../lib/auth'
+import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -92,21 +94,20 @@ type RegistryResource = {
   ensure?: 'present' | 'absent'
 }
 
+type SoftwareLibraryResource = {
+  type: 'software.library_item'
+  resource_id?: string
+  id: string
+  ensure?: 'present' | 'absent'
+  version?: string
+}
+
 type PolicyDocument = {
-  resources?: (WingetResource | ScriptResource | RegistryResource)[]
+  resources?: (WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource)[]
   [key: string]: any
 }
 
-type LibraryItem = {
-  id: string
-  name: string
-  kind?: string
-  sha256_detect?: string
-  sha256_install?: string
-  sha256_uninstall?: string
-  updated_at?: string
-  source?: 'tenant' | 'global'
-}
+type LibraryItem = SoftwareLibraryListItem & { source?: 'tenant' | 'global' }
 
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
@@ -140,6 +141,7 @@ export default function PolicyDetailPage() {
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [status, setStatus] = useState<string>('')
   const [resourceType, setResourceType] = useState<string | null>(null)
+  const [libraryPickerOpen, setLibraryPickerOpen] = useState(false)
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -156,6 +158,7 @@ export default function PolicyDetailPage() {
     setDocumentValue(normalizedDoc)
     setDocumentText(pretty(normalizedDoc))
     setJsonError(null)
+    resourceCounter.current = (normalizedDoc.resources?.length || 0) + 1
   }, [q.data])
 
   const parsedDoc = useMemo(() => {
@@ -203,13 +206,22 @@ export default function PolicyDetailPage() {
     }
   }
 
+  const nextResourceId = (base: string) => {
+    const existingIds = new Set(
+      (documentValue.resources || [])
+        .map((r: any) => String((r as any)?.resource_id || '').trim())
+        .filter(Boolean)
+    )
+    let resourceId = `${base}-${resourceCounter.current++}`
+    while (existingIds.has(resourceId)) {
+      resourceId = `${base}-${resourceCounter.current++}`
+    }
+    return resourceId
+  }
+
   const addResource = () => {
     if (!resourceType) return
-    let resourceId = `${resourceType}-${resourceCounter.current++}`
-    const existingIds = new Set((documentValue.resources || []).map((r: any) => String((r as any)?.resource_id || '').trim()).filter(Boolean))
-    while (existingIds.has(resourceId)) {
-      resourceId = `${resourceType}-${resourceCounter.current++}`
-    }
+    const resourceId = nextResourceId(resourceType)
     let resource: WingetResource | ScriptResource | RegistryResource
 
     if (resourceType === 'winget.package') {
@@ -252,12 +264,28 @@ export default function PolicyDetailPage() {
 
   const updateResource = (
     resourceId: string,
-    updates: Partial<WingetResource> | Partial<ScriptResource> | Partial<RegistryResource>
+    updates:
+      | Partial<WingetResource>
+      | Partial<ScriptResource>
+      | Partial<RegistryResource>
+      | Partial<SoftwareLibraryResource>
   ) => {
     const next = resources.map((r) =>
       r.resource_id === resourceId ? ({ ...r, ...(updates as any) } as any) : r
     )
     syncDocument({ ...documentValue, resources: next })
+  }
+
+  const handleAddLibraryResource = (payload: { id: string; ensure: 'present' | 'absent' }) => {
+    const resourceId = nextResourceId('swlib')
+    const base: SoftwareLibraryResource = {
+      type: 'software.library_item',
+      id: payload.id,
+      ensure: payload.ensure || 'present',
+      resource_id: resourceId
+    }
+    syncDocument({ ...documentValue, resources: [...resources, base] })
+    setLibraryPickerOpen(false)
   }
 
   const libraryOptions = (kind: string) => {
@@ -477,6 +505,42 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
+  const renderSoftwareLibraryItem = (resource: SoftwareLibraryResource) => {
+    const targetId = resource.resource_id || resource.id
+
+    return (
+      <Stack gap="sm">
+        <TextInput
+          label="Resource ID"
+          value={resource.resource_id || ''}
+          placeholder="Auto-generated if left blank"
+          onChange={(e) => updateResource(targetId, { resource_id: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Library item ID"
+          value={resource.id}
+          onChange={(e) => updateResource(targetId, { id: e.currentTarget.value })}
+        />
+        <SegmentedControl
+          data={[
+            { value: 'present', label: 'Present' },
+            { value: 'absent', label: 'Absent' }
+          ]}
+          value={resource.ensure || 'present'}
+          onChange={(value) =>
+            updateResource(targetId, { ensure: (value as 'present' | 'absent') || 'present' })
+          }
+        />
+        <TextInput
+          label="Version override"
+          value={resource.version || ''}
+          placeholder="Optional: override version for this policy"
+          onChange={(e) => updateResource(targetId, { version: e.currentTarget.value })}
+        />
+      </Stack>
+    )
+  }
+
   return (
     <Box maw={1080}>
       <Title order={2} mb="md">
@@ -522,6 +586,9 @@ export default function PolicyDetailPage() {
                 <Button onClick={addResource} disabled={!resourceType}>
                   Add resource
                 </Button>
+                <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
+                  Add from library…
+                </Button>
               </Group>
 
               {jsonError ? (
@@ -539,6 +606,7 @@ export default function PolicyDetailPage() {
                       <Group justify="space-between" align="center">
                         <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
                         <Button
+                          component="span"
                           variant="subtle"
                           color="red"
                           size="xs"
@@ -556,6 +624,8 @@ export default function PolicyDetailPage() {
                         ? renderWinget(resource as WingetResource)
                         : resource.type === 'registry.dword'
                         ? renderRegistry(resource as RegistryResource)
+                        : resource.type === 'software.library_item'
+                        ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
                         : renderScript(resource as ScriptResource)}
                     </Accordion.Panel>
                   </Accordion.Item>
@@ -599,6 +669,11 @@ export default function PolicyDetailPage() {
           </Box>
         ) : null}
       </Stack>
+      <SoftwareLibraryPicker
+        opened={libraryPickerOpen}
+        onClose={() => setLibraryPickerOpen(false)}
+        onAdd={handleAddLibraryResource}
+      />
     </Box>
   )
 }
