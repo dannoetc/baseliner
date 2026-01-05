@@ -94,7 +94,7 @@ describe('SoftwareLibraryPicker', () => {
 
     const addButton = await screen.findByTestId('add-to-policy')
     await waitFor(() => expect(addButton).toBeDisabled())
-    await screen.findByText(/missing uninstall script/i)
+    await screen.findByText(/detect and uninstall scripts/i)
   })
 
   test('ensure=absent enables CTA when uninstall exists', async () => {
@@ -107,6 +107,24 @@ describe('SoftwareLibraryPicker', () => {
     renderPicker()
 
     await screen.findAllByText('App One')
+    const ensureAbsent = screen.getByText(/Ensure absent/i)
+    await userEvent.click(ensureAbsent)
+
+    const addButton = await screen.findByTestId('add-to-policy')
+    await waitFor(() => expect(addButton).toBeEnabled())
+  })
+
+  test('ensure=absent allowed for winget items without uninstall metadata', async () => {
+    const wingetItem = { ...baseItem, id: 'winget-1', source_type: 'winget', kind: 'winget.package' }
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [wingetItem] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.getSoftwareLibraryItem.mockResolvedValue({
+      item: { ...wingetItem, detect_script: null, ps_script: null, ps_uninstall_script: null }
+    })
+
+    renderPicker()
+
+    await screen.findAllByText('winget-1')
     const ensureAbsent = screen.getByText(/Ensure absent/i)
     await userEvent.click(ensureAbsent)
 

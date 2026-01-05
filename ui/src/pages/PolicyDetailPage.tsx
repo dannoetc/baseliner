@@ -17,7 +17,7 @@ import {
   Textarea,
   Title
 } from '@mantine/core'
-import { api } from '../lib/api'
+import { api, SoftwareLibraryListItem } from '../lib/api'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 
@@ -107,16 +107,7 @@ type PolicyDocument = {
   [key: string]: any
 }
 
-type LibraryItem = {
-  id: string
-  name: string
-  kind?: string
-  sha256_detect?: string
-  sha256_install?: string
-  sha256_uninstall?: string
-  updated_at?: string
-  source?: 'tenant' | 'global'
-}
+type LibraryItem = SoftwareLibraryListItem & { source?: 'tenant' | 'global' }
 
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
@@ -167,6 +158,7 @@ export default function PolicyDetailPage() {
     setDocumentValue(normalizedDoc)
     setDocumentText(pretty(normalizedDoc))
     setJsonError(null)
+    resourceCounter.current = (normalizedDoc.resources?.length || 0) + 1
   }, [q.data])
 
   const parsedDoc = useMemo(() => {
@@ -214,13 +206,22 @@ export default function PolicyDetailPage() {
     }
   }
 
+  const nextResourceId = (base: string) => {
+    const existingIds = new Set(
+      (documentValue.resources || [])
+        .map((r: any) => String((r as any)?.resource_id || '').trim())
+        .filter(Boolean)
+    )
+    let resourceId = `${base}-${resourceCounter.current++}`
+    while (existingIds.has(resourceId)) {
+      resourceId = `${base}-${resourceCounter.current++}`
+    }
+    return resourceId
+  }
+
   const addResource = () => {
     if (!resourceType) return
-    let resourceId = `${resourceType}-${resourceCounter.current++}`
-    const existingIds = new Set((documentValue.resources || []).map((r: any) => String((r as any)?.resource_id || '').trim()).filter(Boolean))
-    while (existingIds.has(resourceId)) {
-      resourceId = `${resourceType}-${resourceCounter.current++}`
-    }
+    const resourceId = nextResourceId(resourceType)
     let resource: WingetResource | ScriptResource | RegistryResource
 
     if (resourceType === 'winget.package') {
@@ -276,10 +277,12 @@ export default function PolicyDetailPage() {
   }
 
   const handleAddLibraryResource = (payload: { id: string; ensure: 'present' | 'absent' }) => {
+    const resourceId = nextResourceId('swlib')
     const base: SoftwareLibraryResource = {
       type: 'software.library_item',
       id: payload.id,
-      ensure: payload.ensure
+      ensure: payload.ensure || 'present',
+      resource_id: resourceId
     }
     syncDocument({ ...documentValue, resources: [...resources, base] })
     setLibraryPickerOpen(false)
@@ -524,7 +527,9 @@ export default function PolicyDetailPage() {
             { value: 'absent', label: 'Absent' }
           ]}
           value={resource.ensure || 'present'}
-          onChange={(value) => updateResource(targetId, { ensure: value as 'present' | 'absent' })}
+          onChange={(value) =>
+            updateResource(targetId, { ensure: (value as 'present' | 'absent') || 'present' })
+          }
         />
         <TextInput
           label="Version override"
@@ -601,6 +606,7 @@ export default function PolicyDetailPage() {
                       <Group justify="space-between" align="center">
                         <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
                         <Button
+                          component="span"
                           variant="subtle"
                           color="red"
                           size="xs"
