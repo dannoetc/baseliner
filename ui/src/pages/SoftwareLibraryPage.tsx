@@ -1,19 +1,15 @@
-import { useEffect, useMemo, useState } from 'react'
-import { useDebouncedValue } from '@mantine/hooks'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ActionIcon,
   Badge,
   Box,
   Button,
   Divider,
-  Grid,
   Group,
   Loader,
   Modal,
   Paper,
   ScrollArea,
-  SegmentedControl,
   Stack,
   Table,
   Tabs,
@@ -22,406 +18,363 @@ import {
   Title,
   Tooltip
 } from '@mantine/core'
-import { IconAlertTriangle, IconInfoCircle, IconSearch, IconTrash } from '@tabler/icons-react'
-import { api, SoftwareLibraryItemDetail, SoftwareLibraryListItem } from '../lib/api'
+import { api, SoftwareLibraryListItem, SoftwareLibraryScope } from '../lib/api'
 import { loadSession } from '../lib/auth'
-import { SoftwareLibraryEditorModal } from '../components/softwareLibrary/SoftwareLibraryEditorModal'
+import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 
-type Scope = 'tenant' | 'global'
-
-function formatDate(value?: string | null) {
-  if (!value) return '—'
+function formatDate(v?: string | null) {
+  if (!v) return '—'
   try {
-    return new Date(value).toLocaleString()
+    const d = new Date(v)
+    if (Number.isNaN(d.getTime())) return v
+    return d.toLocaleString()
   } catch {
-    return value
+    return v
   }
 }
 
-export default function SoftwareLibraryPage() {
-  const session = loadSession()
-  const queryClient = useQueryClient()
-  const hasTenant = !!session?.tenantId
+function formatError(err: unknown): string {
+  if (!err) return 'Unknown error'
+  if (typeof err === 'string') return err
+  if (err instanceof Error) return err.message
+  const anyErr = err as any
+  if (typeof anyErr?.message === 'string') return anyErr.message
+  if (typeof anyErr?.detail === 'string') return anyErr.detail
+  if (anyErr?.detail && typeof anyErr.detail === 'object') {
+    try {
+      return JSON.stringify(anyErr.detail)
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    return JSON.stringify(err)
+  } catch {
+    return String(err)
+  }
+}
 
-  const [scope, setScope] = useState<Scope>(hasTenant ? 'tenant' : 'global')
+type TabKey = 'tenant' | 'global'
+
+export default function SoftwareLibraryPage() {
+  const queryClient = useQueryClient()
+  const session = loadSession()
+  const tenantId = session?.tenantId ?? null
+
+  const [tab, setTab] = useState<TabKey>(tenantId ? 'tenant' : 'global')
   const [search, setSearch] = useState('')
-  const [debouncedSearch] = useDebouncedValue(search, 250)
+  const [includeInactive, setIncludeInactive] = useState(false)
+
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
-  const [editorItem, setEditorItem] = useState<SoftwareLibraryItemDetail | undefined>(undefined)
+  const [editorItem, setEditorItem] = useState<SoftwareLibraryListItem | null>(null)
+
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteItem, setDeleteItem] = useState<SoftwareLibraryListItem | null>(null)
+
+  const scope: SoftwareLibraryScope = tab === 'tenant' ? 'tenant' : 'global'
 
   const listQuery = useQuery({
-    queryKey: ['software-library-admin', 'list', scope, session?.tenantId, debouncedSearch],
-    queryFn: async () => {
-      const params = { q: debouncedSearch, limit: 50, offset: 0 }
+    queryKey: ['software-library-items', scope, tenantId, search, includeInactive],
+    queryFn: () => {
       if (scope === 'tenant') {
-        if (!session?.tenantId) throw new Error('Tenant ID required')
-        return api.listAdminTenantSoftwareLibrary(session.tenantId, params)
+        if (!tenantId) throw new Error('Tenant is required for tenant library')
+        return api.listTenantSoftwareLibrary({
+          tenantId,
+          q: search || undefined,
+          include_inactive: includeInactive ? 'true' : 'false',
+          limit: 100,
+          offset: 0
+        })
       }
-      return api.listAdminGlobalSoftwareLibrary(params)
+      return api.listGlobalSoftwareLibrary({
+        q: search || undefined,
+        include_inactive: includeInactive ? 'true' : 'false',
+        limit: 100,
+        offset: 0
+      })
     },
-    enabled: scope === 'global' || !!session?.tenantId
+    staleTime: 30_000
   })
 
-  const items = listQuery.data?.items || []
-
-  useEffect(() => {
-    if (items.length === 0) {
-      setSelectedId(null)
-      return
-    }
-    if (selectedId && items.find((i) => i.id === selectedId)) return
-    setSelectedId(items[0]?.id || null)
-  }, [items, selectedId])
-
-  useEffect(() => {
-    setSelectedId(null)
-  }, [scope])
+  const items = useMemo(() => listQuery.data?.items ?? [], [listQuery.data])
+  const selectedItem = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId])
 
   const detailQuery = useQuery({
-    queryKey: ['software-library-admin', 'detail', scope, selectedId, session?.tenantId],
-    enabled: !!selectedId,
+    queryKey: ['software-library-item', scope, tenantId, selectedId],
     queryFn: () => {
-      if (!selectedId) throw new Error('No selection')
-      if (scope === 'tenant') {
-        if (!session?.tenantId) throw new Error('Tenant ID required')
-        return api.getAdminTenantSoftwareLibraryItem(session.tenantId, selectedId)
-      }
-      return api.getAdminGlobalSoftwareLibraryItem(selectedId)
-    }
-  })
-
-  const selectedItem = detailQuery.data?.item
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      if (!selectedId) throw new Error('No selection')
-      if (scope === 'tenant') {
-        if (!session?.tenantId) throw new Error('Tenant ID required')
-        return api.deleteAdminTenantSoftwareLibraryItem(session.tenantId, selectedId)
-      }
-      return api.deleteAdminGlobalSoftwareLibraryItem(selectedId)
+      if (!selectedId) throw new Error('No item selected')
+      return api.getSoftwareLibraryItem({ id: selectedId, scope, tenantId: tenantId ?? undefined })
     },
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['software-library-admin', 'list'] }),
-        queryClient.invalidateQueries({ queryKey: ['software-library-admin', 'detail'] })
-      ])
-      setDeleteOpen(false)
-      setSelectedId(null)
-    }
+    enabled: !!selectedId
   })
 
-  const scopeOptions = useMemo(() => {
-    const opts = [{ label: 'Global', value: 'global' as Scope }]
-    if (hasTenant) {
-      opts.unshift({ label: 'Tenant', value: 'tenant' as Scope })
-    }
-    return opts
-  }, [hasTenant])
+  // Keep a reasonable selection as lists change.
+  if (items.length > 0 && !selectedId) {
+    setSelectedId(items[0]?.id ?? null)
+  } else if (selectedId && items.length > 0 && !items.some((i) => i.id === selectedId)) {
+    setSelectedId(items[0]?.id ?? null)
+  }
 
-  const handleSelect = (id: string) => setSelectedId(id)
-
-  const handleCreate = () => {
-    setEditorItem(undefined)
+  const openCreate = () => {
+    setEditorItem(null)
     setEditorOpen(true)
   }
 
-  const handleEdit = () => {
-    if (selectedItem) {
-      setEditorItem(selectedItem)
-      setEditorOpen(true)
-    }
+  const openEdit = () => {
+    if (!selectedItem) return
+    setEditorItem(selectedItem)
+    setEditorOpen(true)
   }
 
-  const renderStatusBadge = (item: SoftwareLibraryListItem) => (
-    <Badge color={item.active ? 'green' : 'gray'} variant="light">
-      {item.active ? 'Active' : 'Inactive'}
-    </Badge>
-  )
+  const requestDelete = () => {
+    if (!selectedItem) return
+    setDeleteItem(selectedItem)
+    setDeleteOpen(true)
+  }
 
-  const renderSourceBadge = (item: SoftwareLibraryListItem) => {
-    const label =
-      item.source_type === 'powershell'
-        ? 'PowerShell'
-        : item.source_type
-          ? item.source_type
-          : item.kind || 'Unknown'
-    const color = item.source_type === 'winget' ? 'blue' : 'indigo'
-    return (
-      <Badge variant="light" color={color} tt="capitalize">
-        {label}
-      </Badge>
-    )
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!deleteItem) return
+      await api.deleteSoftwareLibraryItem({ id: deleteItem.id, scope, tenantId: tenantId ?? undefined })
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
+      setDeleteOpen(false)
+      setDeleteItem(null)
+    }
+  })
+
+  const closeDelete = () => {
+    setDeleteOpen(false)
+    setDeleteItem(null)
+    deleteMutation.reset()
   }
 
   return (
-    <Box>
-      <Group justify="space-between" mb="md">
-        <div>
-          <Title order={2} m={0}>
-            Software Library
-          </Title>
-          <Text c="dimmed" size="sm">
-            Manage reusable install/ensure items across tenants.
+    <Stack gap="md">
+      <Group justify="space-between" align="flex-start">
+        <Stack gap={2}>
+          <Title order={2}>Software & Script Library</Title>
+          <Text c="dimmed">
+            Manage reusable install/ensure items. Tenant items are private to the selected tenant; global items are
+            curated and shared.
           </Text>
-        </div>
-        <Button color="olive" onClick={handleCreate}>
-          New item
-        </Button>
+        </Stack>
+
+        <Group gap="sm">
+          <Button onClick={openCreate}>Add item</Button>
+        </Group>
       </Group>
 
-      <Grid gutter="md">
-        <Grid.Col span={{ base: 12, md: 5, lg: 4 }}>
-          <Paper withBorder p="md" radius="lg">
-            <Stack gap="sm">
-              <Group justify="space-between" align="flex-end">
-                <Stack gap={4} style={{ flex: 1 }}>
-                  <Text size="sm" fw={600}>
-                    Library items
-                  </Text>
-                  <TextInput
-                    placeholder="Search by name or ID"
-                    leftSection={<IconSearch size={16} stroke={1.5} />}
-                    value={search}
-                    onChange={(e) => setSearch(e.currentTarget.value)}
-                  />
-                </Stack>
-                <SegmentedControl
-                  data={scopeOptions}
-                  value={scope}
-                  onChange={(value) => setScope(value as Scope)}
-                />
+      <Group gap="md" align="flex-start">
+        <Paper withBorder radius="md" p="md" style={{ flex: 1, minWidth: 520 }}>
+          <Stack gap="sm">
+            <Tabs value={tab} onChange={(v) => setTab((v as TabKey) || tab)}>
+              <Tabs.List>
+                <Tabs.Tab value="tenant" disabled={!tenantId}>
+                  Tenant
+                </Tabs.Tab>
+                <Tabs.Tab value="global">Global</Tabs.Tab>
+              </Tabs.List>
+            </Tabs>
+
+            <Group gap="sm">
+              <TextInput
+                placeholder="Search by name, id, or source type…"
+                value={search}
+                onChange={(e) => setSearch(e.currentTarget.value)}
+                style={{ flex: 1 }}
+              />
+              <Tooltip label="Toggle to show inactive items" withArrow>
+                <Button variant={includeInactive ? 'filled' : 'default'} onClick={() => setIncludeInactive((v) => !v)}>
+                  {includeInactive ? 'Including inactive' : 'Active only'}
+                </Button>
+              </Tooltip>
+            </Group>
+
+            <Divider />
+
+            {listQuery.isLoading ? (
+              <Group>
+                <Loader size="sm" />
+                <Text>Loading…</Text>
               </Group>
-
-              {listQuery.isLoading ? (
-                <Group>
-                  <Loader size="sm" />
-                  <Text>Loading items…</Text>
-                </Group>
-              ) : listQuery.isError ? (
-                <Text c="red" size="sm">
-                  {(listQuery.error as any)?.detail || String(listQuery.error)}
-                </Text>
-              ) : items.length === 0 ? (
-                <Text c="dimmed">No items found.</Text>
-              ) : (
-                <ScrollArea h={480} type="hover">
-                  <Table highlightOnHover verticalSpacing="xs" striped>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Name</Table.Th>
-                        <Table.Th>Source</Table.Th>
-                        <Table.Th>Status</Table.Th>
-                        <Table.Th>Last validated</Table.Th>
+            ) : listQuery.isError ? (
+              <Text c="red">Error loading items: {formatError(listQuery.error)}</Text>
+            ) : items.length === 0 ? (
+              <Text c="dimmed">No library items found.</Text>
+            ) : (
+              <ScrollArea h={520}>
+                <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Source</Table.Th>
+                      <Table.Th>Active</Table.Th>
+                      <Table.Th>Validated</Table.Th>
+                      <Table.Th>Updated</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {items.map((it) => (
+                      <Table.Tr
+                        key={it.id}
+                        onClick={() => setSelectedId(it.id)}
+                        style={{
+                          cursor: 'pointer',
+                          background: it.id === selectedId ? '#F4F6F1' : undefined
+                        }}
+                      >
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text fw={600}>{it.name}</Text>
+                            <Text size="xs" c="dimmed">
+                              {it.id}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge variant="light">{it.source_type}</Badge>
+                        </Table.Td>
+                        <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
+                        <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
+                        <Table.Td>{formatDate(it.updated_at)}</Table.Td>
                       </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {items.map((item) => {
-                        const isSelected = selectedId === item.id
-                        return (
-                          <Table.Tr
-                            key={item.id}
-                            style={{ cursor: 'pointer' }}
-                            bg={isSelected ? 'var(--mantine-color-gray-0)' : undefined}
-                            onClick={() => handleSelect(item.id)}
-                          >
-                            <Table.Td>
-                              <Stack gap={2}>
-                                <Text fw={600}>{item.name}</Text>
-                                <Text size="xs" c="dimmed">
-                                  {item.id}
-                                </Text>
-                              </Stack>
-                            </Table.Td>
-                            <Table.Td>{renderSourceBadge(item)}</Table.Td>
-                            <Table.Td>{renderStatusBadge(item)}</Table.Td>
-                            <Table.Td>
-                              <Stack gap={4}>
-                                <Text size="sm">{formatDate(item.last_validated_at)}</Text>
-                                {item.last_validation_error && (
-                                  <Tooltip label={item.last_validation_error} maw={280}>
-                                    <Badge color="red" leftSection={<IconAlertTriangle size={14} />}>
-                                      Validation error
-                                    </Badge>
-                                  </Tooltip>
-                                )}
-                              </Stack>
-                            </Table.Td>
-                          </Table.Tr>
-                        )
-                      })}
-                    </Table.Tbody>
-                  </Table>
-                </ScrollArea>
-              )}
-            </Stack>
-          </Paper>
-        </Grid.Col>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            )}
+          </Stack>
+        </Paper>
 
-        <Grid.Col span={{ base: 12, md: 7, lg: 8 }}>
-          <Paper withBorder p="lg" radius="lg">
+        <Paper withBorder radius="md" p="md" style={{ width: 420 }}>
+          <Stack gap="sm">
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={2} style={{ flex: 1 }}>
+                <Title order={4}>{selectedItem?.name ?? 'Select an item'}</Title>
+                {selectedItem ? (
+                  <Text size="sm" c="dimmed">
+                    {selectedItem.id}
+                  </Text>
+                ) : null}
+              </Stack>
+
+              <Group gap="xs">
+                <Button variant="default" onClick={openEdit} disabled={!selectedItem}>
+                  Edit
+                </Button>
+                <Button color="red" variant="light" onClick={requestDelete} disabled={!selectedItem}>
+                  Delete
+                </Button>
+              </Group>
+            </Group>
+
+            <Divider />
+
             {detailQuery.isLoading ? (
               <Group>
                 <Loader size="sm" />
                 <Text>Loading details…</Text>
               </Group>
+            ) : detailQuery.isError ? (
+              <Text c="red">Error loading item details: {formatError(detailQuery.error)}</Text>
             ) : !selectedItem ? (
               <Text c="dimmed">Select an item to view details.</Text>
             ) : (
-              <Stack gap="md">
-                <Group justify="space-between" align="flex-start">
-                  <Stack gap={4}>
-                    <Group gap="xs" wrap="wrap">
-                      <Title order={3} m={0}>
-                        {selectedItem.name}
-                      </Title>
-                      <Badge variant="light" color={scope === 'tenant' ? 'cyan' : 'violet'}>
-                        {scope === 'tenant' ? 'Tenant' : 'Global'}
-                      </Badge>
-                      {renderSourceBadge(selectedItem)}
-                      {renderStatusBadge(selectedItem)}
-                    </Group>
-                    <Text size="sm" c="dimmed">
-                      ID: {selectedItem.id}
-                    </Text>
-                  </Stack>
-                  <Group gap="xs">
-                    <Button variant="light" onClick={handleEdit}>
-                      Edit item
-                    </Button>
-                    <ActionIcon variant="subtle" color="red" onClick={() => setDeleteOpen(true)}>
-                      <IconTrash size={18} />
-                    </ActionIcon>
-                  </Group>
+              <Stack gap="xs">
+                <Group justify="space-between">
+                  <Text fw={600}>Scope</Text>
+                  <Text>{selectedItem.scope}</Text>
+                </Group>
+                <Group justify="space-between">
+                  <Text fw={600}>Source type</Text>
+                  <Text>{selectedItem.source_type}</Text>
+                </Group>
+                <Group justify="space-between">
+                  <Text fw={600}>Active</Text>
+                  <Text>{selectedItem.active ? 'yes' : 'no'}</Text>
                 </Group>
 
-                <Stack gap={4}>
-                  <Text size="sm">
-                    Updated: <Text span c="dimmed">{formatDate(selectedItem.updated_at)}</Text>
+                <Divider my="sm" />
+
+                <Text fw={600}>Scripts</Text>
+                <Box>
+                  <Text size="sm" c="dimmed">
+                    Detect script:
                   </Text>
-                  <Text size="sm">
-                    Created: <Text span c="dimmed">{formatDate(selectedItem.created_at)}</Text>
-                  </Text>
-                  {selectedItem.created_by_actor_type && (
-                    <Text size="sm" c="dimmed">
-                      Created by: {selectedItem.created_by_actor_type}{' '}
-                      {selectedItem.created_by_actor_id ? `(${selectedItem.created_by_actor_id})` : ''}
-                    </Text>
-                  )}
-                </Stack>
-
-                <Tabs defaultValue="overview">
-                  <Tabs.List>
-                    <Tabs.Tab value="overview">Overview</Tabs.Tab>
-                    <Tabs.Tab value="scripts">Scripts / Preview</Tabs.Tab>
-                    <Tabs.Tab value="history">History</Tabs.Tab>
-                  </Tabs.List>
-
-                  <Tabs.Panel value="overview" pt="md">
-                    <Stack gap="sm">
-                      <Text>{selectedItem.description || 'No description provided.'}</Text>
-                      {selectedItem.last_validation_error && (
-                        <Group gap={6}>
-                          <IconAlertTriangle size={18} color="var(--mantine-color-red-6)" />
-                          <Text size="sm" c="red">
-                            Last validation error: {selectedItem.last_validation_error}
-                          </Text>
-                        </Group>
-                      )}
-                    </Stack>
-                  </Tabs.Panel>
-
-                  <Tabs.Panel value="scripts" pt="md">
-                    {selectedItem.source_type === 'powershell' ? (
-                      <Stack gap="sm">
-                        <Paper withBorder p="sm" radius="md">
-                          <Text fw={600} mb={6}>
-                            Detect script
-                          </Text>
-                          <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                            {selectedItem.detect_script || '—'}
-                          </pre>
-                        </Paper>
-                        <Paper withBorder p="sm" radius="md">
-                          <Text fw={600} mb={6}>
-                            Install script
-                          </Text>
-                          <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                            {selectedItem.ps_script || '—'}
-                          </pre>
-                        </Paper>
-                        <Paper withBorder p="sm" radius="md">
-                          <Group justify="space-between" mb={6}>
-                            <Text fw={600}>Uninstall script</Text>
-                            <Tooltip label="Required for ensure=absent policies">
-                              <IconInfoCircle size={16} />
-                            </Tooltip>
-                          </Group>
-                          <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                            {selectedItem.ps_uninstall_script || '—'}
-                          </pre>
-                        </Paper>
-                      </Stack>
-                    ) : (
-                      <Stack gap="sm">
-                        <Paper withBorder p="sm" radius="md">
-                          <Stack gap={4}>
-                            <Text fw={600}>Winget package</Text>
-                            <Text size="sm">ID: {selectedItem.winget_id || '—'}</Text>
-                            <Text size="sm">Source: {selectedItem.winget_source || 'winget'}</Text>
-                            <Text size="sm">Version: {selectedItem.winget_version || 'latest'}</Text>
-                          </Stack>
-                        </Paper>
-                      </Stack>
-                    )}
-                  </Tabs.Panel>
-
-                  <Tabs.Panel value="history" pt="md">
-                    <Group gap={6}>
-                      <IconInfoCircle size={16} />
-                      <Text c="dimmed" size="sm">
-                        History coming soon.
+                  <Paper withBorder p="xs">
+                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                      {detailQuery.data?.item.detect_script || '—'}
+                    </pre>
+                  </Paper>
+                </Box>
+                {selectedItem.source_type === 'powershell' ? (
+                  <>
+                    <Box>
+                      <Text size="sm" c="dimmed">
+                        Install:
                       </Text>
-                    </Group>
-                  </Tabs.Panel>
-                </Tabs>
+                      <Paper withBorder p="xs">
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detailQuery.data?.item.ps_script || '—'}</pre>
+                      </Paper>
+                    </Box>
+                    <Box>
+                      <Text size="sm" c="dimmed">
+                        Uninstall:
+                      </Text>
+                      <Paper withBorder p="xs">
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                          {detailQuery.data?.item.ps_uninstall_script || '—'}
+                        </pre>
+                      </Paper>
+                    </Box>
+                  </>
+                ) : null}
               </Stack>
             )}
-          </Paper>
-        </Grid.Col>
-      </Grid>
+          </Stack>
+        </Paper>
+      </Group>
 
       <SoftwareLibraryEditorModal
         opened={editorOpen}
-        onClose={() => setEditorOpen(false)}
         scope={scope}
+        tenantId={tenantId ?? undefined}
         initialItem={editorItem}
-        onCompleted={(item) => setSelectedId(item.id)}
+        onClose={() => setEditorOpen(false)}
+        onSaved={async () => {
+          await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
+          if (editorItem?.id) {
+            await queryClient.invalidateQueries({ queryKey: ['software-library-item', scope, tenantId, editorItem.id] })
+          }
+        }}
       />
 
-      <Modal opened={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete item" centered>
+      <Modal opened={deleteOpen} onClose={closeDelete} title="Delete item" centered>
         <Stack gap="sm">
-          <Text>Are you sure you want to delete this software library item?</Text>
-          <Text size="sm" c="dimmed">
-            This action cannot be undone.
+          <Text>
+            Delete <b>{deleteItem?.name}</b>? This cannot be undone.
           </Text>
-          <Divider />
+
+          {deleteMutation.isError ? <Text c="red">{formatError(deleteMutation.error)}</Text> : null}
+
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setDeleteOpen(false)}>
+            <Button variant="default" onClick={closeDelete} disabled={deleteMutation.isPending}>
               Cancel
             </Button>
             <Button
               color="red"
-              loading={deleteMutation.isPending}
               onClick={() => deleteMutation.mutate()}
+              loading={deleteMutation.isPending}
+              disabled={!deleteItem}
             >
               Delete
             </Button>
           </Group>
         </Stack>
       </Modal>
-    </Box>
+    </Stack>
   )
 }
