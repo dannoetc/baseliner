@@ -77,6 +77,20 @@ export type SoftwareLibraryItemDetail = SoftwareLibraryListItem & {
 // Backward-compatible alias for existing callers.
 export type SoftwareLibraryItem = SoftwareLibraryListItem
 
+export type UpsertSoftwareLibraryItemRequest = {
+  name: string
+  description?: string | null
+  source_type: 'powershell' | 'winget'
+  detect_script?: string | null
+  ps_script?: string | null
+  ps_uninstall_script?: string | null
+  winget_id?: string | null
+  winget_source?: string | null
+  winget_version?: string | null
+  install_timeout_seconds?: number | null
+  active?: boolean
+}
+
 type SoftwareLibraryListResponse = {
   items: SoftwareLibraryListItem[]
   total?: number
@@ -138,5 +152,59 @@ export const api = {
     }
 
     return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`)
-  }
+  },
+  listAdminGlobalSoftwareLibrary: (params: Record<string, any> = {}) =>
+    apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/software-library/items${buildQueryString(params)}`
+    ),
+  listAdminTenantSoftwareLibrary: (tenantId: string, params: Record<string, any> = {}) =>
+    apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items${buildQueryString(params)}`
+    ),
+  getAdminGlobalSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`),
+  getAdminTenantSoftwareLibraryItem: (tenantId: string, itemId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`
+    ),
+  createAdminGlobalSoftwareLibraryItem: (payload: UpsertSoftwareLibraryItemRequest) =>
+    apiFetch<SoftwareLibraryItemResponse>('/api/v1/admin/software-library/items', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  createAdminTenantSoftwareLibraryItem: (
+    tenantId: string,
+    payload: UpsertSoftwareLibraryItemRequest
+  ) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
+  updateAdminGlobalSoftwareLibraryItem: (itemId: string, payload: UpsertSoftwareLibraryItemRequest) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  updateAdminTenantSoftwareLibraryItem: (
+    tenantId: string,
+    itemId: string,
+    payload: UpsertSoftwareLibraryItemRequest
+  ) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }
+    ),
+  deleteAdminGlobalSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/software-library/items/${itemId}`, { method: 'DELETE' }),
+  deleteAdminTenantSoftwareLibraryItem: (tenantId: string, itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`, {
+      method: 'DELETE'
+    })
+}
 }
