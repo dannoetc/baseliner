@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from baseliner_server import __version__
 from baseliner_server.api.metrics import router as metrics_router
@@ -41,6 +42,20 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)
+
+# --- CORS ---
+# The UI is typically hosted on a different origin (e.g. baselinerops.com) than the API
+# (e.g. api.baselinerops.com). Enable CORS so browser preflight (OPTIONS) succeeds.
+allow_origins = ["*"] if settings.cors_allow_all else list(settings.cors_allowed_origins or [])
+if allow_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=allow_origins,
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=["X-Request-Id", "X-Correlation-Id"],
+    )
 
 
 # Fail fast on obvious OIDC misconfiguration.
