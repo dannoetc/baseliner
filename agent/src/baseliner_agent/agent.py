@@ -218,7 +218,6 @@ def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, An
             return data
     except Exception:
         return {}
-    return {}
 
 
 def _scriptlib_cache_path(state_dir: str | Path, server: str) -> Path:
@@ -247,8 +246,6 @@ def _load_scriptlib_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
             return data
     except Exception:
         return {}
-    return {}
-    return {}
 
 
 def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
@@ -544,7 +541,13 @@ def _hydrate_powershell_script_refs(
                 or _has_any_nonempty_str(res, "detect_path", "detectPath", "path")
             ):
                 item_id = str(detect_ref.get("id") or "").strip()
-                kind = str(detect_ref.get("kind") or "detect").strip().lower() or "detect"
+                kind_raw = str(detect_ref.get("kind") or "detect").strip().lower()
+                if kind_raw == "remediate":
+                    kind = "detect"
+                elif kind_raw in {"detect", "install", "uninstall"}:
+                    kind = kind_raw
+                else:
+                    kind = "detect"
                 expected_sha256 = str(detect_ref.get("sha256") or "").strip() or None
                 if item_id:
                     script = _fetch(item_id, kind, expected_sha256)
@@ -566,7 +569,15 @@ def _hydrate_powershell_script_refs(
                 )
             ):
                 item_id = str(remediate_ref.get("id") or "").strip()
-                kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
+                kind_raw = str(remediate_ref.get("kind") or "install").strip().lower()
+                # Historical UI bug: some clients sent "remediate" here; the server endpoint expects
+                # "install" for remediation.
+                if kind_raw == "remediate":
+                    kind = "install"
+                elif kind_raw in {"install", "uninstall", "detect"}:
+                    kind = kind_raw
+                else:
+                    kind = "install"
                 expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
                 if item_id:
                     script = _fetch(item_id, kind, expected_sha256)
