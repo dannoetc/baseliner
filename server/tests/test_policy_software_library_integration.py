@@ -478,3 +478,68 @@ def test_swlib_powershell_absent_uses_uninstall_and_sets_ensure(client: TestClie
     assert ps.get("ensure") == "absent"
     assert isinstance(ps.get("remediate_ref"), dict)
     assert ps.get("remediate_ref", {}).get("kind") == "uninstall"
+
+
+def test_winget_software_library_includes_script_refs(client: TestClient, db) -> None:
+    script_body = "Write-Host 'pre'"
+    script_resp = client.post(
+        "/api/v1/script-library",
+        json={"name": "Pre", "body": script_body, "language": "powershell", "scope": "global"},
+    )
+    assert script_resp.status_code == 200, script_resp.text
+    script_item = script_resp.json()["item"]
+    script_id = script_item["id"]
+    script_sha = script_item["sha256"]
+
+    tenant = _create_tenant_with_admin(db, name="t_swlib_script", admin_key="t-swlib-script")
+    headers = {"X-Admin-Key": "t-swlib-script", "X-Tenant-ID": str(tenant.id)}
+
+    r = client.post(
+        f"/api/v1/admin/tenants/{tenant.id}/software-library/items",
+        headers=headers,
+        json={
+            "name": "ContosoApp",
+            "source_type": "winget",
+            "winget_id": "Contoso.App",
+            "pre_install_script_id": script_id,
+            "post_install_script_id": script_id,
+        },
+    )
+    assert r.status_code == 200, r.text
+    item_id = r.json()["item"]["id"]
+
+    policy = {
+        "name": "uses-ref",
+        "description": "swlib with scripts",
+        "schema_version": "1.0",
+        "document": {"resources": [{"type": "software.library_item", "id": item_id}]},
+        "is_active": True,
+    }
+    r_pol = client.post("/api/v1/admin/policies", headers=headers, json=policy)
+    assert r_pol.status_code == 200, r_pol.text
+
+    tok = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    enroll = client.post(
+        "/api/v1/enroll",
+        headers=headers,
+        json=_make_enroll_payload(tok.json()["token"], device_key="SWLIB-SCRIPT1"),
+    )
+    device = enroll.json()
+    assign = client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={
+            "device_id": device["device_id"],
+            "policy_name": "uses-ref",
+            "priority": 10,
+            "mode": "enforce",
+        },
+    )
+    assert assign.status_code == 200, assign.text
+
+    eff = client.get("/api/v1/device/policy", headers=_device_headers(device["device_token"]))
+    assert eff.status_code == 200, eff.text
+    resources = eff.json()["effective_policy"]["document"]["resources"]
+    winget_res = next(r for r in resources if r.get("type") == "winget.package")
+    assert winget_res["pre_install_ref"]["id"] == script_id
+    assert winget_res["post_install_ref"]["sha256"] == script_sha

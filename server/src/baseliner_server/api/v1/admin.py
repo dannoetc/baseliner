@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -58,6 +59,8 @@ from baseliner_server.db.models import (
     PolicyAssignment,
     Run,
     RunItem,
+    ScriptLibraryItem,
+    ScriptLibraryScope,
     ServiceApiKey,
     SoftwareLibraryItem,
     SoftwareLibraryScope,
@@ -132,6 +135,13 @@ from baseliner_server.schemas.policy_admin import (
     UpsertPolicyResponse,
 )
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
+from baseliner_server.schemas.script_library import (
+    ScriptLibraryItemDetail,
+    ScriptLibraryItemResponse,
+    ScriptLibraryItemsListResponse,
+    ScriptLibraryItemSummary,
+    UpsertScriptLibraryItemRequest,
+)
 from baseliner_server.schemas.service_keys import (
     CreateServiceApiKeyRequest,
     CreateServiceApiKeyResponse,
@@ -169,6 +179,10 @@ from baseliner_server.services.identity import (
     find_user_by_identity,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.script_library import (
+    resolve_visible_script_library_item,
+    validate_policy_script_library_refs,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -1513,8 +1527,83 @@ def _detect_secret_warnings(script: str) -> list[str]:
     return warnings
 
 
+def _normalize_script_library_payload(
+    payload: UpsertScriptLibraryItemRequest,
+    *,
+    tenant: TenantContext,
+    db: Session,
+    existing: ScriptLibraryItem | None = None,
+) -> tuple[dict, list[str]]:
+    errors: list[str] = []
+
+    name = (payload.name or "").strip()
+    if not name:
+        errors.append("name is required")
+
+    language = (payload.language or "").strip().lower() or "powershell"
+    if language != "powershell":
+        errors.append("language must be 'powershell'")
+
+    scope_val = (payload.scope or getattr(existing, "scope", None) or "tenant") or "tenant"
+    if isinstance(scope_val, str):
+        scope_val = scope_val.strip().lower()
+    try:
+        scope_enum = ScriptLibraryScope(scope_val)
+    except Exception:
+        errors.append("scope must be 'global' or 'tenant'")
+        scope_enum = ScriptLibraryScope.tenant
+
+    if not tenant.is_superadmin and scope_enum == ScriptLibraryScope.global_:
+        errors.append("global scope requires superadmin")
+        scope_enum = ScriptLibraryScope.tenant
+
+    tenant_id_val: uuid.UUID | None = getattr(existing, "tenant_id", None)
+    if scope_enum == ScriptLibraryScope.tenant:
+        raw_tenant = payload.tenant_id or tenant_id_val or tenant.id
+        try:
+            tenant_id_val = uuid.UUID(str(raw_tenant))
+        except Exception:
+            errors.append("tenant_id must be a UUID for tenant scope")
+            tenant_id_val = None
+
+        if not tenant.is_superadmin and tenant_id_val != tenant.id:
+            errors.append("tenant_id mismatch for tenant scope")
+        if tenant.is_superadmin and tenant_id_val is not None:
+            if db.get(Tenant, tenant_id_val) is None:
+                errors.append("tenant not found")
+        if tenant_id_val is None:
+            errors.append("tenant_id is required for tenant scope")
+    else:
+        tenant_id_val = None
+        scope_enum = ScriptLibraryScope.global_
+
+    if existing is not None:
+        scope_enum = existing.scope
+        tenant_id_val = existing.tenant_id
+
+    body = payload.body or ""
+    sha256 = hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+    data = {
+        "name": name,
+        "description": payload.description,
+        "language": language,
+        "body": body,
+        "sha256": sha256,
+        "scope": scope_enum,
+        "tenant_id": tenant_id_val,
+        "active": bool(payload.active),
+    }
+
+    return data, errors
+
+
 def _validate_and_normalize_payload(
     payload: UpsertSoftwareLibraryItemRequest,
+    *,
+    db: Session | None = None,
+    tenant_id: uuid.UUID | None = None,
+    scope: SoftwareLibraryScope | None = None,
 ) -> tuple[dict, SoftwareLibraryValidationResult]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -1542,7 +1631,27 @@ def _validate_and_normalize_payload(
         "detect_script": payload.detect_script,
         "install_timeout_seconds": payload.install_timeout_seconds,
         "active": bool(payload.active),
+        "pre_install_script_id": payload.pre_install_script_id,
+        "post_install_script_id": payload.post_install_script_id,
     }
+
+    normalized_tenant_id = tenant_id
+    if normalized_tenant_id is None:
+        normalized_tenant_id = DEFAULT_TENANT_ID
+
+    def _normalize_script_id(raw: str | None, field: str) -> uuid.UUID | None:
+        if raw is None:
+            return None
+        try:
+            return uuid.UUID(str(raw))
+        except Exception:
+            errors.append(f"{field} must be a UUID when provided")
+            return None
+
+    pre_script_id = _normalize_script_id(payload.pre_install_script_id, "pre_install_script_id")
+    post_script_id = _normalize_script_id(payload.post_install_script_id, "post_install_script_id")
+    data["pre_install_script_id"] = pre_script_id
+    data["post_install_script_id"] = post_script_id
 
     if source_type == "winget":
         if not data["winget_id"]:
@@ -1552,6 +1661,27 @@ def _validate_and_normalize_payload(
         # Default winget source if unset.
         if not data.get("winget_source"):
             data["winget_source"] = "winget"
+        if db is not None and normalized_tenant_id is not None:
+
+            def _validate_script_ref(field: str, script_id: uuid.UUID | None) -> None:
+                if script_id is None:
+                    return
+                script = resolve_visible_script_library_item(
+                    db, tenant_id=normalized_tenant_id, item_id=script_id, include_inactive=False
+                )
+                if script is None:
+                    errors.append(f"{field} not found (or not visible/active)")
+                    return
+                if (script.language or "").lower() != "powershell":
+                    errors.append(f"{field} must reference a PowerShell script")
+                if (
+                    scope == SoftwareLibraryScope.global_
+                    and script.scope != ScriptLibraryScope.global_
+                ):
+                    errors.append(f"{field} must reference a global script for global items")
+
+            _validate_script_ref("pre_install_script_id", pre_script_id)
+            _validate_script_ref("post_install_script_id", post_script_id)
 
     elif source_type == "powershell":
         if not data.get("ps_script"):
@@ -1575,6 +1705,8 @@ def _validate_and_normalize_payload(
             warnings.append(
                 "detect_script is recommended for powershell items (future enforcement)"
             )
+        if pre_script_id or post_script_id:
+            errors.append("pre/post install scripts are only supported for winget items")
 
     else:
         errors.append("Invalid source_type")
@@ -1609,6 +1741,10 @@ def _software_item_summary(row: SoftwareLibraryItem) -> SoftwareLibraryItemSumma
         active=bool(row.active),
         created_at=row.created_at,
         updated_at=row.updated_at,
+        pre_install_script_id=str(row.pre_install_script_id) if row.pre_install_script_id else None,
+        post_install_script_id=str(row.post_install_script_id)
+        if row.post_install_script_id
+        else None,
     )
 
 
@@ -1634,6 +1770,30 @@ def _set_validation_fields(
     row.last_validation_error = None
     if result.errors:
         row.last_validation_error = "; ".join(result.errors)
+
+
+def _script_item_summary(row: ScriptLibraryItem) -> ScriptLibraryItemSummary:
+    scope_val = getattr(row.scope, "value", row.scope)
+    return ScriptLibraryItemSummary(
+        id=str(row.id),
+        scope=str(scope_val),
+        tenant_id=str(row.tenant_id) if row.tenant_id else None,
+        name=row.name,
+        description=row.description,
+        language=row.language,
+        sha256=row.sha256,
+        active=bool(row.active),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        created_by_actor_type=row.created_by_actor_type,
+        created_by_actor_id=row.created_by_actor_id,
+    )
+
+
+def _script_item_detail(row: ScriptLibraryItem) -> ScriptLibraryItemDetail:
+    base = _script_item_summary(row).model_dump()
+    base.update({"body": row.body})
+    return ScriptLibraryItemDetail(**base)
 
 
 @router.get(
@@ -1674,7 +1834,9 @@ def superadmin_create_global_software_item(
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
 ) -> SoftwareLibraryItemResponse:
-    data, result = _validate_and_normalize_payload(payload)
+    data, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=DEFAULT_TENANT_ID, scope=SoftwareLibraryScope.global_
+    )
     if not result.ok:
         raise HTTPException(
             status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
@@ -1696,6 +1858,8 @@ def superadmin_create_global_software_item(
         ps_uninstall_script=data["ps_uninstall_script"],
         detect_script=data["detect_script"],
         install_timeout_seconds=data["install_timeout_seconds"],
+        pre_install_script_id=data.get("pre_install_script_id"),
+        post_install_script_id=data.get("post_install_script_id"),
         active=data["active"],
         created_at=utcnow(),
         updated_at=utcnow(),
@@ -1751,7 +1915,9 @@ def superadmin_update_global_software_item(
     if row is None or row.scope != SoftwareLibraryScope.global_:
         raise HTTPException(status_code=404, detail="Not found")
 
-    data, result = _validate_and_normalize_payload(payload)
+    data, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=DEFAULT_TENANT_ID, scope=SoftwareLibraryScope.global_
+    )
     if not result.ok:
         raise HTTPException(
             status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
@@ -1771,6 +1937,8 @@ def superadmin_update_global_software_item(
         ("ps_uninstall_script", data["ps_uninstall_script"]),
         ("detect_script", data["detect_script"]),
         ("install_timeout_seconds", data["install_timeout_seconds"]),
+        ("pre_install_script_id", data.get("pre_install_script_id")),
+        ("post_install_script_id", data.get("post_install_script_id")),
         ("active", data["active"]),
     ]:
         if getattr(row, field) != val:
@@ -1827,8 +1995,14 @@ def superadmin_validate_global_software_item(
         detect_script=row.detect_script,
         install_timeout_seconds=row.install_timeout_seconds,
         active=bool(row.active),
+        pre_install_script_id=str(row.pre_install_script_id) if row.pre_install_script_id else None,
+        post_install_script_id=str(row.post_install_script_id)
+        if row.post_install_script_id
+        else None,
     )
-    _, result = _validate_and_normalize_payload(payload)
+    _, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=DEFAULT_TENANT_ID, scope=SoftwareLibraryScope.global_
+    )
     _set_validation_fields(row, result)
     row.updated_at = utcnow()
     db.add(row)
@@ -1928,7 +2102,9 @@ def create_tenant_software_library_item(
     )
     actor_type, actor_id = _audit_actor(principal)
 
-    data, result = _validate_and_normalize_payload(payload)
+    data, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+    )
     if not result.ok:
         raise HTTPException(
             status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
@@ -1950,6 +2126,8 @@ def create_tenant_software_library_item(
         ps_uninstall_script=data["ps_uninstall_script"],
         detect_script=data["detect_script"],
         install_timeout_seconds=data["install_timeout_seconds"],
+        pre_install_script_id=data.get("pre_install_script_id"),
+        post_install_script_id=data.get("post_install_script_id"),
         active=data["active"],
         created_at=utcnow(),
         updated_at=utcnow(),
@@ -2017,7 +2195,9 @@ def update_tenant_software_library_item(
     if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
-    data, result = _validate_and_normalize_payload(payload)
+    data, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+    )
     if not result.ok:
         raise HTTPException(
             status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
@@ -2037,6 +2217,8 @@ def update_tenant_software_library_item(
         ("ps_uninstall_script", data["ps_uninstall_script"]),
         ("detect_script", data["detect_script"]),
         ("install_timeout_seconds", data["install_timeout_seconds"]),
+        ("pre_install_script_id", data.get("pre_install_script_id")),
+        ("post_install_script_id", data.get("post_install_script_id")),
         ("active", data["active"]),
     ]:
         if getattr(row, field) != val:
@@ -2098,9 +2280,15 @@ def validate_tenant_software_library_item(
         detect_script=row.detect_script,
         install_timeout_seconds=row.install_timeout_seconds,
         active=bool(row.active),
+        pre_install_script_id=str(row.pre_install_script_id) if row.pre_install_script_id else None,
+        post_install_script_id=str(row.post_install_script_id)
+        if row.post_install_script_id
+        else None,
     )
 
-    _, result = _validate_and_normalize_payload(payload)
+    _, result = _validate_and_normalize_payload(
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+    )
     _set_validation_fields(row, result)
     row.updated_at = utcnow()
     db.add(row)
@@ -2120,6 +2308,166 @@ def validate_tenant_software_library_item(
     db.commit()
 
     return SoftwareLibraryValidateResponse(result=result, item=_software_item_summary(row))
+
+
+# ---------------------------------------------------------------------------
+# Script Library (CRUD)
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/script-library",
+    response_model=ScriptLibraryItemsListResponse,
+)
+def list_script_library_items(
+    q: str | None = None,
+    include_inactive: bool = False,
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemsListResponse:
+    stmt = select(ScriptLibraryItem).where(
+        or_(
+            ScriptLibraryItem.scope == ScriptLibraryScope.global_,
+            ScriptLibraryItem.tenant_id == tenant.id,
+        )
+    )
+    if q:
+        stmt = stmt.where(ScriptLibraryItem.name.ilike(f"%{q}%"))
+    if not include_inactive:
+        stmt = stmt.where(ScriptLibraryItem.active.is_(True))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(stmt.order_by(ScriptLibraryItem.name.asc()).offset(offset).limit(limit)).all()
+    return ScriptLibraryItemsListResponse(
+        items=[_script_item_summary(r) for r in rows],
+        total=int(total),
+        limit=int(limit),
+        offset=int(offset),
+    )
+
+
+@router.get(
+    "/script-library/{item_id}",
+    response_model=ScriptLibraryItemResponse,
+)
+def get_script_library_item(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    row = db.get(ScriptLibraryItem, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+    if not row.active and not tenant.is_superadmin:
+        raise HTTPException(status_code=404, detail="Not found")
+    return ScriptLibraryItemResponse(item=_script_item_detail(row))
+
+
+@router.post(
+    "/script-library",
+    response_model=ScriptLibraryItemResponse,
+)
+def create_script_library_item(
+    payload: UpsertScriptLibraryItemRequest,
+    tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    data, errors = _normalize_script_library_payload(payload, tenant=tenant, db=db)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+    row = ScriptLibraryItem(
+        id=uuid.uuid4(),
+        scope=data["scope"],
+        tenant_id=data["tenant_id"],
+        name=data["name"],
+        description=data["description"],
+        language=data["language"],
+        body=data["body"],
+        sha256=data["sha256"],
+        active=data["active"],
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return ScriptLibraryItemResponse(item=_script_item_detail(row))
+
+
+@router.put(
+    "/script-library/{item_id}",
+    response_model=ScriptLibraryItemResponse,
+)
+def update_script_library_item(
+    item_id: uuid.UUID,
+    payload: UpsertScriptLibraryItemRequest,
+    tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    row = db.get(ScriptLibraryItem, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    data, errors = _normalize_script_library_payload(payload, tenant=tenant, db=db, existing=row)
+    if errors:
+        raise HTTPException(status_code=422, detail={"errors": errors})
+
+    changed: list[str] = []
+    for field in ["name", "description", "language", "body", "sha256", "active"]:
+        val = data[field]
+        if getattr(row, field) != val:
+            setattr(row, field, val)
+            changed.append(field)
+
+    row.updated_at = utcnow()
+    row.created_by_actor_id = row.created_by_actor_id or admin_actor
+    row.created_by_actor_type = row.created_by_actor_type or "admin"
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return ScriptLibraryItemResponse(item=_script_item_detail(row))
+
+
+@router.delete(
+    "/script-library/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_script_library_item(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    row = db.get(ScriptLibraryItem, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=404, detail="Not found")
+    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+    db.delete(row)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------
@@ -3895,6 +4243,18 @@ def upsert_policy(
                 "message": "policy references invalid software library items",
                 "errors": sw_errors,
                 "warnings": sw_warnings,
+            },
+        )
+    script_errors, script_warnings = validate_policy_script_library_refs(
+        db, tenant_id=tenant.id, document=normalized_doc
+    )
+    if script_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "policy references invalid script library items",
+                "errors": script_errors,
+                "warnings": script_warnings,
             },
         )
 
