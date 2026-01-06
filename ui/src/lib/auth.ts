@@ -4,6 +4,8 @@ export type Session = {
   apiBaseUrl: string
   adminKey: string
   tenantId?: string
+  /** @deprecated Use tenantId (camelCase). Kept for backward compatibility. */
+  tenant_id?: string
 }
 
 function _maybeMigrateApiBaseUrl(stored: string): string {
@@ -51,13 +53,14 @@ export function loadSession(): Session | null {
   }
 
   if (!apiBase || !adminKey) return null
-  return { apiBaseUrl: apiBase, adminKey, tenantId: tenantId || undefined }
+  return { apiBaseUrl: apiBase, adminKey, tenantId: tenantId || undefined, tenant_id: tenantId || undefined }
 }
 
 export function saveSession(s: Session) {
   localStorage.setItem(STORAGE_KEYS.apiBaseUrl, s.apiBaseUrl)
   localStorage.setItem(STORAGE_KEYS.adminKey, s.adminKey)
-  if (s.tenantId) localStorage.setItem(STORAGE_KEYS.tenantId, s.tenantId)
+  const tid = s.tenantId ?? s.tenant_id
+  if (tid) localStorage.setItem(STORAGE_KEYS.tenantId, tid)
   else localStorage.removeItem(STORAGE_KEYS.tenantId)
 }
 
