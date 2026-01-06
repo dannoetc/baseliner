@@ -2944,12 +2944,20 @@ def list_enroll_tokens(
 
     rows = db.scalars(stmt).all()
 
+    def _as_utc_naive(dt: datetime) -> datetime:
+        """Coerce a datetime to timezone-naive UTC for safe comparisons."""
+
+        if dt.tzinfo is None:
+            return dt
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
     def _status_for(t: EnrollToken) -> str:
         if t.revoked_at is not None:
             return "revoked"
         if t.used_at is not None:
             return "used"
-        if t.expires_at is not None and t.expires_at <= now:
+        expires_at = _as_utc_naive(t.expires_at) if t.expires_at is not None else None
+        if expires_at is not None and expires_at <= now:
             return "expired"
         return "active"
 
