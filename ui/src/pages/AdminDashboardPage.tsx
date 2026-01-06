@@ -247,7 +247,7 @@ export default function AdminDashboardPage() {
     },
   })
 
-  const [tokenTtlSeconds, setTokenTtlSeconds] = useState<number | ''>(86400)
+  const [tokenTtlSeconds, setTokenTtlSeconds] = useState<string | number>(86400)
   const [tokenNote, setTokenNote] = useState('')
   const [lastToken, setLastToken] = useState<CreateEnrollTokenResponse | null>(null)
 
