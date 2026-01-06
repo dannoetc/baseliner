@@ -15,7 +15,11 @@ import {
   Text,
   TextInput,
   Textarea,
-  Title
+  Title,
+  Modal,
+  Paper,
+  Table,
+  ScrollArea
 } from '@mantine/core'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
@@ -618,13 +622,183 @@ export default function PolicyDetailPage() {
     )
   }
 
+// -----------------------------
+// Targets (device groups / devices)
+// -----------------------------
+const tenantId = session?.tenantId
+const targetingEnabled = !!tenantId && !isNew && !!policyId
+
+type GroupAssignmentRow = { group: DeviceGroupListItem; assignment: GroupPolicyAssignment }
+
+const deviceGroupsQuery = useQuery({
+  queryKey: ['deviceGroups', tenantId],
+  enabled: !!tenantId,
+  queryFn: () => api.listDeviceGroups(tenantId!, { limit: 500, include_inactive: true }),
+})
+
+const groupAssignmentsQuery = useQuery<GroupAssignmentRow[]>({
+  queryKey: ['policyGroupAssignments', tenantId, policyId, deviceGroupsQuery.data?.device_groups?.length ?? 0],
+  enabled: targetingEnabled && !!deviceGroupsQuery.data?.device_groups,
+  queryFn: async () => {
+    const groups = deviceGroupsQuery.data?.device_groups ?? []
+    const rows = await Promise.all(
+      groups.map(async (g) => {
+        const resp = await api.listDeviceGroupAssignments(tenantId!, g.id)
+        const assignment = resp.assignments.find((a) => a.policy_id === policyId)
+        return assignment ? ({ group: g, assignment } as GroupAssignmentRow) : null
+      })
+    )
+    return rows.filter((r): r is GroupAssignmentRow => r !== null)
+  },
+})
+
+const [groupModalOpen, setGroupModalOpen] = useState(false)
+const [groupModalMode, setGroupModalMode] = useState<'add' | 'edit'>('add')
+const [groupModalGroupId, setGroupModalGroupId] = useState<string | null>(null)
+const [groupPriority, setGroupPriority] = useState<number>(100)
+const [groupMode, setGroupMode] = useState<string>('enforce')
+const [groupActive, setGroupActive] = useState<boolean>(true)
+
+const openAddGroupAssignment = () => {
+  setGroupModalMode('add')
+  setGroupModalGroupId(null)
+  setGroupPriority(100)
+  setGroupMode('enforce')
+  setGroupActive(true)
+  setGroupModalOpen(true)
+}
+
+const openEditGroupAssignment = (row: GroupAssignmentRow) => {
+  setGroupModalMode('edit')
+  setGroupModalGroupId(row.group.id)
+  setGroupPriority(row.assignment.priority)
+  setGroupMode(row.assignment.mode)
+  setGroupActive(row.assignment.active)
+  setGroupModalOpen(true)
+}
+
+const upsertGroupAssignment = useMutation({
+  mutationFn: async () => {
+    if (!tenantId) throw new Error('Missing tenantId')
+    if (!policyId) throw new Error('Missing policyId')
+    const groupId = groupModalGroupId
+    if (!groupId) throw new Error('Select a device group')
+    return api.upsertDeviceGroupAssignment(tenantId, groupId, {
+      policy_id: policyId,
+      priority: groupPriority,
+      mode: groupMode,
+      active: groupActive,
+    })
+  },
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: ['policyGroupAssignments'] })
+    setGroupModalOpen(false)
+  },
+})
+
+const deleteGroupAssignment = useMutation({
+  mutationFn: async (groupId: string) => {
+    if (!tenantId) throw new Error('Missing tenantId')
+    if (!policyId) throw new Error('Missing policyId')
+    return api.deleteDeviceGroupAssignment(tenantId, groupId, policyId)
+  },
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: ['policyGroupAssignments'] })
+  },
+})
+
+// Devices (direct assignments / overrides)
+const devicesQuery = useQuery({
+  queryKey: ['devices', { limit: 200, offset: 0 }],
+  enabled: !!session,
+  queryFn: () => api.listDevices({ limit: 200, offset: 0, include_health: false }),
+})
+
+const devices = useMemo(() => {
+  const list = (devicesQuery.data?.devices ?? []) as any[]
+  return list
+}, [devicesQuery.data])
+
+const [deviceSearch, setDeviceSearch] = useState('')
+const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+
+const deviceSelectOptions = useMemo(() => {
+  const q = deviceSearch.trim().toLowerCase()
+  const filtered = q
+    ? devices.filter((d) =>
+        String(d.hostname ?? d.id ?? '')
+          .toLowerCase()
+          .includes(q)
+      )
+    : devices
+  return filtered.slice(0, 200).map((d) => ({
+    value: String(d.id),
+    label: String(d.hostname ?? d.id),
+  }))
+}, [devices, deviceSearch])
+
+const deviceAssignmentsQuery = useQuery({
+  queryKey: ['deviceAssignments', selectedDeviceId],
+  enabled: targetingEnabled && !!selectedDeviceId,
+  queryFn: () => api.listDeviceAssignments(selectedDeviceId!),
+})
+
+const currentDevicePolicyAssignment = useMemo(() => {
+  const assignments = (deviceAssignmentsQuery.data?.assignments ?? []) as DevicePolicyAssignment[]
+  return assignments.find((a) => a.policy_id === policyId) ?? null
+}, [deviceAssignmentsQuery.data, policyId])
+
+const [devicePriority, setDevicePriority] = useState<number>(50)
+const [deviceMode, setDeviceMode] = useState<string>('enforce')
+const [deviceActive, setDeviceActive] = useState<boolean>(true)
+
+const assignToDevice = useMutation({
+  mutationFn: async () => {
+    if (!policyId) throw new Error('Missing policyId')
+    if (!selectedDeviceId) throw new Error('Select a device')
+    const payload: PolicyAssignTargetRequest = {
+      target_kind: 'device',
+      target_id: selectedDeviceId,
+      policy_id: policyId,
+      priority: devicePriority,
+      mode: deviceMode,
+      active: deviceActive,
+    }
+    return api.assignPolicyTarget(payload)
+  },
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: ['deviceAssignments', selectedDeviceId] })
+  },
+})
+
+const unassignFromDevice = useMutation({
+  mutationFn: async () => {
+    if (!policyId) throw new Error('Missing policyId')
+    if (!selectedDeviceId) throw new Error('Select a device')
+    return api.deleteDeviceAssignment(selectedDeviceId, policyId)
+  },
+  onSuccess: () => {
+    queryClient.invalidateQueries({ queryKey: ['deviceAssignments', selectedDeviceId] })
+  },
+})
+
+
   return (
     <Box maw={1080}>
-      <Title order={2} mb="md">
-        {isNew ? 'New policy' : 'Policy'}
-      </Title>
+      <Group justify="space-between" align="center" mb="md">
+        <Title order={2}>{policyName || 'New Policy'}</Title>
+      </Group>
 
-      <Stack gap="md">
+      <Tabs defaultValue="details">
+        <Tabs.List>
+          <Tabs.Tab value="details">Details</Tabs.Tab>
+          <Tabs.Tab value="targets" leftSection={<IconTarget size={14} />}>
+            Targets
+          </Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="details" pt="md">
+<Stack gap="md">
         <Stack gap="xs">
           <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
           <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
@@ -639,118 +813,281 @@ export default function PolicyDetailPage() {
           </Group>
         </Stack>
 
-        <Tabs defaultValue="builder">
-          <Tabs.List>
-            <Tabs.Tab value="builder">Builder</Tabs.Tab>
-            <Tabs.Tab value="json">JSON</Tabs.Tab>
-          </Tabs.List>
-
-          <Tabs.Panel value="builder" pt="md">
-            <Stack gap="md">
-              <Group align="flex-end">
-                <Select
-                  label="Resource type"
-                  placeholder="Choose type"
-                  data={[
-                    { value: 'winget.package', label: 'winget.package' },
-                    { value: 'script.powershell', label: 'script.powershell' },
-                    { value: 'registry.dword', label: 'registry.dword' }
-                  ]}
-                  value={resourceType}
-                  onChange={setResourceType}
-                  maw={260}
-                />
-                <Button onClick={addResource} disabled={!resourceType}>
-                  Add resource
-                </Button>
-                <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
-                  Add from library…
-                </Button>
-              </Group>
-
-              {jsonError ? (
-                <Text c="red" size="sm">
-                  JSON out of sync / invalid. Builder is using the last valid document.
-                </Text>
-              ) : null}
-
-              {resources.length === 0 ? <Text c="dimmed">No resources added yet.</Text> : null}
-
-              <Accordion variant="separated" multiple>
-                {resources.map((resource, i) => (
-                  <Accordion.Item key={resource.resource_id || String(i)} value={resource.resource_id || String(i)}>
-                    <Accordion.Control>
-                      <Group justify="space-between" align="center">
-                        <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
-                        <Button
-                          component="span"
-                          variant="subtle"
-                          color="red"
-                          size="xs"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            removeResource((resource as any).resource_id)
-                          }}
-                        >
-                          Remove
-                        </Button>
-                      </Group>
-                    </Accordion.Control>
-                    <Accordion.Panel>
-                      {resource.type === 'winget.package'
-                        ? renderWinget(resource as WingetResource)
-                        : resource.type === 'registry.dword'
-                        ? renderRegistry(resource as RegistryResource)
-                        : resource.type === 'software.library_item'
-                        ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
-                        : renderScript(resource as ScriptResource)}
-                    </Accordion.Panel>
-                  </Accordion.Item>
-                ))}
-              </Accordion>
-            </Stack>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="json" pt="md">
-            <Stack gap="sm">
-              <Textarea
-                autosize
-                minRows={14}
-                value={documentText}
-                onChange={(e) => handleDocumentTextChange(e.currentTarget.value)}
-                styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, Liberation Mono, monospace' } }}
-              />
-              {jsonError ? (
-                <Text c="red" size="sm">
-                  JSON parse error: {jsonError}
-                </Text>
-              ) : null}
-            </Stack>
-          </Tabs.Panel>
-        </Tabs>
-
-        <Group>
-          <Button disabled={m.isPending || !parsedDoc.ok} onClick={() => m.mutate()}>
-            {m.isPending ? 'Saving…' : 'Save'}
-          </Button>
-          <Button variant="default" onClick={() => nav('/policies')}>
-            Back
-          </Button>
-        </Group>
-
-        {status ? (
-          <Box p="sm" style={{ border: '1px solid #E1E4DE', borderRadius: 8 }}>
-            <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-              {status}
-            </Text>
-          </Box>
-        ) : null}
-      </Stack>
-      <SoftwareLibraryPicker
+<SoftwareLibraryPicker
         opened={libraryPickerOpen}
         onClose={() => setLibraryPickerOpen(false)}
         onAdd={handleAddLibraryResource}
       />
+        </Tabs.Panel>
+
+<Tabs.Panel value="targets" pt="md">
+  <Stack gap="md">
+    {!targetingEnabled ? (
+      <Paper withBorder p="md">
+        <Text fw={600} mb="xs">
+          Targets are available after the policy is saved
+        </Text>
+        <Text size="sm" c="dimmed">
+          Save this policy first, then come back to assign it to device groups or individual devices.
+        </Text>
+      </Paper>
+    ) : (
+      <>
+        <Paper withBorder p="md">
+          <Group justify="space-between" align="center" mb="xs">
+            <Group gap="xs">
+              <IconTarget size={16} />
+              <Text fw={600}>Device groups</Text>
+            </Group>
+            <Button
+              size="xs"
+              leftSection={<IconPlus size={14} />}
+              onClick={openAddGroupAssignment}
+              disabled={!targetingEnabled}
+            >
+              Assign to group
+            </Button>
+          </Group>
+
+          <Text size="sm" c="dimmed" mb="sm">
+            Target this policy to one or more device groups. Lower priority wins; use priority to control precedence.
+          </Text>
+
+          {groupAssignmentsQuery.isLoading ? (
+            <Center py="md">
+              <Loader size="sm" />
+            </Center>
+          ) : (groupAssignmentsQuery.data?.length ?? 0) === 0 ? (
+            <Text size="sm" c="dimmed">
+              No device groups are currently targeted.
+            </Text>
+          ) : (
+            <ScrollArea>
+              <Table striped highlightOnHover withTableBorder>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Group</Table.Th>
+                    <Table.Th>Mode</Table.Th>
+                    <Table.Th>Priority</Table.Th>
+                    <Table.Th>Active</Table.Th>
+                    <Table.Th style={{ width: 120 }} />
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {groupAssignmentsQuery.data?.map((row) => (
+                    <Table.Tr key={row.group.id}>
+                      <Table.Td>
+                        <Text fw={500}>{row.group.name}</Text>
+                        {row.group.description ? (
+                          <Text size="xs" c="dimmed">
+                            {row.group.description}
+                          </Text>
+                        ) : null}
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge variant="light">{row.assignment.mode}</Badge>
+                      </Table.Td>
+                      <Table.Td>{row.assignment.priority}</Table.Td>
+                      <Table.Td>
+                        <Badge color={row.assignment.active ? 'green' : 'gray'} variant="light">
+                          {row.assignment.active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td>
+                        <Group gap="xs" justify="flex-end">
+                          <ActionIcon
+                            variant="subtle"
+                            onClick={() => openEditGroupAssignment(row)}
+                            aria-label="Edit assignment"
+                          >
+                            <IconPencil size={16} />
+                          </ActionIcon>
+                          <ActionIcon
+                            variant="subtle"
+                            color="red"
+                            loading={deleteGroupAssignment.isPending}
+                            onClick={() => deleteGroupAssignment.mutate(row.group.id)}
+                            aria-label="Remove assignment"
+                          >
+                            <IconTrash size={16} />
+                          </ActionIcon>
+                        </Group>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          )}
+        </Paper>
+
+        <Paper withBorder p="md">
+          <Group justify="space-between" align="center" mb="xs">
+            <Group gap="xs">
+              <IconTarget size={16} />
+              <Text fw={600}>Devices</Text>
+            </Group>
+          </Group>
+
+          <Text size="sm" c="dimmed" mb="sm">
+            Assign this policy directly to a device for an explicit override. This is useful for exceptions, pilots,
+            or one-off remediation.
+          </Text>
+
+          <Select
+            label="Select a device"
+            placeholder={devicesQuery.isLoading ? 'Loading devices…' : 'Choose a device'}
+            searchable
+            data={deviceSelectOptions}
+            value={selectedDeviceId}
+            onChange={setSelectedDeviceId}
+            onSearchChange={setDeviceSearch}
+            nothingFoundMessage="No matching devices"
+            disabled={devicesQuery.isLoading}
+          />
+
+          <Divider my="sm" />
+
+          {!selectedDeviceId ? (
+            <Text size="sm" c="dimmed">
+              Pick a device to view or manage its assignment.
+            </Text>
+          ) : deviceAssignmentsQuery.isLoading ? (
+            <Center py="md">
+              <Loader size="sm" />
+            </Center>
+          ) : currentDevicePolicyAssignment ? (
+            <Group justify="space-between" align="center">
+              <Group gap="sm">
+                <Badge color={currentDevicePolicyAssignment.is_active ? 'green' : 'gray'} variant="light">
+                  {currentDevicePolicyAssignment.is_active ? 'Assigned' : 'Inactive'}
+                </Badge>
+                <Badge variant="light">{currentDevicePolicyAssignment.mode}</Badge>
+                <Text size="sm" c="dimmed">
+                  Priority: {currentDevicePolicyAssignment.priority}
+                </Text>
+              </Group>
+              <Button
+                color="red"
+                variant="light"
+                size="xs"
+                loading={unassignFromDevice.isPending}
+                onClick={() => unassignFromDevice.mutate()}
+              >
+                Remove
+              </Button>
+            </Group>
+          ) : (
+            <Stack gap="sm">
+              <Group grow>
+                <NumberInput
+                  label="Priority"
+                  value={devicePriority}
+                  onChange={(v) => setDevicePriority(typeof v === 'number' ? v : 50)}
+                  min={0}
+                />
+                <Select
+                  label="Mode"
+                  value={deviceMode}
+                  onChange={(v) => setDeviceMode(v || 'enforce')}
+                  data={[
+                    { value: 'enforce', label: 'enforce' },
+                    { value: 'audit', label: 'audit' },
+                  ]}
+                />
+              </Group>
+              <Switch label="Active" checked={deviceActive} onChange={(e) => setDeviceActive(e.currentTarget.checked)} />
+              <Group justify="flex-end">
+                <Button
+                  size="sm"
+                  leftSection={<IconPlus size={14} />}
+                  loading={assignToDevice.isPending}
+                  onClick={() => assignToDevice.mutate()}
+                >
+                  Assign to device
+                </Button>
+              </Group>
+            </Stack>
+          )}
+        </Paper>
+
+        <Paper withBorder p="md">
+          <Text fw={600} mb="xs">
+            Target kinds (extensible)
+          </Text>
+          <Text size="sm" c="dimmed">
+            This layout is intentionally modular: each target kind is a card. As we integrate Entra groups and PSA/RMM
+            systems, additional cards will appear here without changing how policies are authored.
+          </Text>
+        </Paper>
+      </>
+    )}
+  </Stack>
+
+  <Modal
+    opened={groupModalOpen}
+    onClose={() => setGroupModalOpen(false)}
+    title={groupModalMode === 'add' ? 'Assign policy to device group' : 'Edit device group assignment'}
+  >
+    <Stack>
+      <Select
+        label="Device group"
+        placeholder={deviceGroupsQuery.isLoading ? 'Loading groups…' : 'Select a group'}
+        data={(deviceGroupsQuery.data?.device_groups ?? [])
+          .filter((g) => {
+            const assigned = new Set((groupAssignmentsQuery.data ?? []).map((r) => r.group.id))
+            return groupModalMode === 'edit' ? g.id === groupModalGroupId : !assigned.has(g.id)
+          })
+          .map((g) => ({ value: g.id, label: g.name }))}
+        value={groupModalGroupId}
+        onChange={setGroupModalGroupId}
+        searchable
+        disabled={deviceGroupsQuery.isLoading || groupModalMode === 'edit'}
+      />
+
+      <Group grow>
+        <NumberInput
+          label="Priority"
+          value={groupPriority}
+          onChange={(v) => setGroupPriority(typeof v === 'number' ? v : 100)}
+          min={0}
+        />
+        <Select
+          label="Mode"
+          value={groupMode}
+          onChange={(v) => setGroupMode(v || 'enforce')}
+          data={[
+            { value: 'enforce', label: 'enforce' },
+            { value: 'audit', label: 'audit' },
+          ]}
+        />
+      </Group>
+
+      <Switch label="Active" checked={groupActive} onChange={(e) => setGroupActive(e.currentTarget.checked)} />
+
+      {upsertGroupAssignment.error ? (
+        <Text size="sm" c="red">
+          {String(upsertGroupAssignment.error)}
+        </Text>
+      ) : null}
+
+      <Group justify="flex-end">
+        <Button variant="default" onClick={() => setGroupModalOpen(false)}>
+          Cancel
+        </Button>
+        <Button
+          leftSection={<IconPlus size={14} />}
+          onClick={() => upsertGroupAssignment.mutate()}
+          loading={upsertGroupAssignment.isPending}
+          disabled={!groupModalGroupId}
+        >
+          Save
+        </Button>
+      </Group>
+    </Stack>
+  </Modal>
+</Tabs.Panel>
+
+      </Tabs>
     </Box>
   )
-}

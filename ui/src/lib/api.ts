@@ -1,13 +1,3 @@
-function joinApiUrl(baseUrl: string, path: string): string {
-  const base = String(baseUrl || '').replace(/\/$/, '')
-  let p = String(path || '')
-  // If base already points at /api (default deployment), avoid double `/api/api/...`.
-  if (base.endsWith('/api') && p.startsWith('/api/')) {
-    p = p.slice(4)
-  }
-  return base + p
-}
-
 import { loadSession } from './auth'
 
 export type ApiError = {
@@ -37,7 +27,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     headers.set('Content-Type', 'application/json')
   }
 
-  const url = joinApiUrl(s.apiBaseUrl, path)
+  const url = s.apiBaseUrl.replace(/\/$/, '') + path
   const resp = await fetch(url, { ...init, headers })
 
   if (!resp.ok) {
@@ -189,6 +179,61 @@ const buildQueryString = (params: Record<string, any> = {}) => {
 }
 
 // Convenience helpers
+// -----------------------------
+// Targeting (device groups / devices)
+// -----------------------------
+
+export type DeviceGroupListItem = {
+  id: string;
+  name: string;
+  description?: string | null;
+  query?: unknown;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type DeviceGroupsResponse = {
+  device_groups: DeviceGroupListItem[];
+};
+
+export type GroupPolicyAssignment = {
+  group_id: string;
+  policy_id: string;
+  policy_name?: string | null;
+  priority: number;
+  mode: string;
+  active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type DeviceGroupAssignmentsResponse = {
+  group_id: string;
+  assignments: GroupPolicyAssignment[];
+};
+
+export type DevicePolicyAssignment = {
+  policy_id: string;
+  policy_name?: string | null;
+  priority: number;
+  mode: string;
+  is_active: boolean;
+};
+
+export type DeviceAssignmentsResponse = {
+  device_id: string;
+  assignments: DevicePolicyAssignment[];
+};
+
+export type PolicyAssignTargetRequest = {
+  target_kind: "device" | "device_group";
+  target_id: string;
+  policy_id: string;
+  priority: number;
+  mode: string;
+  active: boolean;
+};
+
 export const api = {
   whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
   listDevices: (params: Record<string, any> = {}) => {
@@ -201,6 +246,64 @@ export const api = {
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // -----------------------------
+  // Targeting (device groups / devices)
+  // -----------------------------
+  listDeviceGroups: (tenantId: string, params: Record<string, any> = {}) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    return apiFetch<DeviceGroupsResponse>(
+      `/api/v1/tenants/${tenantId}/device-groups${buildQueryString(params)}`
+    )
+  },
+
+  listDeviceGroupAssignments: (tenantId: string, groupId: string) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<DeviceGroupAssignmentsResponse>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`
+    )
+  },
+
+  upsertDeviceGroupAssignment: (tenantId: string, groupId: string, payload: any) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<GroupPolicyAssignment>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    )
+  },
+
+  deleteDeviceGroupAssignment: (tenantId: string, groupId: string, policyId: string) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    if (!policyId) throw new Error('policyId is required')
+    return apiFetch<any>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments/${policyId}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  listDeviceAssignments: (deviceId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    return apiFetch<DeviceAssignmentsResponse>(`/api/v1/admin/devices/${deviceId}/assignments`)
+  },
+
+  deleteDeviceAssignment: (deviceId: string, policyId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    if (!policyId) throw new Error('policyId is required')
+    return apiFetch<any>(`/api/v1/admin/devices/${deviceId}/assignments/${policyId}`, {
+      method: 'DELETE',
+    })
+  },
+
+  assignPolicyTarget: (payload: PolicyAssignTargetRequest) => {
+    return apiFetch<any>('/api/v1/assign-policy-target', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
 
   listGlobalSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
@@ -356,23 +459,23 @@ export const api = {
 
   // Script Library (tenant-scoped by default; global scope may require superadmin)
   listScriptLibraryItems: (params: Record<string, any> = {}) =>
-    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/script-library${buildQueryString(params)}`),
+    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/admin/script-library${buildQueryString(params)}`),
   getScriptLibraryItem: (itemId: string) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`),
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`),
   getScriptLibraryBody: async (itemId: string) => {
-    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`)
+    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`)
     return { body: resp.item.body, sha256: resp.item.sha256 }
   },
   createScriptLibraryItem: (payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>('/api/v1/script-library', {
+    apiFetch<ScriptLibraryItemResponse>('/api/v1/admin/script-library', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
   updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`, {
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     }),
   deleteScriptLibraryItem: (itemId: string) =>
-    apiFetch<void>(`/api/v1/script-library/${itemId}`, { method: 'DELETE' })
+    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' })
 }
