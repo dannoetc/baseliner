@@ -1,3 +1,13 @@
+function joinApiUrl(baseUrl: string, path: string): string {
+  const base = String(baseUrl || '').replace(/\/$/, '')
+  let p = String(path || '')
+  // If base already points at /api (default deployment), avoid double `/api/api/...`.
+  if (base.endsWith('/api') && p.startsWith('/api/')) {
+    p = p.slice(4)
+  }
+  return base + p
+}
+
 import { loadSession } from './auth'
 
 export type ApiError = {
@@ -27,7 +37,7 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     headers.set('Content-Type', 'application/json')
   }
 
-  const url = s.apiBaseUrl.replace(/\/$/, '') + path
+  const url = joinApiUrl(s.apiBaseUrl, path)
   const resp = await fetch(url, { ...init, headers })
 
   if (!resp.ok) {
@@ -346,23 +356,23 @@ export const api = {
 
   // Script Library (tenant-scoped by default; global scope may require superadmin)
   listScriptLibraryItems: (params: Record<string, any> = {}) =>
-    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/admin/script-library${buildQueryString(params)}`),
+    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/script-library${buildQueryString(params)}`),
   getScriptLibraryItem: (itemId: string) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`),
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`),
   getScriptLibraryBody: async (itemId: string) => {
-    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`)
+    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`)
     return { body: resp.item.body, sha256: resp.item.sha256 }
   },
   createScriptLibraryItem: (payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>('/api/v1/admin/script-library', {
+    apiFetch<ScriptLibraryItemResponse>('/api/v1/script-library', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
   updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`, {
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     }),
   deleteScriptLibraryItem: (itemId: string) =>
-    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' })
+    apiFetch<void>(`/api/v1/script-library/${itemId}`, { method: 'DELETE' })
 }

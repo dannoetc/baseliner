@@ -41,7 +41,7 @@ export default function ScriptLibraryPage() {
 
   const listQuery = useQuery({
     queryKey: ['scriptLibrary', 'list'],
-    queryFn: () => api.listScriptLibraryItems({ limit: 500, include_inactive: true })
+    queryFn: () => api.listScriptLibraryItems({ limit: 200, include_inactive: true })
   })
 
   const items = (listQuery.data?.items ?? []) as ScriptLibraryListItem[]
