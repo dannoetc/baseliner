@@ -151,14 +151,14 @@ export default function PolicyDetailPage() {
   }, [scriptLibrary.data])
 
   const scriptOptions = useMemo(() => {
-    const items = (scriptLibrary.data?.items || []).filter((it) => !!it.active)
+    const items = (scriptLibrary.data?.items || []).filter((it: ScriptLibraryListItem) => !!it.active)
     // Only PowerShell is supported by the agent today.
-    const ps = items.filter((it) => (it.language || '').toLowerCase() === 'powershell')
-    const withLabel = ps.map((it) => ({
+    const ps = items.filter((it: ScriptLibraryListItem) => (it.language || '').toLowerCase() === 'powershell')
+    const withLabel = ps.map((it: ScriptLibraryListItem) => ({
       value: it.id,
       label: `${it.name}${it.scope ? ` (${it.scope})` : ''}`
     }))
-    withLabel.sort((a, b) => {
+    withLabel.sort((a: { value: string; label: string }, b: { value: string; label: string }) => {
       const ap = pinnedScripts.has(a.value) ? 0 : 1
       const bp = pinnedScripts.has(b.value) ? 0 : 1
       if (ap !== bp) return ap - bp

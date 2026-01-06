@@ -10,6 +10,7 @@ import {
   Stack,
   Table,
   Text,
+  Textarea,
   TextInput,
   Title,
   Tooltip,
@@ -36,7 +37,7 @@ export default function ScriptLibraryPage() {
   const [scopeFilter, setScopeFilter] = useState<'all' | 'tenant' | 'global'>('all')
   const [search, setSearch] = useState('')
 
-  const [pinned, togglePinned] = usePinnedIds('baseliner.pins.scriptLibrary')
+  const { pinnedSet, togglePinned } = usePinnedIds('baseliner.pins.scriptLibrary')
 
   const listQuery = useQuery({
     queryKey: ['scriptLibrary', 'list'],
@@ -56,8 +57,8 @@ export default function ScriptLibraryPage() {
       })
     }
     return [...out].sort((a, b) => {
-      const ap = pinned.has(a.id) ? 0 : 1
-      const bp = pinned.has(b.id) ? 0 : 1
+      const ap = pinnedSet.has(a.id) ? 0 : 1
+      const bp = pinnedSet.has(b.id) ? 0 : 1
       if (ap !== bp) return ap - bp
       return a.name.localeCompare(b.name)
     })
@@ -82,7 +83,7 @@ export default function ScriptLibraryPage() {
   })
 
   const rows = filtered.map((it) => {
-    const isPinned = pinned.has(it.id)
+    const isPinned = pinnedSet.has(it.id)
     return (
       <Table.Tr
         key={it.id}

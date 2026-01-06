@@ -127,6 +127,9 @@ export type ScriptLibraryItemSummary = {
   updated_at: string
 }
 
+// Alias used throughout the UI
+export type ScriptLibraryListItem = ScriptLibraryItemSummary
+
 export type ScriptLibraryItemDetail = ScriptLibraryItemSummary & {
   body: string
 }
@@ -143,6 +146,13 @@ export type UpsertScriptLibraryItemRequest = {
 type ScriptLibraryListResponse = {
   items: ScriptLibraryItemSummary[]
   total: number
+}
+
+type ScriptLibraryItemsListResponse = ScriptLibraryListResponse
+
+type ScriptLibraryBodyResponse = {
+  body: string
+  sha256: string
 }
 
 type ScriptLibraryItemResponse = {

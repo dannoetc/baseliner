@@ -27,7 +27,7 @@ export default function ScriptLibrarySelect({
   language,
   scope = 'all'
 }: Props) {
-  const [pinnedSet] = usePinnedIds('baseliner.pins.scriptLibrary')
+  const { pinnedSet } = usePinnedIds('baseliner.pins.scriptLibrary')
 
   const listQuery = useQuery({
     queryKey: ['scriptLibrary', 'list'],
@@ -38,11 +38,11 @@ export default function ScriptLibrarySelect({
 
   const options = useMemo(() => {
     let filtered = items
-    if (onlyActive) filtered = filtered.filter((it) => it.active)
-    if (language) filtered = filtered.filter((it) => it.language === language)
-    if (scope !== 'all') filtered = filtered.filter((it) => it.scope === scope)
+    if (onlyActive) filtered = filtered.filter((it: ScriptLibraryListItem) => it.active)
+    if (language) filtered = filtered.filter((it: ScriptLibraryListItem) => it.language === language)
+    if (scope !== 'all') filtered = filtered.filter((it: ScriptLibraryListItem) => it.scope === scope)
 
-    const sorted = [...filtered].sort((a, b) => {
+    const sorted = [...filtered].sort((a: ScriptLibraryListItem, b: ScriptLibraryListItem) => {
       const ap = pinnedSet.has(a.id) ? 0 : 1
       const bp = pinnedSet.has(b.id) ? 0 : 1
       if (ap !== bp) return ap - bp

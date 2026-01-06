@@ -18,6 +18,7 @@ type Props = {
   onClose: () => void
   itemId?: string | null
   initialScope?: ScriptScope
+  onSaved?: () => void
 }
 
 const LANGUAGE_OPTIONS: { value: ScriptLanguage; label: string }[] = [
@@ -83,6 +84,7 @@ export default function ScriptLibraryEditorModal({
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['scriptLibrary'] })
+      onSaved?.()
       onClose()
     }
   })

@@ -1,3 +1,4 @@
+import { useMemo } from 'react'
 import { useLocalStorage } from '@mantine/hooks'
 
 /**
@@ -21,5 +22,5 @@ export function usePinnedIds(storageKey: string) {
     })
   }
 
-  return { pinned, isPinned, togglePinned }
+  return { pinned, pinnedSet, isPinned, togglePinned }
 }
