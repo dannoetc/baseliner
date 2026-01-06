@@ -346,21 +346,23 @@ export const api = {
 
   // Script Library (tenant-scoped by default; global scope may require superadmin)
   listScriptLibraryItems: (params: Record<string, any> = {}) =>
-    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/script-library${buildQueryString(params)}`),
+    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/admin/script-library${buildQueryString(params)}`),
   getScriptLibraryItem: (itemId: string) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`),
-  getScriptLibraryBody: (itemId: string) =>
-    apiFetch<ScriptLibraryBodyResponse>(`/api/v1/script-library/${itemId}/body`),
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`),
+  getScriptLibraryBody: async (itemId: string) => {
+    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`)
+    return { body: resp.item.body, sha256: resp.item.sha256 }
+  },
   createScriptLibraryItem: (payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>('/api/v1/script-library', {
+    apiFetch<ScriptLibraryItemResponse>('/api/v1/admin/script-library', {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
   updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`, {
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`, {
       method: 'PUT',
       body: JSON.stringify(payload)
     }),
   deleteScriptLibraryItem: (itemId: string) =>
-    apiFetch<void>(`/api/v1/script-library/${itemId}`, { method: 'DELETE' })
+    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' })
 }
