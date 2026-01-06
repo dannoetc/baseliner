@@ -77,6 +77,15 @@ export type SoftwareLibraryItemDetail = SoftwareLibraryListItem & {
 // Backward-compatible alias for existing callers.
 export type SoftwareLibraryItem = SoftwareLibraryListItem
 
+// UI expects a discriminated scope type for global vs tenant.
+export type SoftwareLibraryScope = 'global' | 'tenant'
+
+export type SoftwareLibraryItemRef = {
+  id: string
+  scope: SoftwareLibraryScope
+  tenantId?: string
+}
+
 export type UpsertSoftwareLibraryItemRequest = {
   name: string
   description?: string | null
@@ -89,6 +98,9 @@ export type UpsertSoftwareLibraryItemRequest = {
   winget_version?: string | null
   install_timeout_seconds?: number | null
   active?: boolean
+  // optional metadata (server supports these)
+  publisher?: string | null
+  category?: string | null
 }
 
 type SoftwareLibraryListResponse = {
@@ -123,6 +135,7 @@ export const api = {
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
+
   listGlobalSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
     // Prefer tenant-scoped "global visible to tenant" endpoint when tenantId is present.
@@ -136,23 +149,91 @@ export const api = {
       `/api/v1/admin/software-library/items${buildQueryString(params)}`
     )
   },
+
+  // NOTE: UI passes tenantId in params; support both explicit param and session tenantId.
   listTenantSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
-    if (!s?.tenantId) throw new Error('Tenant ID required for tenant software library')
+    const { tenantId, ...rest } = params as any
+    const tid = (tenantId as string | undefined) ?? s?.tenantId
+    if (!tid) throw new Error('Tenant ID required for tenant software library')
     return apiFetch<SoftwareLibraryListResponse>(
-      `/api/v1/admin/tenants/${s.tenantId}/software-library/items${buildQueryString(params)}`
+      `/api/v1/admin/tenants/${tid}/software-library/items${buildQueryString(rest)}`
     )
   },
-  getSoftwareLibraryItem: (itemId: string, scope?: 'global' | 'tenant') => {
+
+  // Back-compat: supports both:
+  //   getSoftwareLibraryItem("id", "tenant" | "global")
+  //   getSoftwareLibraryItem({ id, scope, tenantId })
+  getSoftwareLibraryItem: (arg: string | SoftwareLibraryItemRef, scope?: SoftwareLibraryScope) => {
     const s = loadSession()
-    if (scope === 'tenant' && s?.tenantId) {
+    const ref: SoftwareLibraryItemRef =
+      typeof arg === 'string'
+        ? { id: arg, scope: scope ?? 'global', tenantId: s?.tenantId ?? undefined }
+        : arg
+
+    if (ref.scope === 'tenant') {
+      const tid = ref.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<SoftwareLibraryItemResponse>(
-        `/api/v1/admin/tenants/${s.tenantId}/software-library/items/${itemId}`
+        `/api/v1/admin/tenants/${tid}/software-library/items/${ref.id}`
       )
     }
 
-    return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`)
+    return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${ref.id}`)
   },
+
+  // UI-friendly wrappers (SoftwareLibraryPage / EditorModal)
+  createSoftwareLibraryItem: (args: { scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
+    const s = loadSession()
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<SoftwareLibraryItemResponse>(
+        `/api/v1/admin/tenants/${tid}/software-library/items`,
+        { method: 'POST', body: JSON.stringify(args.body) }
+      )
+    }
+    return apiFetch<SoftwareLibraryItemResponse>(
+      '/api/v1/admin/software-library/items',
+      { method: 'POST', body: JSON.stringify(args.body) }
+    )
+  },
+
+  updateSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
+    const s = loadSession()
+    if (!args.id) throw new Error('Item ID required')
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<SoftwareLibraryItemResponse>(
+        `/api/v1/admin/tenants/${tid}/software-library/items/${args.id}`,
+        { method: 'PUT', body: JSON.stringify(args.body) }
+      )
+    }
+    return apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/software-library/items/${args.id}`,
+      { method: 'PUT', body: JSON.stringify(args.body) }
+    )
+  },
+
+  deleteSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string }) => {
+    const s = loadSession()
+    if (!args.id) throw new Error('Item ID required')
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<void>(
+        `/api/v1/admin/tenants/${tid}/software-library/items/${args.id}`,
+        { method: 'DELETE' }
+      )
+    }
+    return apiFetch<void>(
+      `/api/v1/admin/software-library/items/${args.id}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  // Admin-only explicit endpoints (kept for existing callers)
   listAdminGlobalSoftwareLibrary: (params: Record<string, any> = {}) =>
     apiFetch<SoftwareLibraryListResponse>(
       `/api/v1/admin/software-library/items${buildQueryString(params)}`
