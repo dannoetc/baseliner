@@ -37,7 +37,7 @@ export default function ScriptLibraryPage() {
   const [scopeFilter, setScopeFilter] = useState<'all' | 'tenant' | 'global'>('all')
   const [search, setSearch] = useState('')
 
-  const { pinnedSet, togglePinned } = usePinnedIds('baseliner.pins.scriptLibrary')
+  const { pinned, pinnedSet, togglePinned } = usePinnedIds('baseliner.pins.scriptLibrary')
 
   const listQuery = useQuery({
     queryKey: ['scriptLibrary', 'list'],

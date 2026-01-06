@@ -13,6 +13,8 @@ export function usePinnedIds(storageKey: string) {
     defaultValue: []
   })
 
+  const pinnedSet = useMemo(() => new Set(pinned), [pinned])
+
   const isPinned = (id: string) => pinned.includes(id)
 
   const togglePinned = (id: string) => {

@@ -34,7 +34,8 @@ export default function ScriptLibraryEditorModal({
   opened,
   onClose,
   itemId,
-  initialScope = 'tenant'
+  initialScope = 'tenant',
+  onSaved,
 }: Props) {
   const qc = useQueryClient()
   const isEditing = Boolean(itemId)
