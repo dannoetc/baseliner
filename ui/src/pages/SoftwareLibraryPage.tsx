@@ -80,7 +80,6 @@ export default function SoftwareLibraryPage() {
       if (scope === 'tenant') {
         if (!tenantId) throw new Error('Tenant is required for tenant library')
         return api.listTenantSoftwareLibrary({
-          tenantId,
           q: search || undefined,
           include_inactive: includeInactive ? 'true' : 'false',
           limit: 100,
@@ -104,7 +103,7 @@ export default function SoftwareLibraryPage() {
     queryKey: ['software-library-item', scope, tenantId, selectedId],
     queryFn: () => {
       if (!selectedId) throw new Error('No item selected')
-      return api.getSoftwareLibraryItem({ id: selectedId, scope, tenantId: tenantId ?? undefined })
+      return api.getSoftwareLibraryItem(selectedId, scope)
     },
     enabled: !!selectedId
   })
@@ -136,7 +135,12 @@ export default function SoftwareLibraryPage() {
   const deleteMutation = useMutation({
     mutationFn: async () => {
       if (!deleteItem) return
-      await api.deleteSoftwareLibraryItem({ id: deleteItem.id, scope, tenantId: tenantId ?? undefined })
+      if (scope === 'tenant') {
+        if (!tenantId) throw new Error('Tenant is required for tenant library deletion')
+        await api.deleteAdminTenantSoftwareLibraryItem(tenantId, deleteItem.id)
+        return
+      }
+      await api.deleteAdminGlobalSoftwareLibraryItem(deleteItem.id)
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })

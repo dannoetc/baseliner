@@ -76,10 +76,13 @@ export type SoftwareLibraryItemDetail = SoftwareLibraryListItem & {
 
 // Backward-compatible alias for existing callers.
 export type SoftwareLibraryItem = SoftwareLibraryListItem
+export type SoftwareLibraryScope = 'global' | 'tenant'
 
 export type UpsertSoftwareLibraryItemRequest = {
   name: string
   description?: string | null
+  publisher?: string | null
+  category?: string | null
   source_type: 'powershell' | 'winget'
   detect_script?: string | null
   ps_script?: string | null
@@ -143,7 +146,7 @@ export const api = {
       `/api/v1/admin/tenants/${s.tenantId}/software-library/items${buildQueryString(params)}`
     )
   },
-  getSoftwareLibraryItem: (itemId: string, scope?: 'global' | 'tenant') => {
+  getSoftwareLibraryItem: (itemId: string, scope?: SoftwareLibraryScope) => {
     const s = loadSession()
     if (scope === 'tenant' && s?.tenantId) {
       return apiFetch<SoftwareLibraryItemResponse>(

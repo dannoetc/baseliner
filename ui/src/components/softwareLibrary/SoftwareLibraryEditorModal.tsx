@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Group, Modal, SegmentedControl, Stack, Switch, Text, TextInput, Textarea } from '@mantine/core'
-import { api, SoftwareLibraryItemDetail, SoftwareLibraryScope } from '../../lib/api'
+import { api, SoftwareLibraryItemDetail, SoftwareLibraryScope, UpsertSoftwareLibraryItemRequest } from '../../lib/api'
 
 function formatError(err: unknown): string {
   if (!err) return 'Unknown error'
@@ -76,11 +76,7 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
       return
     }
     ;(async () => {
-      const detail = await api.getSoftwareLibraryItem({
-        id: initialItem.id,
-        scope,
-        tenantId: tenantId ?? undefined
-      })
+      const detail = await api.getSoftwareLibraryItem(initialItem.id, scope)
       const item = detail.item as SoftwareLibraryItemDetail
 
       setForm({
@@ -121,7 +117,7 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
 
   const mutation = useMutation({
     mutationFn: async () => {
-      const payload: Record<string, any> = {
+      const payload: UpsertSoftwareLibraryItemRequest = {
         name: form.name.trim(),
         description: form.description.trim() || null,
         publisher: form.publisher.trim() || null,
@@ -142,14 +138,17 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
       }
 
       if (isEdit) {
-        return api.updateSoftwareLibraryItem({
-          id: form.id!,
-          scope,
-          tenantId: tenantId ?? undefined,
-          body: payload
-        })
+        if (scope === 'tenant') {
+          if (!tenantId) throw new Error('Tenant ID required for tenant software library updates')
+          return api.updateAdminTenantSoftwareLibraryItem(tenantId, form.id!, payload)
+        }
+        return api.updateAdminGlobalSoftwareLibraryItem(form.id!, payload)
       }
-      return api.createSoftwareLibraryItem({ scope, tenantId: tenantId ?? undefined, body: payload })
+      if (scope === 'tenant') {
+        if (!tenantId) throw new Error('Tenant ID required for tenant software library creation')
+        return api.createAdminTenantSoftwareLibraryItem(tenantId, payload)
+      }
+      return api.createAdminGlobalSoftwareLibraryItem(payload)
     },
     onSuccess: async () => {
       await onSaved()
