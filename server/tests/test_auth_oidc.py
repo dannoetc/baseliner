@@ -49,17 +49,45 @@ def _b64url(data: bytes) -> str:
 
 
 def _load_modulus_b64() -> str:
+    """Return the RSA modulus (n) for PRIVATE_KEY_PEM as base64url.
+
+    The original implementation used the external `openssl` CLI, which is not
+    guaranteed to exist on Windows CI/dev environments. Prefer an in-process
+    parser and fall back to `openssl` only if available.
+    """
+    # First try parsing via cryptography (preferred; no external process).
+    try:
+        from cryptography.hazmat.primitives import serialization  # type: ignore
+
+        key = serialization.load_pem_private_key(
+            PRIVATE_KEY_PEM.encode("utf-8"),
+            password=None,
+        )
+        pub = key.public_key().public_numbers()
+        n = int(pub.n)
+        return _b64url(n.to_bytes((n.bit_length() + 7) // 8, "big"))
+    except Exception:
+        pass
+
+    # Fall back to `openssl rsa -modulus` if it's available on PATH.
     with tempfile.NamedTemporaryFile("w+", delete=False) as key_file:
         key_file.write(PRIVATE_KEY_PEM)
         key_file.flush()
         key_path = key_file.name
     try:
-        result = subprocess.run(
-            ["openssl", "rsa", "-in", key_path, "-noout", "-modulus"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
+        try:
+            result = subprocess.run(
+                ["openssl", "rsa", "-in", key_path, "-noout", "-modulus"],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+        except FileNotFoundError as e:
+            raise RuntimeError(
+                "Unable to derive RSA modulus: install the `cryptography` Python package "
+                "or ensure `openssl` is available on PATH."
+            ) from e
+
         mod_hex = result.stdout.strip().split("=", 1)[1]
         mod_int = int(mod_hex, 16)
         return _b64url(mod_int.to_bytes((mod_int.bit_length() + 7) // 8, "big"))
