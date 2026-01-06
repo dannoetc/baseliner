@@ -17,7 +17,8 @@ import {
   Textarea,
   Title
 } from '@mantine/core'
-import { api, SoftwareLibraryListItem } from '../lib/api'
+import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
+import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 
@@ -67,6 +68,8 @@ type WingetResource = {
   ensure?: 'present' | 'absent'
   version?: string
   allow_upgrade?: boolean
+  pre_install_ref?: ScriptRef
+  post_install_ref?: ScriptRef
 }
 
 type ScriptRef = {
@@ -131,6 +134,38 @@ export default function PolicyDetailPage() {
     queryKey: ['software-library', 'global'],
     queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
+
+  const scriptLibrary = useQuery({
+    queryKey: ['script-library', session?.tenantId],
+    enabled: !!session?.tenantId,
+    queryFn: () => api.listScriptLibraryItems({ limit: 200, offset: 0, include_inactive: true })
+  })
+
+  const { pinnedSet: pinnedScripts } = usePinnedIds('baseliner.pins.scriptLibrary')
+
+  const scriptById = useMemo(() => {
+    const items = scriptLibrary.data?.items || []
+    const map = new Map<string, ScriptLibraryListItem>()
+    for (const it of items) map.set(it.id, it)
+    return map
+  }, [scriptLibrary.data])
+
+  const scriptOptions = useMemo(() => {
+    const items = (scriptLibrary.data?.items || []).filter((it) => !!it.active)
+    // Only PowerShell is supported by the agent today.
+    const ps = items.filter((it) => (it.language || '').toLowerCase() === 'powershell')
+    const withLabel = ps.map((it) => ({
+      value: it.id,
+      label: `${it.name}${it.scope ? ` (${it.scope})` : ''}`
+    }))
+    withLabel.sort((a, b) => {
+      const ap = pinnedScripts.has(a.value) ? 0 : 1
+      const bp = pinnedScripts.has(b.value) ? 0 : 1
+      if (ap !== bp) return ap - bp
+      return a.label.localeCompare(b.label)
+    })
+    return withLabel
+  }, [scriptLibrary.data, pinnedScripts])
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -348,36 +383,78 @@ export default function PolicyDetailPage() {
     } as Partial<ScriptResource>)
   }
 
-  const renderWinget = (resource: WingetResource) => (
-    <Stack gap="sm">
-      <TextInput
-        label="Resource ID"
-        value={resource.resource_id}
-        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
-      />
-      <TextInput
-        label="Package ID"
-        value={resource.package_id}
-        onChange={(e) => updateResource(resource.resource_id, { package_id: e.currentTarget.value })}
-      />
-      <Select
-        label="Ensure"
-        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
-        value={resource.ensure || 'present'}
-        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
-      />
-      <TextInput
-        label="Version"
-        value={resource.version || ''}
-        onChange={(e) => updateResource(resource.resource_id, { version: e.currentTarget.value })}
-      />
-      <Switch
-        label="Allow upgrade"
-        checked={resource.allow_upgrade ?? false}
-        onChange={(e) => updateResource(resource.resource_id, { allow_upgrade: e.currentTarget.checked })}
-      />
-    </Stack>
-  )
+  const renderWinget = (resource: WingetResource) => {
+    const setScriptRef = (field: 'pre_install_ref' | 'post_install_ref', value: string | null) => {
+      if (!value) {
+        updateResource(resource.resource_id, { [field]: undefined } as any)
+        return
+      }
+      const item = scriptById.get(value)
+      if (!item) return
+      const kind = field === 'pre_install_ref' ? 'pre_install' : 'post_install'
+      updateResource(resource.resource_id, {
+        [field]: { id: item.id, kind, sha256: item.sha256 }
+      } as any)
+    }
+
+    return (
+      <Stack gap="sm">
+        <TextInput
+          label="Resource ID"
+          value={resource.resource_id}
+          onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Package ID"
+          value={resource.package_id}
+          onChange={(e) => updateResource(resource.resource_id, { package_id: e.currentTarget.value })}
+        />
+        <Select
+          label="Ensure"
+          data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+          value={resource.ensure || 'present'}
+          onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+        />
+        <TextInput
+          label="Version"
+          value={resource.version || ''}
+          onChange={(e) => updateResource(resource.resource_id, { version: e.currentTarget.value })}
+        />
+        <Switch
+          label="Allow upgrade"
+          checked={resource.allow_upgrade ?? false}
+          onChange={(e) => updateResource(resource.resource_id, { allow_upgrade: e.currentTarget.checked })}
+        />
+
+        <Stack gap={6}>
+          <Text fw={500}>Install scripts (optional)</Text>
+          <Group grow>
+            <Select
+              label="Pre-install script"
+              placeholder={scriptOptions.length ? 'Select...' : 'No scripts available'}
+              data={scriptOptions}
+              searchable
+              clearable
+              value={resource.pre_install_ref?.id || null}
+              onChange={(v) => setScriptRef('pre_install_ref', v)}
+            />
+            <Select
+              label="Post-install script"
+              placeholder={scriptOptions.length ? 'Select...' : 'No scripts available'}
+              data={scriptOptions}
+              searchable
+              clearable
+              value={resource.post_install_ref?.id || null}
+              onChange={(v) => setScriptRef('post_install_ref', v)}
+            />
+          </Group>
+          <Text size="xs" c="dimmed">
+            Tip: pin scripts in Script Library to keep them at the top of these lists.
+          </Text>
+        </Stack>
+      </Stack>
+    )
+  }
 
   const renderScript = (resource: ScriptResource) => {
     const useDetectRef = !!resource.detect_ref

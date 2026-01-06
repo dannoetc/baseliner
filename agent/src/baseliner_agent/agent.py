@@ -207,17 +207,24 @@ def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, An
     chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
     if chosen_path is None:
         return {}
+
     try:
-        data = json.loads(chosen_path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            if chosen_path == fallback_path:
-                try:
-                    _write_swlib_script_cache(state_dir, server, data)
-                except Exception:
-                    pass
-            return data
+        raw = chosen_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
     except Exception:
         return {}
+
+    if not isinstance(data, dict):
+        return {}
+
+    if chosen_path == fallback_path:
+        # Best-effort migrate legacy cache filename to server-scoped filename.
+        try:
+            _write_swlib_script_cache(state_dir, server, data)
+        except Exception:
+            pass
+
+    return data
 
 
 def _scriptlib_cache_path(state_dir: str | Path, server: str) -> Path:
@@ -240,12 +247,14 @@ def _load_scriptlib_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
     path = _scriptlib_cache_path(state_dir, server)
     if not path.exists():
         return {}
+
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            return data
+        raw = path.read_text(encoding="utf-8")
+        data = json.loads(raw)
     except Exception:
         return {}
+
+    return data if isinstance(data, dict) else {}
 
 
 def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
@@ -541,13 +550,7 @@ def _hydrate_powershell_script_refs(
                 or _has_any_nonempty_str(res, "detect_path", "detectPath", "path")
             ):
                 item_id = str(detect_ref.get("id") or "").strip()
-                kind_raw = str(detect_ref.get("kind") or "detect").strip().lower()
-                if kind_raw == "remediate":
-                    kind = "detect"
-                elif kind_raw in {"detect", "install", "uninstall"}:
-                    kind = kind_raw
-                else:
-                    kind = "detect"
+                kind = str(detect_ref.get("kind") or "detect").strip().lower() or "detect"
                 expected_sha256 = str(detect_ref.get("sha256") or "").strip() or None
                 if item_id:
                     script = _fetch(item_id, kind, expected_sha256)
@@ -569,15 +572,7 @@ def _hydrate_powershell_script_refs(
                 )
             ):
                 item_id = str(remediate_ref.get("id") or "").strip()
-                kind_raw = str(remediate_ref.get("kind") or "install").strip().lower()
-                # Historical UI bug: some clients sent "remediate" here; the server endpoint expects
-                # "install" for remediation.
-                if kind_raw == "remediate":
-                    kind = "install"
-                elif kind_raw in {"install", "uninstall", "detect"}:
-                    kind = kind_raw
-                else:
-                    kind = "install"
+                kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
                 expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
                 if item_id:
                     script = _fetch(item_id, kind, expected_sha256)

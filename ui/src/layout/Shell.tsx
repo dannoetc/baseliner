@@ -22,6 +22,7 @@ import {
   IconDeviceDesktop,
   IconFileText,
   IconHelpCircle,
+  IconLibrary,
   IconLayoutDashboard,
   IconMenu2,
   IconPlayerPlay,
@@ -71,8 +72,10 @@ type NavItem = { label: string; icon: ElementType; to: string }
 const navItems: NavItem[] = [
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
-  { label: 'Logs', icon: IconPlayerPlay, to: '/logs' },
+  { label: 'Runs', icon: IconPlayerPlay, to: '/runs' },
   { label: 'Reports', icon: IconReportAnalytics, to: '/reports' },
+  { label: 'Software Library', icon: IconLibrary, to: '/software-library' },
+  { label: 'Script Library', icon: IconFileText, to: '/script-library' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
 

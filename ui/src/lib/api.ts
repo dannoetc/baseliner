@@ -58,6 +58,8 @@ export type SoftwareLibraryListItem = {
   winget_id?: string | null
   winget_source?: string | null
   winget_version?: string | null
+  pre_install_script_id?: string | null
+  post_install_script_id?: string | null
   install_timeout_seconds?: number | null
   last_validated_at?: string | null
   last_validation_error?: string | null
@@ -96,11 +98,55 @@ export type UpsertSoftwareLibraryItemRequest = {
   winget_id?: string | null
   winget_source?: string | null
   winget_version?: string | null
+  pre_install_script_id?: string | null
+  post_install_script_id?: string | null
   install_timeout_seconds?: number | null
   active?: boolean
   // optional metadata (server supports these)
   publisher?: string | null
   category?: string | null
+}
+
+// -------------------------
+// Script Library
+// -------------------------
+
+export type ScriptLanguage = 'powershell' | string
+export type ScriptScope = 'tenant' | 'global'
+
+export type ScriptLibraryItemSummary = {
+  id: string
+  name: string
+  description?: string | null
+  language: ScriptLanguage
+  sha256: string
+  scope: ScriptScope
+  tenant_id?: string | null
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type ScriptLibraryItemDetail = ScriptLibraryItemSummary & {
+  body: string
+}
+
+export type UpsertScriptLibraryItemRequest = {
+  name: string
+  description?: string | null
+  language: ScriptLanguage
+  body: string
+  active?: boolean
+  scope?: ScriptScope
+}
+
+type ScriptLibraryListResponse = {
+  items: ScriptLibraryItemSummary[]
+  total: number
+}
+
+type ScriptLibraryItemResponse = {
+  item: ScriptLibraryItemDetail
 }
 
 type SoftwareLibraryListResponse = {
@@ -286,5 +332,25 @@ export const api = {
   deleteAdminTenantSoftwareLibraryItem: (tenantId: string, itemId: string) =>
     apiFetch<void>(`/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`, {
       method: 'DELETE'
-    })
+    }),
+
+  // Script Library (tenant-scoped by default; global scope may require superadmin)
+  listScriptLibraryItems: (params: Record<string, any> = {}) =>
+    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/script-library${buildQueryString(params)}`),
+  getScriptLibraryItem: (itemId: string) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`),
+  getScriptLibraryBody: (itemId: string) =>
+    apiFetch<ScriptLibraryBodyResponse>(`/api/v1/script-library/${itemId}/body`),
+  createScriptLibraryItem: (payload: UpsertScriptLibraryItemRequest) =>
+    apiFetch<ScriptLibraryItemResponse>('/api/v1/script-library', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/script-library/${itemId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  deleteScriptLibraryItem: (itemId: string) =>
+    apiFetch<void>(`/api/v1/script-library/${itemId}`, { method: 'DELETE' })
 }

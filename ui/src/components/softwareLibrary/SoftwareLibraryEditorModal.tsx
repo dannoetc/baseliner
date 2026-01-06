@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Group, Modal, SegmentedControl, Stack, Switch, Text, TextInput, Textarea } from '@mantine/core'
 import { api, SoftwareLibraryItemDetail, SoftwareLibraryScope } from '../../lib/api'
+import ScriptLibrarySelect from '../scriptLibrary/ScriptLibrarySelect'
 
 function formatError(err: unknown): string {
   if (!err) return 'Unknown error'
@@ -47,6 +48,8 @@ type FormState = {
   winget_id: string
   winget_source: string
   winget_version: string
+  pre_install_script_id: string
+  post_install_script_id: string
   install_timeout_seconds: number | null
 }
 
@@ -63,6 +66,8 @@ const emptyForm: FormState = {
   winget_id: '',
   winget_source: '',
   winget_version: '',
+  pre_install_script_id: '',
+  post_install_script_id: '',
   install_timeout_seconds: null
 }
 
@@ -97,6 +102,8 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
         winget_id: item.winget_id || '',
         winget_source: item.winget_source || '',
         winget_version: item.winget_version || '',
+        pre_install_script_id: item.pre_install_script_id || '',
+        post_install_script_id: item.post_install_script_id || '',
         install_timeout_seconds: item.install_timeout_seconds ?? null
       })
     })()
@@ -139,6 +146,8 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
         payload.winget_id = form.winget_id.trim()
         payload.winget_source = form.winget_source.trim() || null
         payload.winget_version = form.winget_version.trim() || null
+        payload.pre_install_script_id = form.pre_install_script_id.trim() || null
+        payload.post_install_script_id = form.post_install_script_id.trim() || null
       }
 
       if (isEdit) {
@@ -251,6 +260,21 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
                 label="Version (optional)"
                 value={form.winget_version}
                 onChange={(e) => setForm((s) => ({ ...s, winget_version: e.currentTarget.value }))}
+              />
+            </Group>
+
+            <Group grow>
+              <ScriptLibrarySelect
+                label="Pre-install script (optional)"
+                value={form.pre_install_script_id || null}
+                onChange={(v) => setForm((s) => ({ ...s, pre_install_script_id: v || '' }))}
+                description="Optional script run before install/upgrade."
+              />
+              <ScriptLibrarySelect
+                label="Post-install script (optional)"
+                value={form.post_install_script_id || null}
+                onChange={(v) => setForm((s) => ({ ...s, post_install_script_id: v || '' }))}
+                description="Optional script run after install/upgrade."
               />
             </Group>
           </>
