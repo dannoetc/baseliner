@@ -2318,6 +2318,11 @@ def validate_tenant_software_library_item(
 @router.get(
     "/script-library",
     response_model=ScriptLibraryItemsListResponse,
+    deprecated=True,
+)
+@router.get(
+    "/admin/script-library",
+    response_model=ScriptLibraryItemsListResponse,
 )
 def list_script_library_items(
     q: str | None = None,
@@ -2352,6 +2357,11 @@ def list_script_library_items(
 @router.get(
     "/script-library/{item_id}",
     response_model=ScriptLibraryItemResponse,
+    deprecated=True,
+)
+@router.get(
+    "/admin/script-library/{item_id}",
+    response_model=ScriptLibraryItemResponse,
 )
 def get_script_library_item(
     item_id: uuid.UUID,
@@ -2373,6 +2383,11 @@ def get_script_library_item(
 
 @router.post(
     "/script-library",
+    response_model=ScriptLibraryItemResponse,
+    deprecated=True,
+)
+@router.post(
+    "/admin/script-library",
     response_model=ScriptLibraryItemResponse,
 )
 def create_script_library_item(
@@ -2409,6 +2424,11 @@ def create_script_library_item(
 
 @router.put(
     "/script-library/{item_id}",
+    response_model=ScriptLibraryItemResponse,
+    deprecated=True,
+)
+@router.put(
+    "/admin/script-library/{item_id}",
     response_model=ScriptLibraryItemResponse,
 )
 def update_script_library_item(
@@ -2449,6 +2469,11 @@ def update_script_library_item(
 
 @router.delete(
     "/script-library/{item_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    deprecated=True,
+)
+@router.delete(
+    "/admin/script-library/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_script_library_item(

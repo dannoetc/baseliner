@@ -313,6 +313,11 @@ def get_software_library_script(
 @router.get(
     "/script-library/{item_id}/body",
     response_model=ScriptLibraryBodyResponse,
+    deprecated=True,
+)
+@router.get(
+    "/device/script-library/{item_id}/body",
+    response_model=ScriptLibraryBodyResponse,
 )
 def get_script_library_body(
     item_id: uuid.UUID,

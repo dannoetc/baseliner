@@ -471,7 +471,7 @@ def _hydrate_powershell_script_refs(
             scriptlib_metrics["scriptlib_requests"] += 1
             resp = client.request_json(
                 "GET",
-                f"/api/v1/script-library/{item_id}/body",
+                f"/api/v1/device/script-library/{item_id}/body",
                 retries=1,
                 expected_statuses={200, 304},
                 extra_headers=extra_headers,
