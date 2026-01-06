@@ -37,7 +37,6 @@ def test_script_powershell_ref_kind_normalization(tmp_path: Path):
     client = _Client()
 
     run_log = tmp_path / "run.jsonl"
-    # Create file so appends work on Windows too.
     run_log.write_text("", encoding="utf-8")
 
     resources = [
@@ -50,7 +49,7 @@ def test_script_powershell_ref_kind_normalization(tmp_path: Path):
         }
     ]
 
-    hydrated, swlib_cache_changed, scriptlib_cache_changed = _hydrate_powershell_script_refs(
+    hydrated = _hydrate_powershell_script_refs(
         client=client,
         server="https://example.invalid",
         state_dir=tmp_path,
@@ -60,9 +59,7 @@ def test_script_powershell_ref_kind_normalization(tmp_path: Path):
         http_log_fn=None,
     )
 
-    assert swlib_cache_changed is False
-    assert scriptlib_cache_changed is True
-
+    assert isinstance(hydrated, list)
     assert hydrated[0]["type"] == "script.powershell"
     assert "detect" in hydrated[0]
     assert "remediate" in hydrated[0]
