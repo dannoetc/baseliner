@@ -207,24 +207,18 @@ def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, An
     chosen_path = path if path.exists() else fallback_path if fallback_path.exists() else None
     if chosen_path is None:
         return {}
-
     try:
-        raw = chosen_path.read_text(encoding="utf-8")
-        data = json.loads(raw)
+        data = json.loads(chosen_path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            if chosen_path == fallback_path:
+                try:
+                    _write_swlib_script_cache(state_dir, server, data)
+                except Exception:
+                    pass
+            return data
     except Exception:
         return {}
-
-    if not isinstance(data, dict):
-        return {}
-
-    if chosen_path == fallback_path:
-        # Best-effort migrate legacy cache filename to server-scoped filename.
-        try:
-            _write_swlib_script_cache(state_dir, server, data)
-        except Exception:
-            pass
-
-    return data
+    return {}
 
 
 def _scriptlib_cache_path(state_dir: str | Path, server: str) -> Path:
@@ -247,14 +241,14 @@ def _load_scriptlib_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
     path = _scriptlib_cache_path(state_dir, server)
     if not path.exists():
         return {}
-
     try:
-        raw = path.read_text(encoding="utf-8")
-        data = json.loads(raw)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
     except Exception:
         return {}
-
-    return data if isinstance(data, dict) else {}
+    return {}
+    return {}
 
 
 def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
@@ -573,6 +567,9 @@ def _hydrate_powershell_script_refs(
             ):
                 item_id = str(remediate_ref.get("id") or "").strip()
                 kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
+                # Historical UI bug: kind was sometimes sent as "remediate"; treat as "install".
+                if kind in {"remediate", "remediation", "fix"}:
+                    kind = "install"
                 expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
                 if item_id:
                     script = _fetch(item_id, kind, expected_sha256)
