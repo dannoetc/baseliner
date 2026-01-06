@@ -43,18 +43,24 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)
 
-# --- CORS ---
-# The UI is typically hosted on a different origin (e.g. baselinerops.com) than the API
-# (e.g. api.baselinerops.com). Enable CORS so browser preflight (OPTIONS) succeeds.
-allow_origins = ["*"] if settings.cors_allow_all else list(settings.cors_allowed_origins or [])
-if allow_origins:
+
+def _cors_origins() -> list[str]:
+    if getattr(settings, "cors_allow_all", False):
+        return ["*"]
+    raw = str(getattr(settings, "cors_allowed_origins", "") or "")
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    return parts
+
+
+# Enable CORS for browser-based admin UI (agents are not affected).
+cors_origins = _cors_origins()
+if cors_origins:
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=allow_origins,
+        allow_origins=cors_origins,
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["X-Request-Id", "X-Correlation-Id"],
     )
 
 

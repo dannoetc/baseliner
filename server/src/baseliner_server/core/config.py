@@ -11,26 +11,19 @@ class Settings(BaseSettings):
     baseliner_admin_key: str = "test-admin-key"
     service_api_key_pepper: str = "insecure-service-key-pepper"
 
-    # --- CORS (UI hosted separately from API) ---
-    # Default allows local dev + the production UI origin.
-    # Override with env var CORS_ALLOWED_ORIGINS='["https://example.com", ...]'.
-    cors_allowed_origins: list[str] = [
-        "http://localhost:5173",
-        "http://localhost:4173",
-        "http://localhost:3000",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:4173",
-        "http://127.0.0.1:3000",
-        "https://baselinerops.com",
-        "https://www.baselinerops.com",
-    ]
-    # If true, allow any origin (use only for debugging).
-    cors_allow_all: bool = False
-
     # --- Operational readiness ---
     readyz_require_db: bool = True
     readyz_require_alembic: bool = True
     metrics_enabled: bool = False
+
+    # --- CORS (browser UI) ---
+    # Comma-separated list of allowed origins for browser-based admin UI.
+    # Example: CORS_ALLOWED_ORIGINS=https://baselinerops.com
+    cors_allowed_origins: str = (
+        "https://baselinerops.com,http://localhost:5173,http://localhost:3000"
+    )
+    # If true, allows all origins (not recommended for production).
+    cors_allow_all: bool = False
 
     # --- Request hardening (Issue #23) ---
     # NOTE: These defaults are intentionally conservative and can be tuned via env vars.
