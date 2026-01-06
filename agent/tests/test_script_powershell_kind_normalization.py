@@ -1,4 +1,3 @@
-import hashlib
 import uuid
 from pathlib import Path
 
@@ -6,8 +5,8 @@ from baseliner_agent.agent import _hydrate_powershell_script_refs
 
 DETECT_SCRIPT = "Write-Output 'detect'"
 REMEDIATE_SCRIPT = "Write-Output 'remediate'"
-DETECT_SHA256 = '1937fb7e1fa148cc67323ade3ecac5b12ae6069da27d647ebf3b749e768ed0a9'
-REMEDIATE_SHA256 = 'ab2954f5e37f94c3f16907225c4241e6e823182c9eda59539fe66e7a4020d3b3'
+DETECT_SHA256 = "1937fb7e1fa148cc67323ade3ecac5b12ae6069da27d647ebf3b749e768ed0a9"
+REMEDIATE_SHA256 = "ab2954f5e37f94c3f16907225c4241e6e823182c9eda59539fe66e7a4020d3b3"
 
 
 class _Resp:
@@ -23,7 +22,9 @@ class _Client:
         self.rem_id = rem_id
         self.seen: list[tuple[str, str]] = []
 
-    def request_json(self, method: str, path: str, payload=None, timeout_s: int | None = None, **kwargs):
+    def request_json(
+        self, method: str, path: str, payload=None, timeout_s: int | None = None, **kwargs
+    ):
         self.seen.append((method, path))
 
         det_suffix = f"items/{self.det_id}/script?kind=detect"
