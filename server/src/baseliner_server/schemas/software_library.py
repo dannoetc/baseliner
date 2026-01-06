@@ -27,6 +27,8 @@ class SoftwareLibraryItemSummary(BaseModel):
     winget_id: str | None = None
     winget_source: str | None = None
     winget_version: str | None = None
+    pre_install_script_id: str | None = None
+    post_install_script_id: str | None = None
 
     install_timeout_seconds: int | None = None
 
@@ -70,6 +72,8 @@ class UpsertSoftwareLibraryItemRequest(BaseModel):
 
     install_timeout_seconds: int | None = None
     active: bool = True
+    pre_install_script_id: str | None = None
+    post_install_script_id: str | None = None
 
 
 class SoftwareLibraryItemsListResponse(BaseModel):

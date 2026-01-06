@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import sys
+import uuid
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+ctypes.WinDLL = lambda name, use_last_error=None: SimpleNamespace()  # type: ignore[attr-defined]
+
+from baseliner_agent.agent import _hydrate_powershell_script_refs  # noqa: E402
+from baseliner_agent.powershell import PowerShellResult  # noqa: E402
+from baseliner_agent.resources.winget_package import WingetPackageHandler  # noqa: E402
+from baseliner_agent.winget import WingetResult  # noqa: E402
+
+
+def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bool]:
+    state = {"installed": installed, "installs": 0, "upgrades": 0, "uninstalls": 0}
+
+    def fake_list(package_id, source=None, timeout_s=None):
+        if state["installed"]:
+            return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    def fake_install(package_id, source=None, version=None, force=False, timeout_s=None):
+        state["installed"] = True
+        state["installs"] = state["installs"] + 1
+        return WingetResult(exit_code=0, stdout="install ok", stderr="")
+
+    def fake_upgrade(package_id, source=None, timeout_s=None):
+        state["upgrades"] = state["upgrades"] + 1
+        return WingetResult(exit_code=0, stdout="upgrade ok", stderr="")
+
+    def fake_uninstall(package_id, source=None, timeout_s=None):
+        state["uninstalls"] = state["uninstalls"] + 1
+        state["installed"] = False
+        return WingetResult(exit_code=0, stdout="uninstall ok", stderr="")
+
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.list_package",
+        fake_list,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.install_package",
+        fake_install,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.upgrade_package",
+        fake_upgrade,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.uninstall_package",
+        fake_uninstall,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+    return state
+
+
+def test_scripts_not_run_in_audit_mode(monkeypatch):
+    state = _patch_winget(monkeypatch, installed=False)
+
+    def fake_run_ps(script, timeout_s):
+        raise AssertionError("run_ps should not be called in audit mode")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    res = {
+        "id": "pkg",
+        "package_id": "Contoso.App",
+        "pre_install_script": "Write-Host 'pre'",
+        "post_install_script": "Write-Host 'post'",
+    }
+
+    result = handler.run(res, ordinal=1, mode="audit")
+
+    assert result.success is False
+    assert state["installs"] == 0
+    assert "pre_install_script" not in result.item["evidence"]
+    assert "post_install_script" not in result.item["evidence"]
+
+
+def test_pre_and_post_scripts_run_when_remediating(monkeypatch):
+    state = _patch_winget(monkeypatch, installed=False)
+    calls: list[str] = []
+
+    def fake_run_ps(script, timeout_s):
+        calls.append(script)
+        return PowerShellResult(exit_code=0, stdout="ok", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    res = {
+        "id": "pkg",
+        "package_id": "Contoso.App",
+        "pre_install_script": "Write-Host 'pre'",
+        "post_install_script": "Write-Host 'post'",
+    }
+
+    result = handler.run(res, ordinal=1, mode="enforce")
+
+    assert result.success is True
+    assert state["installs"] == 1
+    assert calls == ["Write-Host 'pre'", "Write-Host 'post'"]
+    evidence = result.item["evidence"]
+    assert evidence["pre_install_script"]["exit_code"] == 0
+    assert evidence["post_install_script"]["exit_code"] == 0
+    assert evidence["remediate"]["exit_code"] == 0
+
+
+def test_pre_script_failure_blocks_winget(monkeypatch):
+    state = _patch_winget(monkeypatch, installed=False)
+
+    def fake_run_ps(script, timeout_s):
+        return PowerShellResult(exit_code=42, stdout="bad", stderr="boom", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    res = {
+        "id": "pkg",
+        "package_id": "Contoso.App",
+        "pre_install_script": "Write-Host 'pre'",
+        "post_install_script": "Write-Host 'post'",
+    }
+
+    result = handler.run(res, ordinal=1, mode="enforce")
+
+    assert result.success is False
+    assert state["installs"] == 0
+    evidence = result.item["evidence"]
+    assert evidence["pre_install_script"]["exit_code"] == 42
+    assert "remediate" not in evidence
+    assert result.item["status_remediate"] == "fail"
+
+
+def test_post_script_failure_marks_failure(monkeypatch):
+    state = _patch_winget(monkeypatch, installed=False)
+    calls: list[str] = []
+
+    def fake_run_ps(script, timeout_s):
+        calls.append(script)
+        if "post" in script:
+            return PowerShellResult(exit_code=5, stdout="bad", stderr="oops", engine="pwsh")
+        return PowerShellResult(exit_code=0, stdout="ok", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    res = {
+        "id": "pkg",
+        "package_id": "Contoso.App",
+        "pre_install_script": "Write-Host 'pre'",
+        "post_install_script": "Write-Host 'post'",
+    }
+
+    result = handler.run(res, ordinal=1, mode="enforce")
+
+    assert state["installs"] == 1
+    assert result.success is False
+    evidence = result.item["evidence"]
+    assert evidence["remediate"]["exit_code"] == 0
+    assert evidence["post_install_script"]["exit_code"] == 5
+    assert result.item["status_remediate"] == "fail"
+
+
+def test_script_library_refs_fetch_and_execute(monkeypatch, tmp_path):
+    state = _patch_winget(monkeypatch, installed=False)
+    script_body = "Write-Host 'from library'"
+    sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
+    script_id = str(uuid.uuid4())
+
+    class DummyResp(SimpleNamespace):
+        def __init__(self, data, status_code=200, headers=None):
+            self.data = data
+            self.status_code = status_code
+            self.headers = headers or {}
+
+    class DummyClient:
+        def request_json(self, method, url, **kwargs):
+            assert url.endswith(f"/script-library/{script_id}/body")
+            return DummyResp({"body": script_body, "sha256": sha}, status_code=200)
+
+    run_log = tmp_path / "run.log"
+    run_log.write_text("", encoding="utf-8")
+
+    resources = [
+        {
+            "type": "winget.package",
+            "package_id": "Contoso.App",
+            "pre_install_ref": {"id": script_id, "kind": "pre_install", "sha256": sha},
+        }
+    ]
+    hydrated = _hydrate_powershell_script_refs(
+        resources,
+        state_dir=tmp_path,
+        server="https://example",
+        client=DummyClient(),
+        run_log=run_log,
+        local_run_id="run-1",
+        http_log_fn=None,
+    )
+    res = hydrated[0]
+    assert res["pre_install_script"] == script_body
+
+    def fake_run_ps(script, timeout_s):
+        return PowerShellResult(exit_code=0, stdout="ok", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    result = handler.run(res, ordinal=1, mode="enforce")
+
+    assert result.success is True
+    assert state["installs"] == 1
+    assert result.item["evidence"]["pre_install_script"]["sha256"] == sha
+
+
+def test_script_library_ref_sha_mismatch_blocks(monkeypatch, tmp_path):
+    state = _patch_winget(monkeypatch, installed=False)
+    script_body = "Write-Host 'from library'"
+    actual_sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
+    script_id = str(uuid.uuid4())
+
+    class DummyResp(SimpleNamespace):
+        def __init__(self, data, status_code=200, headers=None):
+            self.data = data
+            self.status_code = status_code
+            self.headers = headers or {}
+
+    class DummyClient:
+        def request_json(self, method, url, **kwargs):
+            return DummyResp({"body": script_body, "sha256": actual_sha}, status_code=200)
+
+    run_log = tmp_path / "run.log"
+    run_log.write_text("", encoding="utf-8")
+
+    resources = [
+        {
+            "type": "winget.package",
+            "package_id": "Contoso.App",
+            "pre_install_ref": {"id": script_id, "kind": "pre_install", "sha256": "0" * 64},
+        }
+    ]
+    hydrated = _hydrate_powershell_script_refs(
+        resources,
+        state_dir=tmp_path,
+        server="https://example",
+        client=DummyClient(),
+        run_log=run_log,
+        local_run_id="run-2",
+        http_log_fn=None,
+    )
+    res = hydrated[0]
+    assert "pre_install_ref_error" in res
+
+    run_calls: list[str] = []
+
+    def fake_run_ps(script, timeout_s):
+        run_calls.append(script)
+        return PowerShellResult(exit_code=0, stdout="ok", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    result = handler.run(res, ordinal=1, mode="enforce")
+
+    assert result.success is False
+    assert state["installs"] == 0
+    assert not run_calls
+    evidence = result.item["evidence"]
+    assert evidence["pre_install_script"]["error"]
