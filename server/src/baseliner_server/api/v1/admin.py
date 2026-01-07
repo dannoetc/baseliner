@@ -77,13 +77,9 @@ from baseliner_server.db.models import (
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
     AssignPolicyResponse,
-    ClearAssignmentsResponse,
     CreateAgentInstallerRequest,
     CreateEnrollTokenRequest,
     CreateEnrollTokenResponse,
-    DeactivateDeviceResponse,
-    DeleteDeviceResponse,
-    DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
     DeviceGroupAddMembers,
@@ -92,22 +88,16 @@ from baseliner_server.schemas.admin import (
     DeviceGroupMembershipOut,
     DeviceGroupOut,
     DeviceGroupUpdateRequest,
-    DeviceLifecycleRequest,
     DeviceTokensListResponse,
     EnrollTokensListResponse,
     EnrollTokenSummary,
     GroupPolicyAssignmentOut,
     PolicyAssignmentDebugOut,
-    PolicyAssignmentOut,
     PolicyAssignTargetRequest,
     PolicyAssignTargetResponse,
-    ReactivateDeviceResponse,
-    RemoveAssignmentResponse,
-    RestoreDeviceResponse,
     RevokeDeviceTokenResponse,
     RevokeEnrollTokenRequest,
     RevokeEnrollTokenResponse,
-    RotateDeviceTokenResponse,
     RunDebugSummary,
     UpsertGroupPolicyAssignmentRequest,
 )
@@ -178,7 +168,7 @@ from baseliner_server.schemas.tenancy_admin import (
     WhoAmIResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
-from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
+from baseliner_server.services.device_tokens import rotate_device_token
 from baseliner_server.services.identity import (
     MultipleUsersFound,
     find_user_by_email,
