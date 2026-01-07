@@ -29,6 +29,7 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
+from baseliner_server.core.config import settings
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -223,16 +224,16 @@ def _load_installer_script() -> str:
         return installer_path.read_text(encoding="utf-8")
     return (
         "# Placeholder installer script. Original file not found.\n"
-        "Write-Host \"Install-BaselinerAgent.ps1 not bundled in this environment.\"\n"
+        'Write-Host "Install-BaselinerAgent.ps1 not bundled in this environment."\n'
     )
 
 
 def _render_install_wrapper() -> str:
     return (
-        "$ErrorActionPreference = \"Stop\"\n"
+        '$ErrorActionPreference = "Stop"\n'
         "$PSScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
-        "$Installer = Join-Path $PSScriptRoot \"Install-BaselinerAgent.ps1\"\n"
-        "$Config = Join-Path $PSScriptRoot \"agent.toml\"\n"
+        '$Installer = Join-Path $PSScriptRoot "Install-BaselinerAgent.ps1"\n'
+        '$Config = Join-Path $PSScriptRoot "agent.toml"\n'
         "$ServerUrl = (Get-Content $Config | Select-String -Pattern '^server_url').Line.Split('\"')[1]\n"
         "$EnrollToken = (Get-Content $Config | Select-String -Pattern '^enroll_token').Line.Split('\"')[1]\n"
         "& $Installer -ServerUrl $ServerUrl -EnrollToken $EnrollToken\n"
@@ -2879,6 +2880,7 @@ def create_agent_installer(
     payload: CreateAgentInstallerRequest,
     tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
     admin_key: AdminKey = Depends(get_admin_key),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> Response:
@@ -2902,6 +2904,20 @@ def create_agent_installer(
     )
     db.add(tok)
     db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="agent_installer.create",
+        target_type="enroll_token",
+        target_id=str(tok.id),
+        data={
+            "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
+            "tenant_id": str(tenant.id),
+        },
+    )
     db.commit()
 
     server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
@@ -2917,9 +2933,7 @@ def create_agent_installer(
         zf.writestr("Install-BaselinerAgent.ps1", installer_script)
         zf.writestr("install-tenant.ps1", wrapper_script)
 
-    headers = {
-        "Content-Disposition": f'attachment; filename="baseliner-agent-{tenant_id}.zip"'
-    }
+    headers = {"Content-Disposition": f'attachment; filename="baseliner-agent-{tenant_id}.zip"'}
     return Response(content=bundle.getvalue(), media_type="application/zip", headers=headers)
 
 
