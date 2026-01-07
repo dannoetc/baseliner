@@ -3349,8 +3349,7 @@ def assign_policy_target(
     # Fall back to request payload (schema requires tenant_id)
     tenant_id = tenant_id or data.tenant_id
 
-    tenant_ctx = TenantContext(db, tenant_id)
-    tenant = tenant_ctx.tenant
+    tenant = _get_tenant(db, tenant_id)
 
     # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
     principal_key = getattr(principal, "admin_key", None)
@@ -3361,7 +3360,7 @@ def assign_policy_target(
     if not is_superadmin and data.tenant_id != tenant.id:
         raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
 
-    _enforce_tenant_active(tenant)
+    _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
 
     policy = db.exec(
         select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
