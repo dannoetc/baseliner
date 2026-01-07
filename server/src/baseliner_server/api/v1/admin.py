@@ -484,7 +484,7 @@ def _resolve_user_for_membership(
 
 
 @router.post(
-    "/tenants",
+    "/admin/tenants",
     response_model=CreateTenantResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -536,7 +536,7 @@ def create_tenant(
 
 
 @router.get(
-    "/tenants",
+    "/admin/tenants",
     response_model=TenantsListResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -558,7 +558,7 @@ def list_tenants(
 
 
 @router.patch(
-    "/tenants/{tenant_id}",
+    "/admin/tenants/{tenant_id}",
     response_model=UpdateTenantResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -605,7 +605,7 @@ def update_tenant(
 
 
 @router.post(
-    "/tenants/{tenant_id}/admin-keys",
+    "/admin/tenants/{tenant_id}/admin-keys",
     response_model=IssueAdminKeyResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -663,7 +663,7 @@ def issue_admin_key(
 
 
 @router.get(
-    "/tenants/{tenant_id}/admin-keys",
+    "/admin/tenants/{tenant_id}/admin-keys",
     response_model=AdminKeysListResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -707,7 +707,7 @@ def list_admin_keys(
 
 
 @router.get(
-    "/admin-keys",
+    "/admin/admin-keys",
     response_model=AdminKeysListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -736,7 +736,7 @@ def list_admin_keys_scoped(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/admin-keys/{key_id}",
+    "/admin/tenants/{tenant_id}/admin-keys/{key_id}",
     status_code=204,
     dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
 )
@@ -776,7 +776,7 @@ def revoke_admin_key(
 
 
 @router.post(
-    "/tenants/{tenant_id}/service-keys",
+    "/admin/tenants/{tenant_id}/service-keys",
     response_model=CreateServiceApiKeyResponse,
 )
 def create_service_api_key(
@@ -860,7 +860,7 @@ def create_service_api_key(
 
 
 @router.get(
-    "/tenants/{tenant_id}/service-keys",
+    "/admin/tenants/{tenant_id}/service-keys",
     response_model=ServiceApiKeyListResponse,
 )
 def list_service_api_keys(
@@ -896,7 +896,7 @@ def list_service_api_keys(
 
 
 @router.post(
-    "/tenants/{tenant_id}/service-keys/{key_id}/revoke",
+    "/admin/tenants/{tenant_id}/service-keys/{key_id}/revoke",
     response_model=ServiceApiKeySummary,
 )
 def revoke_service_api_key(
@@ -937,7 +937,7 @@ def revoke_service_api_key(
 
 
 @router.post(
-    "/tenants/{tenant_id}/service-keys/{key_id}/rotate",
+    "/admin/tenants/{tenant_id}/service-keys/{key_id}/rotate",
     response_model=RotateServiceApiKeyResponse,
 )
 def rotate_service_api_key(
@@ -1854,7 +1854,7 @@ def _script_item_detail(row: ScriptLibraryItem) -> ScriptLibraryItemDetail:
 
 
 @router.get(
-    "/software-library/items",
+    "/admin/software-library/items",
     response_model=SoftwareLibraryItemsListResponse,
 )
 def superadmin_list_global_software_items(
@@ -1881,7 +1881,7 @@ def superadmin_list_global_software_items(
 
 
 @router.post(
-    "/software-library/items",
+    "/admin/software-library/items",
     response_model=SoftwareLibraryItemResponse,
 )
 def superadmin_create_global_software_item(
@@ -1942,7 +1942,7 @@ def superadmin_create_global_software_item(
 
 
 @router.get(
-    "/software-library/items/{item_id}",
+    "/admin/software-library/items/{item_id}",
     response_model=SoftwareLibraryItemResponse,
 )
 def superadmin_get_global_software_item(
@@ -1957,7 +1957,7 @@ def superadmin_get_global_software_item(
 
 
 @router.put(
-    "/software-library/items/{item_id}",
+    "/admin/software-library/items/{item_id}",
     response_model=SoftwareLibraryItemResponse,
 )
 def superadmin_update_global_software_item(
@@ -2024,7 +2024,7 @@ def superadmin_update_global_software_item(
 
 
 @router.post(
-    "/software-library/items/{item_id}/validate",
+    "/admin/software-library/items/{item_id}/validate",
     response_model=SoftwareLibraryValidateResponse,
 )
 def superadmin_validate_global_software_item(
@@ -2081,7 +2081,7 @@ def superadmin_validate_global_software_item(
 
 
 @router.get(
-    "/tenants/{tenant_id}/software-library/global",
+    "/admin/tenants/{tenant_id}/software-library/global",
     response_model=SoftwareLibraryItemsListResponse,
 )
 def list_global_software_library_for_tenant(
@@ -2111,7 +2111,7 @@ def list_global_software_library_for_tenant(
 
 
 @router.get(
-    "/tenants/{tenant_id}/software-library/items",
+    "/admin/tenants/{tenant_id}/software-library/items",
     response_model=SoftwareLibraryItemsListResponse,
 )
 def list_tenant_software_library_items(
@@ -2144,7 +2144,7 @@ def list_tenant_software_library_items(
 
 
 @router.post(
-    "/tenants/{tenant_id}/software-library/items",
+    "/admin/tenants/{tenant_id}/software-library/items",
     response_model=SoftwareLibraryItemResponse,
 )
 def create_tenant_software_library_item(
@@ -2211,7 +2211,7 @@ def create_tenant_software_library_item(
 
 
 @router.get(
-    "/tenants/{tenant_id}/software-library/items/{item_id}",
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}",
     response_model=SoftwareLibraryItemResponse,
 )
 def get_tenant_software_library_item(
@@ -2232,7 +2232,7 @@ def get_tenant_software_library_item(
 
 
 @router.put(
-    "/tenants/{tenant_id}/software-library/items/{item_id}",
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}",
     response_model=SoftwareLibraryItemResponse,
 )
 def update_tenant_software_library_item(
@@ -2304,7 +2304,7 @@ def update_tenant_software_library_item(
 
 
 @router.post(
-    "/tenants/{tenant_id}/software-library/items/{item_id}/validate",
+    "/admin/tenants/{tenant_id}/software-library/items/{item_id}/validate",
     response_model=SoftwareLibraryValidateResponse,
 )
 def validate_tenant_software_library_item(
@@ -2378,7 +2378,7 @@ def validate_tenant_software_library_item(
     deprecated=True,
 )
 @router.get(
-    "/script-library",
+    "/admin/script-library",
     response_model=ScriptLibraryItemsListResponse,
 )
 def list_script_library_items(
@@ -2417,7 +2417,7 @@ def list_script_library_items(
     deprecated=True,
 )
 @router.get(
-    "/script-library/{item_id}",
+    "/admin/script-library/{item_id}",
     response_model=ScriptLibraryItemResponse,
 )
 def get_script_library_item(
@@ -2444,7 +2444,7 @@ def get_script_library_item(
     deprecated=True,
 )
 @router.post(
-    "/script-library",
+    "/admin/script-library",
     response_model=ScriptLibraryItemResponse,
 )
 def create_script_library_item(
@@ -2485,7 +2485,7 @@ def create_script_library_item(
     deprecated=True,
 )
 @router.put(
-    "/script-library/{item_id}",
+    "/admin/script-library/{item_id}",
     response_model=ScriptLibraryItemResponse,
 )
 def update_script_library_item(
@@ -2530,7 +2530,7 @@ def update_script_library_item(
     deprecated=True,
 )
 @router.delete(
-    "/script-library/{item_id}",
+    "/admin/script-library/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def delete_script_library_item(
@@ -2558,7 +2558,7 @@ def delete_script_library_item(
 
 
 @router.get(
-    "/tenants/{tenant_id}/members",
+    "/admin/tenants/{tenant_id}/members",
     response_model=TenantMembersListResponse,
 )
 def list_tenant_members(
@@ -2580,7 +2580,7 @@ def list_tenant_members(
 
 
 @router.post(
-    "/tenants/{tenant_id}/members",
+    "/admin/tenants/{tenant_id}/members",
     response_model=TenantMembershipResponse,
 )
 def upsert_tenant_member(
@@ -2649,7 +2649,7 @@ def upsert_tenant_member(
 
 
 @router.post(
-    "/tenants/{tenant_id}/members/{user_id}/role",
+    "/admin/tenants/{tenant_id}/members/{user_id}/role",
     response_model=TenantMembershipResponse,
 )
 def update_tenant_member_role(
@@ -2707,7 +2707,7 @@ def update_tenant_member_role(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/members/{user_id}",
+    "/admin/tenants/{tenant_id}/members/{user_id}",
     response_model=RemoveTenantMemberResponse,
 )
 def remove_tenant_member(
@@ -2751,7 +2751,7 @@ def remove_tenant_member(
 
 # ---------------------------------------------------------------------------
 @router.post(
-    "/admin-keys/{key_id}/revoke",
+    "/admin/admin-keys/{key_id}/revoke",
     response_model=AdminKeyResponse,
 )
 def revoke_admin_key_scoped(
@@ -2788,7 +2788,7 @@ def revoke_admin_key_scoped(
 
 
 @router.post(
-    "/admin-keys",
+    "/admin/admin-keys",
     response_model=IssueAdminKeyResponse,
 )
 def create_admin_key(
@@ -2872,7 +2872,7 @@ def create_admin_key(
 
 
 @router.post(
-    "/tenants/{tenant_id}/agent-installer",
+    "/admin/tenants/{tenant_id}/agent-installer",
 )
 def create_agent_installer(
     request: Request,
@@ -2937,7 +2937,7 @@ def create_agent_installer(
 
 
 @router.post(
-    "/enroll-tokens",
+    "/admin/enroll-tokens",
     response_model=CreateEnrollTokenResponse,
 )
 def create_enroll_token(
@@ -2990,7 +2990,7 @@ def create_enroll_token(
 
 
 @router.get(
-    "/enroll-tokens",
+    "/admin/enroll-tokens",
     response_model=EnrollTokensListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -3103,7 +3103,7 @@ def list_enroll_tokens(
 
 
 @router.post(
-    "/enroll-tokens/{token_ref}/revoke",
+    "/admin/enroll-tokens/{token_ref}/revoke",
     response_model=RevokeEnrollTokenResponse,
 )
 def revoke_enroll_token(
@@ -3172,7 +3172,7 @@ def revoke_enroll_token(
 
 
 @router.post(
-    "/tenants/{tenant_id}/devices/{device_id}/commands",
+    "/admin/tenants/{tenant_id}/devices/{device_id}/commands",
     response_model=DeviceCommandRecord,
 )
 def enqueue_device_command(
@@ -3246,7 +3246,7 @@ def enqueue_device_command(
 
 
 @router.post(
-    "/assign-policy",
+    "/admin/assign-policy",
     response_model=AssignPolicyResponse,
 )
 def assign_policy(
@@ -3476,7 +3476,7 @@ def assign_policy_target(
 
 
 @router.get(
-    "/devices/{device_id}/assignments",
+    "/admin/devices/{device_id}/assignments",
     response_model=DeviceAssignmentsResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -3509,7 +3509,7 @@ def list_device_assignments(
 
 
 @router.delete(
-    "/devices/{device_id}/assignments",
+    "/admin/devices/{device_id}/assignments",
     response_model=ClearAssignmentsResponse,
 )
 def clear_device_assignments(
@@ -3548,7 +3548,7 @@ def clear_device_assignments(
 
 
 @router.delete(
-    "/devices/{device_id}/assignments/{policy_id}",
+    "/admin/devices/{device_id}/assignments/{policy_id}",
     response_model=RemoveAssignmentResponse,
 )
 def remove_device_assignment(
@@ -3597,7 +3597,7 @@ def remove_device_assignment(
 
 
 @router.post(
-    "/devices/{device_id}/deactivate",
+    "/admin/devices/{device_id}/deactivate",
     response_model=DeactivateDeviceResponse,
 )
 def deactivate_device(
@@ -3650,7 +3650,7 @@ def deactivate_device(
 
 
 @router.post(
-    "/devices/{device_id}/reactivate",
+    "/admin/devices/{device_id}/reactivate",
     response_model=ReactivateDeviceResponse,
 )
 def reactivate_device(
@@ -3696,7 +3696,7 @@ def reactivate_device(
 
 
 @router.delete(
-    "/devices/{device_id}",
+    "/admin/devices/{device_id}",
     response_model=DeleteDeviceResponse,
 )
 def delete_device(
@@ -3780,7 +3780,7 @@ def delete_device(
 
 
 @router.post(
-    "/devices/{device_id}/restore",
+    "/admin/devices/{device_id}/restore",
     response_model=RestoreDeviceResponse,
 )
 def restore_device(
@@ -3831,7 +3831,7 @@ def restore_device(
 
 
 @router.post(
-    "/devices/{device_id}/rotate-token",
+    "/admin/devices/{device_id}/rotate-token",
     response_model=RotateDeviceTokenResponse,
 )
 def rotate_device_token_admin(
@@ -3883,7 +3883,7 @@ def rotate_device_token_admin(
 
 
 @router.post(
-    "/devices/{device_id}/revoke-token",
+    "/admin/devices/{device_id}/revoke-token",
     response_model=RevokeDeviceTokenResponse,
 )
 def revoke_device_token(
@@ -3931,7 +3931,7 @@ def revoke_device_token(
 
 
 @router.get(
-    "/devices/{device_id}/tokens",
+    "/admin/devices/{device_id}/tokens",
     response_model=DeviceTokensListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -3987,7 +3987,7 @@ def list_device_tokens(
 
 
 @router.post(
-    "/devices/{device_id}/tokens/{token_id}/revoke",
+    "/admin/devices/{device_id}/tokens/{token_id}/revoke",
     response_model=DeviceAuthTokenSummary,
 )
 def revoke_device_token_entry(
@@ -4041,7 +4041,7 @@ def revoke_device_token_entry(
 
 
 @router.get(
-    "/devices/{device_id}/debug",
+    "/admin/devices/{device_id}/debug",
     response_model=DeviceDebugResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4160,7 +4160,7 @@ def debug_device_bundle(
             effective_policy_hash=last_run.effective_policy_hash,
             summary=last_run.summary or {},
             policy_snapshot=last_run.policy_snapshot or {},
-            detail_path=f"/api/v1/runs/{last_run.id}",
+            detail_path=f"/api/v1/admin/runs/{last_run.id}",
             items_total=items_total,
             items_failed=items_failed,
             items_changed=items_changed,
@@ -4194,7 +4194,7 @@ def debug_device_bundle(
 
 
 @router.get(
-    "/devices/{device_id}/runs",
+    "/admin/devices/{device_id}/runs",
     response_model=DeviceRunsResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4291,7 +4291,7 @@ def list_device_runs(
                 items_changed=items_changed,
                 duration_ms=duration_ms,
                 summary=summary,
-                detail_path=f"/api/v1/runs/{r.id}",
+                detail_path=f"/api/v1/admin/runs/{r.id}",
             )
         )
 
@@ -4305,7 +4305,7 @@ def list_device_runs(
 
 
 @router.get(
-    "/policies",
+    "/admin/policies",
     response_model=PoliciesListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4363,7 +4363,7 @@ def list_policies(
 
 
 @router.get(
-    "/policies/{policy_id}",
+    "/admin/policies/{policy_id}",
     response_model=PolicyDetailResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4389,7 +4389,7 @@ def get_policy(
 
 
 @router.post(
-    "/policies",
+    "/admin/policies",
     response_model=UpsertPolicyResponse,
 )
 def upsert_policy(
@@ -4491,7 +4491,7 @@ def upsert_policy(
 
 
 @router.get(
-    "/audit",
+    "/admin/audit",
     response_model=AuditListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4564,7 +4564,7 @@ def list_audit_events(
 
 
 @router.get(
-    "/devices",
+    "/admin/devices",
     response_model=DevicesListResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4767,7 +4767,7 @@ def list_devices(
     return DevicesListResponse(items=items_out, limit=limit, offset=offset)
 
 
-@router.get("/runs", response_model=RunsListResponse, dependencies=[Depends(require_admin)])
+@router.get("/admin/runs", response_model=RunsListResponse, dependencies=[Depends(require_admin)])
 def list_runs(
     tenant: TenantContext = Depends(get_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -4807,7 +4807,7 @@ def list_runs(
 
 
 @router.get(
-    "/runs/{run_id}",
+    "/admin/runs/{run_id}",
     response_model=RunDetailResponse,
     dependencies=[Depends(require_admin)],
 )
@@ -4882,7 +4882,7 @@ def get_run_detail(
 
 
 @router.post(
-    "/compile",
+    "/admin/compile",
     dependencies=[Depends(require_admin)],
 )
 def compile_policy_for_device(
@@ -4911,7 +4911,7 @@ def _chunked(seq: list[Any], size: int) -> list[list[Any]]:
 
 
 @router.post(
-    "/maintenance/prune",
+    "/admin/maintenance/prune",
     response_model=PruneResponse,
 )
 def prune_runs(
@@ -5080,7 +5080,7 @@ def prune_runs(
     )
 
 
-@router.get("/whoami", response_model=WhoAmIResponse)
+@router.get("/admin/whoami", response_model=WhoAmIResponse)
 def whoami(
     request: Request,
     admin_key: AdminKey = Depends(get_admin_key),
