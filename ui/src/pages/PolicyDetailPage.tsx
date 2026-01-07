@@ -79,7 +79,7 @@ type PolicyTarget = {
 }
 
 type DeviceSummary = {
-  device_id: string
+  id: string
   hostname?: string | null
   device_key?: string | null
   tags?: Record<string, any> | null
@@ -186,17 +186,17 @@ export default function PolicyDetailPage() {
   })
 
   const deviceGroupsQuery = useQuery({
-    queryKey: ['device-groups', session?.tenant_id],
-    enabled: !!session?.tenant_id && typeof apiAny.listDeviceGroups === 'function',
+    queryKey: ['device-groups', session?.tenantId],
+    enabled: !!session?.tenantId && typeof apiAny.listDeviceGroups === 'function',
     queryFn: async () => {
-      const res = await apiAny.listDeviceGroups({ limit: 200, offset: 0 })
+      const res = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
       return (res?.items ?? res?.groups ?? res ?? []) as DeviceGroupSummary[]
     }
   })
 
-  const devicesQuery = useQuery({
-    queryKey: ['devices', 'targets', session?.tenant_id],
-    enabled: !!session?.tenant_id && typeof apiAny.listDevices === 'function',
+  const devicesQuery = useQuery<DeviceSummary[]>({
+    queryKey: ['devices', 'targets', session?.tenantId],
+    enabled: !!session?.tenantId && typeof apiAny.listDevices === 'function',
     queryFn: async () => {
       const res = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
       return (res?.items ?? res?.devices ?? res ?? []) as DeviceSummary[]
@@ -665,9 +665,9 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      detect: undefined,
-                      detect_ref: { id: '', kind: 'detect', sha256: undefined }
-                    })
+                    detect: undefined,
+                    detect_ref: { id: '', kind: 'detect', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, { detect_ref: undefined, detect: resource.detect || '' })
               }
             />
@@ -701,13 +701,13 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      remediate: undefined,
-                      remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
-                    })
+                    remediate: undefined,
+                    remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, {
-                      remediate_ref: undefined,
-                      remediate: resource.remediate || ''
-                    })
+                    remediate_ref: undefined,
+                    remediate: resource.remediate || ''
+                  })
               }
             />
           </Group>
@@ -884,10 +884,10 @@ export default function PolicyDetailPage() {
                       {resource.type === 'winget.package'
                         ? renderWinget(resource as WingetResource)
                         : resource.type === 'registry.dword'
-                        ? renderRegistry(resource as RegistryResource)
-                        : resource.type === 'software.library_item'
-                        ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
-                        : renderScript(resource as ScriptResource)}
+                          ? renderRegistry(resource as RegistryResource)
+                          : resource.type === 'software.library_item'
+                            ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
+                            : renderScript(resource as ScriptResource)}
                     </Accordion.Panel>
                   </Accordion.Item>
                 ))}
@@ -895,291 +895,291 @@ export default function PolicyDetailPage() {
             </Stack>
           </Tabs.Panel>
 
-          
 
-        <Tabs.Panel value="targets" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between" align="flex-end">
-              <Stack gap={2}>
-                <Title order={3}>Targets</Title>
-                <Text size="sm" c="dimmed">
-                  Define which devices and groups this policy should apply to. Target types are intentionally flexible so
-                  we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
-                </Text>
-              </Stack>
-            </Group>
 
-            {isNew ? (
-              <Paper withBorder p="md" radius="md">
-                <Text size="sm">Create the policy first, then come back here to assign targets.</Text>
-              </Paper>
-            ) : (
-              <>
-                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-                  <Paper withBorder p="md" radius="md">
-                    <Stack gap="sm">
-                      <Group justify="space-between" align="center">
-                        <Text fw={600}>Target editor</Text>
-                        <Switch
-                          size="sm"
-                          checked={bulkMode}
-                          onChange={(e) => setBulkMode(e.currentTarget.checked)}
-                          label="Bulk add"
-                        />
-                      </Group>
+          <Tabs.Panel value="targets" pt="md">
+            <Stack gap="md">
+              <Group justify="space-between" align="flex-end">
+                <Stack gap={2}>
+                  <Title order={3}>Targets</Title>
+                  <Text size="sm" c="dimmed">
+                    Define which devices and groups this policy should apply to. Target types are intentionally flexible so
+                    we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
+                  </Text>
+                </Stack>
+              </Group>
 
-                      <Text size="sm" c="dimmed">
-                        Targets define where this policy applies. Today you can target by <b>device</b> or <b>group</b>
-                        (and optionally tags). The model is intentionally generic so we can plug in Entra, PSA and RMM
-                        providers later without changing the UX.
-                      </Text>
-
-                      <Collapse in={!bulkMode}>
-                        <Group align="flex-end" wrap="wrap">
-                          <SegmentedControl
-                            value={newTargetType}
-                            onChange={(v) => setNewTargetType(v as any)}
-                            data={[
-                              { label: 'Device', value: 'device' },
-                              { label: 'Group', value: 'group' },
-                              { label: 'Tag', value: 'tag' }
-                            ]}
+              {isNew ? (
+                <Paper withBorder p="md" radius="md">
+                  <Text size="sm">Create the policy first, then come back here to assign targets.</Text>
+                </Paper>
+              ) : (
+                <>
+                  <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+                    <Paper withBorder p="md" radius="md">
+                      <Stack gap="sm">
+                        <Group justify="space-between" align="center">
+                          <Text fw={600}>Target editor</Text>
+                          <Switch
+                            size="sm"
+                            checked={bulkMode}
+                            onChange={(e) => setBulkMode(e.currentTarget.checked)}
+                            label="Bulk add"
                           />
-
-                          {newTargetType === 'device' ? (
-                            <Select
-                              label="Device"
-                              placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
-                              searchable
-                              clearable
-                              w={360}
-                              value={newTargetValue || null}
-                              onChange={(v) => setNewTargetValue(v || '')}
-                              data={(devicesQuery.data || []).map((d) => ({
-                                value: d.device_id,
-                                label: d.hostname ? `${d.hostname} (${d.device_id.slice(0, 8)}…)` : d.device_id
-                              }))}
-                            />
-                          ) : newTargetType === 'group' ? (
-                            <Select
-                              label="Group"
-                              placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
-                              searchable
-                              clearable
-                              w={360}
-                              value={newTargetValue || null}
-                              onChange={(v) => setNewTargetValue(v || '')}
-                              data={(deviceGroupsQuery.data || []).map((g) => ({
-                                value: g.group_id,
-                                label: g.name
-                              }))}
-                            />
-                          ) : (
-                            <TextInput
-                              label="Tag"
-                              placeholder="e.g. site=denver or role=workstation"
-                              w={360}
-                              value={newTargetValue}
-                              onChange={(e) => setNewTargetValue(e.currentTarget.value)}
-                            />
-                          )}
-
-                          <Button
-                            onClick={() => addTarget.mutate()}
-                            disabled={!newTargetValue || addTarget.isPending}
-                          >
-                            Add
-                          </Button>
                         </Group>
-                      </Collapse>
 
-                      <Collapse in={bulkMode}>
-                        <Stack gap="xs">
-                          <Text size="sm" fw={600}>
-                            Bulk add targets
-                          </Text>
-                          <Text size="sm" c="dimmed">
-                            Paste one value per line. Type prefixes are optional. Examples:
-                          </Text>
-                          <Code block>
-                            device:&lt;device_id&gt;
-                            {'\n'}group:&lt;group_id&gt;
-                            {'\n'}tag:site=denver
-                          </Code>
-                          <Textarea
-                            minRows={6}
-                            placeholder="device:...
+                        <Text size="sm" c="dimmed">
+                          Targets define where this policy applies. Today you can target by <b>device</b> or <b>group</b>
+                          (and optionally tags). The model is intentionally generic so we can plug in Entra, PSA and RMM
+                          providers later without changing the UX.
+                        </Text>
+
+                        <Collapse in={!bulkMode}>
+                          <Group align="flex-end" wrap="wrap">
+                            <SegmentedControl
+                              value={newTargetType}
+                              onChange={(v) => setNewTargetType(v as any)}
+                              data={[
+                                { label: 'Device', value: 'device' },
+                                { label: 'Group', value: 'group' },
+                                { label: 'Tag', value: 'tag' }
+                              ]}
+                            />
+
+                            {newTargetType === 'device' ? (
+                              <Select
+                                label="Device"
+                                placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
+                                searchable
+                                clearable
+                                w={360}
+                                value={newTargetValue || null}
+                                onChange={(v) => setNewTargetValue(v || '')}
+                                data={(devicesQuery.data || []).map((d: DeviceSummary) => ({
+                                  value: d.id,
+                                  label: d.hostname ? `${d.hostname} (${d.id.slice(0, 8)}…)` : d.id
+                                }))}
+                              />
+                            ) : newTargetType === 'group' ? (
+                              <Select
+                                label="Group"
+                                placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
+                                searchable
+                                clearable
+                                w={360}
+                                value={newTargetValue || null}
+                                onChange={(v) => setNewTargetValue(v || '')}
+                                data={(deviceGroupsQuery.data || []).map((g) => ({
+                                  value: g.group_id,
+                                  label: g.name
+                                }))}
+                              />
+                            ) : (
+                              <TextInput
+                                label="Tag"
+                                placeholder="e.g. site=denver or role=workstation"
+                                w={360}
+                                value={newTargetValue}
+                                onChange={(e) => setNewTargetValue(e.currentTarget.value)}
+                              />
+                            )}
+
+                            <Button
+                              onClick={() => addTarget.mutate()}
+                              disabled={!newTargetValue || addTarget.isPending}
+                            >
+                              Add
+                            </Button>
+                          </Group>
+                        </Collapse>
+
+                        <Collapse in={bulkMode}>
+                          <Stack gap="xs">
+                            <Text size="sm" fw={600}>
+                              Bulk add targets
+                            </Text>
+                            <Text size="sm" c="dimmed">
+                              Paste one value per line. Type prefixes are optional. Examples:
+                            </Text>
+                            <Code block>
+                              device:&lt;device_id&gt;
+                              {'\n'}group:&lt;group_id&gt;
+                              {'\n'}tag:site=denver
+                            </Code>
+                            <Textarea
+                              minRows={6}
+                              placeholder="device:...
 
 group:...
 
 tag:..."
-                            value={bulkText}
-                            onChange={(e) => setBulkText(e.currentTarget.value)}
-                          />
-                          <Group justify="flex-end">
-                            <Button
-                              variant="light"
-                              onClick={() => setBulkText('')}
-                              disabled={!bulkText || bulkAddTargets.isPending}
-                            >
-                              Clear
-                            </Button>
-                            <Button
-                              onClick={() => bulkAddTargets.mutate()}
-                              disabled={!bulkText || bulkAddTargets.isPending}
-                            >
-                              Add {bulkTargetsParsed.length || ''} targets
-                            </Button>
-                          </Group>
-                          {bulkAddTargets.isError ? (
-                            <Text size="sm" c="red">
-                              {String((bulkAddTargets.error as any)?.message || bulkAddTargets.error)}
-                            </Text>
-                          ) : null}
-                        </Stack>
-                      </Collapse>
+                              value={bulkText}
+                              onChange={(e) => setBulkText(e.currentTarget.value)}
+                            />
+                            <Group justify="flex-end">
+                              <Button
+                                variant="light"
+                                onClick={() => setBulkText('')}
+                                disabled={!bulkText || bulkAddTargets.isPending}
+                              >
+                                Clear
+                              </Button>
+                              <Button
+                                onClick={() => bulkAddTargets.mutate()}
+                                disabled={!bulkText || bulkAddTargets.isPending}
+                              >
+                                Add {bulkTargetsParsed.length || ''} targets
+                              </Button>
+                            </Group>
+                            {bulkAddTargets.isError ? (
+                              <Text size="sm" c="red">
+                                {String((bulkAddTargets.error as any)?.message || bulkAddTargets.error)}
+                              </Text>
+                            ) : null}
+                          </Stack>
+                        </Collapse>
 
-                      {addTarget.isError ? (
-                        <Text size="sm" c="red">
-                          {String((addTarget.error as any)?.message || addTarget.error)}
+                        {addTarget.isError ? (
+                          <Text size="sm" c="red">
+                            {String((addTarget.error as any)?.message || addTarget.error)}
+                          </Text>
+                        ) : null}
+                      </Stack>
+                    </Paper>
+
+                    <Paper withBorder p="md" radius="md">
+                      <Stack gap="sm">
+                        <Text fw={600}>Summary</Text>
+
+                        <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
+                          <Box>
+                            <Text size="xs" c="dimmed">
+                              Total
+                            </Text>
+                            <Text fw={700}>{targetsSummary.total}</Text>
+                          </Box>
+                          <Box>
+                            <Text size="xs" c="dimmed">
+                              Devices
+                            </Text>
+                            <Text fw={700}>{targetsSummary.devices}</Text>
+                          </Box>
+                          <Box>
+                            <Text size="xs" c="dimmed">
+                              Groups
+                            </Text>
+                            <Text fw={700}>{targetsSummary.groups}</Text>
+                          </Box>
+                          <Box>
+                            <Text size="xs" c="dimmed">
+                              Tags
+                            </Text>
+                            <Text fw={700}>{targetsSummary.tags}</Text>
+                          </Box>
+                        </SimpleGrid>
+
+                        <Divider />
+
+                        <Text size="sm" c="dimmed">
+                          <b>How targeting works</b>
                         </Text>
-                      ) : null}
-                    </Stack>
-                  </Paper>
+                        <Text size="sm" c="dimmed">
+                          A policy with no targets is effectively disabled. Device and group targets are resolved on the
+                          server side. Tags are treated as a lightweight attribute filter (future-safe for external
+                          providers).
+                        </Text>
+
+                        <Divider />
+
+                        <Text size="sm" c="dimmed">
+                          <b>Future providers</b> (coming soon)
+                        </Text>
+                        <Group gap="xs" wrap="wrap">
+                          <Badge variant="light">Entra groups</Badge>
+                          <Badge variant="light">PSA sites</Badge>
+                          <Badge variant="light">RMM device filters</Badge>
+                        </Group>
+
+                        {targetsSummary.total === 0 ? (
+                          <Text size="sm" c="yellow">
+                            No targets yet — add at least one target before expecting devices to receive this policy.
+                          </Text>
+                        ) : null}
+                      </Stack>
+                    </Paper>
+                  </SimpleGrid>
 
                   <Paper withBorder p="md" radius="md">
                     <Stack gap="sm">
-                      <Text fw={600}>Summary</Text>
-
-                      <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
-                        <Box>
-                          <Text size="xs" c="dimmed">
-                            Total
-                          </Text>
-                          <Text fw={700}>{targetsSummary.total}</Text>
-                        </Box>
-                        <Box>
-                          <Text size="xs" c="dimmed">
-                            Devices
-                          </Text>
-                          <Text fw={700}>{targetsSummary.devices}</Text>
-                        </Box>
-                        <Box>
-                          <Text size="xs" c="dimmed">
-                            Groups
-                          </Text>
-                          <Text fw={700}>{targetsSummary.groups}</Text>
-                        </Box>
-                        <Box>
-                          <Text size="xs" c="dimmed">
-                            Tags
-                          </Text>
-                          <Text fw={700}>{targetsSummary.tags}</Text>
-                        </Box>
-                      </SimpleGrid>
-
-                      <Divider />
-
-                      <Text size="sm" c="dimmed">
-                        <b>How targeting works</b>
-                      </Text>
-                      <Text size="sm" c="dimmed">
-                        A policy with no targets is effectively disabled. Device and group targets are resolved on the
-                        server side. Tags are treated as a lightweight attribute filter (future-safe for external
-                        providers).
-                      </Text>
-
-                      <Divider />
-
-                      <Text size="sm" c="dimmed">
-                        <b>Future providers</b> (coming soon)
-                      </Text>
-                      <Group gap="xs" wrap="wrap">
-                        <Badge variant="light">Entra groups</Badge>
-                        <Badge variant="light">PSA sites</Badge>
-                        <Badge variant="light">RMM device filters</Badge>
+                      <Group justify="space-between" align="center" wrap="wrap">
+                        <Text fw={600}>Current targets</Text>
+                        <TextInput
+                          placeholder="Filter targets…"
+                          value={targetsFilter}
+                          onChange={(e) => setTargetsFilter(e.currentTarget.value)}
+                          w={260}
+                        />
                       </Group>
 
-                      {targetsSummary.total === 0 ? (
-                        <Text size="sm" c="yellow">
-                          No targets yet — add at least one target before expecting devices to receive this policy.
+                      {policyTargetsQuery.isLoading ? (
+                        <Group>
+                          <Loader size="sm" />
+                          <Text size="sm" c="dimmed">
+                            Loading targets…
+                          </Text>
+                        </Group>
+                      ) : policyTargetsQuery.isError ? (
+                        <Text size="sm" c="red">
+                          {String((policyTargetsQuery.error as any)?.message || policyTargetsQuery.error)}
                         </Text>
-                      ) : null}
+                      ) : filteredTargets.length === 0 ? (
+                        <Text size="sm" c="dimmed">
+                          {targetsSummary.total === 0
+                            ? 'No targets yet.'
+                            : 'No targets match the current filter.'}
+                        </Text>
+                      ) : (
+                        <Table withTableBorder highlightOnHover>
+                          <Table.Thead>
+                            <Table.Tr>
+                              <Table.Th>Type</Table.Th>
+                              <Table.Th>Value</Table.Th>
+                              <Table.Th w={48}></Table.Th>
+                            </Table.Tr>
+                          </Table.Thead>
+                          <Table.Tbody>
+                            {filteredTargets.map((t) => (
+                              <Table.Tr key={t.id}>
+                                <Table.Td>
+                                  <Badge variant="light">{t.target_type}</Badge>
+                                </Table.Td>
+                                <Table.Td>
+                                  <Text size="sm">{t.target_value}</Text>
+                                </Table.Td>
+                                <Table.Td>
+                                  <ActionIcon
+                                    size="sm"
+                                    variant="subtle"
+                                    color="red"
+                                    onClick={() => removeTarget.mutate(t.id)}
+                                    title="Remove target"
+                                  >
+                                    ×
+                                  </ActionIcon>
+                                </Table.Td>
+                              </Table.Tr>
+                            ))}
+                          </Table.Tbody>
+                        </Table>
+                      )}
                     </Stack>
                   </Paper>
-                </SimpleGrid>
+                </>
+              )}
+            </Stack>
+          </Tabs.Panel>
 
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" align="center" wrap="wrap">
-                      <Text fw={600}>Current targets</Text>
-                      <TextInput
-                        placeholder="Filter targets…"
-                        value={targetsFilter}
-                        onChange={(e) => setTargetsFilter(e.currentTarget.value)}
-                        w={260}
-                      />
-                    </Group>
-
-                    {policyTargetsQuery.isLoading ? (
-                      <Group>
-                        <Loader size="sm" />
-                        <Text size="sm" c="dimmed">
-                          Loading targets…
-                        </Text>
-                      </Group>
-                    ) : policyTargetsQuery.isError ? (
-                      <Text size="sm" c="red">
-                        {String((policyTargetsQuery.error as any)?.message || policyTargetsQuery.error)}
-                      </Text>
-                    ) : filteredTargets.length === 0 ? (
-                      <Text size="sm" c="dimmed">
-                        {targetsSummary.total === 0
-                          ? 'No targets yet.'
-                          : 'No targets match the current filter.'}
-                      </Text>
-                    ) : (
-                      <Table withTableBorder highlightOnHover>
-                        <Table.Thead>
-                          <Table.Tr>
-                            <Table.Th>Type</Table.Th>
-                            <Table.Th>Value</Table.Th>
-                            <Table.Th w={48}></Table.Th>
-                          </Table.Tr>
-                        </Table.Thead>
-                        <Table.Tbody>
-                          {filteredTargets.map((t) => (
-                            <Table.Tr key={t.id}>
-                              <Table.Td>
-                                <Badge variant="light">{t.target_type}</Badge>
-                              </Table.Td>
-                              <Table.Td>
-                                <Text size="sm">{t.target_value}</Text>
-                              </Table.Td>
-                              <Table.Td>
-                                <ActionIcon
-                                  size="sm"
-                                  variant="subtle"
-                                  color="red"
-                                  onClick={() => removeTarget.mutate(t.id)}
-                                  title="Remove target"
-                                >
-                                  ×
-                                </ActionIcon>
-                              </Table.Td>
-                            </Table.Tr>
-                          ))}
-                        </Table.Tbody>
-                      </Table>
-                    )}
-                  </Stack>
-                </Paper>
-              </>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-<Tabs.Panel value="json" pt="md">
+          <Tabs.Panel value="json" pt="md">
             <Stack gap="sm">
               <Textarea
                 autosize
