@@ -8,5 +8,5 @@ from baseliner_server.api.v1.enroll import router as enroll_router
 router = APIRouter(prefix="/api/v1")
 router.include_router(enroll_router)
 router.include_router(device_router)
-router.include_router(admin_router)
+router.include_router(admin_router, prefix="/admin")
 router.include_router(auth_router)
