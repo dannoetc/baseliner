@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import importlib.metadata
 import json
 import os
 from dataclasses import asdict, dataclass
@@ -16,6 +17,19 @@ def default_state_dir() -> Path:
 
 def _ensure_dir(p: Path) -> None:
     p.mkdir(parents=True, exist_ok=True)
+
+
+def get_installed_agent_version() -> str | None:
+    try:
+        return importlib.metadata.version("baseliner-agent")
+    except Exception:
+        return None
+
+
+def normalize_version(v: str | None) -> str | None:
+    if v is None:
+        return None
+    return v.removesuffix("-dev").strip()
 
 
 @dataclass
@@ -71,14 +85,17 @@ class AgentState:
     # New code should prefer last_applied_policy_hash / last_reported_policy_hash.
     last_policy_hash: str | None = None
 
-    agent_version: str = "0.1.0-dev"
+    agent_version: str = "0.2.3"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":
         sd = Path(state_dir)
         path = sd / "state.json"
         if not path.exists():
-            return AgentState()
+            st = AgentState()
+            installed = get_installed_agent_version()
+            st.agent_version = installed or normalize_version(st.agent_version) or st.agent_version
+            return st
 
         data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
         st = AgentState()
@@ -135,7 +152,12 @@ class AgentState:
         if not st.last_policy_hash:
             st.last_policy_hash = st.last_reported_policy_hash or st.last_applied_policy_hash
 
-        st.agent_version = data.get("agent_version") or st.agent_version
+        installed = get_installed_agent_version()
+        stored = normalize_version(data.get("agent_version"))
+
+        st.agent_version = (
+            installed or stored or normalize_version(st.agent_version) or st.agent_version
+        )
         return st
 
     def save(self, state_dir: str | Path) -> None:
@@ -146,6 +168,12 @@ class AgentState:
         # Keep legacy alias in sync on write.
         self.last_policy_hash = (
             self.last_reported_policy_hash or self.last_applied_policy_hash or self.last_policy_hash
+        )
+
+        self.agent_version = (
+            get_installed_agent_version()
+            or normalize_version(self.agent_version)
+            or self.agent_version
         )
 
         payload = asdict(self)

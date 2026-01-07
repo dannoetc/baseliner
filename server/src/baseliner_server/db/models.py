@@ -125,6 +125,11 @@ class SoftwareLibraryScope(str, enum.Enum):
     tenant = "tenant"
 
 
+class ScriptLibraryScope(str, enum.Enum):
+    global_ = "global"
+    tenant = "tenant"
+
+
 class SoftwareSourceType(str, enum.Enum):
     winget = "winget"
     powershell = "powershell"
@@ -574,6 +579,63 @@ class TenantMembership(Base):
     )
 
 
+class ScriptLibraryItem(Base):
+    __tablename__ = "script_library_items"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+
+    scope: Mapped[ScriptLibraryScope] = mapped_column(
+        Enum(
+            ScriptLibraryScope,
+            name="scriptlibraryscope",
+            values_callable=lambda x: [e.value for e in x],
+        ),
+        nullable=False,
+        default=ScriptLibraryScope.tenant,
+    )
+
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    language: Mapped[str] = mapped_column(
+        Enum("powershell", name="scriptlanguage", values_callable=lambda x: ["powershell"]),
+        nullable=False,
+        default="powershell",
+    )
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    created_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="system")
+    created_by_actor_id: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+
+    __table_args__ = (
+        CheckConstraint(
+            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'tenant' AND tenant_id IS NOT NULL))",
+            name="ck_script_library_items_scope_tenant",
+        ),
+        Index("ix_script_library_items_scope", "scope"),
+        Index("ix_script_library_items_tenant_id", "tenant_id"),
+        Index("ix_script_library_items_name", "name"),
+        Index("ix_script_library_items_active", "active"),
+    )
+
+
 class SoftwareLibraryItem(Base):
     __tablename__ = "software_library_items"
 
@@ -611,6 +673,12 @@ class SoftwareLibraryItem(Base):
     winget_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     winget_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     winget_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    pre_install_script_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_items.id", ondelete="SET NULL"), nullable=True
+    )
+    post_install_script_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_items.id", ondelete="SET NULL"), nullable=True
+    )
 
     # PowerShell
     ps_script: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -641,6 +709,8 @@ class SoftwareLibraryItem(Base):
         Index("ix_software_library_items_tenant_id", "tenant_id"),
         Index("ix_software_library_items_source_type", "source_type"),
         Index("ix_software_library_items_name", "name"),
+        Index("ix_software_library_items_pre_install_script_id", "pre_install_script_id"),
+        Index("ix_software_library_items_post_install_script_id", "post_install_script_id"),
     )
 
 

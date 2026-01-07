@@ -35,9 +35,11 @@ from baseliner_server.schemas.policy import (
     EffectivePolicyResponse,
 )
 from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportResponse
+from baseliner_server.schemas.script_library import ScriptLibraryBodyResponse
 from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.script_library import resolve_visible_script_library_item
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
@@ -306,6 +308,41 @@ def get_software_library_script(
     return SoftwareLibraryScriptResponse(
         id=str(item.id), kind=kind_norm, script=script, sha256=sha256
     )
+
+
+@router.get(
+    "/script-library/{item_id}/body",
+    response_model=ScriptLibraryBodyResponse,
+    deprecated=True,
+)
+@router.get(
+    "/device/script-library/{item_id}/body",
+    response_model=ScriptLibraryBodyResponse,
+)
+def get_script_library_body(
+    item_id: uuid.UUID,
+    request: Request,
+    response: Response,
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ScriptLibraryBodyResponse | Response:
+    item = resolve_visible_script_library_item(db, tenant_id=device.tenant_id, item_id=item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not Found")
+
+    sha256 = item.sha256 or hashlib.sha256(item.body.encode("utf-8")).hexdigest()
+    etag = f'"{sha256}"'
+
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["ETag"] = etag
+
+    inm = request.headers.get("if-none-match") if request is not None else None
+    if inm:
+        candidates = {c.lstrip("W/").strip() for c in inm.split(",") if c.strip()}
+        if etag in candidates or sha256 in candidates or f'"{sha256}"' in candidates:
+            return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
+
+    return ScriptLibraryBodyResponse(id=str(item.id), body=item.body, sha256=sha256)
 
 
 @router.post(

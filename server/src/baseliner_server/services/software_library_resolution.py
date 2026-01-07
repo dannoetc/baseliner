@@ -8,6 +8,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import SoftwareLibraryItem, SoftwareLibraryScope, SoftwareSourceType
+from baseliner_server.services.script_library import resolve_visible_script_library_item
 
 
 def _sha256(text: str) -> str:
@@ -180,6 +181,21 @@ def expand_software_library_resource(
 
     if item.source_type == SoftwareSourceType.winget:
         pkg_id = (item.winget_id or "").strip()
+        expansion_errors: list[str] = []
+
+        def _script_ref(script_id: uuid.UUID | None, kind: str) -> dict[str, str] | None:
+            if not script_id:
+                return None
+            script = resolve_visible_script_library_item(
+                db, tenant_id=tenant_id, item_id=script_id, include_inactive=False
+            )
+            if script is None:
+                expansion_errors.append(
+                    f"script library item {script_id} not found (or not visible/active)"
+                )
+                return None
+            return {"id": str(script.id), "kind": kind, "sha256": script.sha256}
+
         expanded: dict[str, Any] = {
             "type": "winget.package",
             "id": pkg_id.lower() if pkg_id else str(item.id),
@@ -197,6 +213,13 @@ def expand_software_library_resource(
         elif item.winget_version:
             expanded["version"] = item.winget_version
 
+        pre_ref = _script_ref(item.pre_install_script_id, "pre_install")
+        post_ref = _script_ref(item.post_install_script_id, "post_install")
+        if pre_ref:
+            expanded["pre_install_ref"] = pre_ref
+        if post_ref:
+            expanded["post_install_ref"] = post_ref
+
         meta = {
             "from": {"type": "software.library_item", "id": str(item.id)},
             "to": [{"type": "winget.package", "package_id": pkg_id}],
@@ -208,6 +231,8 @@ def expand_software_library_resource(
                 "winget_id": item.winget_id,
             },
         }
+        if expansion_errors:
+            return [resource], None, expansion_errors
         return [expanded], meta, []
 
     # PowerShell: compile into a standard script.powershell resource, but do not inline scripts.

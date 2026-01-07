@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 from typing import Any
 
 from baseliner_agent.engine import ItemResult
+from baseliner_agent.powershell import run_ps
 from baseliner_agent.reporting import truncate, utcnow_iso
 from baseliner_agent.winget import (
     WingetResult,
@@ -19,6 +21,9 @@ from baseliner_agent.winget import (
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
 
 _DEFAULT_REMEDIATE_TIMEOUT_S = 900
+_DEFAULT_SCRIPT_TIMEOUT_S = 120
+_MIN_SCRIPT_TIMEOUT_S = 30
+_MAX_SCRIPT_TIMEOUT_S = 7200
 
 
 def _get_timeout_seconds(res: dict[str, Any]) -> int:
@@ -74,6 +79,40 @@ def _normalize_version_str(v: str | None) -> str | None:
     # Extract first version-ish token when winget outputs extra text
     m = _VERSION_RE.search(s)
     return m.group(0) if m else s
+
+
+def _pick_script(res: dict[str, Any], *keys: str) -> str | None:
+    for k in keys:
+        v = res.get(k)
+        if isinstance(v, str) and v.strip():
+            return v
+    return None
+
+
+def _pick_timeout(res: dict[str, Any], *keys: str, default: int) -> int:
+    for k in keys:
+        v = res.get(k)
+        if v is None:
+            continue
+        try:
+            t = int(float(v))
+        except Exception:
+            continue
+        if t > 0:
+            default = t
+            break
+    if default < _MIN_SCRIPT_TIMEOUT_S:
+        default = _MIN_SCRIPT_TIMEOUT_S
+    if default > _MAX_SCRIPT_TIMEOUT_S:
+        default = _MAX_SCRIPT_TIMEOUT_S
+    return default
+
+
+def _verify_sha(script: str, expected: str | None) -> tuple[bool, str]:
+    actual = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    if expected and actual != expected:
+        return False, actual
+    return True, actual
 
 
 def _version_eq(a: str | None, b: str | None) -> bool:
@@ -337,6 +376,28 @@ class WingetPackageHandler:
 
         need, action = need_remediate_present() if ensure == "present" else need_remediate_absent()
 
+        pre_install_script = _pick_script(res, "pre_install_script", "preInstallScript")
+        post_install_script = _pick_script(res, "post_install_script", "postInstallScript")
+        pre_install_timeout_s = _pick_timeout(
+            res,
+            "pre_install_timeout_seconds",
+            "preInstallTimeoutSeconds",
+            default=_DEFAULT_SCRIPT_TIMEOUT_S,
+        )
+        post_install_timeout_s = _pick_timeout(
+            res,
+            "post_install_timeout_seconds",
+            "postInstallTimeoutSeconds",
+            default=_DEFAULT_SCRIPT_TIMEOUT_S,
+        )
+        pre_install_expected_sha = (res.get("pre_install_expected_sha256") or "").strip() or None
+        post_install_expected_sha = (res.get("post_install_expected_sha256") or "").strip() or None
+        pre_install_ref_error = res.get("pre_install_ref_error")
+        post_install_ref_error = res.get("post_install_ref_error")
+
+        pre_script_evidence: dict[str, Any] | None = None
+        post_script_evidence: dict[str, Any] | None = None
+
         if mode == "audit":
             log_entries.append(
                 {
@@ -357,116 +418,228 @@ class WingetPackageHandler:
             rem: WingetResult | None = None
 
             if need and action:
-                if action == "install":
-                    rem = install_package(package_id, source=source, timeout_s=remediate_timeout_s)
+                proceed_with_winget = True
 
-                elif action == "install_pinned":
-                    rem = install_package(
-                        package_id,
-                        source=source,
-                        version=pinned_version,
-                        force=True,
-                        timeout_s=remediate_timeout_s,
-                    )
-
-                elif action == "reinstall_pinned":
-                    rem1 = uninstall_package(
-                        package_id, source=source, timeout_s=remediate_timeout_s
-                    )
-                    rem2 = install_package(
-                        package_id,
-                        source=source,
-                        version=pinned_version,
-                        force=True,
-                        timeout_s=remediate_timeout_s,
-                    )
-
-                    rem = WingetResult(
-                        exit_code=(
-                            0
-                            if (rem1.exit_code == 0 and rem2.exit_code == 0)
-                            else (rem2.exit_code or rem1.exit_code or 1)
-                        ),
-                        stdout=(
-                            (rem1.stdout or "")
-                            + ("\n---\n" if (rem1.stdout and rem2.stdout) else "")
-                            + (rem2.stdout or "")
-                        ),
-                        stderr=(
-                            (rem1.stderr or "")
-                            + ("\n---\n" if (rem1.stderr and rem2.stderr) else "")
-                            + (rem2.stderr or "")
-                        ),
-                    )
-                    evidence["remediate_steps"] = [
-                        {
-                            "requested_package_id": package_id,
-                            "source": source,
-                            "action": "uninstall",
-                            "exit_code": rem1.exit_code,
-                            "stdout": truncate(rem1.stdout),
-                            "stderr": truncate(rem1.stderr),
-                        },
-                        {
-                            "requested_package_id": package_id,
-                            "source": source,
-                            "action": f"install --version {pinned_version}",
-                            "exit_code": rem2.exit_code,
-                            "stdout": truncate(rem2.stdout),
-                            "stderr": truncate(rem2.stderr),
-                        },
-                    ]
-
-                elif action == "upgrade":
-                    rem = upgrade_package(package_id, source=source, timeout_s=remediate_timeout_s)
-
-                elif action == "uninstall":
-                    rem = uninstall_package(
-                        package_id, source=source, timeout_s=remediate_timeout_s
-                    )
-
-                else:
-                    rem = None
-
-                if rem is None:
+                if pre_install_ref_error:
+                    proceed_with_winget = False
                     success = False
                     status_remediate = "fail"
                     error = {
-                        "type": "invalid_action",
-                        "message": f"Unknown remediation action: {action}",
+                        "type": "pre_install_failed",
+                        "message": str(pre_install_ref_error),
                     }
-                else:
-                    status_remediate = "ok" if rem.exit_code == 0 else "fail"
-                    evidence["remediate"] = {
-                        "requested_package_id": package_id,
-                        "source": source,
-                        "action": action,
-                        "exit_code": rem.exit_code,
-                        "stdout": truncate(getattr(rem, "stdout", "")),
-                        "stderr": truncate(getattr(rem, "stderr", "")),
-                        "pinned_version": pinned_version,
-                        "timeout_seconds": remediate_timeout_s,
+                    pre_script_evidence = {
+                        "error": truncate(str(pre_install_ref_error)),
+                        "timeout_seconds": pre_install_timeout_s,
                     }
-                    changed = rem.exit_code == 0
-
-                    if rem.exit_code != 0:
+                elif pre_install_script:
+                    ok_sha, actual_sha = _verify_sha(pre_install_script, pre_install_expected_sha)
+                    pre_ps = None
+                    if not ok_sha:
+                        proceed_with_winget = False
                         success = False
-                        if rem.exit_code == 124:
+                        status_remediate = "fail"
+                        pre_script_evidence = {
+                            "exit_code": 1,
+                            "stdout": "",
+                            "stderr": "pre_install script sha256 mismatch",
+                            "timeout_seconds": pre_install_timeout_s,
+                            "sha256": actual_sha,
+                            "expected_sha256": pre_install_expected_sha,
+                        }
+                        error = {
+                            "type": "pre_install_failed",
+                            "message": "pre_install script sha256 mismatch",
+                        }
+                    else:
+                        pre_ps = run_ps(pre_install_script, timeout_s=pre_install_timeout_s)
+                        pre_script_evidence = {
+                            "exit_code": pre_ps.exit_code,
+                            "stdout": truncate(pre_ps.stdout),
+                            "stderr": truncate(pre_ps.stderr),
+                            "timeout_seconds": pre_install_timeout_s,
+                            "sha256": actual_sha,
+                        }
+                        if pre_ps.exit_code != 0:
+                            proceed_with_winget = False
+                            success = False
+                            status_remediate = "fail"
                             error = {
-                                "type": "timeout",
-                                "message": f"winget {action} timed out",
-                                "exit_code": rem.exit_code,
-                                "detail": truncate(getattr(rem, "stderr", "")),
+                                "type": "pre_install_failed",
+                                "message": "pre_install script failed",
+                                "exit_code": pre_ps.exit_code,
+                            }
+
+                if proceed_with_winget:
+                    if action == "install":
+                        rem = install_package(
+                            package_id, source=source, timeout_s=remediate_timeout_s
+                        )
+
+                    elif action == "install_pinned":
+                        rem = install_package(
+                            package_id,
+                            source=source,
+                            version=pinned_version,
+                            force=True,
+                            timeout_s=remediate_timeout_s,
+                        )
+
+                    elif action == "reinstall_pinned":
+                        rem1 = uninstall_package(
+                            package_id, source=source, timeout_s=remediate_timeout_s
+                        )
+                        rem2 = install_package(
+                            package_id,
+                            source=source,
+                            version=pinned_version,
+                            force=True,
+                            timeout_s=remediate_timeout_s,
+                        )
+
+                        rem = WingetResult(
+                            exit_code=(
+                                0
+                                if (rem1.exit_code == 0 and rem2.exit_code == 0)
+                                else (rem2.exit_code or rem1.exit_code or 1)
+                            ),
+                            stdout=(
+                                (rem1.stdout or "")
+                                + ("\n---\n" if (rem1.stdout and rem2.stdout) else "")
+                                + (rem2.stdout or "")
+                            ),
+                            stderr=(
+                                (rem1.stderr or "")
+                                + ("\n---\n" if (rem1.stderr and rem2.stderr) else "")
+                                + (rem2.stderr or "")
+                            ),
+                        )
+                        evidence["remediate_steps"] = [
+                            {
+                                "requested_package_id": package_id,
+                                "source": source,
+                                "action": "uninstall",
+                                "exit_code": rem1.exit_code,
+                                "stdout": truncate(rem1.stdout),
+                                "stderr": truncate(rem1.stderr),
+                            },
+                            {
+                                "requested_package_id": package_id,
+                                "source": source,
+                                "action": f"install --version {pinned_version}",
+                                "exit_code": rem2.exit_code,
+                                "stdout": truncate(rem2.stdout),
+                                "stderr": truncate(rem2.stderr),
+                            },
+                        ]
+
+                    elif action == "upgrade":
+                        rem = upgrade_package(
+                            package_id, source=source, timeout_s=remediate_timeout_s
+                        )
+
+                    elif action == "uninstall":
+                        rem = uninstall_package(
+                            package_id, source=source, timeout_s=remediate_timeout_s
+                        )
+
+                    else:
+                        rem = None
+                    if rem is None:
+                        success = False
+                        status_remediate = "fail"
+                        error = {
+                            "type": "invalid_action",
+                            "message": f"Unknown remediation action: {action}",
+                        }
+                    else:
+                        status_remediate = "ok" if rem.exit_code == 0 else "fail"
+                        evidence["remediate"] = {
+                            "requested_package_id": package_id,
+                            "source": source,
+                            "action": action,
+                            "exit_code": rem.exit_code,
+                            "stdout": truncate(getattr(rem, "stdout", "")),
+                            "stderr": truncate(getattr(rem, "stderr", "")),
+                            "pinned_version": pinned_version,
+                            "timeout_seconds": remediate_timeout_s,
+                        }
+                        changed = rem.exit_code == 0
+
+                        if rem.exit_code != 0:
+                            success = False
+                            if rem.exit_code == 124:
+                                error = {
+                                    "type": "timeout",
+                                    "message": f"winget {action} timed out",
+                                    "exit_code": rem.exit_code,
+                                    "detail": truncate(getattr(rem, "stderr", "")),
+                                }
+                            else:
+                                error = {
+                                    "type": "winget_failed",
+                                    "message": f"winget {action} failed",
+                                    "exit_code": rem.exit_code,
+                                    "detail": truncate(getattr(rem, "stderr", "")),
+                                }
+
+                    if rem is not None and rem.exit_code == 0 and post_install_script:
+                        if post_install_ref_error:
+                            post_script_evidence = {
+                                "error": truncate(str(post_install_ref_error)),
+                                "timeout_seconds": post_install_timeout_s,
+                            }
+                            success = False
+                            status_remediate = "fail"
+                            error = {
+                                "type": "post_install_failed",
+                                "message": str(post_install_ref_error),
                             }
                         else:
-                            error = {
-                                "type": "winget_failed",
-                                "message": f"winget {action} failed",
-                                "exit_code": rem.exit_code,
-                                "detail": truncate(getattr(rem, "stderr", "")),
-                            }
+                            ok_sha_post, actual_sha_post = _verify_sha(
+                                post_install_script, post_install_expected_sha
+                            )
+                            if not ok_sha_post:
+                                post_script_evidence = {
+                                    "exit_code": 1,
+                                    "stdout": "",
+                                    "stderr": "post_install script sha256 mismatch",
+                                    "timeout_seconds": post_install_timeout_s,
+                                    "sha256": actual_sha_post,
+                                    "expected_sha256": post_install_expected_sha,
+                                }
+                                success = False
+                                status_remediate = "fail"
+                                error = {
+                                    "type": "post_install_failed",
+                                    "message": "post_install script sha256 mismatch",
+                                }
+                            else:
+                                post_ps = run_ps(
+                                    post_install_script, timeout_s=post_install_timeout_s
+                                )
+                                post_script_evidence = {
+                                    "exit_code": post_ps.exit_code,
+                                    "stdout": truncate(post_ps.stdout),
+                                    "stderr": truncate(post_ps.stderr),
+                                    "timeout_seconds": post_install_timeout_s,
+                                    "sha256": actual_sha_post,
+                                }
+                                if post_ps.exit_code != 0:
+                                    success = False
+                                    status_remediate = "fail"
+                                    error = {
+                                        "type": "post_install_failed",
+                                        "message": "post_install script failed",
+                                        "exit_code": post_ps.exit_code,
+                                    }
             else:
                 status_remediate = "skipped"
+
+        if pre_script_evidence is not None:
+            evidence["pre_install_script"] = pre_script_evidence
+        if post_script_evidence is not None:
+            evidence["post_install_script"] = post_script_evidence
 
         # Validate (re-list)
         val = list_package(package_id, source=source, timeout_s=validate_timeout_s)

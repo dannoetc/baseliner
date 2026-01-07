@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from dataclasses import dataclass
 from typing import Any
 
@@ -99,6 +100,93 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
             if ensure not in ("present", "absent"):
                 errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
             nr["ensure"] = ensure
+
+            def _validate_script_timeout(key: str) -> None:
+                if key not in nr:
+                    return
+                try:
+                    t = int(nr[key])
+                    if t <= 0:
+                        raise ValueError()
+                    nr[key] = t
+                except Exception:
+                    errors.append(
+                        PolicyDocError(f"{pfx}.{key}", "must be a positive integer when present")
+                    )
+
+            def _validate_script_ref(key: str, expected_kind: str) -> None:
+                ref = nr.get(key)
+                if ref is None:
+                    return
+                if not isinstance(ref, dict):
+                    errors.append(PolicyDocError(f"{pfx}.{key}", "must be an object"))
+                    return
+                rid = ref.get("id")
+                if not rid:
+                    errors.append(PolicyDocError(f"{pfx}.{key}.id", "is required"))
+                else:
+                    try:
+                        ref["id"] = str(uuid.UUID(str(rid)))
+                    except Exception:
+                        errors.append(PolicyDocError(f"{pfx}.{key}.id", "must be a UUID"))
+                kind_val = str(ref.get("kind") or expected_kind).strip().lower()
+                if kind_val and kind_val != expected_kind:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.{key}.kind", f"must be '{expected_kind}' when present"
+                        )
+                    )
+                ref["kind"] = expected_kind
+                sha = ref.get("sha256")
+                if not sha or not str(sha).strip():
+                    errors.append(PolicyDocError(f"{pfx}.{key}.sha256", "is required"))
+                else:
+                    ref["sha256"] = str(sha).strip()
+
+            if "preInstallTimeoutSeconds" in nr and "pre_install_timeout_seconds" not in nr:
+                nr["pre_install_timeout_seconds"] = nr["preInstallTimeoutSeconds"]
+                del nr["preInstallTimeoutSeconds"]
+            if "postInstallTimeoutSeconds" in nr and "post_install_timeout_seconds" not in nr:
+                nr["post_install_timeout_seconds"] = nr["postInstallTimeoutSeconds"]
+                del nr["postInstallTimeoutSeconds"]
+
+            pre_script = nr.get("pre_install_script") or nr.get("preInstallScript")
+            post_script = nr.get("post_install_script") or nr.get("postInstallScript")
+            pre_ref = nr.get("pre_install_ref") or nr.get("preInstallRef")
+            post_ref = nr.get("post_install_ref") or nr.get("postInstallRef")
+
+            if pre_script:
+                nr["pre_install_script"] = str(pre_script)
+                if "preInstallScript" in nr:
+                    del nr["preInstallScript"]
+            if post_script:
+                nr["post_install_script"] = str(post_script)
+                if "postInstallScript" in nr:
+                    del nr["postInstallScript"]
+            if pre_ref and "preInstallRef" in nr:
+                del nr["preInstallRef"]
+            if post_ref and "postInstallRef" in nr:
+                del nr["postInstallRef"]
+
+            if pre_script and pre_ref:
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.pre_install_script",
+                        "cannot specify both pre_install_script and pre_install_ref",
+                    )
+                )
+            if post_script and post_ref:
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.post_install_script",
+                        "cannot specify both post_install_script and post_install_ref",
+                    )
+                )
+
+            _validate_script_timeout("pre_install_timeout_seconds")
+            _validate_script_timeout("post_install_timeout_seconds")
+            _validate_script_ref("pre_install_ref", "pre_install")
+            _validate_script_ref("post_install_ref", "post_install")
 
         elif rtype == "script.powershell":
             # allow inline script or filesystem path

@@ -19,10 +19,10 @@ import {
   Tooltip
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { api, SoftwareLibraryItem, SoftwareLibraryItemDetail } from '../../lib/api'
+import { api, SoftwareLibraryItemDetail, SoftwareLibraryListItem } from '../../lib/api'
 import { loadSession } from '../../lib/auth'
 
-type LibraryListItem = SoftwareLibraryItem & { source: 'tenant' | 'global' }
+type LibraryListItem = SoftwareLibraryListItem & { source: 'tenant' | 'global' }
 
 type Props = {
   opened: boolean
@@ -31,8 +31,28 @@ type Props = {
 }
 
 function shortSha(val?: string | null): string {
-  if (!val) return '—'
-  return val.length > 10 ? `${val.slice(0, 10)}…` : val
+  if (!val) return ''
+  return val.length > 12 ? `${val.slice(0, 12)}…` : val
+}
+
+function displayKind(item: LibraryListItem): string {
+  if (item.kind) return item.kind
+  if (item.source_type === 'powershell') return 'script.powershell'
+  if (item.source_type === 'winget') return 'winget.package'
+  return item.source_type || '—'
+}
+
+function displaySha(item: LibraryListItem, detail?: SoftwareLibraryItemDetail): string {
+  const sha =
+    detail?.sha256_install ||
+    detail?.sha256_detect ||
+    detail?.sha256_uninstall ||
+    item.sha256_install ||
+    item.sha256_detect ||
+    item.sha256_uninstall
+  if (sha) return shortSha(sha)
+  const fallback = (item.id || '').slice(0, 8)
+  return fallback ? `${fallback}…` : '—'
 }
 
 function ListPane({
@@ -107,8 +127,8 @@ function ListPane({
                         </Text>
                       </Stack>
                     </Table.Td>
-                    <Table.Td>{item.source_type || '—'}</Table.Td>
-                    <Table.Td>—</Table.Td>
+                    <Table.Td>{displayKind(item)}</Table.Td>
+                    <Table.Td>{displaySha(item)}</Table.Td>
                     <Table.Td>
                       <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
                     </Table.Td>
@@ -130,6 +150,10 @@ function DetailPane({
   isLoading,
   isError,
   ensure,
+  isPowershell,
+  missingDetect,
+  missingUninstall,
+  ensureAbsentAllowed,
   onEnsureChange,
   onAdd,
   status
@@ -139,6 +163,10 @@ function DetailPane({
   isLoading: boolean
   isError: boolean
   ensure: 'present' | 'absent'
+  isPowershell: boolean
+  missingDetect: boolean
+  missingUninstall: boolean
+  ensureAbsentAllowed: boolean
   onEnsureChange: (value: 'present' | 'absent') => void
   onAdd: () => void
   status: { message: string; disabled: boolean }
@@ -151,7 +179,7 @@ function DetailPane({
     )
   }
 
-  const titleSha = shortSha(detail?.ps_script || detail?.detect_script || detail?.ps_uninstall_script || item.id)
+  const titleSha = displaySha(item, detail)
 
   return (
     <Stack gap="sm" flex={1} style={{ minWidth: 360 }}>
@@ -178,6 +206,11 @@ function DetailPane({
               onChange={(val) => onEnsureChange(val as 'present' | 'absent')}
             />
           </Group>
+          {ensure === 'absent' && isPowershell && (missingDetect || missingUninstall) ? (
+            <Text size="sm" c="red">
+              ensure=absent requires detect and uninstall scripts
+            </Text>
+          ) : null}
 
           <Tabs defaultValue="versions">
             <Tabs.List>
@@ -271,7 +304,7 @@ function DetailPane({
           <Text size="sm" c={status.disabled ? 'red' : 'dimmed'}>
             Status: {status.message}
           </Text>
-          <Button onClick={onAdd} disabled={status.disabled} data-testid="add-to-policy">
+          <Button onClick={onAdd} disabled={status.disabled || !ensureAbsentAllowed} data-testid="add-to-policy">
             Add to policy →
           </Button>
         </Group>
@@ -295,7 +328,7 @@ export default function SoftwareLibraryPicker({ opened, onClose, onAdd }: Props)
     queryKey: ['software-library-picker', debouncedSearch],
     queryFn: async () => {
       const session = loadSession()
-      const queries: Promise<{ items: SoftwareLibraryItem[] }>[] = [
+      const queries: Promise<{ items: SoftwareLibraryListItem[] }>[] = [
         api.listGlobalSoftwareLibrary({ q: debouncedSearch, limit: 50, offset: 0 })
       ]
       if (session?.tenantId) {
@@ -343,25 +376,38 @@ export default function SoftwareLibraryPicker({ opened, onClose, onAdd }: Props)
 
   const detail = detailResp?.item
 
-  const ensureAbsentSupported =
-    ensure === 'absent'
-      ? detail?.source_type === 'powershell' && !!detail?.ps_uninstall_script?.trim()
-      : true
+  const isPowershell = (detail?.source_type || selectedItem?.source_type) === 'powershell'
+  const missingDetect = isPowershell && ensure === 'absent' && !detail?.detect_script?.trim()
+  const missingUninstall = isPowershell && ensure === 'absent' && !detail?.ps_uninstall_script?.trim()
+  const awaitingDetailForAbsent = ensure === 'absent' && !detail && !selectedItem?.source_type
+
+  const ensureAbsentAllowed =
+    ensure !== 'absent' ||
+    (!isPowershell && !awaitingDetailForAbsent) ||
+    (!!detail && !missingDetect && !missingUninstall)
 
   const status = useMemo(() => {
-    if (detailLoading) return { message: 'loading…', disabled: true }
     if (!selectedItem) return { message: 'select an item', disabled: true }
-    if (ensure === 'absent') {
-      if (detail?.source_type !== 'powershell') {
-        return { message: 'ensure=absent requires PowerShell item', disabled: true }
-      }
-      if (!detail?.ps_uninstall_script?.trim()) {
-        return { message: 'missing uninstall script', disabled: true }
+    if (detailError) return { message: 'error loading detail', disabled: true }
+    if (detailLoading && isPowershell) return { message: 'loading detail…', disabled: true }
+    if (awaitingDetailForAbsent) return { message: 'loading detail…', disabled: true }
+    if (ensure === 'absent' && isPowershell) {
+      if (!detail) return { message: 'loading detail…', disabled: true }
+      if (missingDetect || missingUninstall) {
+        return { message: 'missing detect/uninstall scripts', disabled: true }
       }
     }
-    if (detailError) return { message: 'error loading detail', disabled: true }
     return { message: 'ready', disabled: false }
-  }, [detailLoading, selectedItem, ensure, detail, detailError])
+  }, [
+    selectedItem,
+    detailError,
+    detailLoading,
+    isPowershell,
+    ensure,
+    missingDetect,
+    missingUninstall,
+    awaitingDetailForAbsent
+  ])
 
   const handleAdd = () => {
     if (!selectedItem) return
@@ -393,9 +439,13 @@ export default function SoftwareLibraryPicker({ opened, onClose, onAdd }: Props)
           isLoading={detailLoading}
           isError={detailError}
           ensure={ensure}
+          isPowershell={isPowershell}
+          missingDetect={missingDetect}
+          missingUninstall={missingUninstall}
+          ensureAbsentAllowed={ensureAbsentAllowed}
           onEnsureChange={(val) => setEnsure(val)}
           onAdd={handleAdd}
-          status={{ message: status.message, disabled: status.disabled || !ensureAbsentSupported || !selectedItem }}
+          status={{ message: status.message, disabled: status.disabled || !ensureAbsentAllowed || !selectedItem }}
         />
       </Group>
     </Modal>

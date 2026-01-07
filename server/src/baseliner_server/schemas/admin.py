@@ -51,6 +51,27 @@ class CreateEnrollTokenResponse(BaseModel):
     expires_at: datetime | None = None
 
 
+class CreateAgentInstallerRequest(BaseModel):
+    expires_at: datetime | None = None
+    ttl_seconds: int | None = None
+    expires_in_seconds: int | None = Field(default=None, alias="expires_in_seconds")
+
+    poll_interval_seconds: int | None = None
+    heartbeat_interval_seconds: int | None = None
+    jitter_seconds: int | None = None
+
+    device_key: str | None = None
+    tags: list[str] | None = None
+
+
+class CreateAgentInstallerResponse(BaseModel):
+    token_id: str
+    tenant_id: str
+    created_at: datetime
+    expires_at: datetime | None = None
+    installer_name: str
+
+
 class EnrollTokenSummary(BaseModel):
     id: str
     tenant_id: str

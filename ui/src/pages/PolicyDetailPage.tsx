@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   Accordion,
@@ -15,9 +15,15 @@ import {
   Text,
   TextInput,
   Textarea,
-  Title
+  Title,
+  ActionIcon,
+  Badge,
+  Divider,
+  Loader,
+  Paper,
 } from '@mantine/core'
-import { api } from '../lib/api'
+import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
+import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 
@@ -60,6 +66,28 @@ function normalizeResources(raw: any[]): any[] {
 }
 
 
+type PolicyTarget = {
+  id: string
+  target_type: 'device' | 'group' | 'tag' | string
+  target_value: string
+  created_at?: string
+  updated_at?: string
+}
+
+type DeviceSummary = {
+  device_id: string
+  hostname?: string | null
+  device_key?: string | null
+  tags?: Record<string, any> | null
+}
+
+type DeviceGroupSummary = {
+  group_id: string
+  name: string
+  description?: string | null
+}
+
+
 type WingetResource = {
   type: 'winget.package'
   resource_id: string
@@ -67,6 +95,8 @@ type WingetResource = {
   ensure?: 'present' | 'absent'
   version?: string
   allow_upgrade?: boolean
+  pre_install_ref?: ScriptRef
+  post_install_ref?: ScriptRef
 }
 
 type ScriptRef = {
@@ -107,20 +137,12 @@ type PolicyDocument = {
   [key: string]: any
 }
 
-type LibraryItem = {
-  id: string
-  name: string
-  kind?: string
-  sha256_detect?: string
-  sha256_install?: string
-  sha256_uninstall?: string
-  updated_at?: string
-  source?: 'tenant' | 'global'
-}
+type LibraryItem = SoftwareLibraryListItem & { source?: 'tenant' | 'global' }
 
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
   const nav = useNavigate()
+  const qc = useQueryClient()
   const isNew = policyId === 'new'
   const session = loadSession()
 
@@ -140,6 +162,99 @@ export default function PolicyDetailPage() {
     queryKey: ['software-library', 'global'],
     queryFn: () => api.listGlobalSoftwareLibrary({ limit: 100, offset: 0 })
   })
+
+  const scriptLibrary = useQuery({
+    queryKey: ['script-library', session?.tenantId],
+    enabled: !!session?.tenantId,
+    queryFn: () => api.listScriptLibraryItems({ limit: 200, offset: 0, include_inactive: true })
+  })
+
+
+  const apiAny = api as any
+
+  const policyTargetsQuery = useQuery({
+    queryKey: ['policy-targets', policyId],
+    enabled: !!policyId && !isNew && typeof apiAny.listPolicyTargets === 'function',
+    queryFn: async () => {
+      const res = await apiAny.listPolicyTargets(policyId)
+      return (res?.items ?? res?.targets ?? res ?? []) as PolicyTarget[]
+    }
+  })
+
+  const deviceGroupsQuery = useQuery({
+    queryKey: ['device-groups', session?.tenant_id],
+    enabled: !!session?.tenant_id && typeof apiAny.listDeviceGroups === 'function',
+    queryFn: async () => {
+      const res = await apiAny.listDeviceGroups({ limit: 200, offset: 0 })
+      return (res?.items ?? res?.groups ?? res ?? []) as DeviceGroupSummary[]
+    }
+  })
+
+  const devicesQuery = useQuery({
+    queryKey: ['devices', 'targets', session?.tenant_id],
+    enabled: !!session?.tenant_id && typeof apiAny.listDevices === 'function',
+    queryFn: async () => {
+      const res = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
+      return (res?.items ?? res?.devices ?? res ?? []) as DeviceSummary[]
+    }
+  })
+
+  const [newTargetType, setNewTargetType] = useState<'device' | 'group' | 'tag'>('device')
+  const [newTargetValue, setNewTargetValue] = useState<string>('')
+
+  const addTarget = useMutation({
+    mutationFn: async () => {
+      if (!policyId || isNew) throw new Error('Create the policy first')
+      const payload = { target_type: newTargetType, target_value: newTargetValue }
+      if (typeof apiAny.addPolicyTarget !== 'function') {
+        throw new Error('Server does not support policy targets yet')
+      }
+      return apiAny.addPolicyTarget(policyId, payload)
+    },
+    onSuccess: async () => {
+      setNewTargetValue('')
+      await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
+    }
+  })
+
+  const removeTarget = useMutation({
+    mutationFn: async (targetId: string) => {
+      if (!policyId) return
+      if (typeof apiAny.deletePolicyTarget !== 'function') {
+        throw new Error('Server does not support policy targets yet')
+      }
+      return apiAny.deletePolicyTarget(policyId, targetId)
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
+    }
+  })
+
+  const { pinnedSet: pinnedScripts } = usePinnedIds('baseliner.pins.scriptLibrary')
+
+  const scriptById = useMemo(() => {
+    const items = scriptLibrary.data?.items || []
+    const map = new Map<string, ScriptLibraryListItem>()
+    for (const it of items) map.set(it.id, it)
+    return map
+  }, [scriptLibrary.data])
+
+  const scriptOptions = useMemo(() => {
+    const items = (scriptLibrary.data?.items || []).filter((it: ScriptLibraryListItem) => !!it.active)
+    // Only PowerShell is supported by the agent today.
+    const ps = items.filter((it: ScriptLibraryListItem) => (it.language || '').toLowerCase() === 'powershell')
+    const withLabel = ps.map((it: ScriptLibraryListItem) => ({
+      value: it.id,
+      label: `${it.name}${it.scope ? ` (${it.scope})` : ''}`
+    }))
+    withLabel.sort((a: { value: string; label: string }, b: { value: string; label: string }) => {
+      const ap = pinnedScripts.has(a.value) ? 0 : 1
+      const bp = pinnedScripts.has(b.value) ? 0 : 1
+      if (ap !== bp) return ap - bp
+      return a.label.localeCompare(b.label)
+    })
+    return withLabel
+  }, [scriptLibrary.data, pinnedScripts])
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -167,6 +282,7 @@ export default function PolicyDetailPage() {
     setDocumentValue(normalizedDoc)
     setDocumentText(pretty(normalizedDoc))
     setJsonError(null)
+    resourceCounter.current = (normalizedDoc.resources?.length || 0) + 1
   }, [q.data])
 
   const parsedDoc = useMemo(() => {
@@ -214,13 +330,22 @@ export default function PolicyDetailPage() {
     }
   }
 
+  const nextResourceId = (base: string) => {
+    const existingIds = new Set(
+      (documentValue.resources || [])
+        .map((r: any) => String((r as any)?.resource_id || '').trim())
+        .filter(Boolean)
+    )
+    let resourceId = `${base}-${resourceCounter.current++}`
+    while (existingIds.has(resourceId)) {
+      resourceId = `${base}-${resourceCounter.current++}`
+    }
+    return resourceId
+  }
+
   const addResource = () => {
     if (!resourceType) return
-    let resourceId = `${resourceType}-${resourceCounter.current++}`
-    const existingIds = new Set((documentValue.resources || []).map((r: any) => String((r as any)?.resource_id || '').trim()).filter(Boolean))
-    while (existingIds.has(resourceId)) {
-      resourceId = `${resourceType}-${resourceCounter.current++}`
-    }
+    const resourceId = nextResourceId(resourceType)
     let resource: WingetResource | ScriptResource | RegistryResource
 
     if (resourceType === 'winget.package') {
@@ -276,10 +401,12 @@ export default function PolicyDetailPage() {
   }
 
   const handleAddLibraryResource = (payload: { id: string; ensure: 'present' | 'absent' }) => {
+    const resourceId = nextResourceId('swlib')
     const base: SoftwareLibraryResource = {
       type: 'software.library_item',
       id: payload.id,
-      ensure: payload.ensure
+      ensure: payload.ensure || 'present',
+      resource_id: resourceId
     }
     syncDocument({ ...documentValue, resources: [...resources, base] })
     setLibraryPickerOpen(false)
@@ -345,36 +472,78 @@ export default function PolicyDetailPage() {
     } as Partial<ScriptResource>)
   }
 
-  const renderWinget = (resource: WingetResource) => (
-    <Stack gap="sm">
-      <TextInput
-        label="Resource ID"
-        value={resource.resource_id}
-        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
-      />
-      <TextInput
-        label="Package ID"
-        value={resource.package_id}
-        onChange={(e) => updateResource(resource.resource_id, { package_id: e.currentTarget.value })}
-      />
-      <Select
-        label="Ensure"
-        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
-        value={resource.ensure || 'present'}
-        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
-      />
-      <TextInput
-        label="Version"
-        value={resource.version || ''}
-        onChange={(e) => updateResource(resource.resource_id, { version: e.currentTarget.value })}
-      />
-      <Switch
-        label="Allow upgrade"
-        checked={resource.allow_upgrade ?? false}
-        onChange={(e) => updateResource(resource.resource_id, { allow_upgrade: e.currentTarget.checked })}
-      />
-    </Stack>
-  )
+  const renderWinget = (resource: WingetResource) => {
+    const setScriptRef = (field: 'pre_install_ref' | 'post_install_ref', value: string | null) => {
+      if (!value) {
+        updateResource(resource.resource_id, { [field]: undefined } as any)
+        return
+      }
+      const item = scriptById.get(value)
+      if (!item) return
+      const kind = field === 'pre_install_ref' ? 'pre_install' : 'post_install'
+      updateResource(resource.resource_id, {
+        [field]: { id: item.id, kind, sha256: item.sha256 }
+      } as any)
+    }
+
+    return (
+      <Stack gap="sm">
+        <TextInput
+          label="Resource ID"
+          value={resource.resource_id}
+          onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Package ID"
+          value={resource.package_id}
+          onChange={(e) => updateResource(resource.resource_id, { package_id: e.currentTarget.value })}
+        />
+        <Select
+          label="Ensure"
+          data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+          value={resource.ensure || 'present'}
+          onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+        />
+        <TextInput
+          label="Version"
+          value={resource.version || ''}
+          onChange={(e) => updateResource(resource.resource_id, { version: e.currentTarget.value })}
+        />
+        <Switch
+          label="Allow upgrade"
+          checked={resource.allow_upgrade ?? false}
+          onChange={(e) => updateResource(resource.resource_id, { allow_upgrade: e.currentTarget.checked })}
+        />
+
+        <Stack gap={6}>
+          <Text fw={500}>Install scripts (optional)</Text>
+          <Group grow>
+            <Select
+              label="Pre-install script"
+              placeholder={scriptOptions.length ? 'Select...' : 'No scripts available'}
+              data={scriptOptions}
+              searchable
+              clearable
+              value={resource.pre_install_ref?.id || null}
+              onChange={(v) => setScriptRef('pre_install_ref', v)}
+            />
+            <Select
+              label="Post-install script"
+              placeholder={scriptOptions.length ? 'Select...' : 'No scripts available'}
+              data={scriptOptions}
+              searchable
+              clearable
+              value={resource.post_install_ref?.id || null}
+              onChange={(v) => setScriptRef('post_install_ref', v)}
+            />
+          </Group>
+          <Text size="xs" c="dimmed">
+            Tip: pin scripts in Script Library to keep them at the top of these lists.
+          </Text>
+        </Stack>
+      </Stack>
+    )
+  }
 
   const renderScript = (resource: ScriptResource) => {
     const useDetectRef = !!resource.detect_ref
@@ -524,7 +693,9 @@ export default function PolicyDetailPage() {
             { value: 'absent', label: 'Absent' }
           ]}
           value={resource.ensure || 'present'}
-          onChange={(value) => updateResource(targetId, { ensure: value as 'present' | 'absent' })}
+          onChange={(value) =>
+            updateResource(targetId, { ensure: (value as 'present' | 'absent') || 'present' })
+          }
         />
         <TextInput
           label="Version override"
@@ -560,6 +731,7 @@ export default function PolicyDetailPage() {
         <Tabs defaultValue="builder">
           <Tabs.List>
             <Tabs.Tab value="builder">Builder</Tabs.Tab>
+            <Tabs.Tab value="targets">Targets</Tabs.Tab>
             <Tabs.Tab value="json">JSON</Tabs.Tab>
           </Tabs.List>
 
@@ -601,6 +773,7 @@ export default function PolicyDetailPage() {
                       <Group justify="space-between" align="center">
                         <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
                         <Button
+                          component="span"
                           variant="subtle"
                           color="red"
                           size="xs"
@@ -628,7 +801,150 @@ export default function PolicyDetailPage() {
             </Stack>
           </Tabs.Panel>
 
-          <Tabs.Panel value="json" pt="md">
+          
+
+        <Tabs.Panel value="targets" pt="md">
+          <Stack gap="md">
+            <Group justify="space-between" align="flex-end">
+              <Stack gap={2}>
+                <Title order={3}>Targets</Title>
+                <Text size="sm" c="dimmed">
+                  Define which devices and groups this policy should apply to. Target types are intentionally flexible so
+                  we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
+                </Text>
+              </Stack>
+            </Group>
+
+            {isNew ? (
+              <Paper withBorder p="md" radius="md">
+                <Text size="sm">Create the policy first, then come back here to assign targets.</Text>
+              </Paper>
+            ) : (
+              <>
+                <Paper withBorder p="md" radius="md">
+                  <Stack gap="sm">
+                    <Text fw={600}>Add target</Text>
+
+                    <Group align="flex-end" wrap="wrap">
+                      <SegmentedControl
+                        value={newTargetType}
+                        onChange={(v) => setNewTargetType(v as any)}
+                        data={[
+                          { label: 'Device', value: 'device' },
+                          { label: 'Group', value: 'group' },
+                          { label: 'Tag', value: 'tag' }
+                        ]}
+                      />
+
+                      {newTargetType === 'device' ? (
+                        <Select
+                          label="Device"
+                          placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
+                          searchable
+                          clearable
+                          w={360}
+                          value={newTargetValue || null}
+                          onChange={(v) => setNewTargetValue(v || '')}
+                          data={(devicesQuery.data || []).map((d) => ({
+                            value: d.device_id,
+                            label: d.hostname ? `${d.hostname} (${d.device_id.slice(0, 8)}…)` : d.device_id
+                          }))}
+                        />
+                      ) : newTargetType === 'group' ? (
+                        <Select
+                          label="Group"
+                          placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
+                          searchable
+                          clearable
+                          w={360}
+                          value={newTargetValue || null}
+                          onChange={(v) => setNewTargetValue(v || '')}
+                          data={(deviceGroupsQuery.data || []).map((g) => ({
+                            value: g.group_id,
+                            label: g.name
+                          }))}
+                        />
+                      ) : (
+                        <TextInput
+                          label="Tag"
+                          placeholder="e.g. site=denver or role=workstation"
+                          w={360}
+                          value={newTargetValue}
+                          onChange={(e) => setNewTargetValue(e.currentTarget.value)}
+                        />
+                      )}
+
+                      <Button onClick={() => addTarget.mutate()} disabled={!newTargetValue || addTarget.isPending}>
+                        Add
+                      </Button>
+                    </Group>
+
+                    {addTarget.isError ? (
+                      <Text size="sm" c="red">
+                        {String((addTarget.error as any)?.message || addTarget.error)}
+                      </Text>
+                    ) : null}
+
+                    <Divider />
+
+                    <Text fw={600}>Current targets</Text>
+
+                    {policyTargetsQuery.isLoading ? (
+                      <Group>
+                        <Loader size="sm" />
+                        <Text size="sm" c="dimmed">
+                          Loading targets…
+                        </Text>
+                      </Group>
+                    ) : policyTargetsQuery.isError ? (
+                      <Text size="sm" c="red">
+                        {String((policyTargetsQuery.error as any)?.message || policyTargetsQuery.error)}
+                      </Text>
+                    ) : (policyTargetsQuery.data || []).length === 0 ? (
+                      <Text size="sm" c="dimmed">
+                        No targets yet. Add at least one target to apply this policy.
+                      </Text>
+                    ) : (
+                      <Group gap="xs" wrap="wrap">
+                        {(policyTargetsQuery.data || []).map((t) => (
+                          <Badge key={t.id} variant="light" size="lg" pr={6}>
+                            <Group gap={6} wrap="nowrap">
+                              <Text size="sm" fw={500}>
+                                {t.target_type}: {t.target_value}
+                              </Text>
+                              <ActionIcon
+                                size="sm"
+                                variant="subtle"
+                                color="red"
+                                onClick={() => removeTarget.mutate(t.id)}
+                                title="Remove target"
+                              >
+                                ×
+                              </ActionIcon>
+                            </Group>
+                          </Badge>
+                        ))}
+                      </Group>
+                    )}
+                  </Stack>
+                </Paper>
+
+                <Paper withBorder p="md" radius="md">
+                  <Stack gap="xs">
+                    <Text fw={600}>Notes</Text>
+                    <Text size="sm" c="dimmed">
+                      Devices/groups are current native targets. Tags are a lightweight way to target without hard
+                      dependencies on directory or RMM integrations. Later target types will be added as additional
+                      rows in this same list.
+                    </Text>
+                  </Stack>
+                </Paper>
+              </>
+            )}
+          </Stack>
+        </Tabs.Panel>
+
+<Tabs.Panel value="json" pt="md">
             <Stack gap="sm">
               <Textarea
                 autosize

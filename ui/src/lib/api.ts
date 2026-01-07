@@ -39,36 +39,148 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await parseJsonSafe(resp)) as T
 }
 
-export type SoftwareLibraryItem = {
-  scope: string
-  tenant_id?: string | null
+export async function fetchInstallerZip(path: string, payload: any = {}): Promise<Blob> {
+  const s = loadSession()
+  if (!s) throw new Error('Not logged in')
+
+  const headers = new Headers()
+  headers.set('X-Admin-Key', s.adminKey)
+  if (s.tenantId) headers.set('X-Tenant-ID', s.tenantId)
+  headers.set('Accept', 'application/zip')
+  headers.set('Content-Type', 'application/json')
+
+  const url = s.apiBaseUrl.replace(/\/$/, '') + path
+  const resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload || {}) })
+  if (!resp.ok) {
+    const detail = await parseJsonSafe(resp)
+    const err: ApiError = { status: resp.status, detail }
+    throw err
+  }
+  return resp.blob()
+}
+
+export type SoftwareLibraryListItem = {
+  // Legacy/list fields
   id: string
   name: string
+  kind?: string
+  sha256_detect?: string
+  sha256_install?: string
+  sha256_uninstall?: string
+  updated_at?: string
+
+  // Extended metadata (optional to preserve backward compatibility)
+  scope?: string
+  tenant_id?: string | null
   publisher?: string | null
   category?: string | null
-  source_type: string
+  source_type?: string
   winget_id?: string | null
   winget_source?: string | null
   winget_version?: string | null
+  pre_install_script_id?: string | null
+  post_install_script_id?: string | null
   install_timeout_seconds?: number | null
   last_validated_at?: string | null
   last_validation_error?: string | null
+  active?: boolean
+  created_at?: string
+  created_by_actor_type?: string | null
+  created_by_actor_id?: string | null
+}
+
+export type SoftwareLibraryItemDetail = SoftwareLibraryListItem & {
+  description?: string | null
+  ps_script?: string | null
+  ps_uninstall_script?: string | null
+  detect_script?: string | null
+}
+
+// Backward-compatible alias for existing callers.
+export type SoftwareLibraryItem = SoftwareLibraryListItem
+
+// UI expects a discriminated scope type for global vs tenant.
+export type SoftwareLibraryScope = 'global' | 'tenant'
+
+export type SoftwareLibraryItemRef = {
+  id: string
+  scope: SoftwareLibraryScope
+  tenantId?: string
+}
+
+export type UpsertSoftwareLibraryItemRequest = {
+  name: string
+  description?: string | null
+  source_type: 'powershell' | 'winget'
+  detect_script?: string | null
+  ps_script?: string | null
+  ps_uninstall_script?: string | null
+  winget_id?: string | null
+  winget_source?: string | null
+  winget_version?: string | null
+  pre_install_script_id?: string | null
+  post_install_script_id?: string | null
+  install_timeout_seconds?: number | null
+  active?: boolean
+  // optional metadata (server supports these)
+  publisher?: string | null
+  category?: string | null
+}
+
+// -------------------------
+// Script Library
+// -------------------------
+
+export type ScriptLanguage = 'powershell' | string
+export type ScriptScope = 'tenant' | 'global'
+
+export type ScriptLibraryItemSummary = {
+  id: string
+  name: string
+  description?: string | null
+  language: ScriptLanguage
+  sha256: string
+  scope: ScriptScope
+  tenant_id?: string | null
   active: boolean
   created_at: string
   updated_at: string
 }
 
-export type SoftwareLibraryItemDetail = SoftwareLibraryItem & {
+// Alias used throughout the UI
+export type ScriptLibraryListItem = ScriptLibraryItemSummary
+
+export type ScriptLibraryItemDetail = ScriptLibraryItemSummary & {
+  body: string
+}
+
+export type UpsertScriptLibraryItemRequest = {
+  name: string
   description?: string | null
-  ps_script?: string | null
-  ps_uninstall_script?: string | null
-  detect_script?: string | null
-  created_by_actor_type?: string | null
-  created_by_actor_id?: string | null
+  language: ScriptLanguage
+  body: string
+  active?: boolean
+  scope?: ScriptScope
+}
+
+type ScriptLibraryListResponse = {
+  items: ScriptLibraryItemSummary[]
+  total: number
+}
+
+type ScriptLibraryItemsListResponse = ScriptLibraryListResponse
+
+type ScriptLibraryBodyResponse = {
+  body: string
+  sha256: string
+}
+
+type ScriptLibraryItemResponse = {
+  item: ScriptLibraryItemDetail
 }
 
 type SoftwareLibraryListResponse = {
-  items: SoftwareLibraryItem[]
+  items: SoftwareLibraryListItem[]
   total?: number
 }
 
@@ -87,6 +199,61 @@ const buildQueryString = (params: Record<string, any> = {}) => {
 }
 
 // Convenience helpers
+// -----------------------------
+// Targeting (device groups / devices)
+// -----------------------------
+
+export type DeviceGroupListItem = {
+  id: string;
+  name: string;
+  description?: string | null;
+  query?: unknown;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type DeviceGroupsResponse = {
+  device_groups: DeviceGroupListItem[];
+};
+
+export type GroupPolicyAssignment = {
+  group_id: string;
+  policy_id: string;
+  policy_name?: string | null;
+  priority: number;
+  mode: string;
+  active: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+};
+
+export type DeviceGroupAssignmentsResponse = {
+  group_id: string;
+  assignments: GroupPolicyAssignment[];
+};
+
+export type DevicePolicyAssignment = {
+  policy_id: string;
+  policy_name?: string | null;
+  priority: number;
+  mode: string;
+  is_active: boolean;
+};
+
+export type DeviceAssignmentsResponse = {
+  device_id: string;
+  assignments: DevicePolicyAssignment[];
+};
+
+export type PolicyAssignTargetRequest = {
+  target_kind: "device" | "device_group";
+  target_id: string;
+  policy_id: string;
+  priority: number;
+  mode: string;
+  active: boolean;
+};
+
 export const api = {
   whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
   listDevices: (params: Record<string, any> = {}) => {
@@ -99,6 +266,70 @@ export const api = {
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // -----------------------------
+  // Targeting (device groups / devices)
+  // -----------------------------
+  listDeviceGroups: (tenantId: string, params: Record<string, any> = {}) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    return apiFetch<DeviceGroupsResponse>(
+      `/api/v1/tenants/${tenantId}/device-groups${buildQueryString(params)}`
+    )
+  },
+
+  listDeviceGroupAssignments: (tenantId: string, groupId: string) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<DeviceGroupAssignmentsResponse>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`
+    )
+  },
+
+  upsertDeviceGroupAssignment: (tenantId: string, groupId: string, payload: any) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<GroupPolicyAssignment>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    )
+  },
+
+  deleteDeviceGroupAssignment: (tenantId: string, groupId: string, policyId: string) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    if (!policyId) throw new Error('policyId is required')
+    return apiFetch<any>(
+      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments/${policyId}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  listDeviceAssignments: (deviceId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    return apiFetch<DeviceAssignmentsResponse>(`/api/v1/admin/devices/${deviceId}/assignments`)
+  },
+
+  deleteDeviceAssignment: (deviceId: string, policyId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    if (!policyId) throw new Error('policyId is required')
+    return apiFetch<any>(`/api/v1/admin/devices/${deviceId}/assignments/${policyId}`, {
+      method: 'DELETE',
+    })
+  },
+
+  generateAgentInstaller: (tenantId: string, payload: any = {}) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    return fetchInstallerZip(`/api/v1/admin/tenants/${tenantId}/agent-installer`, payload)
+  },
+
+  assignPolicyTarget: (payload: PolicyAssignTargetRequest) => {
+    return apiFetch<any>('/api/v1/assign-policy-target', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+
   listGlobalSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
     // Prefer tenant-scoped "global visible to tenant" endpoint when tenantId is present.
@@ -112,21 +343,164 @@ export const api = {
       `/api/v1/admin/software-library/items${buildQueryString(params)}`
     )
   },
+
+  // NOTE: UI passes tenantId in params; support both explicit param and session tenantId.
   listTenantSoftwareLibrary: (params: Record<string, any> = {}) => {
     const s = loadSession()
-    if (!s?.tenantId) throw new Error('Tenant ID required for tenant software library')
+    const { tenantId, ...rest } = params as any
+    const tid = (tenantId as string | undefined) ?? s?.tenantId
+    if (!tid) throw new Error('Tenant ID required for tenant software library')
     return apiFetch<SoftwareLibraryListResponse>(
-      `/api/v1/admin/tenants/${s.tenantId}/software-library/items${buildQueryString(params)}`
+      `/api/v1/admin/tenants/${tid}/software-library/items${buildQueryString(rest)}`
     )
   },
-  getSoftwareLibraryItem: (itemId: string, scope?: 'global' | 'tenant') => {
+
+  // Back-compat: supports both:
+  //   getSoftwareLibraryItem("id", "tenant" | "global")
+  //   getSoftwareLibraryItem({ id, scope, tenantId })
+  getSoftwareLibraryItem: (arg: string | SoftwareLibraryItemRef, scope?: SoftwareLibraryScope) => {
     const s = loadSession()
-    if (scope === 'tenant' && s?.tenantId) {
+    const ref: SoftwareLibraryItemRef =
+      typeof arg === 'string'
+        ? { id: arg, scope: scope ?? 'global', tenantId: s?.tenantId ?? undefined }
+        : arg
+
+    if (ref.scope === 'tenant') {
+      const tid = ref.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<SoftwareLibraryItemResponse>(
-        `/api/v1/admin/tenants/${s.tenantId}/software-library/items/${itemId}`
+        `/api/v1/admin/tenants/${tid}/software-library/items/${ref.id}`
       )
     }
 
-    return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`)
-  }
+    return apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${ref.id}`)
+  },
+
+  // UI-friendly wrappers (SoftwareLibraryPage / EditorModal)
+  createSoftwareLibraryItem: (args: { scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
+    const s = loadSession()
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<SoftwareLibraryItemResponse>(
+        `/api/v1/admin/tenants/${tid}/software-library/items`,
+        { method: 'POST', body: JSON.stringify(args.body) }
+      )
+    }
+    return apiFetch<SoftwareLibraryItemResponse>(
+      '/api/v1/admin/software-library/items',
+      { method: 'POST', body: JSON.stringify(args.body) }
+    )
+  },
+
+  updateSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
+    const s = loadSession()
+    if (!args.id) throw new Error('Item ID required')
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<SoftwareLibraryItemResponse>(
+        `/api/v1/admin/tenants/${tid}/software-library/items/${args.id}`,
+        { method: 'PUT', body: JSON.stringify(args.body) }
+      )
+    }
+    return apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/software-library/items/${args.id}`,
+      { method: 'PUT', body: JSON.stringify(args.body) }
+    )
+  },
+
+  deleteSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string }) => {
+    const s = loadSession()
+    if (!args.id) throw new Error('Item ID required')
+    if (args.scope === 'tenant') {
+      const tid = args.tenantId ?? s?.tenantId
+      if (!tid) throw new Error('Tenant ID required for tenant software library item')
+      return apiFetch<void>(
+        `/api/v1/admin/tenants/${tid}/software-library/items/${args.id}`,
+        { method: 'DELETE' }
+      )
+    }
+    return apiFetch<void>(
+      `/api/v1/admin/software-library/items/${args.id}`,
+      { method: 'DELETE' }
+    )
+  },
+
+  // Admin-only explicit endpoints (kept for existing callers)
+  listAdminGlobalSoftwareLibrary: (params: Record<string, any> = {}) =>
+    apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/software-library/items${buildQueryString(params)}`
+    ),
+  listAdminTenantSoftwareLibrary: (tenantId: string, params: Record<string, any> = {}) =>
+    apiFetch<SoftwareLibraryListResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items${buildQueryString(params)}`
+    ),
+  getAdminGlobalSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`),
+  getAdminTenantSoftwareLibraryItem: (tenantId: string, itemId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`
+    ),
+  createAdminGlobalSoftwareLibraryItem: (payload: UpsertSoftwareLibraryItemRequest) =>
+    apiFetch<SoftwareLibraryItemResponse>('/api/v1/admin/software-library/items', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  createAdminTenantSoftwareLibraryItem: (
+    tenantId: string,
+    payload: UpsertSoftwareLibraryItemRequest
+  ) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      }
+    ),
+  updateAdminGlobalSoftwareLibraryItem: (itemId: string, payload: UpsertSoftwareLibraryItemRequest) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/items/${itemId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  updateAdminTenantSoftwareLibraryItem: (
+    tenantId: string,
+    itemId: string,
+    payload: UpsertSoftwareLibraryItemRequest
+  ) =>
+    apiFetch<SoftwareLibraryItemResponse>(
+      `/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload)
+      }
+    ),
+  deleteAdminGlobalSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/software-library/items/${itemId}`, { method: 'DELETE' }),
+  deleteAdminTenantSoftwareLibraryItem: (tenantId: string, itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`, {
+      method: 'DELETE'
+    }),
+
+  // Script Library (tenant-scoped by default; global scope may require superadmin)
+  listScriptLibraryItems: (params: Record<string, any> = {}) =>
+    apiFetch<ScriptLibraryItemsListResponse>(`/api/v1/admin/script-library${buildQueryString(params)}`),
+  getScriptLibraryItem: (itemId: string) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`),
+  getScriptLibraryBody: async (itemId: string) => {
+    const resp = await apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`)
+    return { body: resp.item.body, sha256: resp.item.sha256 }
+  },
+  createScriptLibraryItem: (payload: UpsertScriptLibraryItemRequest) =>
+    apiFetch<ScriptLibraryItemResponse>('/api/v1/admin/script-library', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    }),
+  deleteScriptLibraryItem: (itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' })
 }

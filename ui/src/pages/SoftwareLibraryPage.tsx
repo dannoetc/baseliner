@@ -1,158 +1,380 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Autocomplete, Box, Group, Loader, Stack, Table, Tabs, Text, TextInput, Title } from '@mantine/core'
-import { api } from '../lib/api'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  Badge,
+  Box,
+  Button,
+  Divider,
+  Group,
+  Loader,
+  Modal,
+  Paper,
+  ScrollArea,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  TextInput,
+  Title,
+  Tooltip
+} from '@mantine/core'
+import { api, SoftwareLibraryListItem, SoftwareLibraryScope } from '../lib/api'
 import { loadSession } from '../lib/auth'
+import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 
-type LibraryQuery = {
-  q: string
-  kind: string
+function formatDate(v?: string | null) {
+  if (!v) return '—'
+  try {
+    const d = new Date(v)
+    if (Number.isNaN(d.getTime())) return v
+    return d.toLocaleString()
+  } catch {
+    return v
+  }
 }
 
-type LibraryItem = {
-  id: string
-  name: string
-  kind?: string
-  sha256_detect?: string
-  sha256_install?: string
-  sha256_uninstall?: string
-  updated_at?: string
+function formatError(err: unknown): string {
+  if (!err) return 'Unknown error'
+  if (typeof err === 'string') return err
+  if (err instanceof Error) return err.message
+  const anyErr = err as any
+  if (typeof anyErr?.message === 'string') return anyErr.message
+  if (typeof anyErr?.detail === 'string') return anyErr.detail
+  if (anyErr?.detail && typeof anyErr.detail === 'object') {
+    try {
+      return JSON.stringify(anyErr.detail)
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    return JSON.stringify(err)
+  } catch {
+    return String(err)
+  }
 }
 
-function LibraryTable({ items }: { items: LibraryItem[] }) {
-  if (items.length === 0) {
-    return <Text c="dimmed">No items found.</Text>
+type TabKey = 'tenant' | 'global'
+
+export default function SoftwareLibraryPage() {
+  const queryClient = useQueryClient()
+  const session = loadSession()
+  const tenantId = session?.tenantId ?? null
+
+  const [tab, setTab] = useState<TabKey>(tenantId ? 'tenant' : 'global')
+  const [search, setSearch] = useState('')
+  const [includeInactive, setIncludeInactive] = useState(false)
+
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorItem, setEditorItem] = useState<SoftwareLibraryListItem | null>(null)
+
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteItem, setDeleteItem] = useState<SoftwareLibraryListItem | null>(null)
+
+  const scope: SoftwareLibraryScope = tab === 'tenant' ? 'tenant' : 'global'
+
+  const listQuery = useQuery({
+    queryKey: ['software-library-items', scope, tenantId, search, includeInactive],
+    queryFn: () => {
+      if (scope === 'tenant') {
+        if (!tenantId) throw new Error('Tenant is required for tenant library')
+        return api.listTenantSoftwareLibrary({
+          tenantId,
+          q: search || undefined,
+          include_inactive: includeInactive ? 'true' : 'false',
+          limit: 100,
+          offset: 0
+        })
+      }
+      return api.listGlobalSoftwareLibrary({
+        q: search || undefined,
+        include_inactive: includeInactive ? 'true' : 'false',
+        limit: 100,
+        offset: 0
+      })
+    },
+    staleTime: 30_000
+  })
+
+  const items = useMemo(() => listQuery.data?.items ?? [], [listQuery.data])
+  const selectedItem = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId])
+
+  const detailQuery = useQuery({
+    queryKey: ['software-library-item', scope, tenantId, selectedId],
+    queryFn: () => {
+      if (!selectedId) throw new Error('No item selected')
+      return api.getSoftwareLibraryItem({ id: selectedId, scope, tenantId: tenantId ?? undefined })
+    },
+    enabled: !!selectedId
+  })
+
+  // Keep a reasonable selection as lists change.
+  if (items.length > 0 && !selectedId) {
+    setSelectedId(items[0]?.id ?? null)
+  } else if (selectedId && items.length > 0 && !items.some((i) => i.id === selectedId)) {
+    setSelectedId(items[0]?.id ?? null)
+  }
+
+  const openCreate = () => {
+    setEditorItem(null)
+    setEditorOpen(true)
+  }
+
+  const openEdit = () => {
+    if (!selectedItem) return
+    setEditorItem(selectedItem)
+    setEditorOpen(true)
+  }
+
+  const requestDelete = () => {
+    if (!selectedItem) return
+    setDeleteItem(selectedItem)
+    setDeleteOpen(true)
+  }
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      if (!deleteItem) return
+      await api.deleteSoftwareLibraryItem({ id: deleteItem.id, scope, tenantId: tenantId ?? undefined })
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
+      setDeleteOpen(false)
+      setDeleteItem(null)
+    }
+  })
+
+  const closeDelete = () => {
+    setDeleteOpen(false)
+    setDeleteItem(null)
+    deleteMutation.reset()
   }
 
   return (
-    <Table striped highlightOnHover withColumnBorders>
-      <Table.Thead>
-        <Table.Tr>
-          <Table.Th>Name</Table.Th>
-          <Table.Th>Kind</Table.Th>
-          <Table.Th>SHA256 (detect/install)</Table.Th>
-          <Table.Th>Updated</Table.Th>
-        </Table.Tr>
-      </Table.Thead>
-      <Table.Tbody>
-        {items.map((item) => (
-          <Table.Tr key={item.id}>
-            <Table.Td>{item.name}</Table.Td>
-            <Table.Td>{item.kind || '—'}</Table.Td>
-            <Table.Td>
-              <Stack gap={4}>
-                <Text size="sm" c="dimmed">
-                  Detect: {item.sha256_detect || '—'}
-                </Text>
-                <Text size="sm" c="dimmed">
-                  Install: {item.sha256_install || '—'}
-                </Text>
-              </Stack>
-            </Table.Td>
-            <Table.Td>{item.updated_at || '—'}</Table.Td>
-          </Table.Tr>
-        ))}
-      </Table.Tbody>
-    </Table>
-  )
-}
+    <Stack gap="md">
+      <Group justify="space-between" align="flex-start">
+        <Stack gap={2}>
+          <Title order={2}>Software & Script Library</Title>
+          <Text c="dimmed">
+            Manage reusable install/ensure items. Tenant items are private to the selected tenant; global items are
+            curated and shared.
+          </Text>
+        </Stack>
 
-function LibraryTab({
-  label,
-  enabled,
-  query,
-  onQueryChange,
-  fetcher
-}: {
-  label: string
-  enabled: boolean
-  query: LibraryQuery
-  onQueryChange: (next: LibraryQuery) => void
-  fetcher: (params: Record<string, any>) => Promise<{ items: LibraryItem[] }>
-}) {
-  const { data, isLoading, isError, error } = useQuery({
-    queryKey: ['software-library', label, query],
-    queryFn: () => fetcher({ q: query.q, kind: query.kind, limit: 50, offset: 0 }),
-    enabled
-  })
-
-  const options = useMemo(() => ['detect', 'install', 'uninstall', 'remediate'], [])
-
-  return (
-    <Stack>
-      <Group align="flex-end">
-        <TextInput
-          label="Search"
-          placeholder="Name or id"
-          value={query.q}
-          onChange={(e) => onQueryChange({ ...query, q: e.currentTarget.value })}
-          maw={340}
-        />
-        <Autocomplete
-          label="Kind"
-          placeholder="Any kind"
-          data={options}
-          value={query.kind}
-          onChange={(value) => onQueryChange({ ...query, kind: value || '' })}
-          maw={220}
-        />
+        <Group gap="sm">
+          <Button onClick={openCreate}>Add item</Button>
+        </Group>
       </Group>
 
-      {!enabled ? (
-        <Text c="dimmed">No tenant selected for this view.</Text>
-      ) : isLoading ? (
-        <Group>
-          <Loader size="sm" />
-          <Text>Loading…</Text>
-        </Group>
-      ) : isError ? (
-        <Text c="red">{String(error)}</Text>
-      ) : (
-        <LibraryTable items={data?.items || []} />
-      )}
+      <Group gap="md" align="flex-start">
+        <Paper withBorder radius="md" p="md" style={{ flex: 1, minWidth: 520 }}>
+          <Stack gap="sm">
+            <Tabs value={tab} onChange={(v) => setTab((v as TabKey) || tab)}>
+              <Tabs.List>
+                <Tabs.Tab value="tenant" disabled={!tenantId}>
+                  Tenant
+                </Tabs.Tab>
+                <Tabs.Tab value="global">Global</Tabs.Tab>
+              </Tabs.List>
+            </Tabs>
+
+            <Group gap="sm">
+              <TextInput
+                placeholder="Search by name, id, or source type…"
+                value={search}
+                onChange={(e) => setSearch(e.currentTarget.value)}
+                style={{ flex: 1 }}
+              />
+              <Tooltip label="Toggle to show inactive items" withArrow>
+                <Button variant={includeInactive ? 'filled' : 'default'} onClick={() => setIncludeInactive((v) => !v)}>
+                  {includeInactive ? 'Including inactive' : 'Active only'}
+                </Button>
+              </Tooltip>
+            </Group>
+
+            <Divider />
+
+            {listQuery.isLoading ? (
+              <Group>
+                <Loader size="sm" />
+                <Text>Loading…</Text>
+              </Group>
+            ) : listQuery.isError ? (
+              <Text c="red">Error loading items: {formatError(listQuery.error)}</Text>
+            ) : items.length === 0 ? (
+              <Text c="dimmed">No library items found.</Text>
+            ) : (
+              <ScrollArea h={520}>
+                <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Source</Table.Th>
+                      <Table.Th>Active</Table.Th>
+                      <Table.Th>Validated</Table.Th>
+                      <Table.Th>Updated</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {items.map((it) => (
+                      <Table.Tr
+                        key={it.id}
+                        onClick={() => setSelectedId(it.id)}
+                        style={{
+                          cursor: 'pointer',
+                          background: it.id === selectedId ? '#F4F6F1' : undefined
+                        }}
+                      >
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text fw={600}>{it.name}</Text>
+                            <Text size="xs" c="dimmed">
+                              {it.id}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge variant="light">{it.source_type}</Badge>
+                        </Table.Td>
+                        <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
+                        <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
+                        <Table.Td>{formatDate(it.updated_at)}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            )}
+          </Stack>
+        </Paper>
+
+        <Paper withBorder radius="md" p="md" style={{ width: 420 }}>
+          <Stack gap="sm">
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={2} style={{ flex: 1 }}>
+                <Title order={4}>{selectedItem?.name ?? 'Select an item'}</Title>
+                {selectedItem ? (
+                  <Text size="sm" c="dimmed">
+                    {selectedItem.id}
+                  </Text>
+                ) : null}
+              </Stack>
+
+              <Group gap="xs">
+                <Button variant="default" onClick={openEdit} disabled={!selectedItem}>
+                  Edit
+                </Button>
+                <Button color="red" variant="light" onClick={requestDelete} disabled={!selectedItem}>
+                  Delete
+                </Button>
+              </Group>
+            </Group>
+
+            <Divider />
+
+            {detailQuery.isLoading ? (
+              <Group>
+                <Loader size="sm" />
+                <Text>Loading details…</Text>
+              </Group>
+            ) : detailQuery.isError ? (
+              <Text c="red">Error loading item details: {formatError(detailQuery.error)}</Text>
+            ) : !selectedItem ? (
+              <Text c="dimmed">Select an item to view details.</Text>
+            ) : (
+              <Stack gap="xs">
+                <Group justify="space-between">
+                  <Text fw={600}>Scope</Text>
+                  <Text>{selectedItem.scope}</Text>
+                </Group>
+                <Group justify="space-between">
+                  <Text fw={600}>Source type</Text>
+                  <Text>{selectedItem.source_type}</Text>
+                </Group>
+                <Group justify="space-between">
+                  <Text fw={600}>Active</Text>
+                  <Text>{selectedItem.active ? 'yes' : 'no'}</Text>
+                </Group>
+
+                <Divider my="sm" />
+
+                <Text fw={600}>Scripts</Text>
+                <Box>
+                  <Text size="sm" c="dimmed">
+                    Detect script:
+                  </Text>
+                  <Paper withBorder p="xs">
+                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                      {detailQuery.data?.item.detect_script || '—'}
+                    </pre>
+                  </Paper>
+                </Box>
+                {selectedItem.source_type === 'powershell' ? (
+                  <>
+                    <Box>
+                      <Text size="sm" c="dimmed">
+                        Install:
+                      </Text>
+                      <Paper withBorder p="xs">
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detailQuery.data?.item.ps_script || '—'}</pre>
+                      </Paper>
+                    </Box>
+                    <Box>
+                      <Text size="sm" c="dimmed">
+                        Uninstall:
+                      </Text>
+                      <Paper withBorder p="xs">
+                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                          {detailQuery.data?.item.ps_uninstall_script || '—'}
+                        </pre>
+                      </Paper>
+                    </Box>
+                  </>
+                ) : null}
+              </Stack>
+            )}
+          </Stack>
+        </Paper>
+      </Group>
+
+      <SoftwareLibraryEditorModal
+        opened={editorOpen}
+        scope={scope}
+        tenantId={tenantId ?? undefined}
+        initialItem={editorItem}
+        onClose={() => setEditorOpen(false)}
+        onSaved={async () => {
+          await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
+          if (editorItem?.id) {
+            await queryClient.invalidateQueries({ queryKey: ['software-library-item', scope, tenantId, editorItem.id] })
+          }
+        }}
+      />
+
+      <Modal opened={deleteOpen} onClose={closeDelete} title="Delete item" centered>
+        <Stack gap="sm">
+          <Text>
+            Delete <b>{deleteItem?.name}</b>? This cannot be undone.
+          </Text>
+
+          {deleteMutation.isError ? <Text c="red">{formatError(deleteMutation.error)}</Text> : null}
+
+          <Group justify="flex-end">
+            <Button variant="default" onClick={closeDelete} disabled={deleteMutation.isPending}>
+              Cancel
+            </Button>
+            <Button
+              color="red"
+              onClick={() => deleteMutation.mutate()}
+              loading={deleteMutation.isPending}
+              disabled={!deleteItem}
+            >
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
-  )
-}
-
-export default function SoftwareLibraryPage() {
-  const session = loadSession()
-  const [tenantQuery, setTenantQuery] = useState<LibraryQuery>({ q: '', kind: '' })
-  const [globalQuery, setGlobalQuery] = useState<LibraryQuery>({ q: '', kind: '' })
-
-  const hasTenant = !!session?.tenantId
-
-  return (
-    <Box>
-      <Title order={2} mb="md">
-        Software Library
-      </Title>
-
-      <Tabs defaultValue="tenant">
-        <Tabs.List>
-          <Tabs.Tab value="tenant">Tenant items</Tabs.Tab>
-          <Tabs.Tab value="global">Global items</Tabs.Tab>
-        </Tabs.List>
-
-        <Tabs.Panel value="tenant" pt="md">
-          <LibraryTab
-            label="tenant"
-            enabled={hasTenant}
-            query={tenantQuery}
-            onQueryChange={setTenantQuery}
-            fetcher={(params) => api.listTenantSoftwareLibrary(params)}
-          />
-        </Tabs.Panel>
-
-        <Tabs.Panel value="global" pt="md">
-          <LibraryTab
-            label="global"
-            enabled
-            query={globalQuery}
-            onQueryChange={setGlobalQuery}
-            fetcher={(params) => api.listGlobalSoftwareLibrary(params)}
-          />
-        </Tabs.Panel>
-      </Tabs>
-    </Box>
   )
 }

@@ -221,6 +221,36 @@ def _load_swlib_script_cache(state_dir: str | Path, server: str) -> dict[str, An
     return {}
 
 
+def _scriptlib_cache_path(state_dir: str | Path, server: str) -> Path:
+    suffix = _cache_suffix_for_server(server)
+    return Path(state_dir) / f"scriptlib_cache_{suffix}.json"
+
+
+def _write_scriptlib_cache(state_dir: str | Path, server: str, cache: dict[str, Any]) -> None:
+    path = _scriptlib_cache_path(state_dir, server)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_text(
+        json.dumps(cache, ensure_ascii=False, sort_keys=True, separators=(",", ":")),
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+
+
+def _load_scriptlib_cache(state_dir: str | Path, server: str) -> dict[str, Any]:
+    path = _scriptlib_cache_path(state_dir, server)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        return {}
+    return {}
+    return {}
+
+
 def _write_policy_cache(state_dir: str | Path, server: str, policy: dict[str, Any]) -> None:
     path = _policy_cache_path(state_dir, server)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -310,6 +340,40 @@ def _hydrate_powershell_script_refs(
     # Bound cache even if it was loaded huge.
     _prune_cache()
 
+    raw_scriptlib_cache = _load_scriptlib_cache(state_dir, server)
+    scriptlib_cache_entries = (
+        raw_scriptlib_cache.get("entries") if isinstance(raw_scriptlib_cache, dict) else None
+    )
+    scriptlib_cache: dict[str, dict[str, Any]] = (
+        {k: v for k, v in scriptlib_cache_entries.items() if isinstance(v, dict)}
+        if isinstance(scriptlib_cache_entries, dict)
+        else {}
+    )
+    scriptlib_cache_changed = False
+    scriptlib_metrics = {
+        "scriptlib_requests": 0,
+        "scriptlib_fetched_200": 0,
+        "scriptlib_cache_hit_304": 0,
+        "scriptlib_cache_miss_304": 0,
+        "scriptlib_errors": 0,
+        "scriptlib_cache_entries": 0,
+        "scriptlib_cache_changed": False,
+    }
+
+    def _prune_scriptlib_cache(limit: int = 200) -> None:
+        nonlocal scriptlib_cache_changed, scriptlib_cache
+        if len(scriptlib_cache) <= limit:
+            return
+        sorted_items = sorted(
+            scriptlib_cache.items(),
+            key=lambda kv: str(kv[1].get("updated_at") or ""),
+        )
+        for key, _ in sorted_items[:-limit]:
+            scriptlib_cache.pop(key, None)
+            scriptlib_cache_changed = True
+
+    _prune_scriptlib_cache()
+
     def _fetch(item_id: str, kind: str, expected_sha256: str | None) -> str | None:
         nonlocal cache_changed
         key = f"{item_id}:{kind}"
@@ -386,50 +450,181 @@ def _hydrate_powershell_script_refs(
             )
         return None
 
+    def _fetch_script_library(
+        item_id: str, expected_sha256: str | None
+    ) -> tuple[str | None, str | None, str | None]:
+        nonlocal scriptlib_cache_changed
+        key = item_id
+        cached = scriptlib_cache.get(key)
+        if cached and expected_sha256:
+            cached_sha = str(cached.get("sha256") or "").strip()
+            if not cached_sha or cached_sha != expected_sha256:
+                scriptlib_cache.pop(key, None)
+                scriptlib_cache_changed = True
+                cached = None
+
+        extra_headers: dict[str, str] | None = None
+        if cached and cached.get("etag"):
+            extra_headers = {"If-None-Match": cached["etag"]}
+
+        try:
+            scriptlib_metrics["scriptlib_requests"] += 1
+            resp = client.request_json(
+                "GET",
+                f"/api/v1/device/script-library/{item_id}/body",
+                retries=1,
+                expected_statuses={200, 304},
+                extra_headers=extra_headers,
+                log_fn=http_log_fn,
+                correlation_id=local_run_id,
+            )
+
+            if resp.status_code == 304:
+                if cached and cached.get("body"):
+                    scriptlib_metrics["scriptlib_cache_hit_304"] += 1
+                    return cached["body"], cached.get("sha256"), None
+                scriptlib_metrics["scriptlib_cache_miss_304"] += 1
+                return None, None, "script cache miss after 304"
+
+            data = resp.data
+            if isinstance(data, dict) and isinstance(data.get("body"), str):
+                body = str(data["body"])
+                sha_from_server = str(data.get("sha256") or "").strip()
+                sha_actual = hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+                if sha_from_server and sha_from_server != sha_actual:
+                    raise RuntimeError("script library body sha256 mismatch (server vs content)")
+                if expected_sha256 and expected_sha256 != sha_actual:
+                    raise RuntimeError("script library body sha256 mismatch (policy vs content)")
+
+                etag = _normalize_etag(
+                    resp.headers.get("etag") or resp.headers.get("ETag") or resp.headers.get("Etag")
+                ) or _strong_etag_from_sha256(sha_actual)
+                scriptlib_cache[key] = {
+                    "body": body,
+                    "sha256": sha_actual,
+                    "etag": etag,
+                    "updated_at": utcnow_iso(),
+                }
+                scriptlib_cache_changed = True
+                scriptlib_metrics["scriptlib_fetched_200"] += 1
+                _prune_scriptlib_cache()
+                return body, sha_actual, None
+        except Exception as e:
+            scriptlib_metrics["scriptlib_errors"] += 1
+            log_event(
+                run_log,
+                {
+                    "ts": utcnow_iso(),
+                    "level": "warning",
+                    "event": "script_library_fetch_failed",
+                    "local_run_id": local_run_id,
+                    "correlation_id": local_run_id,
+                    "item_id": item_id,
+                    "expected_sha256": expected_sha256,
+                    "error": str(e),
+                },
+            )
+            return None, None, str(e)
+
+        return None, None, "script library fetch returned unexpected payload"
+
     for res in resources or []:
         if not isinstance(res, dict):
             continue
-        if (res.get("type") or "").strip() != "script.powershell":
-            continue
 
-        detect_ref = res.get("detect_ref")
-        remediate_ref = res.get("remediate_ref")
+        rtype = (res.get("type") or "").strip()
+        if rtype == "script.powershell":
+            detect_ref = res.get("detect_ref")
+            remediate_ref = res.get("remediate_ref")
 
-        # Resolve detect script if not provided inline or as a path.
-        if isinstance(detect_ref, dict) and not (
-            _has_any_nonempty_str(res, "detect", "script", "check", "test")
-            or _has_any_nonempty_str(res, "detect_path", "detectPath", "path")
-        ):
-            item_id = str(detect_ref.get("id") or "").strip()
-            kind = str(detect_ref.get("kind") or "detect").strip().lower() or "detect"
-            expected_sha256 = str(detect_ref.get("sha256") or "").strip() or None
-            if item_id:
-                script = _fetch(item_id, kind, expected_sha256)
-                if isinstance(script, str) and script.strip():
-                    res["detect"] = script
-                    res.pop("detect_ref", None)
+            # Resolve detect script if not provided inline or as a path.
+            if isinstance(detect_ref, dict) and not (
+                _has_any_nonempty_str(res, "detect", "script", "check", "test")
+                or _has_any_nonempty_str(res, "detect_path", "detectPath", "path")
+            ):
+                item_id = str(detect_ref.get("id") or "").strip()
+                kind = str(detect_ref.get("kind") or "detect").strip().lower() or "detect"
+                expected_sha256 = str(detect_ref.get("sha256") or "").strip() or None
+                if item_id:
+                    script = _fetch(item_id, kind, expected_sha256)
+                    if isinstance(script, str) and script.strip():
+                        res["detect"] = script
+                        res.pop("detect_ref", None)
 
-        # Resolve remediation script if not provided inline or as a path.
-        if isinstance(remediate_ref, dict) and not (
-            _has_any_nonempty_str(res, "remediate", "remediation", "fix", "remediate_script")
-            or _has_any_nonempty_str(
-                res,
-                "remediate_path",
-                "remediatePath",
-                "remediation_path",
-                "remediationPath",
-                "fix_path",
-                "fixPath",
+            # Resolve remediation script if not provided inline or as a path.
+            if isinstance(remediate_ref, dict) and not (
+                _has_any_nonempty_str(res, "remediate", "remediation", "fix", "remediate_script")
+                or _has_any_nonempty_str(
+                    res,
+                    "remediate_path",
+                    "remediatePath",
+                    "remediation_path",
+                    "remediationPath",
+                    "fix_path",
+                    "fixPath",
+                )
+            ):
+                item_id = str(remediate_ref.get("id") or "").strip()
+                kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
+                # Historical UI bug: kind was sometimes sent as "remediate"; treat as "install".
+                if kind in {"remediate", "remediation", "fix"}:
+                    kind = "install"
+                expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
+                if item_id:
+                    script = _fetch(item_id, kind, expected_sha256)
+                    if isinstance(script, str) and script.strip():
+                        res["remediate"] = script
+                        res.pop("remediate_ref", None)
+
+        elif rtype == "winget.package":
+
+            def _apply_script_ref(
+                ref_key: str,
+                script_key: str,
+                expected_kind: str,
+                error_key: str,
+                sha_key: str,
+            ) -> None:
+                ref = res.get(ref_key)
+                if not isinstance(ref, dict):
+                    return
+                if ref.get("kind") and str(ref.get("kind")).strip().lower() != expected_kind:
+                    res[error_key] = f"{ref_key} kind mismatch"
+                    return
+                camel_script_key = "".join(
+                    [script_key.split("_")[0]]
+                    + [part.title() for part in script_key.split("_")[1:]]
+                )
+                if _has_any_nonempty_str(res, script_key, camel_script_key):
+                    return
+                item_id = str(ref.get("id") or "").strip()
+                expected_sha = str(ref.get("sha256") or "").strip() or None
+                if not item_id:
+                    res[error_key] = f"{ref_key} missing id"
+                    return
+                body, actual_sha, err = _fetch_script_library(item_id, expected_sha)
+                if body:
+                    res[script_key] = body
+                    res[sha_key] = expected_sha or actual_sha
+                    res.pop(ref_key, None)
+                elif err:
+                    res[error_key] = err or "script fetch failed"
+
+            _apply_script_ref(
+                "pre_install_ref",
+                "pre_install_script",
+                "pre_install",
+                "pre_install_ref_error",
+                "pre_install_expected_sha256",
             )
-        ):
-            item_id = str(remediate_ref.get("id") or "").strip()
-            kind = str(remediate_ref.get("kind") or "install").strip().lower() or "install"
-            expected_sha256 = str(remediate_ref.get("sha256") or "").strip() or None
-            if item_id:
-                script = _fetch(item_id, kind, expected_sha256)
-                if isinstance(script, str) and script.strip():
-                    res["remediate"] = script
-                    res.pop("remediate_ref", None)
+            _apply_script_ref(
+                "post_install_ref",
+                "post_install_script",
+                "post_install",
+                "post_install_ref_error",
+                "post_install_expected_sha256",
+            )
 
     _prune_cache()
     if cache_changed:
@@ -453,15 +648,46 @@ def _hydrate_powershell_script_refs(
             },
         )
 
+    _prune_scriptlib_cache()
+    if scriptlib_cache_changed:
+        try:
+            _write_scriptlib_cache(state_dir, server, {"entries": scriptlib_cache})
+        except Exception:
+            pass
+
+    scriptlib_metrics["scriptlib_cache_entries"] = len(scriptlib_cache)
+    scriptlib_metrics["scriptlib_cache_changed"] = bool(scriptlib_cache_changed)
+    if scriptlib_metrics["scriptlib_requests"] > 0:
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "scriptlib_cache_summary",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                **scriptlib_metrics,
+            },
+        )
+
     return resources
 
 
 def enroll_device(
-    server: str, enroll_token: str, device_key: str, tags: dict[str, Any], state_dir: str
+    server: str,
+    enroll_token: str,
+    device_key: str,
+    tags: dict[str, Any],
+    state_dir: str,
+    tenant_id: str | None = None,
 ) -> None:
     state = AgentState.load(state_dir)
     enroll_correlation_id = f"enroll-{uuid.uuid4()}"
     client = ApiClient(server, correlation_id=enroll_correlation_id)
+
+    headers: dict[str, str] | None = None
+    if tenant_id:
+        headers = {"X-Tenant-ID": str(tenant_id)}
 
     payload = {
         "enroll_token": enroll_token,
@@ -471,7 +697,12 @@ def enroll_device(
         "tags": tags or {},
     }
 
-    resp = client.post_json("/api/v1/enroll", payload, correlation_id=enroll_correlation_id)
+    resp = client.post_json(
+        "/api/v1/enroll",
+        payload,
+        correlation_id=enroll_correlation_id,
+        extra_headers=headers,
+    )
     data = resp.data
     state.device_id = data.get("device_id")
     state.device_key = device_key
@@ -492,7 +723,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     state.last_server_url = server
 
     local_run_id = str(uuid.uuid4())
-    token = state.load_device_token(state_dir)
+    try:
+        token = state.load_device_token(state_dir)
+    except Exception:
+        token = None
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
     tracked_http_requests = 0
     policy_refetched_after_304 = False

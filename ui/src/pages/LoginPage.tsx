@@ -5,6 +5,16 @@ import { apiBaseUrl } from '../lib/config'
 import { saveSession } from '../lib/auth'
 
 export default function LoginPage() {
+
+const joinApiUrl = (baseUrl: string, path: string) => {
+  const base = String(baseUrl || '').replace(/\/$/, '')
+  let p = String(path || '')
+  if (base.endsWith('/api') && p.startsWith('/api/')) {
+    p = p.slice(4)
+  }
+  return base + p
+}
+
   const nav = useNavigate()
   const [baseUrl, setBaseUrl] = useState<string>(() => {
     return localStorage.getItem('baseliner.apiBaseUrl') || apiBaseUrl()
@@ -22,7 +32,7 @@ export default function LoginPage() {
       const headers = new Headers()
       headers.set('X-Admin-Key', adminKey)
       if (tenantId.trim()) headers.set('X-Tenant-ID', tenantId.trim())
-      const resp = await fetch(baseUrl.replace(/\/$/, '') + '/api/v1/admin/whoami', { headers })
+      const resp = await fetch(joinApiUrl(baseUrl, '/api/v1/admin/whoami'), { headers })
       const text = await resp.text()
       if (!resp.ok) {
         throw new Error(text || `HTTP ${resp.status}`)
