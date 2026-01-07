@@ -1,14 +1,10 @@
 import hashlib
-import io
 import secrets
 import uuid
-import zipfile
 from datetime import datetime, timedelta, timezone
-from pathlib import Path as FilePath
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, case, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -29,7 +25,6 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
-from baseliner_server.core.config import settings
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -77,9 +72,12 @@ from baseliner_server.db.models import (
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
     AssignPolicyResponse,
-    CreateAgentInstallerRequest,
+    ClearAssignmentsResponse,
     CreateEnrollTokenRequest,
     CreateEnrollTokenResponse,
+    DeactivateDeviceResponse,
+    DeleteDeviceResponse,
+    DeviceAssignmentsResponse,
     DeviceAuthTokenSummary,
     DeviceDebugResponse,
     DeviceGroupAddMembers,
@@ -88,16 +86,22 @@ from baseliner_server.schemas.admin import (
     DeviceGroupMembershipOut,
     DeviceGroupOut,
     DeviceGroupUpdateRequest,
+    DeviceLifecycleRequest,
     DeviceTokensListResponse,
     EnrollTokensListResponse,
     EnrollTokenSummary,
     GroupPolicyAssignmentOut,
     PolicyAssignmentDebugOut,
+    PolicyAssignmentOut,
     PolicyAssignTargetRequest,
     PolicyAssignTargetResponse,
+    ReactivateDeviceResponse,
+    RemoveAssignmentResponse,
+    RestoreDeviceResponse,
     RevokeDeviceTokenResponse,
     RevokeEnrollTokenRequest,
     RevokeEnrollTokenResponse,
+    RotateDeviceTokenResponse,
     RunDebugSummary,
     UpsertGroupPolicyAssignmentRequest,
 )
@@ -168,7 +172,7 @@ from baseliner_server.schemas.tenancy_admin import (
     WhoAmIResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
-from baseliner_server.services.device_tokens import rotate_device_token
+from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.identity import (
     MultipleUsersFound,
     find_user_by_email,
@@ -183,9 +187,7 @@ from baseliner_server.services.script_library import (
 router = APIRouter(tags=["admin"])
 
 
-def _compute_enroll_token_expires_at(
-    payload: CreateEnrollTokenRequest, *, default_ttl_seconds: int = 86400
-) -> datetime | None:
+def _compute_enroll_token_expires_at(payload: CreateEnrollTokenRequest) -> datetime | None:
     # expires_at wins if explicitly provided.
     if payload.expires_at is not None:
         return payload.expires_at
@@ -196,7 +198,7 @@ def _compute_enroll_token_expires_at(
     )
     # Default TTL if nothing provided.
     if ttl_val is None:
-        ttl_val = default_ttl_seconds
+        ttl_val = 86400
     try:
         ttl = int(ttl_val)
     except Exception:
@@ -204,123 +206,6 @@ def _compute_enroll_token_expires_at(
     if ttl <= 0:
         return None
     return utcnow() + timedelta(seconds=ttl)
-
-
-def _escape_toml_string(value: str) -> str:
-    return str(value).replace("\\", "\\\\").replace('"', '\\"')
-
-
-def _normalize_tags(raw_tags: list[str] | None) -> dict[str, Any]:
-    tags: dict[str, Any] = {}
-    if not raw_tags:
-        return tags
-    for tag in raw_tags:
-        if not tag:
-            continue
-        if "=" in tag:
-            k, v = tag.split("=", 1)
-            tags[k.strip()] = v.strip()
-        else:
-            tags[tag.strip()] = True
-    return tags
-
-
-def _tags_inline_literal(tags: dict[str, Any]) -> str | None:
-    if not tags:
-        return None
-    parts = []
-    for key, val in tags.items():
-        lit = "true" if val is True else f'"{_escape_toml_string(val)}"'
-        parts.append(f"{key} = {lit}")
-    return "{ " + ", ".join(parts) + " }"
-
-
-def _build_agent_config(
-    *,
-    server_url: str,
-    tenant_id: uuid.UUID,
-    enroll_token: str,
-    payload: CreateAgentInstallerRequest,
-) -> str:
-    lines = [
-        f'server_url = "{_escape_toml_string(server_url)}"',
-        f'enroll_token = "{_escape_toml_string(enroll_token)}"',
-        f'tenant_id = "{_escape_toml_string(str(tenant_id))}"',
-    ]
-
-    if payload.poll_interval_seconds is not None:
-        lines.append(f"poll_interval_seconds = {int(payload.poll_interval_seconds)}")
-    if payload.heartbeat_interval_seconds is not None:
-        lines.append(f"heartbeat_interval_seconds = {int(payload.heartbeat_interval_seconds)}")
-    if payload.jitter_seconds is not None:
-        lines.append(f"jitter_seconds = {int(payload.jitter_seconds)}")
-
-    tags_literal = _tags_inline_literal(_normalize_tags(payload.tags))
-    if tags_literal:
-        lines.append(f"tags = {tags_literal}")
-
-    return "\n".join(lines) + "\n"
-
-
-def _powershell_escape(value: str) -> str:
-    return value.replace("`", "``").replace('"', '""')
-
-
-def _build_install_wrapper_script(
-    *,
-    server_url: str,
-    enroll_token: str,
-    payload: CreateAgentInstallerRequest,
-    installer_name: str,
-) -> str:
-    default_device_key = payload.device_key or ""
-    default_tags = ",".join(payload.tags or [])
-
-    lines = [
-        "[CmdletBinding()]",
-        "param(",
-        f'    [string]$DeviceKey = "{_powershell_escape(default_device_key)}",',
-        f'    [string]$Tags = "{_powershell_escape(default_tags)}"',
-        ")",
-        "",
-        '$InstallerPath = Join-Path $PSScriptRoot "Install-BaselinerAgent.ps1"',
-        "$invokeParams = @{",
-        f'    ServerUrl = "{_powershell_escape(server_url)}"',
-        f'    EnrollToken = "{_powershell_escape(enroll_token)}"',
-        "}",
-        "",
-        'if ($DeviceKey) { $invokeParams["DeviceKey"] = $DeviceKey }',
-        'if ($Tags) { $invokeParams["Tags"] = $Tags }',
-    ]
-
-    if payload.poll_interval_seconds is not None:
-        lines.append(f'$invokeParams["IntervalSeconds"] = {int(payload.poll_interval_seconds)}')
-    if payload.heartbeat_interval_seconds is not None:
-        lines.append(
-            f'$invokeParams["HeartbeatIntervalSeconds"] = {int(payload.heartbeat_interval_seconds)}'
-        )
-    if payload.jitter_seconds is not None:
-        lines.append(f'$invokeParams["JitterSeconds"] = {int(payload.jitter_seconds)}')
-
-    lines.extend(
-        [
-            "",
-            "if (-not (Test-Path -LiteralPath $InstallerPath)) {",
-            f'    throw "Missing Install-BaselinerAgent.ps1 in {installer_name}"',
-            "}",
-            "",
-            "& $InstallerPath @invokeParams",
-        ]
-    )
-
-    return "\n".join(lines) + "\n"
-
-
-def _public_base_url(request: Request) -> str:
-    configured = (settings.public_base_url or "").strip()
-    if configured:
-        return configured.rstrip("/")
-    return str(request.base_url).rstrip("/")
 
 
 def _status(v: Any) -> Optional[str]:
@@ -2982,104 +2867,6 @@ def create_enroll_token(
     )
 
 
-@router.post(
-    "/admin/tenants/{tenant_id}/agent-installer",
-    responses={
-        200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
-    },
-)
-def create_agent_installer(
-    request: Request,
-    payload: CreateAgentInstallerRequest,
-    tenant_id: uuid.UUID,
-    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
-    admin_actor: str = Depends(require_admin_actor),
-    db: TenantScopedSession = Depends(get_scoped_session),
-) -> StreamingResponse:
-    tenant = db.get(Tenant, tenant_id)
-    if tenant is None:
-        raise HTTPException(status_code=404, detail="Tenant not found")
-    if tenant.id != db.tenant.id:
-        raise HTTPException(status_code=403, detail="Tenant mismatch")
-
-    admin_scope_val = getattr(_admin_key, "scope", AdminScope.tenant_admin)
-    admin_scope = (
-        admin_scope_val
-        if isinstance(admin_scope_val, AdminScope)
-        else AdminScope(str(admin_scope_val))
-    )
-    _enforce_tenant_active(tenant, admin_scope=admin_scope.value)
-
-    raw_token = secrets.token_urlsafe(24)
-    expires_at = _compute_enroll_token_expires_at(payload, default_ttl_seconds=3600)
-    enroll_row = EnrollToken(
-        tenant_id=tenant.id,
-        token_hash=hash_token(raw_token),
-        created_at=utcnow(),
-        expires_at=expires_at,
-        used_at=None,
-        note=None,
-        revoked_at=None,
-        issued_by_admin_key_id=getattr(_admin_key, "id", None),
-    )
-    db.add(enroll_row)
-    db.flush()
-
-    installer_name = f"baseliner-installer-{tenant.id}.zip"
-    server_url = _public_base_url(request)
-
-    agent_toml = _build_agent_config(
-        server_url=server_url,
-        tenant_id=tenant.id,
-        enroll_token=raw_token,
-        payload=payload,
-    )
-
-    installer_path = (
-        FilePath(__file__).resolve().parents[5]
-        / "agent"
-        / "packaging"
-        / "Install-BaselinerAgent.ps1"
-    )
-    if not installer_path.exists():
-        raise HTTPException(status_code=500, detail="Installer script missing")
-
-    install_script = installer_path.read_text(encoding="utf-8")
-    wrapper_script = _build_install_wrapper_script(
-        server_url=server_url,
-        enroll_token=raw_token,
-        payload=payload,
-        installer_name=installer_name,
-    )
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("agent.toml", agent_toml)
-        zf.writestr("Install-BaselinerAgent.ps1", install_script)
-        zf.writestr("install-tenant.ps1", wrapper_script)
-
-    emit_admin_audit(
-        db,
-        request,
-        tenant_id=tenant.id,
-        actor_id=admin_actor,
-        action="agent_installer.issue",
-        target_type="enroll_token",
-        target_id=str(enroll_row.id),
-        data={
-            "expires_at": enroll_row.expires_at.isoformat() if enroll_row.expires_at else None,
-            "installer_name": installer_name,
-            "tenant_id": str(tenant.id),
-        },
-    )
-
-    db.commit()
-
-    buf.seek(0)
-    headers = {"Content-Disposition": f"attachment; filename={installer_name}"}
-    return StreamingResponse(buf, media_type="application/zip", headers=headers)
-
-
 @router.get(
     "/admin/enroll-tokens",
     response_model=EnrollTokensListResponse,
@@ -3415,150 +3202,530 @@ def assign_policy(
     return AssignPolicyResponse(ok=True)
 
 
-@router.post("/assign-policy-target", response_model=PolicyAssignTargetResponse)
+@router.post(
+    "/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
-    db: Session = Depends(get_db),
-    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal = Depends(require_admin),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
 ) -> PolicyAssignTargetResponse:
-    # Determine admin_scope for tenant context
-    if isinstance(principal, AdminPrincipal):
-        scope_val = getattr(principal.admin_key, "scope", None)
-        admin_scope = "superadmin" if scope_val == AdminScope.superadmin else "tenant_admin"
-    elif isinstance(principal, ServiceKeyPrincipal):
-        admin_scope = "service_key"
-    elif isinstance(principal, UserPrincipal):
-        admin_scope = "user"
-    else:
-        admin_scope = "superadmin"
+    """Assign a policy to either a device or a device group.
 
-    # Use tenant_id from request payload
-    tenant_id = data.tenant_id
+    This is additive to the existing /assign-policy endpoint (device-only).
+    """
 
-    # Look up tenant (raise 404 if missing)
-    tenant = db.get(Tenant, tenant_id)
-    if tenant is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+    tenant_ctx = TenantContext(db, principal.tenant_id)
+    tenant = tenant_ctx.tenant
+    if data.tenant_id != tenant.id:
+        raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
+    _enforce_tenant_active(tenant)
 
-    # Enforce tenant active state for non-superadmin scopes
-    _enforce_tenant_active(tenant, admin_scope=admin_scope)
-
-    # Build TenantContext and tenant-scoped session and attach to request.state
-    tenant_ctx = TenantContext(id=tenant_id, admin_scope=admin_scope)
-    scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
-    request.state.tenant_context = tenant_ctx
-    request.state.scoped_session = scoped_db
-
-    # RBAC: ensure caller may administer this tenant
-    assert_tenant_admin_or_owner(principal, tenant_id)
-
-    # Resolve the policy by name within the tenant
-    policy = scoped_db.scalar(select(Policy).where(Policy.name == data.policy_name))
+    policy = db.exec(
+        select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
+    ).first()
     if not policy:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Policy not found")
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    try:
+        mode = AssignmentMode(str(data.mode))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid assignment mode") from exc
 
     created = False
-    target_type = None
-    target_id = None
-
-    # Device target path
     if data.device_key:
-        device = scoped_db.scalar(
+        device = db.exec(
             select(Device).where(
-                Device.device_key == data.device_key, Device.status == DeviceStatus.active
+                Device.tenant_id == tenant.id,
+                Device.device_key == data.device_key,
+                Device.status == DeviceStatus.active,
             )
-        )
+        ).first()
         if not device:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+            raise HTTPException(status_code=404, detail="Device not found")
 
-        existing = scoped_db.scalar(
+        target_type = "device"
+        target_id = device.id
+        existing = db.exec(
             select(PolicyAssignment).where(
-                PolicyAssignment.policy_id == policy.id, PolicyAssignment.device_id == device.id
+                PolicyAssignment.tenant_id == tenant.id,
+                PolicyAssignment.policy_id == policy.id,
+                PolicyAssignment.device_id == device.id,
             )
-        )
-
+        ).first()
         if existing:
             assignment = existing
         else:
+            created = True
             assignment = PolicyAssignment(
                 tenant_id=tenant.id,
                 policy_id=policy.id,
                 device_id=device.id,
                 group_id=None,
-                priority=data.priority,
-                mode=data.mode,
-                active=bool(data.active),
             )
-            scoped_db.add(assignment)
-            scoped_db.flush()
-            created = True
-
-        target_type = "device"
-        target_id = str(device.id)
-
-    # Group target path
+            db.add(assignment)
     else:
-        group = scoped_db.scalar(select(DeviceGroup).where(DeviceGroup.id == data.group_id))
-        if not group:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
-
-        existing = scoped_db.scalar(
+        group = _get_device_group_or_404(db, tenant, data.group_id)
+        target_type = "device_group"
+        target_id = group.id
+        existing = db.exec(
             select(PolicyAssignment).where(
-                PolicyAssignment.policy_id == policy.id, PolicyAssignment.group_id == group.id
+                PolicyAssignment.tenant_id == tenant.id,
+                PolicyAssignment.policy_id == policy.id,
+                PolicyAssignment.group_id == group.id,
             )
-        )
-
+        ).first()
         if existing:
             assignment = existing
         else:
+            created = True
             assignment = PolicyAssignment(
                 tenant_id=tenant.id,
                 policy_id=policy.id,
                 device_id=None,
                 group_id=group.id,
-                priority=data.priority,
-                mode=data.mode,
-                active=bool(data.active),
             )
-            scoped_db.add(assignment)
-            scoped_db.flush()
-            created = True
+            db.add(assignment)
 
-        target_type = "device_group"
-        target_id = str(group.id)
+    assignment.mode = mode
+    assignment.priority = data.priority
+    assignment.active = bool(data.active)
 
-    # Emit admin audit (best-effort)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=principal.actor_id,
+        action="assignment.set",
+        target_type=target_type,
+        target_id=str(target_id),
+        data={
+            "policy_id": str(policy.id),
+            "policy_name": policy.name,
+            "mode": str(mode.value) if hasattr(mode, "value") else str(mode),
+            "priority": int(data.priority),
+            "active": bool(data.active),
+            "created": created,
+        },
+    )
+
     try:
-        if isinstance(principal, AdminPrincipal):
-            actor_id = getattr(principal.admin_key, "id", None)
-        elif isinstance(principal, UserPrincipal):
-            actor_id = getattr(principal, "user_id", None)
-        elif isinstance(principal, ServiceKeyPrincipal):
-            actor_id = getattr(principal.key, "id", None)
-        else:
-            actor_id = None
-
-        emit_admin_audit(
-            db=scoped_db,
-            request=request,
-            tenant_id=tenant.id,
-            actor_id=str(actor_id) if actor_id is not None else None,
-            action="assignment.set",
-            details={
-                "policy_id": str(policy.id),
-                "target_type": target_type,
-                "target_id": target_id,
-                "created": created,
-            },
-        )
-    except Exception:
-        # do not let audit failure break assignment
-        pass
-
-    # Commit and return
-    scoped_db.commit()
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Assignment violates target constraints")
     return PolicyAssignTargetResponse(ok=True)
+
+
+@router.get(
+    "/admin/devices/{device_id}/assignments",
+    response_model=DeviceAssignmentsResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_device_assignments(
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceAssignmentsResponse:
+    """Return the current policy assignments for a device (admin/debug helper)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
+
+    out: list[PolicyAssignmentOut] = []
+    for a, pol in rows:
+        out.append(
+            PolicyAssignmentOut(
+                policy_id=str(a.policy_id),
+                policy_name=pol.name,
+                priority=int(a.priority),
+                mode=_status(a.mode) or "enforce",
+                is_active=bool(pol.is_active),
+            )
+        )
+
+    return DeviceAssignmentsResponse(device_id=str(device_id), assignments=out)
+
+
+@router.delete(
+    "/admin/devices/{device_id}/assignments",
+    response_model=ClearAssignmentsResponse,
+)
+def clear_device_assignments(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ClearAssignmentsResponse:
+    """Remove all policy assignments for a device (admin/debug helper)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    removed = (
+        db.query(PolicyAssignment)
+        .filter(PolicyAssignment.device_id == device.id, PolicyAssignment.tenant_id == tenant.id)
+        .delete(synchronize_session=False)
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="assignment.clear",
+        target_type="device",
+        target_id=str(device.id),
+        data={"removed": int(removed or 0)},
+    )
+
+    db.commit()
+    return ClearAssignmentsResponse(device_id=str(device_id), removed=int(removed or 0))
+
+
+@router.delete(
+    "/admin/devices/{device_id}/assignments/{policy_id}",
+    response_model=RemoveAssignmentResponse,
+)
+def remove_device_assignment(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RemoveAssignmentResponse:
+    """Remove a single policy assignment from a device (idempotent)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    removed = (
+        db.query(PolicyAssignment)
+        .filter(
+            PolicyAssignment.device_id == device.id,
+            PolicyAssignment.policy_id == policy_id,
+            PolicyAssignment.tenant_id == tenant.id,
+        )
+        .delete(synchronize_session=False)
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="assignment.remove",
+        target_type="device",
+        target_id=str(device.id),
+        data={
+            "policy_id": str(policy_id),
+            "removed": int(removed or 0),
+        },
+    )
+
+    db.commit()
+    return RemoveAssignmentResponse(
+        device_id=str(device.id), policy_id=str(policy_id), removed=int(removed or 0)
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/deactivate",
+    response_model=DeactivateDeviceResponse,
+)
+def deactivate_device(
+    request: Request,
+    payload: DeviceLifecycleRequest | None = None,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeactivateDeviceResponse:
+    """Deactivate a device and revoke its active auth token(s)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status == DeviceStatus.deleted:
+        raise HTTPException(status_code=409, detail="Device is deleted")
+
+    now = utcnow()
+    revoked_tokens = revoke_device_tokens(db=db, device=device, now=now)
+    device.status = DeviceStatus.deactivated
+
+    reason = getattr(payload, "reason", None)
+    metadata = getattr(payload, "metadata", None)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.deactivate",
+        target_type="device",
+        target_id=str(device.id),
+        data={"reason": reason, "metadata": metadata, "revoked_tokens": bool(revoked_tokens)},
+    )
+
+    db.add(device)
+    db.commit()
+
+    return DeactivateDeviceResponse(
+        device_id=str(device.id),
+        tenant_id=str(device.tenant_id),
+        status=device.status.value if hasattr(device.status, "value") else str(device.status),
+        deactivated_at=now,
+        token_revoked_at=device.token_revoked_at,
+        revoked_tokens=bool(revoked_tokens),
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/reactivate",
+    response_model=ReactivateDeviceResponse,
+)
+def reactivate_device(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ReactivateDeviceResponse:
+    """Reactivate a deactivated device without issuing a token."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status == DeviceStatus.deleted:
+        raise HTTPException(status_code=409, detail="Device is deleted")
+
+    now = utcnow()
+    device.status = DeviceStatus.active
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.reactivate",
+        target_type="device",
+        target_id=str(device.id),
+        data={},
+    )
+
+    db.add(device)
+    db.commit()
+
+    return ReactivateDeviceResponse(
+        device_id=str(device.id),
+        tenant_id=str(device.tenant_id),
+        status=device.status.value if hasattr(device.status, "value") else str(device.status),
+        reactivated_at=now,
+    )
+
+
+@router.delete(
+    "/admin/devices/{device_id}",
+    response_model=DeleteDeviceResponse,
+)
+def delete_device(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    reason: str | None = Query(
+        None, description="Optional deletion reason (stored for audit/debug)"
+    ),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeleteDeviceResponse:
+    """Soft-delete (deactivate) a device and revoke its current device token.
+
+    This is intentionally *not* a hard delete. Runs remain for history.
+
+    Side effects:
+      - device.status => deleted
+      - device.deleted_at (+ optional deleted_reason)
+      - device token revoked (revoked_auth_token_hash captures the old token hash;
+        auth_token_hash is rotated so future tokens can be minted without ambiguity)
+      - all active policy assignments removed
+    """
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    # Idempotent: deleting an already-deleted device is OK.
+    already_deleted = device.status == DeviceStatus.deleted
+
+    removed = (
+        db.query(PolicyAssignment)
+        .filter(PolicyAssignment.device_id == device.id, PolicyAssignment.tenant_id == tenant.id)
+        .delete(synchronize_session=False)
+    )
+
+    if already_deleted:
+        # Do not rotate token hashes again; that would break the ability to map an
+        # old (already revoked) token to this device for a clear 403.
+        if reason and not device.deleted_reason:
+            device.deleted_reason = reason
+        device.status = DeviceStatus.deleted
+        if device.deleted_at is None:
+            device.deleted_at = utcnow()
+    else:
+        now = utcnow()
+        rotate_device_token(db=db, device=device, now=now, reason=reason, actor=admin_actor)
+        device.status = DeviceStatus.deleted
+        device.deleted_at = now
+        if reason:
+            device.deleted_reason = reason
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.delete",
+        target_type="device",
+        target_id=str(device.id),
+        data={
+            "already_deleted": bool(already_deleted),
+            "reason": reason,
+            "assignments_removed": int(removed or 0),
+        },
+    )
+
+    db.add(device)
+    db.commit()
+
+    return DeleteDeviceResponse(
+        device_id=str(device.id),
+        status=device.status.value if hasattr(device.status, "value") else str(device.status),
+        deleted_at=device.deleted_at,
+        deleted_reason=device.deleted_reason,
+        token_revoked_at=device.token_revoked_at,
+        assignments_removed=int(removed or 0),
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/restore",
+    response_model=RestoreDeviceResponse,
+)
+def restore_device(
+    request: Request,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RestoreDeviceResponse:
+    """Restore a soft-deleted device (reactivate) and mint a fresh device token."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status == DeviceStatus.active:
+        raise HTTPException(status_code=409, detail="Device is already active")
+
+    now = utcnow()
+    new_token, _ = rotate_device_token(
+        db=db, device=device, now=now, reason="restore", actor=admin_actor
+    )
+    device.status = DeviceStatus.active
+    device.deleted_at = None
+    device.deleted_reason = None
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.restore",
+        target_type="device",
+        target_id=str(device.id),
+        data={},
+    )
+
+    db.add(device)
+    db.commit()
+
+    return RestoreDeviceResponse(
+        device_id=str(device.id),
+        status=device.status.value if hasattr(device.status, "value") else str(device.status),
+        restored_at=now,
+        device_token=new_token,
+    )
+
+
+@router.post(
+    "/admin/devices/{device_id}/rotate-token",
+    response_model=RotateDeviceTokenResponse,
+)
+def rotate_device_token_admin(
+    request: Request,
+    payload: DeviceLifecycleRequest | None = None,
+    tenant: TenantContext = Depends(get_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RotateDeviceTokenResponse:
+    """Rotate a device auth token (revoke old, mint new)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status == DeviceStatus.deleted:
+        raise HTTPException(status_code=409, detail="Device is deleted")
+
+    now = utcnow()
+    device_token, tok_row = rotate_device_token(
+        db=db, device=device, now=now, reason=getattr(payload, "reason", None), actor=admin_actor
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="device.rotate_token",
+        target_type="device",
+        target_id=str(device.id),
+        data={
+            "reason": getattr(payload, "reason", None),
+            "metadata": getattr(payload, "metadata", None),
+        },
+    )
+
+    db.add(device)
+    db.commit()
+
+    return RotateDeviceTokenResponse(
+        device_id=str(device.id),
+        tenant_id=str(device.tenant_id),
+        token=device_token,
+        created_at=tok_row.created_at,
+    )
 
 
 @router.post(
