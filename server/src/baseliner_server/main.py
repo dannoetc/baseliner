@@ -62,6 +62,8 @@ if cors_origins:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=[
             "X-Admin-Key",
+            "X-Tenant-ID",
+            "X-Baseliner-Tenant",  # or whatever OIDC_TENANT_HEADER is set to
             "Content-Type",
             "Authorization",
             "X-Requested-With",
