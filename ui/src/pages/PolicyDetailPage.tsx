@@ -182,10 +182,11 @@ export default function PolicyDetailPage() {
   })
 
   const deviceGroupsQuery = useQuery({
-    queryKey: ['device-groups', session?.tenant_id],
-    enabled: !!session?.tenant_id && typeof apiAny.listDeviceGroups === 'function',
+    queryKey: ['device-groups', session?.tenantId],
+    enabled: !!session?.tenantId && typeof apiAny.listDeviceGroups === 'function',
     queryFn: async () => {
-      const res = await apiAny.listDeviceGroups({ limit: 200, offset: 0 })
+      // listDeviceGroups expects (tenantId, params)
+      const res = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
       return (res?.items ?? res?.groups ?? res ?? []) as DeviceGroupSummary[]
     }
   })
@@ -571,9 +572,9 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      detect: undefined,
-                      detect_ref: { id: '', kind: 'detect', sha256: undefined }
-                    })
+                    detect: undefined,
+                    detect_ref: { id: '', kind: 'detect', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, { detect_ref: undefined, detect: resource.detect || '' })
               }
             />
@@ -607,13 +608,13 @@ export default function PolicyDetailPage() {
               onChange={(e) =>
                 e.currentTarget.checked
                   ? updateResource(resource.resource_id, {
-                      remediate: undefined,
-                      remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
-                    })
+                    remediate: undefined,
+                    remediate_ref: { id: '', kind: 'remediate', sha256: undefined }
+                  })
                   : updateResource(resource.resource_id, {
-                      remediate_ref: undefined,
-                      remediate: resource.remediate || ''
-                    })
+                    remediate_ref: undefined,
+                    remediate: resource.remediate || ''
+                  })
               }
             />
           </Group>
@@ -790,10 +791,10 @@ export default function PolicyDetailPage() {
                       {resource.type === 'winget.package'
                         ? renderWinget(resource as WingetResource)
                         : resource.type === 'registry.dword'
-                        ? renderRegistry(resource as RegistryResource)
-                        : resource.type === 'software.library_item'
-                        ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
-                        : renderScript(resource as ScriptResource)}
+                          ? renderRegistry(resource as RegistryResource)
+                          : resource.type === 'software.library_item'
+                            ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
+                            : renderScript(resource as ScriptResource)}
                     </Accordion.Panel>
                   </Accordion.Item>
                 ))}
@@ -801,150 +802,150 @@ export default function PolicyDetailPage() {
             </Stack>
           </Tabs.Panel>
 
-          
 
-        <Tabs.Panel value="targets" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between" align="flex-end">
-              <Stack gap={2}>
-                <Title order={3}>Targets</Title>
-                <Text size="sm" c="dimmed">
-                  Define which devices and groups this policy should apply to. Target types are intentionally flexible so
-                  we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
-                </Text>
-              </Stack>
-            </Group>
 
-            {isNew ? (
-              <Paper withBorder p="md" radius="md">
-                <Text size="sm">Create the policy first, then come back here to assign targets.</Text>
-              </Paper>
-            ) : (
-              <>
+          <Tabs.Panel value="targets" pt="md">
+            <Stack gap="md">
+              <Group justify="space-between" align="flex-end">
+                <Stack gap={2}>
+                  <Title order={3}>Targets</Title>
+                  <Text size="sm" c="dimmed">
+                    Define which devices and groups this policy should apply to. Target types are intentionally flexible so
+                    we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
+                  </Text>
+                </Stack>
+              </Group>
+
+              {isNew ? (
                 <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Text fw={600}>Add target</Text>
+                  <Text size="sm">Create the policy first, then come back here to assign targets.</Text>
+                </Paper>
+              ) : (
+                <>
+                  <Paper withBorder p="md" radius="md">
+                    <Stack gap="sm">
+                      <Text fw={600}>Add target</Text>
 
-                    <Group align="flex-end" wrap="wrap">
-                      <SegmentedControl
-                        value={newTargetType}
-                        onChange={(v) => setNewTargetType(v as any)}
-                        data={[
-                          { label: 'Device', value: 'device' },
-                          { label: 'Group', value: 'group' },
-                          { label: 'Tag', value: 'tag' }
-                        ]}
-                      />
-
-                      {newTargetType === 'device' ? (
-                        <Select
-                          label="Device"
-                          placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
-                          searchable
-                          clearable
-                          w={360}
-                          value={newTargetValue || null}
-                          onChange={(v) => setNewTargetValue(v || '')}
-                          data={(devicesQuery.data || []).map((d) => ({
-                            value: d.device_id,
-                            label: d.hostname ? `${d.hostname} (${d.device_id.slice(0, 8)}…)` : d.device_id
-                          }))}
+                      <Group align="flex-end" wrap="wrap">
+                        <SegmentedControl
+                          value={newTargetType}
+                          onChange={(v) => setNewTargetType(v as any)}
+                          data={[
+                            { label: 'Device', value: 'device' },
+                            { label: 'Group', value: 'group' },
+                            { label: 'Tag', value: 'tag' }
+                          ]}
                         />
-                      ) : newTargetType === 'group' ? (
-                        <Select
-                          label="Group"
-                          placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
-                          searchable
-                          clearable
-                          w={360}
-                          value={newTargetValue || null}
-                          onChange={(v) => setNewTargetValue(v || '')}
-                          data={(deviceGroupsQuery.data || []).map((g) => ({
-                            value: g.group_id,
-                            label: g.name
-                          }))}
-                        />
-                      ) : (
-                        <TextInput
-                          label="Tag"
-                          placeholder="e.g. site=denver or role=workstation"
-                          w={360}
-                          value={newTargetValue}
-                          onChange={(e) => setNewTargetValue(e.currentTarget.value)}
-                        />
-                      )}
 
-                      <Button onClick={() => addTarget.mutate()} disabled={!newTargetValue || addTarget.isPending}>
-                        Add
-                      </Button>
-                    </Group>
+                        {newTargetType === 'device' ? (
+                          <Select
+                            label="Device"
+                            placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
+                            searchable
+                            clearable
+                            w={360}
+                            value={newTargetValue || null}
+                            onChange={(v) => setNewTargetValue(v || '')}
+                            data={(devicesQuery.data || []).map((d) => ({
+                              value: d.device_id,
+                              label: d.hostname ? `${d.hostname} (${d.device_id.slice(0, 8)}…)` : d.device_id
+                            }))}
+                          />
+                        ) : newTargetType === 'group' ? (
+                          <Select
+                            label="Group"
+                            placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
+                            searchable
+                            clearable
+                            w={360}
+                            value={newTargetValue || null}
+                            onChange={(v) => setNewTargetValue(v || '')}
+                            data={(deviceGroupsQuery.data || []).map((g) => ({
+                              value: g.group_id,
+                              label: g.name
+                            }))}
+                          />
+                        ) : (
+                          <TextInput
+                            label="Tag"
+                            placeholder="e.g. site=denver or role=workstation"
+                            w={360}
+                            value={newTargetValue}
+                            onChange={(e) => setNewTargetValue(e.currentTarget.value)}
+                          />
+                        )}
 
-                    {addTarget.isError ? (
-                      <Text size="sm" c="red">
-                        {String((addTarget.error as any)?.message || addTarget.error)}
-                      </Text>
-                    ) : null}
+                        <Button onClick={() => addTarget.mutate()} disabled={!newTargetValue || addTarget.isPending}>
+                          Add
+                        </Button>
+                      </Group>
 
-                    <Divider />
-
-                    <Text fw={600}>Current targets</Text>
-
-                    {policyTargetsQuery.isLoading ? (
-                      <Group>
-                        <Loader size="sm" />
-                        <Text size="sm" c="dimmed">
-                          Loading targets…
+                      {addTarget.isError ? (
+                        <Text size="sm" c="red">
+                          {String((addTarget.error as any)?.message || addTarget.error)}
                         </Text>
-                      </Group>
-                    ) : policyTargetsQuery.isError ? (
-                      <Text size="sm" c="red">
-                        {String((policyTargetsQuery.error as any)?.message || policyTargetsQuery.error)}
-                      </Text>
-                    ) : (policyTargetsQuery.data || []).length === 0 ? (
+                      ) : null}
+
+                      <Divider />
+
+                      <Text fw={600}>Current targets</Text>
+
+                      {policyTargetsQuery.isLoading ? (
+                        <Group>
+                          <Loader size="sm" />
+                          <Text size="sm" c="dimmed">
+                            Loading targets…
+                          </Text>
+                        </Group>
+                      ) : policyTargetsQuery.isError ? (
+                        <Text size="sm" c="red">
+                          {String((policyTargetsQuery.error as any)?.message || policyTargetsQuery.error)}
+                        </Text>
+                      ) : (policyTargetsQuery.data || []).length === 0 ? (
+                        <Text size="sm" c="dimmed">
+                          No targets yet. Add at least one target to apply this policy.
+                        </Text>
+                      ) : (
+                        <Group gap="xs" wrap="wrap">
+                          {(policyTargetsQuery.data || []).map((t) => (
+                            <Badge key={t.id} variant="light" size="lg" pr={6}>
+                              <Group gap={6} wrap="nowrap">
+                                <Text size="sm" fw={500}>
+                                  {t.target_type}: {t.target_value}
+                                </Text>
+                                <ActionIcon
+                                  size="sm"
+                                  variant="subtle"
+                                  color="red"
+                                  onClick={() => removeTarget.mutate(t.id)}
+                                  title="Remove target"
+                                >
+                                  ×
+                                </ActionIcon>
+                              </Group>
+                            </Badge>
+                          ))}
+                        </Group>
+                      )}
+                    </Stack>
+                  </Paper>
+
+                  <Paper withBorder p="md" radius="md">
+                    <Stack gap="xs">
+                      <Text fw={600}>Notes</Text>
                       <Text size="sm" c="dimmed">
-                        No targets yet. Add at least one target to apply this policy.
+                        Devices/groups are current native targets. Tags are a lightweight way to target without hard
+                        dependencies on directory or RMM integrations. Later target types will be added as additional
+                        rows in this same list.
                       </Text>
-                    ) : (
-                      <Group gap="xs" wrap="wrap">
-                        {(policyTargetsQuery.data || []).map((t) => (
-                          <Badge key={t.id} variant="light" size="lg" pr={6}>
-                            <Group gap={6} wrap="nowrap">
-                              <Text size="sm" fw={500}>
-                                {t.target_type}: {t.target_value}
-                              </Text>
-                              <ActionIcon
-                                size="sm"
-                                variant="subtle"
-                                color="red"
-                                onClick={() => removeTarget.mutate(t.id)}
-                                title="Remove target"
-                              >
-                                ×
-                              </ActionIcon>
-                            </Group>
-                          </Badge>
-                        ))}
-                      </Group>
-                    )}
-                  </Stack>
-                </Paper>
+                    </Stack>
+                  </Paper>
+                </>
+              )}
+            </Stack>
+          </Tabs.Panel>
 
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="xs">
-                    <Text fw={600}>Notes</Text>
-                    <Text size="sm" c="dimmed">
-                      Devices/groups are current native targets. Tags are a lightweight way to target without hard
-                      dependencies on directory or RMM integrations. Later target types will be added as additional
-                      rows in this same list.
-                    </Text>
-                  </Stack>
-                </Paper>
-              </>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-<Tabs.Panel value="json" pt="md">
+          <Tabs.Panel value="json" pt="md">
             <Stack gap="sm">
               <Textarea
                 autosize
