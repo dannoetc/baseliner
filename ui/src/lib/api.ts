@@ -323,7 +323,7 @@ export const api = {
   },
 
   assignPolicyTarget: (payload: PolicyAssignTargetRequest) => {
-    return apiFetch<any>('/api/v1/assign-policy-target', {
+    return apiFetch<any>('/api/v1/admin/assign-policy-target', {
       method: 'POST',
       body: JSON.stringify(payload),
     })
