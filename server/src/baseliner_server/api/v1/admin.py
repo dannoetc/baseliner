@@ -3324,7 +3324,16 @@ def assign_policy(
     return AssignPolicyResponse(ok=True)
 
 
-@router.post("/assign-policy-target", response_model=PolicyAssignTargetResponse)
+@router.post(
+    "/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
