@@ -3442,11 +3442,38 @@ def assign_policy_target(
     This is additive to the existing /assign-policy endpoint (device-only).
     """
 
-    tenant_ctx = TenantContext(db, principal.tenant_id)
-    tenant = tenant_ctx.tenant
-    if data.tenant_id != tenant.id:
-        raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
-    _enforce_tenant_active(tenant)
+    # Determine the admin_scope for the tenant context based on caller principal
+    admin_scope = "superadmin"
+    if isinstance(principal, AdminPrincipal):
+        # admin_key.scope is an AdminScope enum; map to simple strings understood by TenantContext
+        try:
+            scope_val = getattr(principal.admin_key, "scope", None)
+            if scope_val is not None:
+                from baseliner_server.db.models import AdminScope as AdminScopeModel
+
+                admin_scope = (
+                    "superadmin" if scope_val == AdminScopeModel.superadmin else "tenant_admin"
+                )
+            else:
+                admin_scope = "tenant_admin"
+        except Exception:
+            admin_scope = "tenant_admin"
+    elif isinstance(principal, ServiceKeyPrincipal):
+        admin_scope = "service_key"
+    elif isinstance(principal, UserPrincipal):
+        admin_scope = "user"
+
+    # Use the tenant_id from the request payload (the schema requires it)
+    tenant_id = payload.tenant_id
+
+    # Build the TenantContext correctly and attach a TenantScopedSession to request.state
+    tenant_ctx = TenantContext(id=tenant_id, admin_scope=admin_scope)
+    scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
+    request.state.tenant_context = tenant_ctx
+    request.state.scoped_session = scoped_db
+
+    # Now enforce permissions against the tenant
+    assert_tenant_admin_or_owner(principal, tenant_id)
 
     policy = db.exec(
         select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
