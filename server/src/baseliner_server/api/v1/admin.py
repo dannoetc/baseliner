@@ -3425,149 +3425,151 @@ def assign_policy(
     return AssignPolicyResponse(ok=True)
 
 
-@router.post(
-    "/assign-policy-target",
-    response_model=PolicyAssignTargetResponse,
-    tags=["admin"],
-)
+@router.post("/assign-policy-target", response_model=PolicyAssignTargetResponse)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
-    db: Session = Depends(get_scoped_session),
-    principal: AdminPrincipal = Depends(require_admin),
-    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    db: Session = Depends(get_db),
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
 ) -> PolicyAssignTargetResponse:
-    """Assign a policy to either a device or a device group.
-
-    This is additive to the existing /assign-policy endpoint (device-only).
-    """
-
-    # Determine the admin_scope for the tenant context based on caller principal
-    admin_scope = "superadmin"
+    # Determine admin_scope for tenant context
     if isinstance(principal, AdminPrincipal):
-        # admin_key.scope is an AdminScope enum; map to simple strings understood by TenantContext
-        try:
-            scope_val = getattr(principal.admin_key, "scope", None)
-            if scope_val is not None:
-                from baseliner_server.db.models import AdminScope as AdminScopeModel
-
-                admin_scope = (
-                    "superadmin" if scope_val == AdminScopeModel.superadmin else "tenant_admin"
-                )
-            else:
-                admin_scope = "tenant_admin"
-        except Exception:
-            admin_scope = "tenant_admin"
+        scope_val = getattr(principal.admin_key, "scope", None)
+        admin_scope = "superadmin" if scope_val == AdminScope.superadmin else "tenant_admin"
     elif isinstance(principal, ServiceKeyPrincipal):
         admin_scope = "service_key"
     elif isinstance(principal, UserPrincipal):
         admin_scope = "user"
+    else:
+        admin_scope = "superadmin"
 
-    # Use the tenant_id from the request payload (the schema requires it)
-    tenant_id = payload.tenant_id
+    # Use tenant_id from request payload
+    tenant_id = data.tenant_id
 
-    # Build the TenantContext correctly and attach a TenantScopedSession to request.state
+    # Look up tenant (raise 404 if missing)
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+    # Enforce tenant active state for non-superadmin scopes
+    _enforce_tenant_active(tenant, admin_scope=admin_scope)
+
+    # Build TenantContext and tenant-scoped session and attach to request.state
     tenant_ctx = TenantContext(id=tenant_id, admin_scope=admin_scope)
     scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
     request.state.tenant_context = tenant_ctx
     request.state.scoped_session = scoped_db
 
-    # Now enforce permissions against the tenant
+    # RBAC: ensure caller may administer this tenant
     assert_tenant_admin_or_owner(principal, tenant_id)
 
-    policy = db.exec(
-        select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
-    ).first()
+    # Resolve the policy by name within the tenant
+    policy = scoped_db.scalar(select(Policy).where(Policy.name == data.policy_name))
     if not policy:
-        raise HTTPException(status_code=404, detail="Policy not found")
-
-    try:
-        mode = AssignmentMode(str(data.mode))
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail="Invalid assignment mode") from exc
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Policy not found")
 
     created = False
-    if data.device_key:
-        device = db.exec(
-            select(Device).where(
-                Device.tenant_id == tenant.id,
-                Device.device_key == data.device_key,
-                Device.status == DeviceStatus.active,
-            )
-        ).first()
-        if not device:
-            raise HTTPException(status_code=404, detail="Device not found")
+    target_type = None
+    target_id = None
 
-        target_type = "device"
-        target_id = device.id
-        existing = db.exec(
-            select(PolicyAssignment).where(
-                PolicyAssignment.tenant_id == tenant.id,
-                PolicyAssignment.policy_id == policy.id,
-                PolicyAssignment.device_id == device.id,
+    # Device target
+    if data.device_key:
+        device = scoped_db.scalar(
+            select(Device).where(
+                Device.device_key == data.device_key, Device.status == DeviceStatus.active
             )
-        ).first()
+        )
+        if not device:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
+        existing = scoped_db.scalar(
+            select(PolicyAssignment).where(
+                PolicyAssignment.policy_id == policy.id, PolicyAssignment.device_id == device.id
+            )
+        )
+
         if existing:
             assignment = existing
         else:
-            created = True
             assignment = PolicyAssignment(
                 tenant_id=tenant.id,
                 policy_id=policy.id,
                 device_id=device.id,
                 group_id=None,
+                priority=data.priority,
+                mode=data.mode,
+                active=bool(data.active),
             )
-            db.add(assignment)
+            scoped_db.add(assignment)
+            scoped_db.flush()
+            created = True
+
+        target_type = "device"
+        target_id = str(device.id)
+
+    # Group target
     else:
-        group = _get_device_group_or_404(db, tenant, data.group_id)
-        target_type = "device_group"
-        target_id = group.id
-        existing = db.exec(
+        # group_id is required by schema if no device_key; validate existence
+        group = scoped_db.scalar(select(DeviceGroup).where(DeviceGroup.id == data.group_id))
+        if not group:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
+
+        existing = scoped_db.scalar(
             select(PolicyAssignment).where(
-                PolicyAssignment.tenant_id == tenant.id,
-                PolicyAssignment.policy_id == policy.id,
-                PolicyAssignment.group_id == group.id,
+                PolicyAssignment.policy_id == policy.id, PolicyAssignment.group_id == group.id
             )
-        ).first()
+        )
+
         if existing:
             assignment = existing
         else:
-            created = True
             assignment = PolicyAssignment(
                 tenant_id=tenant.id,
                 policy_id=policy.id,
                 device_id=None,
                 group_id=group.id,
+                priority=data.priority,
+                mode=data.mode,
+                active=bool(data.active),
             )
-            db.add(assignment)
+            scoped_db.add(assignment)
+            scoped_db.flush()
+            created = True
 
-    assignment.mode = mode
-    assignment.priority = data.priority
-    assignment.active = bool(data.active)
+        target_type = "device_group"
+        target_id = str(group.id)
 
-    emit_admin_audit(
-        db,
-        request,
-        tenant_id=tenant.id,
-        actor_id=principal.actor_id,
-        action="assignment.set",
-        target_type=target_type,
-        target_id=str(target_id),
-        data={
-            "policy_id": str(policy.id),
-            "policy_name": policy.name,
-            "mode": str(mode.value) if hasattr(mode, "value") else str(mode),
-            "priority": int(data.priority),
-            "active": bool(data.active),
-            "created": created,
-        },
-    )
-
+    # Emit admin audit (best-effort)
     try:
-        db.commit()
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Assignment violates target constraints")
+        if isinstance(principal, AdminPrincipal):
+            actor_id = getattr(principal.admin_key, "id", None)
+        elif isinstance(principal, UserPrincipal):
+            actor_id = getattr(principal, "user_id", None)
+        elif isinstance(principal, ServiceKeyPrincipal):
+            actor_id = getattr(principal.key, "id", None)
+        else:
+            actor_id = None
+
+        emit_admin_audit(
+            db=scoped_db,
+            request=request,
+            tenant_id=tenant.id,
+            actor_id=str(actor_id) if actor_id is not None else None,
+            action="assignment.set",
+            details={
+                "policy_id": str(policy.id),
+                "target_type": target_type,
+                "target_id": target_id,
+                "created": created,
+            },
+        )
+    except Exception:
+        # audit must not break the main flow
+        pass
+
+    # Commit changes on the scoped DB
+    scoped_db.commit()
+
     return PolicyAssignTargetResponse(ok=True)
 
 
