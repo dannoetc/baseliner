@@ -25,6 +25,10 @@ class Settings(BaseSettings):
     # If true, allows all origins (not recommended for production).
     cors_allow_all: bool = False
 
+    # Public URL for agents/installers to call back to.
+    # If unset, defaults to the incoming request's base URL.
+    public_base_url: str | None = None
+
     # --- Request hardening (Issue #23) ---
     # NOTE: These defaults are intentionally conservative and can be tuned via env vars.
     # All sizes are in bytes.

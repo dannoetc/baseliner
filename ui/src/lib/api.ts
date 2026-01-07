@@ -39,6 +39,26 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await parseJsonSafe(resp)) as T
 }
 
+export async function fetchInstallerZip(path: string, payload: any = {}): Promise<Blob> {
+  const s = loadSession()
+  if (!s) throw new Error('Not logged in')
+
+  const headers = new Headers()
+  headers.set('X-Admin-Key', s.adminKey)
+  if (s.tenantId) headers.set('X-Tenant-ID', s.tenantId)
+  headers.set('Accept', 'application/zip')
+  headers.set('Content-Type', 'application/json')
+
+  const url = s.apiBaseUrl.replace(/\/$/, '') + path
+  const resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(payload || {}) })
+  if (!resp.ok) {
+    const detail = await parseJsonSafe(resp)
+    const err: ApiError = { status: resp.status, detail }
+    throw err
+  }
+  return resp.blob()
+}
+
 export type SoftwareLibraryListItem = {
   // Legacy/list fields
   id: string
@@ -295,6 +315,11 @@ export const api = {
     return apiFetch<any>(`/api/v1/admin/devices/${deviceId}/assignments/${policyId}`, {
       method: 'DELETE',
     })
+  },
+
+  generateAgentInstaller: (tenantId: string, payload: any = {}) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    return fetchInstallerZip(`/api/v1/admin/tenants/${tenantId}/agent-installer`, payload)
   },
 
   assignPolicyTarget: (payload: PolicyAssignTargetRequest) => {

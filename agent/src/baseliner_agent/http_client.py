@@ -298,6 +298,7 @@ class ApiClient:
         *,
         log_fn: LogFn | None = None,
         correlation_id: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> ApiResponse:
         return self._request_json(
             "POST",
@@ -306,6 +307,7 @@ class ApiClient:
             retries=retries,
             log_fn=log_fn,
             correlation_id=correlation_id,
+            extra_headers=extra_headers,
         )
 
     def get_json(
@@ -315,6 +317,7 @@ class ApiClient:
         *,
         log_fn: LogFn | None = None,
         correlation_id: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> ApiResponse:
         return self._request_json(
             "GET",
@@ -322,4 +325,5 @@ class ApiClient:
             retries=retries,
             log_fn=log_fn,
             correlation_id=correlation_id,
+            extra_headers=extra_headers,
         )

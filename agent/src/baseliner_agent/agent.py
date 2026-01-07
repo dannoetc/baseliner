@@ -674,11 +674,20 @@ def _hydrate_powershell_script_refs(
 
 
 def enroll_device(
-    server: str, enroll_token: str, device_key: str, tags: dict[str, Any], state_dir: str
+    server: str,
+    enroll_token: str,
+    device_key: str,
+    tags: dict[str, Any],
+    state_dir: str,
+    tenant_id: str | None = None,
 ) -> None:
     state = AgentState.load(state_dir)
     enroll_correlation_id = f"enroll-{uuid.uuid4()}"
     client = ApiClient(server, correlation_id=enroll_correlation_id)
+
+    headers: dict[str, str] | None = None
+    if tenant_id:
+        headers = {"X-Tenant-ID": str(tenant_id)}
 
     payload = {
         "enroll_token": enroll_token,
@@ -688,7 +697,12 @@ def enroll_device(
         "tags": tags or {},
     }
 
-    resp = client.post_json("/api/v1/enroll", payload, correlation_id=enroll_correlation_id)
+    resp = client.post_json(
+        "/api/v1/enroll",
+        payload,
+        correlation_id=enroll_correlation_id,
+        extra_headers=headers,
+    )
     data = resp.data
     state.device_id = data.get("device_id")
     state.device_key = device_key
@@ -709,7 +723,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     state.last_server_url = server
 
     local_run_id = str(uuid.uuid4())
-    token = state.load_device_token(state_dir)
+    try:
+        token = state.load_device_token(state_dir)
+    except Exception:
+        token = None
     client = ApiClient(server, device_token=token, correlation_id=local_run_id)
     tracked_http_requests = 0
     policy_refetched_after_304 = False

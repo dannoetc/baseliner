@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import random
+import socket
 import sys
 import time
 from datetime import datetime, timezone
@@ -193,14 +194,17 @@ def main(argv: list[str] | None = None) -> int:
                 device_key=args.device_key,
                 tags=tags,
                 state_dir=state_dir,
+                tenant_id=getattr(cfg, "tenant_id", None),
             )
             return 0
 
         if args.cmd == "run-once":
+            _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
             run_once(server=args.server, state_dir=state_dir, force=bool(args.force))
             return 0
 
         if args.cmd == "run-loop":
+            _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
             _run_loop(
                 server=args.server,
                 state_dir=state_dir,
@@ -325,6 +329,32 @@ def _run_loop(
         next_due = min(next_due, next_cmd)
         sleep_s = max(1, int(next_due - time.time()))
         time.sleep(sleep_s)
+
+
+def _auto_enroll_if_needed(*, server: str, state_dir: str, cfg) -> None:
+    state = AgentState.load(state_dir)
+    try:
+        existing_token = state.load_device_token(state_dir)
+    except Exception:
+        existing_token = None
+    enroll_token = getattr(cfg, "enroll_token", None) or ""
+    if existing_token or not enroll_token:
+        return
+
+    device_key = state.device_key or socket.gethostname()
+    tags = getattr(cfg, "tags", {}) or {}
+
+    try:
+        enroll_device(
+            server=server,
+            enroll_token=enroll_token,
+            device_key=device_key,
+            tags=tags,
+            state_dir=state_dir,
+            tenant_id=getattr(cfg, "tenant_id", None),
+        )
+    except Exception as exc:
+        print(f"[WARN] Auto-enroll failed: {exc}", file=sys.stderr)
 
 
 def _parse_tags(s: str) -> dict[str, Any]:
