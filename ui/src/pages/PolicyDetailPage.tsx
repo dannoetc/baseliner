@@ -270,17 +270,46 @@ export default function PolicyDetailPage() {
   const addTarget = useMutation({
     mutationFn: async () => {
       if (!policyId || isNew) throw new Error('Create the policy first')
-      const payload = { target_type: newTargetType, target_value: newTargetValue }
-      if (typeof apiAny.addPolicyTarget !== 'function') {
+      if (!session?.tenantId) throw new Error('Tenant required')
+      if (!name?.trim()) throw new Error('Policy name required')
+
+      // Server expects: { tenant_id, policy_name, device_key? | group_id?, priority, active, mode }
+      const base: any = {
+        tenant_id: session.tenantId,
+        policy_name: name.trim(),
+        priority: 50,
+        active: true,
+        mode: 'enforce',
+      }
+
+      if (newTargetType === 'device') {
+        // Make sure the Select gives us the device_key as the value (see note below).
+        if (!newTargetValue) throw new Error('Device required')
+        base.device_key = newTargetValue
+      } else if (newTargetType === 'group') {
+        if (!newTargetValue) throw new Error('Group required')
+        base.group_id = newTargetValue // this should be the group's UUID string
+      } else {
+        // Tag-based targets are not supported by this server request shape.
+        throw new Error('Tag targets are not supported by the server API (use device or group)')
+      }
+
+      if (typeof apiAny.assignPolicyTarget !== 'function') {
         throw new Error('Server does not support policy targets yet')
       }
-      return apiAny.addPolicyTarget(policyId, payload)
+
+      return apiAny.assignPolicyTarget(base)
     },
     onSuccess: async () => {
       setNewTargetValue('')
       await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
-    }
+    },
+    onError: (e: any) => {
+      // optional: show the error to the user
+      setStatus(JSON.stringify(e, null, 2))
+    },
   })
+
 
   const removeTarget = useMutation({
     mutationFn: async (targetId: string) => {
@@ -956,9 +985,10 @@ export default function PolicyDetailPage() {
                                 value={newTargetValue || null}
                                 onChange={(v) => setNewTargetValue(v || '')}
                                 data={(devicesQuery.data || []).map((d: DeviceSummary) => ({
-                                  value: d.id,
-                                  label: d.hostname ? `${d.hostname} (${d.id.slice(0, 8)}…)` : d.id
+                                  value: d.device_key || d.id,
+                                  label: d.hostname ? `${d.hostname} (${(d.device_key || d.id).slice(0, 8)}…)` : (d.device_key || d.id)
                                 }))}
+
                               />
                             ) : newTargetType === 'group' ? (
                               <Select
