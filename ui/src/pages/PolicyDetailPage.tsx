@@ -12,6 +12,7 @@ import {
   Stack,
   Switch,
   Tabs,
+  Table,
   Text,
   TextInput,
   Textarea,
