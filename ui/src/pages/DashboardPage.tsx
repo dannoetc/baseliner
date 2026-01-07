@@ -438,7 +438,7 @@ export default function DashboardPage() {
         />
       </SimpleGrid>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg">
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg" styles={{ root: { alignItems: 'flex-start' } }}>
         <Card bg="gray.0" radius="md" shadow="sm" withBorder>
           <Group justify="space-between" mb="sm" wrap="nowrap">
             <Text className={classes.needsAttentionTitle}>Needs Attention</Text>
@@ -467,7 +467,7 @@ export default function DashboardPage() {
             </Tabs.List>
 
             <Tabs.Panel value="all" pt="sm">
-              <ScrollArea h={216} type="auto" scrollbarSize={8} offsetScrollbars>
+              <ScrollArea h={220} type="auto" scrollbarSize={8} offsetScrollbars>
                 <Box pb="xs">
                   <Table
                     verticalSpacing="md"
