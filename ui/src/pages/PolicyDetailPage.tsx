@@ -75,7 +75,7 @@ type PolicyTarget = {
 }
 
 type DeviceSummary = {
-  device_id: string
+  id: string
   hostname?: string | null
   device_key?: string | null
   tags?: Record<string, any> | null
@@ -181,25 +181,25 @@ export default function PolicyDetailPage() {
     }
   })
 
+  // deviceGroupsQuery — listDeviceGroups expects (tenantId, params)
   const deviceGroupsQuery = useQuery({
     queryKey: ['device-groups', session?.tenantId],
     enabled: !!session?.tenantId && typeof apiAny.listDeviceGroups === 'function',
     queryFn: async () => {
-      // listDeviceGroups expects (tenantId, params)
       const res = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
       return (res?.items ?? res?.groups ?? res ?? []) as DeviceGroupSummary[]
     }
   })
 
+  // devicesQuery — keep tenantId in key/enabled, listDevices returns items[].id
   const devicesQuery = useQuery({
-    queryKey: ['devices', 'targets', session?.tenant_id],
-    enabled: !!session?.tenant_id && typeof apiAny.listDevices === 'function',
+    queryKey: ['devices', 'targets', session?.tenantId],
+    enabled: !!session?.tenantId && typeof apiAny.listDevices === 'function',
     queryFn: async () => {
       const res = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
       return (res?.items ?? res?.devices ?? res ?? []) as DeviceSummary[]
     }
   })
-
   const [newTargetType, setNewTargetType] = useState<'device' | 'group' | 'tag'>('device')
   const [newTargetValue, setNewTargetValue] = useState<string>('')
 
@@ -847,8 +847,8 @@ export default function PolicyDetailPage() {
                             value={newTargetValue || null}
                             onChange={(v) => setNewTargetValue(v || '')}
                             data={(devicesQuery.data || []).map((d) => ({
-                              value: d.device_id,
-                              label: d.hostname ? `${d.hostname} (${d.device_id.slice(0, 8)}…)` : d.device_id
+                              value: d.id,
+                              label: d.hostname ? `${d.hostname} (${d.id.slice(0, 8)}…)` : d.id
                             }))}
                           />
                         ) : newTargetType === 'group' ? (
