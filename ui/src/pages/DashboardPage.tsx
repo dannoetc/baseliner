@@ -410,7 +410,7 @@ function ViewAllButton({
 export default function DashboardPage() {
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="lg" verticalSpacing="lg">
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
         <KpiCard tone="devices" title="Devices" value="384" subtitle="30 online, 21 stale" right={<SparkArea />} />
 
         <KpiCard
@@ -439,7 +439,7 @@ export default function DashboardPage() {
       </SimpleGrid>
 
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg">
-        <Card bg="gray.0" radius="md" shadow="sm" withBorder style={{ flex: 1 }}>
+        <Card bg="gray.0" radius="md" shadow="sm" withBorder>
           <Group justify="space-between" mb="sm" wrap="nowrap">
             <Text className={classes.needsAttentionTitle}>Needs Attention</Text>
             <ViewAllButton to="/devices">View all ›</ViewAllButton>
@@ -467,8 +467,8 @@ export default function DashboardPage() {
             </Tabs.List>
 
             <Tabs.Panel value="all" pt="sm">
-              <ScrollArea mah={220} type="auto" offsetScrollbars>
-                <Box pb="sm">
+              <ScrollArea h={216} type="auto" scrollbarSize={8} offsetScrollbars>
+                <Box pb="xs">
                   <Table
                     verticalSpacing="md"
                     styles={{
