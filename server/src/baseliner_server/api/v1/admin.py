@@ -3329,6 +3329,11 @@ def assign_policy(
     response_model=PolicyAssignTargetResponse,
     tags=["admin"],
 )
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
@@ -3340,16 +3345,32 @@ def assign_policy_target(
     Uses a tenant-scoped session so all queries are tenant-limited.
     """
 
-    # Figure out admin_scope string for TenantContext (keep compatibility with enum/string)
-    if isinstance(principal, AdminPrincipal):
-        scope_val = getattr(principal.admin_key, "scope", None)
-        admin_scope = "superadmin" if scope_val == AdminScope.superadmin else "tenant_admin"
-    elif isinstance(principal, ServiceKeyPrincipal):
-        admin_scope = "service_key"
-    elif isinstance(principal, UserPrincipal):
-        admin_scope = "user"
-    else:
-        admin_scope = "superadmin"
+    # Determine tenant deterministically.
+    # Older versions expected `principal.tenant_id`, but newer AdminPrincipal no longer has it.
+    tenant_id = getattr(principal, "tenant_id", None)
+    if tenant_id is None:
+        tenant_id = getattr(getattr(principal, "admin_key", None), "tenant_id", None)
+    # Fall back to request payload (schema requires tenant_id)
+    tenant_id = tenant_id or data.tenant_id
+
+    tenant = _get_tenant(db, tenant_id)
+
+    # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
+    principal_key = getattr(principal, "admin_key", None)
+    principal_scope = getattr(principal_key, "scope", None)
+    # Be resilient to older/newer representations of scope (string vs enum).
+    scope_str = str(principal_scope or "").lower()
+    is_superadmin = (principal_scope == AdminScope.superadmin) or scope_str.endswith("superadmin")
+    if not is_superadmin and data.tenant_id != tenant.id:
+        raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
+
+    _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
+
+    policy = db.exec(
+        select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
+    ).first()
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
 
     # Use tenant_id from the request payload (schema requires it)
     tenant_id = data.tenant_id
