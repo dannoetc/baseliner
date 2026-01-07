@@ -410,7 +410,7 @@ function ViewAllButton({
 export default function DashboardPage() {
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="lg" verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
         <KpiCard tone="devices" title="Devices" value="384" subtitle="30 online, 21 stale" right={<SparkArea />} />
 
         <KpiCard
