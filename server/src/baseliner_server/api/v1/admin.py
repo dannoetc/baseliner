@@ -3334,6 +3334,11 @@ def assign_policy(
     response_model=PolicyAssignTargetResponse,
     tags=["admin"],
 )
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
@@ -3364,7 +3369,8 @@ def assign_policy_target(
     if not is_superadmin and data.tenant_id != tenant.id:
         raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
 
-    _enforce_tenant_active(tenant, admin_scope=_admin_scope_for_principal(principal))
+    admin_scope = _admin_scope_for_principal(principal)
+    _enforce_tenant_active(tenant, admin_scope=admin_scope)
 
     policy = db.exec(
         select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
