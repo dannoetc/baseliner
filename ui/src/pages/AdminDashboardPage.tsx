@@ -251,6 +251,11 @@ export default function AdminDashboardPage() {
   const [tokenNote, setTokenNote] = useState('')
   const [lastToken, setLastToken] = useState<CreateEnrollTokenResponse | null>(null)
 
+  const [installerModalOpen, setInstallerModalOpen] = useState(false)
+  const [installerTtlSeconds, setInstallerTtlSeconds] = useState<string | number>(3600)
+  const [installerDeviceKey, setInstallerDeviceKey] = useState('')
+  const [installerTags, setInstallerTags] = useState('')
+
   const createToken = useMutation({
     mutationFn: async () => {
       if (!effectiveTenantId) throw new Error('Set X-Tenant-ID first')
@@ -266,6 +271,32 @@ export default function AdminDashboardPage() {
       setLastToken(resp)
       setTokenNote('')
       qc.invalidateQueries({ queryKey: ['enrollTokens', effectiveTenantId] })
+    },
+  })
+
+  const generateInstaller = useMutation({
+    mutationFn: async () => {
+      if (!effectiveTenantId) throw new Error('Set X-Tenant-ID first')
+      const payload: any = {}
+      if (typeof installerTtlSeconds === 'number' && installerTtlSeconds > 0)
+        payload.ttl_seconds = installerTtlSeconds
+      if (installerDeviceKey.trim()) payload.device_key = installerDeviceKey.trim()
+      const tags = installerTags
+        .split(',')
+        .map((t) => t.trim())
+        .filter((t) => t)
+      if (tags.length) payload.tags = tags
+
+      return api.generateAgentInstaller(effectiveTenantId, payload)
+    },
+    onSuccess: (blob) => {
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `baseliner-installer-${effectiveTenantId}.zip`
+      link.click()
+      URL.revokeObjectURL(url)
+      setInstallerModalOpen(false)
     },
   })
 
@@ -543,9 +574,19 @@ export default function AdminDashboardPage() {
           <Title order={3} m={0} fz={16} c="#1F2937">
             Enrollment Tokens
           </Title>
-          <Badge variant="light" color="gray">
-            tenant-scoped
-          </Badge>
+          <Group gap="xs">
+            <Button
+              variant="light"
+              size="xs"
+              disabled={!effectiveTenantId}
+              onClick={() => setInstallerModalOpen(true)}
+            >
+              Generate installer
+            </Button>
+            <Badge variant="light" color="gray">
+              tenant-scoped
+            </Badge>
+          </Group>
         </Group>
 
         <Text fz={12} c="dimmed" mb="sm">
@@ -710,6 +751,50 @@ export default function AdminDashboardPage() {
             </Button>
             <Button color="olive" loading={updateGroup.isPending} onClick={() => updateGroup.mutate()}>
               Save
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal
+        opened={installerModalOpen}
+        onClose={() => setInstallerModalOpen(false)}
+        title="Generate installer"
+        centered
+      >
+        <Stack gap="sm">
+          <NumberInput
+            label="Enroll token TTL (seconds)"
+            value={installerTtlSeconds}
+            onChange={setInstallerTtlSeconds}
+            min={60}
+            step={60}
+            clampBehavior="strict"
+          />
+          <TextInput
+            label="Default device key (optional)"
+            placeholder="COMPUTERNAME will be used if blank"
+            value={installerDeviceKey}
+            onChange={(e) => setInstallerDeviceKey(e.currentTarget.value)}
+          />
+          <TextInput
+            label="Tags (comma-separated)"
+            placeholder="env=dev,site=denver"
+            value={installerTags}
+            onChange={(e) => setInstallerTags(e.currentTarget.value)}
+          />
+          {generateInstaller.isError ? <Text c="red">{errText(generateInstaller.error)}</Text> : null}
+          <Group justify="flex-end">
+            <Button variant="light" onClick={() => setInstallerModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              color="olive"
+              loading={generateInstaller.isPending}
+              onClick={() => generateInstaller.mutate()}
+              disabled={!effectiveTenantId}
+            >
+              Download bundle
             </Button>
           </Group>
         </Stack>
