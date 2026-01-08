@@ -73,7 +73,10 @@ def upgrade() -> None:
             sa.text(
                 "INSERT INTO tenants (id, name, is_active) VALUES (:id, :name, TRUE) "
                 "ON CONFLICT (id) DO NOTHING"
-            ).bindparams(id=str(DEFAULT_TENANT_ID), name=DEFAULT_TENANT_NAME)
+            ).bindparams(
+                sa.bindparam("id", value=DEFAULT_TENANT_ID, type_=sa.UUID()),
+                sa.bindparam("name", value=DEFAULT_TENANT_NAME),
+            )
         )
     else:
         # SQLite doesn't support ON CONFLICT on arbitrary constraint names in a uniform way here;
