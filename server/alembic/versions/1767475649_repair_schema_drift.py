@@ -10,6 +10,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
+# Keep as a string constant for readability, but when binding for Postgres UUID columns
+# we must either cast or bind with a UUID type.
 DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
 
 # revision identifiers, used by Alembic.
@@ -41,6 +43,13 @@ def upgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
     dialect = bind.dialect.name
+
+    # For Postgres UUID columns, bind the default tenant id as a UUID-typed parameter
+    # to avoid VARCHAR->UUID DatatypeMismatch errors.
+    if dialect == "postgresql":
+        tid_param = sa.bindparam("tid", value=DEFAULT_TENANT_ID, type_=sa.UUID())
+    else:
+        tid_param = sa.bindparam("tid", value=DEFAULT_TENANT_ID)
 
     # ------------------------------------------------------------------
     # device_groups: ensure column name matches ORM mapping (active)
@@ -77,11 +86,14 @@ def upgrade() -> None:
         insp, "device_auth_tokens", "tenant_id"
     ):
         op.add_column("device_auth_tokens", sa.Column("tenant_id", sa.UUID(), nullable=True))
+
+        # IMPORTANT: bind tenant id as UUID on Postgres to avoid DatatypeMismatch
         op.execute(
             sa.text(
                 "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
-            ).bindparams(tid=DEFAULT_TENANT_ID)
+            ).bindparams(tid_param)
         )
+
         if not has_index(insp, "device_auth_tokens", "ix_device_auth_tokens_tenant_id"):
             op.create_index(
                 "ix_device_auth_tokens_tenant_id",
