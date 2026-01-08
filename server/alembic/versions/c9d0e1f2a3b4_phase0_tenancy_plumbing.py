@@ -54,7 +54,8 @@ def upgrade() -> None:
             "tenants",
             sa.Column("id", sa.UUID(), primary_key=True, nullable=False),
             sa.Column("name", sa.String(length=200), nullable=False),
-            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("1")),
+            # IMPORTANT: PostgreSQL boolean defaults must be TRUE/FALSE, not 1/0.
+            sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.text("true")),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),
