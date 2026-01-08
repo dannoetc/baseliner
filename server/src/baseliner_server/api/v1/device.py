@@ -200,9 +200,31 @@ def get_effective_policy(
     (type,id) for resources.
     """
     snap = compile_effective_policy(db, device)
+
+    # Determine a primary policy identity for clients that expect a single
+    # policy_id/policy_name (e.g., the agent). The effective policy may be
+    # composed from multiple sources; we pick the highest-priority source.
+    sources = (snap.meta or {}).get("sources") or []
+    primary_policy_id = None
+    primary_policy_name = None
+    if sources:
+        try:
+            primary = sorted(
+                sources,
+                key=lambda s: (
+                    s.get("priority", 0),
+                    (s.get("target_type") or ""),
+                    (s.get("policy_name") or ""),
+                ),
+            )[0]
+        except Exception:
+            primary = sources[0]
+        primary_policy_id = primary.get("policy_id")
+        primary_policy_name = primary.get("policy_name")
+
     eff = EffectivePolicyResponse(
-        policy_id=None,
-        policy_name=None,
+        policy_id=primary_policy_id,
+        policy_name=primary_policy_name,
         schema_version="1",
         mode=snap.mode,
         document=snap.policy,
