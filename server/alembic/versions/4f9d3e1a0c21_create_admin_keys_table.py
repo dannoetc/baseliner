@@ -29,11 +29,21 @@ def upgrade() -> None:
 
     created_at_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
 
-    adminscope = sa.Enum("superadmin", "tenant_admin", name="adminscope")
+    # IMPORTANT:
+    # We explicitly create the PostgreSQL enum with checkfirst=True below.
+    # Set create_type=False so SQLAlchemy does NOT try to auto-create the enum
+    # again during table creation (which can raise DuplicateObject).
+    adminscope = sa.Enum(
+        "superadmin",
+        "tenant_admin",
+        name="adminscope",
+        create_type=False,
+    )
 
     # On PostgreSQL, ensure the ENUM exists; on SQLite it becomes a CHECK constraint.
     if dialect == "postgresql":
-        adminscope.create(bind, checkfirst=True)
+        # Create the enum type if it doesn't exist.
+        sa.Enum("superadmin", "tenant_admin", name="adminscope").create(bind, checkfirst=True)
 
     op.create_table(
         "admin_keys",
@@ -64,5 +74,5 @@ def downgrade() -> None:
     op.drop_table("admin_keys")
 
     if dialect == "postgresql":
-        adminscope = sa.Enum("superadmin", "tenant_admin", name="adminscope")
-        adminscope.drop(bind, checkfirst=True)
+        # Drop the enum type if it exists (checkfirst prevents errors).
+        sa.Enum("superadmin", "tenant_admin", name="adminscope").drop(bind, checkfirst=True)

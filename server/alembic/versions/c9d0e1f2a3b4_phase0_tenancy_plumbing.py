@@ -48,6 +48,11 @@ def upgrade() -> None:
     insp = sa.inspect(bind)
     dialect = bind.dialect.name
 
+    # Typed bindparams for Postgres UUIDs (prevents VARCHAR/UUID mismatch)
+    tid_uuid_param = sa.bindparam("tid", value=DEFAULT_TENANT_ID, type_=sa.UUID())
+    id_uuid_param = sa.bindparam("id", value=DEFAULT_TENANT_ID, type_=sa.UUID())
+    name_param = sa.bindparam("name", value=DEFAULT_TENANT_NAME)
+
     # 1) Tenants table
     if not _has_table(insp, "tenants"):
         op.create_table(
@@ -73,10 +78,7 @@ def upgrade() -> None:
             sa.text(
                 "INSERT INTO tenants (id, name, is_active) VALUES (:id, :name, TRUE) "
                 "ON CONFLICT (id) DO NOTHING"
-            ).bindparams(
-                sa.bindparam("id", value=DEFAULT_TENANT_ID, type_=sa.UUID()),
-                sa.bindparam("name", value=DEFAULT_TENANT_NAME),
-            )
+            ).bindparams(id_uuid_param, name_param)
         )
     else:
         # SQLite doesn't support ON CONFLICT on arbitrary constraint names in a uniform way here;
@@ -117,11 +119,18 @@ def upgrade() -> None:
 
         # Backfill existing rows to default tenant.
         try:
-            op.execute(
-                sa.text(
-                    f"UPDATE {table_name} SET tenant_id = :tid WHERE tenant_id IS NULL"
-                ).bindparams(tid=str(DEFAULT_TENANT_ID))
-            )
+            if dialect == "postgresql":
+                op.execute(
+                    sa.text(
+                        f"UPDATE {table_name} SET tenant_id = :tid WHERE tenant_id IS NULL"
+                    ).bindparams(tid_uuid_param)
+                )
+            else:
+                op.execute(
+                    sa.text(
+                        f"UPDATE {table_name} SET tenant_id = :tid WHERE tenant_id IS NULL"
+                    ).bindparams(tid=str(DEFAULT_TENANT_ID))
+                )
         except Exception:
             # Some SQLite edge cases can hit tables without rows / peculiar states during test runs.
             pass
