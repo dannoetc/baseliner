@@ -3328,7 +3328,7 @@ def assign_policy(
     "/admin/assign-policy-target",
     response_model=PolicyAssignTargetResponse,
     tags=["admin"],
-
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
