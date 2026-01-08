@@ -7,12 +7,12 @@ Create Date: 2025-02-03
 
 from __future__ import annotations
 
+import uuid
+
 import sqlalchemy as sa
 from alembic import op
 
-# Keep as a string constant for readability, but when binding for Postgres UUID columns
-# we must either cast or bind with a UUID type.
-DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
+DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 # revision identifiers, used by Alembic.
 revision = "1767475649"
@@ -44,13 +44,6 @@ def upgrade() -> None:
     insp = sa.inspect(bind)
     dialect = bind.dialect.name
 
-    # For Postgres UUID columns, bind the default tenant id as a UUID-typed parameter
-    # to avoid VARCHAR->UUID DatatypeMismatch errors.
-    if dialect == "postgresql":
-        tid_param = sa.bindparam("tid", value=DEFAULT_TENANT_ID, type_=sa.UUID())
-    else:
-        tid_param = sa.bindparam("tid", value=DEFAULT_TENANT_ID)
-
     # ------------------------------------------------------------------
     # device_groups: ensure column name matches ORM mapping (active)
     # ------------------------------------------------------------------
@@ -71,11 +64,16 @@ def upgrade() -> None:
                     "device_groups",
                     sa.Column("active", sa.Boolean(), nullable=False, server_default=default_true),
                 )
-                op.execute("UPDATE device_groups SET active = true")
+                # Use dialect-appropriate boolean literal
+                if dialect == "sqlite":
+                    op.execute(sa.text("UPDATE device_groups SET active = 1"))
+                else:
+                    op.execute(sa.text("UPDATE device_groups SET active = true"))
+
         # Recreate tenant/active index to match the active column name
         index_name = "ix_device_groups_tenant_id_active"
         if has_index(insp, "device_groups", index_name):
-            op.execute(f"DROP INDEX IF EXISTS {index_name}")
+            op.execute(sa.text(f"DROP INDEX IF EXISTS {index_name}"))
         op.create_index(index_name, "device_groups", ["tenant_id", "active"], unique=False)
 
     # ------------------------------------------------------------------
@@ -87,12 +85,19 @@ def upgrade() -> None:
     ):
         op.add_column("device_auth_tokens", sa.Column("tenant_id", sa.UUID(), nullable=True))
 
-        # IMPORTANT: bind tenant id as UUID on Postgres to avoid DatatypeMismatch
-        op.execute(
-            sa.text(
-                "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
-            ).bindparams(tid_param)
-        )
+        if dialect == "postgresql":
+            # IMPORTANT: cast bind to UUID so psycopg doesn't treat it as VARCHAR
+            op.execute(
+                sa.text(
+                    "UPDATE device_auth_tokens SET tenant_id = (:tid)::uuid WHERE tenant_id IS NULL"
+                ).bindparams(tid=str(DEFAULT_TENANT_ID))
+            )
+        else:
+            op.execute(
+                sa.text(
+                    "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
+                ).bindparams(tid=str(DEFAULT_TENANT_ID))
+            )
 
         if not has_index(insp, "device_auth_tokens", "ix_device_auth_tokens_tenant_id"):
             op.create_index(
@@ -101,6 +106,7 @@ def upgrade() -> None:
                 ["tenant_id"],
                 unique=False,
             )
+
         if dialect == "postgresql":
             op.alter_column("device_auth_tokens", "tenant_id", nullable=False)
             try:
@@ -113,7 +119,6 @@ def upgrade() -> None:
                     ondelete="RESTRICT",
                 )
             except Exception:
-                # If the FK already exists, keep going.
                 pass
 
     # ------------------------------------------------------------------
@@ -165,7 +170,13 @@ def upgrade() -> None:
                     server_default=default_true,
                 ),
             )
-            op.execute(sa.text("UPDATE policy_assignments SET active = true WHERE active IS NULL"))
+            if dialect == "sqlite":
+                op.execute(sa.text("UPDATE policy_assignments SET active = 1 WHERE active IS NULL"))
+            else:
+                op.execute(
+                    sa.text("UPDATE policy_assignments SET active = true WHERE active IS NULL")
+                )
+
             if dialect == "sqlite":
                 with op.batch_alter_table("policy_assignments") as batch:
                     batch.alter_column(
