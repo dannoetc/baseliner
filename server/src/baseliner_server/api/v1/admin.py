@@ -4757,6 +4757,7 @@ def list_devices(
             DeviceSummary(
                 id=str(d.id),
                 device_key=d.device_key,
+                tenant_id=str(d.tenant_id) if d.tenant_id is not None else None,
                 status=_status(d.status),
                 deleted_at=d.deleted_at,
                 deleted_reason=d.deleted_reason,
