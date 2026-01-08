@@ -323,10 +323,13 @@ export const api = {
   },
 
   assignPolicyTarget: (payload: PolicyAssignTargetRequest) => {
-    return apiFetch<any>('/api/v1/assign-policy-target', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    })
+    const body = JSON.stringify(payload)
+    return apiFetch<any>('/api/v1/admin/assign-policy-target', { method: 'POST', body }).catch(
+      (err: ApiError) => {
+        if (err?.status !== 404) throw err
+        return apiFetch<any>('/api/v1/assign-policy-target', { method: 'POST', body })
+      }
+    )
   },
 
 

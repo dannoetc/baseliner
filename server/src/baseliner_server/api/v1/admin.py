@@ -1,7 +1,10 @@
 import hashlib
+import io
 import secrets
 import uuid
+import zipfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path as FilePath
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
@@ -13,6 +16,7 @@ from starlette.requests import Request
 from baseliner_server.api.deps import (
     _SERVICE_API_KEY_PREFIX,
     _enforce_tenant_active,
+    _get_tenant,
     generate_service_api_key_token,
     get_admin_key,
     get_db,
@@ -25,6 +29,7 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
+from baseliner_server.core.config import settings
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -73,6 +78,7 @@ from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
     AssignPolicyResponse,
     ClearAssignmentsResponse,
+    CreateAgentInstallerRequest,
     CreateEnrollTokenRequest,
     CreateEnrollTokenResponse,
     DeactivateDeviceResponse,
@@ -187,7 +193,9 @@ from baseliner_server.services.script_library import (
 router = APIRouter(tags=["admin"])
 
 
-def _compute_enroll_token_expires_at(payload: CreateEnrollTokenRequest) -> datetime | None:
+def _compute_enroll_token_expires_at(
+    payload: CreateEnrollTokenRequest | CreateAgentInstallerRequest,
+) -> datetime | None:
     # expires_at wins if explicitly provided.
     if payload.expires_at is not None:
         return payload.expires_at
@@ -206,6 +214,55 @@ def _compute_enroll_token_expires_at(payload: CreateEnrollTokenRequest) -> datet
     if ttl <= 0:
         return None
     return utcnow() + timedelta(seconds=ttl)
+
+
+def _load_installer_script() -> str:
+    repo_root = FilePath(__file__).resolve().parents[5]
+    installer_path = repo_root / "agent" / "packaging" / "Install-BaselinerAgent.ps1"
+    if installer_path.is_file():
+        return installer_path.read_text(encoding="utf-8")
+    return (
+        "# Placeholder installer script. Original file not found.\n"
+        'Write-Host "Install-BaselinerAgent.ps1 not bundled in this environment."\n'
+    )
+
+
+def _render_install_wrapper() -> str:
+    return (
+        '$ErrorActionPreference = "Stop"\n'
+        "$PSScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
+        '$Installer = Join-Path $PSScriptRoot "Install-BaselinerAgent.ps1"\n'
+        '$Config = Join-Path $PSScriptRoot "agent.toml"\n'
+        "$ServerUrl = (Get-Content $Config | Select-String -Pattern '^server_url').Line.Split('\"')[1]\n"
+        "$EnrollToken = (Get-Content $Config | Select-String -Pattern '^enroll_token').Line.Split('\"')[1]\n"
+        "& $Installer -ServerUrl $ServerUrl -EnrollToken $EnrollToken\n"
+    )
+
+
+def _render_agent_toml(
+    payload: CreateAgentInstallerRequest,
+    *,
+    server_url: str,
+    tenant_id: uuid.UUID,
+    enroll_token: str,
+) -> str:
+    lines = [
+        f'server_url = "{server_url}"',
+        f'tenant_id = "{tenant_id}"',
+        f'enroll_token = "{enroll_token}"',
+    ]
+    if payload.poll_interval_seconds is not None:
+        lines.append(f"poll_interval_seconds = {int(payload.poll_interval_seconds)}")
+    if payload.heartbeat_interval_seconds is not None:
+        lines.append(f"heartbeat_interval_seconds = {int(payload.heartbeat_interval_seconds)}")
+    if payload.jitter_seconds is not None:
+        lines.append(f"jitter_seconds = {int(payload.jitter_seconds)}")
+    if payload.device_key:
+        lines.append(f'device_key = "{payload.device_key}"')
+    if payload.tags:
+        tag_list = ", ".join(f'"{t}"' for t in payload.tags)
+        lines.append(f"tags = [{tag_list}]")
+    return "\n".join(lines) + "\n"
 
 
 def _status(v: Any) -> Optional[str]:
@@ -2815,6 +2872,71 @@ def create_admin_key(
 
 
 @router.post(
+    "/admin/tenants/{tenant_id}/agent-installer",
+)
+def create_agent_installer(
+    request: Request,
+    payload: CreateAgentInstallerRequest,
+    tenant_id: uuid.UUID = Path(..., description="Tenant UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    admin_key: AdminKey = Depends(get_admin_key),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> Response:
+    scope_val = getattr(admin_key, "scope", AdminScope.tenant_admin)
+    scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
+    if scope != AdminScope.superadmin and tenant_id != admin_key.tenant_id:
+        raise HTTPException(status_code=403, detail="Insufficient admin scope")
+
+    tenant = _get_tenant(db.db, tenant_id)
+    _enforce_tenant_active(tenant, admin_scope=scope.value)
+
+    raw = secrets.token_urlsafe(24)
+    tok = EnrollToken(
+        tenant_id=tenant_id,
+        token_hash=hash_token(raw),
+        created_at=utcnow(),
+        expires_at=_compute_enroll_token_expires_at(payload),
+        used_at=None,
+        revoked_at=None,
+        issued_by_admin_key_id=getattr(admin_key, "id", None),
+    )
+    db.add(tok)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="agent_installer.create",
+        target_type="enroll_token",
+        target_id=str(tok.id),
+        data={
+            "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
+            "tenant_id": str(tenant.id),
+        },
+    )
+    db.commit()
+
+    server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    agent_toml = _render_agent_toml(
+        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=raw
+    )
+    installer_script = _load_installer_script()
+    wrapper_script = _render_install_wrapper()
+
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("agent.toml", agent_toml)
+        zf.writestr("Install-BaselinerAgent.ps1", installer_script)
+        zf.writestr("install-tenant.ps1", wrapper_script)
+
+    headers = {"Content-Disposition": f'attachment; filename="baseliner-agent-{tenant_id}.zip"'}
+    return Response(content=bundle.getvalue(), media_type="application/zip", headers=headers)
+
+
+@router.post(
     "/admin/enroll-tokens",
     response_model=CreateEnrollTokenResponse,
 )
@@ -3207,6 +3329,11 @@ def assign_policy(
     response_model=PolicyAssignTargetResponse,
     tags=["admin"],
 )
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
@@ -3227,8 +3354,7 @@ def assign_policy_target(
     # Fall back to request payload (schema requires tenant_id)
     tenant_id = tenant_id or data.tenant_id
 
-    tenant_ctx = TenantContext(db, tenant_id)
-    tenant = tenant_ctx.tenant
+    tenant = _get_tenant(db, tenant_id)
 
     # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
     principal_key = getattr(principal, "admin_key", None)
@@ -3239,11 +3365,12 @@ def assign_policy_target(
     if not is_superadmin and data.tenant_id != tenant.id:
         raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
 
-    _enforce_tenant_active(tenant)
+    admin_scope = _admin_scope_for_principal(principal)
+    _enforce_tenant_active(tenant, admin_scope=admin_scope)
 
-    policy = db.exec(
+    policy = db.scalar(
         select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
-    ).first()
+    )
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -3254,25 +3381,25 @@ def assign_policy_target(
 
     created = False
     if data.device_key:
-        device = db.exec(
+        device = db.scalar(
             select(Device).where(
                 Device.tenant_id == tenant.id,
                 Device.device_key == data.device_key,
                 Device.status == DeviceStatus.active,
             )
-        ).first()
+        )
         if not device:
             raise HTTPException(status_code=404, detail="Device not found")
 
         target_type = "device"
         target_id = device.id
-        existing = db.exec(
+        existing = db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.tenant_id == tenant.id,
                 PolicyAssignment.policy_id == policy.id,
                 PolicyAssignment.device_id == device.id,
             )
-        ).first()
+        )
         if existing:
             assignment = existing
         else:
@@ -3288,13 +3415,13 @@ def assign_policy_target(
         group = _get_device_group_or_404(db, tenant, data.group_id)
         target_type = "device_group"
         target_id = group.id
-        existing = db.exec(
+        existing = db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.tenant_id == tenant.id,
                 PolicyAssignment.policy_id == policy.id,
                 PolicyAssignment.group_id == group.id,
             )
-        ).first()
+        )
         if existing:
             assignment = existing
         else:
