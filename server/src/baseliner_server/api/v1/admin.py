@@ -3342,50 +3342,38 @@ def assign_policy_target(
 
     # Determine tenant deterministically.
     # Older versions expected `principal.tenant_id`, but newer AdminPrincipal no longer has it.
-    tenant_id = getattr(principal, "tenant_id", None)
-    if tenant_id is None:
-        tenant_id = getattr(getattr(principal, "admin_key", None), "tenant_id", None)
-    # Fall back to request payload (schema requires tenant_id)
-    tenant_id = tenant_id or data.tenant_id
-
-    tenant = _get_tenant(db, tenant_id)
-
-    # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
     principal_key = getattr(principal, "admin_key", None)
     principal_scope = getattr(principal_key, "scope", None)
     # Be resilient to older/newer representations of scope (string vs enum).
     scope_str = str(principal_scope or "").lower()
     is_superadmin = (principal_scope == AdminScope.superadmin) or scope_str.endswith("superadmin")
-    if not is_superadmin and data.tenant_id != tenant.id:
+
+    tenant_id = getattr(principal, "tenant_id", None)
+    if tenant_id is None:
+        tenant_id = getattr(principal_key, "tenant_id", None)
+    # Superadmins can target any tenant; honor the request payload.
+    if is_superadmin:
+        tenant_id = data.tenant_id
+    # Fall back to request payload (schema requires tenant_id)
+    tenant_id = tenant_id or data.tenant_id
+
+    tenant_row = _get_tenant(db, tenant_id)
+
+    # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
+    if not is_superadmin and data.tenant_id != tenant_row.id:
         raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
 
     admin_scope = _admin_scope_for_principal(principal)
-    _enforce_tenant_active(tenant, admin_scope=admin_scope)
-
-    policy = db.scalar(
-        select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
-    )
-    if not policy:
-        raise HTTPException(status_code=404, detail="Policy not found")
-
-    # Use tenant_id from the request payload (schema requires it)
-    tenant_id = data.tenant_id
-
-    # Look up tenant and ensure active
-    tenant_row = db.get(Tenant, tenant_id)
-    if tenant_row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
-
     _enforce_tenant_active(tenant_row, admin_scope=admin_scope)
 
     # Build tenant context and tenant-scoped session and attach to request.state
-    tenant_ctx = TenantContext(id=tenant_id, admin_scope=admin_scope)
+    tenant_ctx = TenantContext(id=tenant_row.id, admin_scope=admin_scope)
     scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
     request.state.tenant_context = tenant_ctx
     request.state.scoped_session = scoped_db
 
     # RBAC: ensure caller may administer this tenant
-    assert_tenant_admin_or_owner(principal, tenant_id)
+    assert_tenant_admin_or_owner(principal, tenant_row.id)
 
     # Resolve policy by name within the tenant
     policy = scoped_db.scalar(select(Policy).where(Policy.name == data.policy_name))
@@ -3398,9 +3386,11 @@ def assign_policy_target(
 
     # If device_key provided -> device assignment path
     if data.device_key:
-        device = db.scalar(
+        device = scoped_db.scalar(
             select(Device).where(
-                Device.device_key == data.device_key, Device.status == DeviceStatus.active
+                Device.device_key == data.device_key,
+                Device.tenant_id == tenant_row.id,
+                Device.status == DeviceStatus.active,
             )
         )
         if not device:
@@ -3408,7 +3398,7 @@ def assign_policy_target(
 
         target_type = "device"
         target_id = device.id
-        existing = db.scalar(
+        existing = scoped_db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.policy_id == policy.id, PolicyAssignment.device_id == device.id
             )
@@ -3435,10 +3425,10 @@ def assign_policy_target(
 
     # Otherwise group assignment path (schema enforces one-of)
     else:
-        group = _get_device_group_or_404(db, tenant, data.group_id)
+        group = _get_device_group_or_404(db, tenant_row, data.group_id)
         target_type = "device_group"
         target_id = group.id
-        existing = db.scalar(
+        existing = scoped_db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.policy_id == policy.id, PolicyAssignment.group_id == group.id
             )
