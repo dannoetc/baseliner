@@ -3339,6 +3339,11 @@ def assign_policy(
     response_model=PolicyAssignTargetResponse,
     tags=["admin"],
 )
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
 def assign_policy_target(
     request: Request,
     data: PolicyAssignTargetRequest,
@@ -3372,9 +3377,9 @@ def assign_policy_target(
     admin_scope = _admin_scope_for_principal(principal)
     _enforce_tenant_active(tenant, admin_scope=admin_scope)
 
-    policy = db.exec(
+    policy = db.scalar(
         select(Policy).where(Policy.tenant_id == tenant.id, Policy.name == data.policy_name)
-    ).first()
+    )
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
@@ -3408,7 +3413,7 @@ def assign_policy_target(
 
     # If device_key provided -> device assignment path
     if data.device_key:
-        device = scoped_db.scalar(
+        device = db.scalar(
             select(Device).where(
                 Device.device_key == data.device_key, Device.status == DeviceStatus.active
             )
@@ -3416,12 +3421,13 @@ def assign_policy_target(
         if not device:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
 
-        existing = scoped_db.scalar(
+        target_type = "device"
+        target_id = device.id
+        existing = db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.policy_id == policy.id, PolicyAssignment.device_id == device.id
             )
         )
-
         if existing:
             assignment = existing
             created = False
@@ -3444,16 +3450,14 @@ def assign_policy_target(
 
     # Otherwise group assignment path (schema enforces one-of)
     else:
-        group = scoped_db.scalar(select(DeviceGroup).where(DeviceGroup.id == data.group_id))
-        if not group:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Group not found")
-
-        existing = scoped_db.scalar(
+        group = _get_device_group_or_404(db, tenant, data.group_id)
+        target_type = "device_group"
+        target_id = group.id
+        existing = db.scalar(
             select(PolicyAssignment).where(
                 PolicyAssignment.policy_id == policy.id, PolicyAssignment.group_id == group.id
             )
         )
-
         if existing:
             assignment = existing
             created = False
