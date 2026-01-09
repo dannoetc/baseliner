@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """End-to-end repro + verification for agent no_policy_assigned bug."""
+
 from __future__ import annotations
 
 import argparse
