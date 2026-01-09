@@ -3,11 +3,11 @@ services:
     image: postgres:16
     container_name: baseliner-db
     environment:
-      POSTGRES_USER: baseliner
-      POSTGRES_PASSWORD: baseliner
-      POSTGRES_DB: baseliner
+      POSTGRES_USER: ${POSTGRES_USER:-baseliner}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-baseliner}
+      POSTGRES_DB: ${POSTGRES_DB:-baseliner}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - baseliner_pg:/var/lib/postgresql/data
     healthcheck:
@@ -26,7 +26,7 @@ services:
         condition: service_healthy
     environment:
       # Inside compose network, Postgres is reachable at hostname "db".
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-baseliner}:${POSTGRES_PASSWORD:-baseliner}@db:5432/${POSTGRES_DB:-baseliner}}
       BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
