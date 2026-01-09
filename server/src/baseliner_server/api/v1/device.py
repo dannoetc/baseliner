@@ -241,15 +241,6 @@ def get_effective_policy(
     inm = request.headers.get("if-none-match")
     cache_hit = bool(inm and _etag_matches(inm, etag))
     response.headers["X-Baseliner-Cache"] = "hit" if cache_hit else "miss"
-
-    # Return both an envelope and flattened fields for compatibility.
-    return DevicePolicyEnvelopeResponse(
-        effective_policy=eff,
-        policy_id=eff.policy_id,
-        policy_name=eff.policy_name,
-        schema_version=eff.schema_version,
-        mode=eff.mode,
-        document=eff.document,
         effective_policy_hash=eff.effective_policy_hash,
         sources=eff.sources,
         compile=eff.compile,
