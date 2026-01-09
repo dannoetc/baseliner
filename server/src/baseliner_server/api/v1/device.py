@@ -241,10 +241,8 @@ def get_effective_policy(
     inm = request.headers.get("if-none-match")
     cache_hit = bool(inm and _etag_matches(inm, etag))
     response.headers["X-Baseliner-Cache"] = "hit" if cache_hit else "miss"
-        effective_policy_hash=eff.effective_policy_hash,
-        sources=eff.sources,
-        compile=eff.compile,
-    )
+
+    return eff
 
 
 @router.get(
