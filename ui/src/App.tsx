@@ -8,11 +8,10 @@ import PolicyDetailPage from './pages/PolicyDetailPage'
 import DashboardPage from './pages/DashboardPage'
 import RunsPage from './pages/RunsPage'
 import ReportsPage from './pages/ReportsPage'
-import ScriptLibraryPage from './pages/ScriptLibraryPage'
 import SettingsPage from './pages/SettingsPage'
-import SoftwareLibraryPage from './pages/SoftwareLibraryPage'
 import AdminDashboardPage from './pages/AdminDashboardPage'
 import Shell from './layout/Shell'
+import LibraryCenterPage from './pages/LibraryCenterPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const session = loadSession()
@@ -38,8 +37,9 @@ export default function App() {
         <Route path="policies" element={<PoliciesPage />} />
         <Route path="policies/:policyId" element={<PolicyDetailPage />} />
         <Route path="runs" element={<RunsPage />} />
-        <Route path="software-library" element={<SoftwareLibraryPage />} />
-        <Route path="script-library" element={<ScriptLibraryPage />} />
+        <Route path="library" element={<LibraryCenterPage />} />
+        <Route path="software-library" element={<Navigate to="/library?tab=software" replace />} />
+        <Route path="script-library" element={<Navigate to="/library?tab=scripts" replace />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
         {/* Not in navbar yet: visit /admin-dashboard */}
