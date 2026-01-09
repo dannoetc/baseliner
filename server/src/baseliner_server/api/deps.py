@@ -390,7 +390,21 @@ def get_scoped_session(
         token_h = hash_token(token)
         tok = db.scalar(select(DeviceAuthToken).where(DeviceAuthToken.token_hash == token_h))
         if tok is not None:
-            tenant_id = getattr(tok, "tenant_id", None)
+            token_tenant_id = getattr(tok, "tenant_id", None)
+            device_tenant_id = None
+            if getattr(tok, "device_id", None):
+                dev = db.get(Device, tok.device_id)
+                device_tenant_id = getattr(dev, "tenant_id", None) if dev is not None else None
+
+                if dev is not None and device_tenant_id is None and token_tenant_id is not None:
+                    dev.tenant_id = token_tenant_id
+                    db.add(dev)
+
+                if device_tenant_id is not None and token_tenant_id != device_tenant_id:
+                    tok.tenant_id = device_tenant_id
+                    db.add(tok)
+
+            tenant_id = device_tenant_id or token_tenant_id
         else:
             dev = db.scalar(
                 select(Device).where(
