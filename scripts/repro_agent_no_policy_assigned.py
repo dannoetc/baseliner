@@ -327,7 +327,7 @@ def main() -> None:
     device_token = enroll_info["device_token"]
     print(f"Device enrolled: device_id={device_id} device_key={DEVICE_KEY}")
 
-    policy_id = upsert_policy(tenant_admin, tenant_id)
+    upsert_policy(tenant_admin, tenant_id)
     assign_policy_to_device(tenant_admin, tenant_id, device_id)
 
     admin_views = verify_admin_debug(tenant_admin, tenant_id, device_id)
