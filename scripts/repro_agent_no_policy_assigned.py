@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Repro script for agent reporting no_policy_assigned despite admin assignments."""
-
 from __future__ import annotations
 
 import hashlib
@@ -224,7 +223,11 @@ def verify_admin_debug(tenant_admin: ApiClient, tenant_id: str, device_id: str) 
     )
     assert_status(debug_resp, {200})
 
-    sources = debug_resp.data.get("effective_policy", {}).get("sources", []) or []
+    sources = (
+        debug_resp.data.get("effective_policy", {})
+        .get("sources", [])
+        or []
+    )
     if not any(s.get("policy_name") == POLICY_NAME for s in sources):
         die(f"Admin debug did not show policy assignment sources: {sources}")
 
@@ -244,9 +247,7 @@ def fetch_agent_policy(device_token: str) -> dict[str, Any]:
     return {"status": resp.status_code, "data": data, "headers": resp.headers}
 
 
-def submit_agent_report(
-    device_token: str, policy_snapshot: dict[str, Any], summary: dict[str, Any]
-):
+def submit_agent_report(device_token: str, policy_snapshot: dict[str, Any], summary: dict[str, Any]):
     agent = ApiClient(BASE_URL, headers={"Authorization": f"Bearer {device_token}"})
     resp = agent.post(
         "/api/v1/device/reports",
