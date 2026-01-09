@@ -74,7 +74,21 @@ def enroll(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
 
     # Create or update device
-    device = scoped_db.scalar(select(Device).where(Device.device_key == payload.device_key))
+    device = db.scalar(
+        select(Device)
+        .where(Device.device_key == payload.device_key, Device.tenant_id == tenant_id)
+        .with_for_update()
+    )
+    if device is None:
+        legacy_device = db.scalar(
+            select(Device)
+            .where(Device.device_key == payload.device_key, Device.tenant_id.is_(None))
+            .with_for_update()
+        )
+        if legacy_device is not None:
+            legacy_device.tenant_id = tenant_id
+            db.add(legacy_device)
+            device = legacy_device
 
     if device is not None and getattr(device, "tenant_id", None) != tenant_id:
         record_enroll_attempt(outcome="fail", reason="other")

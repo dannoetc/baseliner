@@ -205,27 +205,23 @@ def get_effective_policy(
     # policy_id/policy_name (e.g., the agent). The effective policy may be
     # composed from multiple sources; we pick the highest-priority source.
     sources = (snap.meta or {}).get("sources") or []
-    primary_policy_id = None
-    primary_policy_name = None
-    if sources:
-        try:
-            primary = sorted(
-                sources,
-                key=lambda s: (
-                    s.get("priority", 0),
-                    (s.get("target_type") or ""),
-                    (s.get("policy_name") or ""),
-                ),
-            )[0]
-        except Exception:
-            primary = sources[0]
-        primary_policy_id = primary.get("policy_id")
-        primary_policy_name = primary.get("policy_name")
+    primary = sources[0] if isinstance(sources, list) and sources else None
+    primary_policy_id = (
+        str(primary.get("policy_id")) if primary and primary.get("policy_id") else None
+    )
+    primary_policy_name = (
+        str(primary.get("policy_name")) if primary and primary.get("policy_name") else None
+    )
+    primary_schema_version = (
+        str(primary.get("schema_version"))
+        if primary and primary.get("schema_version") is not None
+        else "1"
+    )
 
     eff = EffectivePolicyResponse(
         policy_id=primary_policy_id,
         policy_name=primary_policy_name,
-        schema_version="1",
+        schema_version=primary_schema_version,
         mode=snap.mode,
         document=snap.policy,
         effective_policy_hash=str(snap.meta.get("effective_hash") or ""),
