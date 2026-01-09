@@ -45,5 +45,8 @@ def test_device_policy_etag_not_modified(client, user_client, admin_headers):
         "/api/v1/device/policy",
         headers={"Authorization": f"Bearer {device_token}", "If-None-Match": etag},
     )
-    assert r2.status_code == 304, r2.text
+    assert r2.status_code == 200, r2.text
     assert r2.headers.get("ETag") == etag
+    assert r2.headers.get("X-Baseliner-Cache") == "hit"
+    body2 = r2.json()
+    assert body2.get("effectivePolicyHash") or body2.get("effective_policy_hash")

@@ -4180,6 +4180,8 @@ def debug_device_bundle(
     device_summary = DeviceSummary(
         id=str(device.id),
         device_key=device.device_key,
+        tenant_id=str(device.tenant_id) if device.tenant_id is not None else None,
+        tenant_id=str(device.tenant_id) if device.tenant_id is not None else None,
         status=_status(device.status),
         deleted_at=device.deleted_at,
         deleted_reason=device.deleted_reason,
