@@ -879,6 +879,9 @@ export default function PolicyDetailPage() {
                 <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
                   Add from library…
                 </Button>
+                <Button variant="default" onClick={() => nav('/library?tab=software')}>
+                  Manage library
+                </Button>
               </Group>
 
               {jsonError ? (
