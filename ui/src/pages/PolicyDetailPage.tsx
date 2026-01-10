@@ -617,6 +617,10 @@ export default function PolicyDetailPage() {
     if (!q.isLoading && q.isError) setStatus(JSON.stringify(q.error, null, 2))
   }, [isNew, q.error, q.isError, q.isLoading])
 
+  // FIX: avoid hooks-after-early-return. Compute selectedResource without useMemo.
+  const selectedResource =
+    resources.find((resource) => resource.resource_id === selectedResourceId) || null
+
   if (!isNew && q.isLoading) return <Text>Loading…</Text>
   if (!isNew && q.isError) return <Text>{JSON.stringify(q.error)}</Text>
 
@@ -876,11 +880,6 @@ export default function PolicyDetailPage() {
     )
   }
 
-  const selectedResource = useMemo(
-    () => resources.find((resource) => resource.resource_id === selectedResourceId) || null,
-    [resources, selectedResourceId]
-  )
-
   const resourceSubtitle = (
     resource: WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource
   ) => {
@@ -1105,8 +1104,6 @@ export default function PolicyDetailPage() {
               </SimpleGrid>
             </Stack>
           </Tabs.Panel>
-
-
 
           <Tabs.Panel value="targets" pt="md">
             <Stack gap="md">
