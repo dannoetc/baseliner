@@ -8,14 +8,18 @@ import SoftwareLibraryPicker from './SoftwareLibraryPicker'
 const mocks = vi.hoisted(() => ({
   listGlobalSoftwareLibrary: vi.fn(),
   listTenantSoftwareLibrary: vi.fn(),
-  getSoftwareLibraryItem: vi.fn()
+  getSoftwareLibraryItem: vi.fn(),
+  listScriptLibraryItems: vi.fn(),
+  getScriptLibraryItem: vi.fn()
 }))
 
 vi.mock('../../lib/api', () => ({
   api: {
     listGlobalSoftwareLibrary: mocks.listGlobalSoftwareLibrary,
     listTenantSoftwareLibrary: mocks.listTenantSoftwareLibrary,
-    getSoftwareLibraryItem: mocks.getSoftwareLibraryItem
+    getSoftwareLibraryItem: mocks.getSoftwareLibraryItem,
+    listScriptLibraryItems: mocks.listScriptLibraryItems,
+    getScriptLibraryItem: mocks.getScriptLibraryItem
   }
 }))
 
@@ -31,7 +35,12 @@ function renderPicker() {
   return render(
     <QueryClientProvider client={client}>
       <MantineProvider>
-        <SoftwareLibraryPicker opened onClose={() => {}} onAdd={vi.fn()} />
+        <SoftwareLibraryPicker
+          opened
+          onClose={() => {}}
+          onAddSoftware={vi.fn()}
+          onAddScript={vi.fn()}
+        />
       </MantineProvider>
     </QueryClientProvider>
   )
@@ -42,6 +51,8 @@ afterEach(() => {
   mocks.listGlobalSoftwareLibrary.mockReset()
   mocks.listTenantSoftwareLibrary.mockReset()
   mocks.getSoftwareLibraryItem.mockReset()
+  mocks.listScriptLibraryItems.mockReset()
+  mocks.getScriptLibraryItem.mockReset()
 })
 
 const baseItem = {
@@ -70,6 +81,7 @@ describe('SoftwareLibraryPicker', () => {
     mocks.getSoftwareLibraryItem.mockResolvedValue({
       item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
     })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
     renderPicker()
 
@@ -85,6 +97,7 @@ describe('SoftwareLibraryPicker', () => {
     mocks.getSoftwareLibraryItem.mockResolvedValue({
       item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: '' }
     })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
     renderPicker()
 
@@ -103,6 +116,7 @@ describe('SoftwareLibraryPicker', () => {
     mocks.getSoftwareLibraryItem.mockResolvedValue({
       item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
     })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
     renderPicker()
 
@@ -121,6 +135,7 @@ describe('SoftwareLibraryPicker', () => {
     mocks.getSoftwareLibraryItem.mockResolvedValue({
       item: { ...wingetItem, detect_script: null, ps_script: null, ps_uninstall_script: null }
     })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
     renderPicker()
 

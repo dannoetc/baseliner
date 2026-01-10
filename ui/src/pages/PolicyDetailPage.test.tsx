@@ -9,7 +9,9 @@ import PolicyDetailPage from './PolicyDetailPage'
 const mocks = vi.hoisted(() => ({
   listGlobalSoftwareLibrary: vi.fn(),
   listTenantSoftwareLibrary: vi.fn(),
-  getSoftwareLibraryItem: vi.fn()
+  getSoftwareLibraryItem: vi.fn(),
+  listScriptLibraryItems: vi.fn(),
+  getScriptLibraryItem: vi.fn()
 }))
 
 vi.mock('../lib/api', () => ({
@@ -19,7 +21,9 @@ vi.mock('../lib/api', () => ({
     upsertPolicy: vi.fn(),
     listGlobalSoftwareLibrary: mocks.listGlobalSoftwareLibrary,
     listTenantSoftwareLibrary: mocks.listTenantSoftwareLibrary,
-    getSoftwareLibraryItem: mocks.getSoftwareLibraryItem
+    getSoftwareLibraryItem: mocks.getSoftwareLibraryItem,
+    listScriptLibraryItems: mocks.listScriptLibraryItems,
+    getScriptLibraryItem: mocks.getScriptLibraryItem
   }
 }))
 
@@ -32,6 +36,8 @@ afterEach(() => {
   mocks.listGlobalSoftwareLibrary.mockReset()
   mocks.listTenantSoftwareLibrary.mockReset()
   mocks.getSoftwareLibraryItem.mockReset()
+  mocks.listScriptLibraryItems.mockReset()
+  mocks.getScriptLibraryItem.mockReset()
 })
 
 const libraryItem = {
@@ -75,6 +81,7 @@ describe('PolicyDetailPage library integration', () => {
     mocks.getSoftwareLibraryItem.mockResolvedValue({
       item: { ...libraryItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
     })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
     renderPage()
 
