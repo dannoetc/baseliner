@@ -1601,7 +1601,11 @@ tag:..."
         onClose={() => setLibraryPickerOpen(false)}
         onAddSoftware={handleAddLibraryResource}
         onAddScript={handleAddScriptResource}
-        selectedResource={selectedResource ? { type: selectedResource.type, resource_id: selectedResource.resource_id } : null}
+        selectedResource={
+          selectedResource && (selectedResource.resource_id || selectedResourceId)
+            ? { type: selectedResource.type, resource_id: selectedResource.resource_id || selectedResourceId! }
+            : null
+        }
       />
     </Box>
   )
