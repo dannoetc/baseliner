@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
-  Accordion,
   Box,
   Button,
   Group,
@@ -26,6 +25,7 @@ import {
   Code,
   SimpleGrid,
 } from '@mantine/core'
+import { IconChevronDown, IconChevronUp } from '@tabler/icons-react'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
@@ -255,6 +255,17 @@ export default function PolicyDetailPage() {
     return { total: all.length, devices, groups, tags }
   }, [policyTargetsQuery.data])
 
+  const targetsPreview = useMemo(() => {
+    const all = (policyTargetsQuery.data || []) as PolicyTarget[]
+    return all.slice(0, 3).map((t) => {
+      const type = String(t.target_type || '').toLowerCase()
+      return {
+        type,
+        label: `${type || 'target'}: ${t.target_value}`
+      }
+    })
+  }, [policyTargetsQuery.data])
+
   const filteredTargets = useMemo(() => {
     const all = (policyTargetsQuery.data || []) as PolicyTarget[]
     const f = targetsFilter.trim().toLowerCase()
@@ -389,6 +400,7 @@ export default function PolicyDetailPage() {
   const [status, setStatus] = useState<string>('')
   const [resourceType, setResourceType] = useState<string | null>(null)
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false)
+  const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null)
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -414,6 +426,16 @@ export default function PolicyDetailPage() {
   }, [documentValue, jsonError])
 
   const resources = useMemo(() => documentValue.resources ?? [], [documentValue.resources])
+
+  useEffect(() => {
+    if (resources.length === 0) {
+      setSelectedResourceId(null)
+      return
+    }
+    if (!selectedResourceId || !resources.some((r) => r.resource_id === selectedResourceId)) {
+      setSelectedResourceId(resources[0]?.resource_id || null)
+    }
+  }, [resources, selectedResourceId])
 
   const combinedLibrary: LibraryItem[] = useMemo(() => {
     const tenantItems = (tenantLibrary.data?.items || []).map((item) => ({ ...item, source: 'tenant' as const }))
@@ -500,12 +522,18 @@ export default function PolicyDetailPage() {
     }
 
     syncDocument({ ...documentValue, resources: [...resources, resource] })
+    setSelectedResourceId(resource.resource_id)
   }
 
   const removeResource = (resourceId: string) => {
     const confirmed = window.confirm('Remove this resource?')
     if (!confirmed) return
+    const index = resources.findIndex((r) => r.resource_id === resourceId)
     const next = resources.filter((r) => r.resource_id !== resourceId)
+    if (resourceId === selectedResourceId) {
+      const nextSelected = next[index]?.resource_id || next[index - 1]?.resource_id || null
+      setSelectedResourceId(nextSelected)
+    }
     syncDocument({ ...documentValue, resources: next })
   }
 
@@ -517,9 +545,16 @@ export default function PolicyDetailPage() {
       | Partial<RegistryResource>
       | Partial<SoftwareLibraryResource>
   ) => {
+    const nextSelectedId =
+      resourceId === selectedResourceId && 'resource_id' in updates && updates.resource_id
+        ? String(updates.resource_id)
+        : selectedResourceId
     const next = resources.map((r) =>
       r.resource_id === resourceId ? ({ ...r, ...(updates as any) } as any) : r
     )
+    if (nextSelectedId && nextSelectedId !== selectedResourceId) {
+      setSelectedResourceId(nextSelectedId)
+    }
     syncDocument({ ...documentValue, resources: next })
   }
 
@@ -532,7 +567,18 @@ export default function PolicyDetailPage() {
       resource_id: resourceId
     }
     syncDocument({ ...documentValue, resources: [...resources, base] })
+    setSelectedResourceId(resourceId)
     setLibraryPickerOpen(false)
+  }
+
+  const moveResource = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return
+    if (toIndex < 0 || toIndex >= resources.length) return
+    const next = [...resources]
+    const [moved] = next.splice(fromIndex, 1)
+    if (!moved) return
+    next.splice(toIndex, 0, moved)
+    syncDocument({ ...documentValue, resources: next })
   }
 
   const libraryOptions = (kind: string) => {
@@ -830,6 +876,42 @@ export default function PolicyDetailPage() {
     )
   }
 
+  const selectedResource = useMemo(
+    () => resources.find((resource) => resource.resource_id === selectedResourceId) || null,
+    [resources, selectedResourceId]
+  )
+
+  const resourceSubtitle = (
+    resource: WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource
+  ) => {
+    if (resource.type === 'winget.package') {
+      const bits = [resource.package_id || 'Package ID not set', resource.ensure || 'present']
+      if (resource.version) bits.push(`v${resource.version}`)
+      return bits.join(' • ')
+    }
+    if (resource.type === 'registry.dword') {
+      const pathLabel = [resource.path, resource.name].filter(Boolean).join('\\') || 'Registry entry'
+      return [pathLabel, resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'software.library_item') {
+      const item = libraryById.get(resource.id)
+      const bits = [item?.name || resource.id]
+      if (resource.ensure) bits.push(resource.ensure)
+      if (resource.version) bits.push(`v${resource.version}`)
+      return bits.join(' • ')
+    }
+    return resource.name || resource.resource_id || 'PowerShell script'
+  }
+
+  const renderResourceDetails = (
+    resource: WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource
+  ) => {
+    if (resource.type === 'winget.package') return renderWinget(resource as WingetResource)
+    if (resource.type === 'registry.dword') return renderRegistry(resource as RegistryResource)
+    if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
+    return renderScript(resource as ScriptResource)
+  }
+
   return (
     <Box maw={1080}>
       <Title order={2} mb="md">
@@ -879,6 +961,9 @@ export default function PolicyDetailPage() {
                 <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
                   Add from library…
                 </Button>
+                <Button variant="default" onClick={() => nav('/library?tab=software')}>
+                  Manage library
+                </Button>
               </Group>
 
               {jsonError ? (
@@ -887,40 +972,137 @@ export default function PolicyDetailPage() {
                 </Text>
               ) : null}
 
-              {resources.length === 0 ? <Text c="dimmed">No resources added yet.</Text> : null}
+              <Paper withBorder p="md" radius="md">
+                <Group justify="space-between" align="center">
+                  <Stack gap={2}>
+                    <Text fw={500}>Targets summary</Text>
+                    <Text size="sm" c="dimmed">
+                      {targetsSummary.total
+                        ? `Targets: ${targetsSummary.devices} devices • ${targetsSummary.groups} groups • ${targetsSummary.tags} tags`
+                        : 'Targets: none yet'}
+                    </Text>
+                  </Stack>
+                  <Group gap="xs">
+                    {targetsPreview.map((target, index) => (
+                      <Badge
+                        key={`${target.label}-${index}`}
+                        color={target.type === 'device' ? 'blue' : target.type === 'group' ? 'grape' : 'teal'}
+                        variant="light"
+                      >
+                        {target.label}
+                      </Badge>
+                    ))}
+                  </Group>
+                </Group>
+              </Paper>
 
-              <Accordion variant="separated" multiple>
-                {resources.map((resource, i) => (
-                  <Accordion.Item key={resource.resource_id || String(i)} value={resource.resource_id || String(i)}>
-                    <Accordion.Control>
-                      <Group justify="space-between" align="center">
-                        <Text>{`${(resource as any).type} — ${(resource as any).resource_id}`}</Text>
-                        <Button
-                          component="span"
-                          variant="subtle"
-                          color="red"
-                          size="xs"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            removeResource((resource as any).resource_id)
-                          }}
-                        >
-                          Remove
-                        </Button>
-                      </Group>
-                    </Accordion.Control>
-                    <Accordion.Panel>
-                      {resource.type === 'winget.package'
-                        ? renderWinget(resource as WingetResource)
-                        : resource.type === 'registry.dword'
-                          ? renderRegistry(resource as RegistryResource)
-                          : resource.type === 'software.library_item'
-                            ? renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
-                            : renderScript(resource as ScriptResource)}
-                    </Accordion.Panel>
-                  </Accordion.Item>
-                ))}
-              </Accordion>
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+                <Paper withBorder p="md" radius="md">
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center">
+                      <Title order={4}>Composition</Title>
+                      <Text size="sm" c="dimmed">
+                        {resources.length} item{resources.length === 1 ? '' : 's'}
+                      </Text>
+                    </Group>
+                    {resources.length === 0 ? (
+                      <Text c="dimmed">No resources added yet.</Text>
+                    ) : (
+                      <Stack gap="xs">
+                        {resources.map((resource, index) => {
+                          const resourceId = resource.resource_id || ''
+                          const isSelected = resource.resource_id === selectedResourceId
+                          return (
+                            <Paper
+                              key={resource.resource_id || String(index)}
+                              withBorder
+                              p="sm"
+                              radius="md"
+                              onClick={() => {
+                                if (!resourceId) return
+                                setSelectedResourceId(resourceId)
+                              }}
+                              style={{
+                                cursor: 'pointer',
+                                borderColor: isSelected ? 'var(--mantine-color-blue-5)' : undefined
+                              }}
+                            >
+                              <Group justify="space-between" align="flex-start" wrap="nowrap">
+                                <Group align="flex-start" gap="sm" wrap="nowrap">
+                                  <Badge variant="light">{index + 1}</Badge>
+                                  <Stack gap={2}>
+                                    <Text fw={500}>{resource.type}</Text>
+                                    <Text size="sm" c="dimmed">
+                                      {resourceSubtitle(resource)}
+                                    </Text>
+                                    <Text size="xs" c="dimmed">
+                                      Targets: inherits policy targets
+                                    </Text>
+                                  </Stack>
+                                </Group>
+                                <Group gap="xs" wrap="nowrap">
+                                  <ActionIcon
+                                    variant="subtle"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      moveResource(index, index - 1)
+                                    }}
+                                    disabled={index === 0}
+                                    aria-label="Move resource up"
+                                  >
+                                    <IconChevronUp size={16} />
+                                  </ActionIcon>
+                                  <ActionIcon
+                                    variant="subtle"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      moveResource(index, index + 1)
+                                    }}
+                                    disabled={index === resources.length - 1}
+                                    aria-label="Move resource down"
+                                  >
+                                    <IconChevronDown size={16} />
+                                  </ActionIcon>
+                                  <Button
+                                    variant="subtle"
+                                    color="red"
+                                    size="xs"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      if (!resourceId) return
+                                      removeResource(resourceId)
+                                    }}
+                                  >
+                                    Remove
+                                  </Button>
+                                </Group>
+                              </Group>
+                            </Paper>
+                          )
+                        })}
+                      </Stack>
+                    )}
+                  </Stack>
+                </Paper>
+
+                <Paper withBorder p="md" radius="md">
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="center">
+                      <Title order={4}>Item details</Title>
+                      {selectedResource ? (
+                        <Text size="sm" c="dimmed">
+                          {selectedResource.resource_id}
+                        </Text>
+                      ) : null}
+                    </Group>
+                    {selectedResource ? (
+                      renderResourceDetails(selectedResource)
+                    ) : (
+                      <Text c="dimmed">Select a resource to edit its details.</Text>
+                    )}
+                  </Stack>
+                </Paper>
+              </SimpleGrid>
             </Stack>
           </Tabs.Panel>
 
