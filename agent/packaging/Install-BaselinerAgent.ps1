@@ -315,7 +315,18 @@ if (-not $SkipEnroll) {
             throw "EnrollToken is required for initial enrollment (or ReEnroll)."
         }
         Write-Host "[INFO] Enrolling device..."
-        & $exePath --config $configPath --state-dir $stateDir enroll --server $ServerUrl --enroll-token $EnrollToken --device-key $DeviceKey --tags $Tags
+        $enrollArgs = @(
+            "--config", $configPath,
+            "--state-dir", $stateDir,
+            "enroll",
+            "--server", $ServerUrl,
+            "--enroll-token", $EnrollToken,
+            "--device-key", $DeviceKey
+        )
+        if (-not [string]::IsNullOrWhiteSpace($Tags)) {
+            $enrollArgs += @("--tags", $Tags)
+        }
+        & $exePath @enrollArgs
         if ($LASTEXITCODE -ne 0) { throw "Enroll failed: exit_code=$LASTEXITCODE" }
         Write-Host "[OK] Enrolled."
     } else {
