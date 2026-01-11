@@ -226,10 +226,8 @@ export default function PolicyDetailPage() {
       !!session?.tenantId &&
       typeof apiAny.listDeviceGroups === 'function' &&
       typeof apiAny.listDeviceGroupAssignments === 'function'
-    const hasDeviceTargets =
-      typeof apiAny.listDevices === 'function' && typeof apiAny.listDeviceAssignments === 'function'
 
-    if (!hasGroupTargets && !hasDeviceTargets) {
+    if (!hasGroupTargets) {
       return { targets: [], unavailableReason: 'Targets unavailable (no assignment endpoints)' }
     }
 
@@ -265,33 +263,6 @@ export default function PolicyDetailPage() {
         })
       } catch (err) {
         errors.push('group assignments')
-      }
-    }
-
-    if (hasDeviceTargets) {
-      try {
-        const devicesResp = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
-        const devices = (devicesResp?.items ?? devicesResp?.devices ?? []) as DeviceSummary[]
-        const deviceAssignments = await Promise.all(
-          devices.map((device) => apiAny.listDeviceAssignments(device.id))
-        )
-        deviceAssignments.forEach((resp, index) => {
-          const device = devices[index]
-          const assignments = resp?.assignments ?? []
-          assignments
-            .filter((assignment: any) => assignment?.policy_id === id)
-            .forEach(() => {
-              targets.push({
-                id: device.id,
-                target_type: 'device',
-                target_value: device.hostname
-                  ? `${device.hostname} (${device.device_key || device.id})`
-                  : device.device_key || device.id
-              })
-            })
-        })
-      } catch (err) {
-        errors.push('device assignments')
       }
     }
 
