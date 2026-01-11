@@ -4,6 +4,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   Box,
   Button,
+  Container,
   Group,
   NumberInput,
   Select,
@@ -156,6 +157,17 @@ type PolicyTargetsResult = {
   unavailableReason?: string
 }
 
+const dedupeTargets = (targets: PolicyTarget[]): PolicyTarget[] => {
+  const seen = new Set<string>()
+  return targets.filter((target) => {
+    const id = String(target.id || '').trim()
+    const key = id ? `id:${id}` : `kv:${target.target_type}:${target.target_value}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+}
+
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
   const nav = useNavigate()
@@ -189,93 +201,116 @@ export default function PolicyDetailPage() {
 
   const apiAny = api as any
 
+  const statusTimeoutRef = useRef<number | null>(null)
+
+  const setStatusMessage = (message: string) => {
+    setStatus(message)
+    if (statusTimeoutRef.current) {
+      window.clearTimeout(statusTimeoutRef.current)
+    }
+    statusTimeoutRef.current = window.setTimeout(() => {
+      setStatus('')
+    }, 4000)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (statusTimeoutRef.current) {
+        window.clearTimeout(statusTimeoutRef.current)
+      }
+    }
+  }, [])
+
+  const derivePolicyTargets = async (id: string): Promise<PolicyTargetsResult> => {
+    const hasGroupTargets =
+      !!session?.tenantId &&
+      typeof apiAny.listDeviceGroups === 'function' &&
+      typeof apiAny.listDeviceGroupAssignments === 'function'
+    const hasDeviceTargets =
+      typeof apiAny.listDevices === 'function' && typeof apiAny.listDeviceAssignments === 'function'
+
+    if (!hasGroupTargets && !hasDeviceTargets) {
+      return { targets: [], unavailableReason: 'Targets unavailable (no assignment endpoints)' }
+    }
+
+    const targets: PolicyTarget[] = []
+    const errors: string[] = []
+
+    if (hasGroupTargets) {
+      try {
+        const groupsResp = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
+        const rawGroups = (groupsResp?.device_groups ?? groupsResp?.groups ?? groupsResp?.items ?? []) as any[]
+        const groups: DeviceGroupSummary[] = rawGroups
+          .map((group) => ({
+            group_id: group.group_id || group.id,
+            name: group.name,
+            description: group.description
+          }))
+          .filter((group) => !!group.group_id)
+        const groupAssignments = await Promise.all(
+          groups.map((group) => apiAny.listDeviceGroupAssignments(session?.tenantId, group.group_id))
+        )
+        groupAssignments.forEach((resp, index) => {
+          const group = groups[index]
+          const assignments = resp?.assignments ?? []
+          assignments
+            .filter((assignment: any) => assignment?.policy_id === id)
+            .forEach(() => {
+              targets.push({
+                id: group.group_id,
+                target_type: 'group',
+                target_value: group?.name ? `${group.name} (${group.group_id})` : group.group_id
+              })
+            })
+        })
+      } catch (err) {
+        errors.push('group assignments')
+      }
+    }
+
+    if (hasDeviceTargets) {
+      try {
+        const devicesResp = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
+        const devices = (devicesResp?.items ?? devicesResp?.devices ?? []) as DeviceSummary[]
+        const deviceAssignments = await Promise.all(
+          devices.map((device) => apiAny.listDeviceAssignments(device.id))
+        )
+        deviceAssignments.forEach((resp, index) => {
+          const device = devices[index]
+          const assignments = resp?.assignments ?? []
+          assignments
+            .filter((assignment: any) => assignment?.policy_id === id)
+            .forEach(() => {
+              targets.push({
+                id: device.id,
+                target_type: 'device',
+                target_value: device.hostname
+                  ? `${device.hostname} (${device.device_key || device.id})`
+                  : device.device_key || device.id
+              })
+            })
+        })
+      } catch (err) {
+        errors.push('device assignments')
+      }
+    }
+
+    if (targets.length === 0 && errors.length > 0) {
+      return { targets: [], unavailableReason: 'Targets unavailable (assignment endpoints failed)' }
+    }
+
+    return { targets }
+  }
+
   const policyTargetsQuery = useQuery({
     queryKey: ['policy-targets', policyId],
     enabled: !!policyId && !isNew,
     queryFn: async (): Promise<PolicyTargetsResult> => {
       if (typeof apiAny.listPolicyTargets === 'function') {
-        const res = await apiAny.listPolicyTargets(policyId)
+        const res = await apiAny.listPolicyTargets(policyId!)
         return { targets: (res?.items ?? res?.targets ?? res ?? []) as PolicyTarget[] }
       }
-
-      const hasGroupTargets =
-        !!session?.tenantId &&
-        typeof apiAny.listDeviceGroups === 'function' &&
-        typeof apiAny.listDeviceGroupAssignments === 'function'
-      const hasDeviceTargets =
-        typeof apiAny.listDevices === 'function' && typeof apiAny.listDeviceAssignments === 'function'
-
-      if (!hasGroupTargets && !hasDeviceTargets) {
-        return { targets: [], unavailableReason: 'Targets unavailable (no assignment endpoints)' }
-      }
-
-      const targets: PolicyTarget[] = []
-      const errors: string[] = []
-
-      if (hasGroupTargets) {
-        try {
-          const groupsResp = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
-          const rawGroups = (groupsResp?.device_groups ?? groupsResp?.groups ?? groupsResp?.items ?? []) as any[]
-          const groups: DeviceGroupSummary[] = rawGroups
-            .map((group) => ({
-              group_id: group.group_id || group.id,
-              name: group.name,
-              description: group.description
-            }))
-            .filter((group) => !!group.group_id)
-          const groupAssignments = await Promise.all(
-            groups.map((group) => apiAny.listDeviceGroupAssignments(session?.tenantId, group.group_id))
-          )
-          groupAssignments.forEach((resp, index) => {
-            const group = groups[index]
-            const assignments = resp?.assignments ?? []
-            assignments
-              .filter((assignment: any) => assignment?.policy_id === policyId)
-              .forEach(() => {
-                targets.push({
-                  id: `group:${group.group_id}:${policyId}`,
-                  target_type: 'group',
-                  target_value: group?.name ? `${group.name} (${group.group_id})` : group.group_id
-                })
-              })
-          })
-        } catch (err) {
-          errors.push('group assignments')
-        }
-      }
-
-      if (hasDeviceTargets) {
-        try {
-          const devicesResp = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
-          const devices = (devicesResp?.items ?? devicesResp?.devices ?? []) as DeviceSummary[]
-          const deviceAssignments = await Promise.all(
-            devices.map((device) => apiAny.listDeviceAssignments(device.id))
-          )
-          deviceAssignments.forEach((resp, index) => {
-            const device = devices[index]
-            const assignments = resp?.assignments ?? []
-            assignments
-              .filter((assignment: any) => assignment?.policy_id === policyId)
-              .forEach(() => {
-                targets.push({
-                  id: `device:${device.id}:${policyId}`,
-                  target_type: 'device',
-                  target_value: device.hostname
-                    ? `${device.hostname} (${device.device_key || device.id})`
-                    : device.device_key || device.id
-                })
-              })
-          })
-        } catch (err) {
-          errors.push('device assignments')
-        }
-      }
-
-      if (targets.length === 0 && errors.length > 0) {
-        return { targets: [], unavailableReason: 'Targets unavailable (assignment endpoints failed)' }
-      }
-
-      return { targets }
+      return derivePolicyTargets(policyId!)
     }
   })
 
@@ -342,12 +377,17 @@ export default function PolicyDetailPage() {
     return out
   }, [bulkText])
 
+  const dedupedTargets = useMemo(
+    () => dedupeTargets((policyTargetsQuery.data?.targets || []) as PolicyTarget[]),
+    [policyTargetsQuery.data]
+  )
+
   const targetsUnavailable =
     policyTargetsQuery.data?.unavailableReason ||
     (policyTargetsQuery.isError ? 'Targets unavailable (failed to load targets)' : undefined)
 
   const targetsSummary = useMemo(() => {
-    const all = (policyTargetsQuery.data?.targets || []) as PolicyTarget[]
+    const all = dedupedTargets
     let devices = 0
     let groups = 0
     let tags = 0
@@ -358,10 +398,10 @@ export default function PolicyDetailPage() {
       else tags += 1
     }
     return { total: all.length, devices, groups, tags }
-  }, [policyTargetsQuery.data])
+  }, [dedupedTargets])
 
   const targetsPreview = useMemo(() => {
-    const all = (policyTargetsQuery.data?.targets || []) as PolicyTarget[]
+    const all = dedupedTargets
     return all.slice(0, 3).map((t) => {
       const type = String(t.target_type || '').toLowerCase()
       return {
@@ -369,10 +409,10 @@ export default function PolicyDetailPage() {
         label: `${type || 'target'}: ${t.target_value}`
       }
     })
-  }, [policyTargetsQuery.data])
+  }, [dedupedTargets])
 
   const filteredTargets = useMemo(() => {
-    const all = (policyTargetsQuery.data?.targets || []) as PolicyTarget[]
+    const all = dedupedTargets
     const f = targetsFilter.trim().toLowerCase()
     if (!f) return all
     return all.filter((t) => {
@@ -380,7 +420,7 @@ export default function PolicyDetailPage() {
       const tv = String(t.target_value || '').toLowerCase()
       return tt.includes(f) || tv.includes(f)
     })
-  }, [policyTargetsQuery.data, targetsFilter])
+  }, [dedupedTargets, targetsFilter])
 
 
   const addTarget = useMutation({
@@ -419,25 +459,46 @@ export default function PolicyDetailPage() {
     onSuccess: async () => {
       setNewTargetValue('')
       await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
+      setStatusMessage('Target added')
     },
     onError: (e: any) => {
       // optional: show the error to the user
-      setStatus(JSON.stringify(e, null, 2))
+      setStatusMessage(String(e?.message || e))
     },
   })
 
 
   const removeTarget = useMutation({
-    mutationFn: async (targetId: string) => {
+    mutationFn: async (target: PolicyTarget) => {
       if (!policyId) return
-      if (typeof apiAny.deletePolicyTarget !== 'function') {
-        throw new Error('Server does not support policy targets yet')
+      if (typeof apiAny.deletePolicyTarget === 'function') {
+        return apiAny.deletePolicyTarget(policyId, target.id)
       }
-      return apiAny.deletePolicyTarget(policyId, targetId)
+
+      const targetType = String(target.target_type || '').toLowerCase()
+      if (
+        (targetType === 'group' || targetType === 'device_group') &&
+        typeof apiAny.deleteDeviceGroupAssignment === 'function'
+      ) {
+        if (!session?.tenantId) throw new Error('Tenant required')
+        return apiAny.deleteDeviceGroupAssignment(session.tenantId, target.id, policyId)
+      }
+      if (
+        (targetType === 'device' || targetType === 'device_id') &&
+        typeof apiAny.deleteDeviceAssignment === 'function'
+      ) {
+        return apiAny.deleteDeviceAssignment(target.id, policyId)
+      }
+
+      throw new Error('Server does not support policy targets yet')
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
-    }
+      setStatusMessage('Target removed')
+    },
+    onError: (e: any) => {
+      setStatusMessage(String(e?.message || e))
+    },
   })
 
   const bulkAddTargets = useMutation({
@@ -462,10 +523,14 @@ export default function PolicyDetailPage() {
       }
       return { added: items.length }
     },
-    onSuccess: async () => {
+    onSuccess: async (data) => {
       setBulkText('')
       await qc.invalidateQueries({ queryKey: ['policy-targets', policyId] })
-    }
+      setStatusMessage(`Added ${data?.added ?? 0} targets`)
+    },
+    onError: (e: any) => {
+      setStatusMessage(String(e?.message || e))
+    },
   })
 
 
@@ -1079,7 +1144,7 @@ export default function PolicyDetailPage() {
   }
 
   return (
-    <Box maw={1080}>
+    <Container size="xl">
       <Title order={2} mb="md">
         {isNew ? 'New policy' : 'Policy'}
       </Title>
@@ -1166,115 +1231,119 @@ export default function PolicyDetailPage() {
                 </Group>
               </Paper>
 
-              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" align="center">
-                      <Title order={4}>Composition</Title>
-                      <Text size="sm" c="dimmed">
-                        {resources.length} item{resources.length === 1 ? '' : 's'}
-                      </Text>
-                    </Group>
-                    {resources.length === 0 ? (
-                      <Text c="dimmed">No resources added yet.</Text>
-                    ) : (
-                      <Stack gap="xs">
-                        {resources.map((resource, index) => {
-                          const resourceId = resource.resource_id || ''
-                          const isSelected = resource.resource_id === selectedResourceId
-                          return (
-                            <Paper
-                              key={resource.resource_id || String(index)}
-                              withBorder
-                              p="sm"
-                              radius="md"
-                              onClick={() => {
-                                if (!resourceId) return
-                                setSelectedResourceId(resourceId)
-                              }}
-                              style={{
-                                cursor: 'pointer',
-                                borderColor: isSelected ? 'var(--mantine-color-blue-5)' : undefined
-                              }}
-                            >
-                              <Group justify="space-between" align="flex-start" wrap="nowrap">
-                                <Group align="flex-start" gap="sm" wrap="nowrap">
-                                  <Badge variant="light">{index + 1}</Badge>
-                                  <Stack gap={2}>
-                                    <Text fw={500}>{displayResourceType(resource.type)}</Text>
-                                    <Text size="sm" c="dimmed">
-                                      {resourceSubtitle(resource)}
-                                    </Text>
-                                    <Text size="xs" c="dimmed">
-                                      Targets: inherits policy targets
-                                    </Text>
-                                  </Stack>
-                                </Group>
-                                <Group gap="xs" wrap="nowrap">
-                                  <ActionIcon
-                                    variant="subtle"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      moveResource(index, index - 1)
-                                    }}
-                                    disabled={index === 0}
-                                    aria-label="Move resource up"
-                                  >
-                                    <IconChevronUp size={16} />
-                                  </ActionIcon>
-                                  <ActionIcon
-                                    variant="subtle"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      moveResource(index, index + 1)
-                                    }}
-                                    disabled={index === resources.length - 1}
-                                    aria-label="Move resource down"
-                                  >
-                                    <IconChevronDown size={16} />
-                                  </ActionIcon>
-                                  <Button
-                                    variant="subtle"
-                                    color="red"
-                                    size="xs"
-                                    onClick={(e) => {
-                                      e.stopPropagation()
-                                      if (!resourceId) return
-                                      removeResource(resourceId)
-                                    }}
-                                  >
-                                    Remove
-                                  </Button>
-                                </Group>
-                              </Group>
-                            </Paper>
-                          )
-                        })}
-                      </Stack>
-                    )}
-                  </Stack>
-                </Paper>
-
-                <Paper withBorder p="md" radius="md">
-                  <Stack gap="sm">
-                    <Group justify="space-between" align="center">
-                      <Title order={4}>
-                        {selectedResource ? displayResourceType(selectedResource.type) : 'Item details'}
-                      </Title>
-                      {selectedResource ? (
+              <Group align="stretch" gap="md" wrap="nowrap">
+                <Box style={{ flex: '0 0 44%', minWidth: 360, maxHeight: '70vh', overflowY: 'auto' }}>
+                  <Paper withBorder p="md" radius="md">
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="center">
+                        <Title order={4}>Composition</Title>
                         <Text size="sm" c="dimmed">
-                          {selectedResource.resource_id}
+                          {resources.length} item{resources.length === 1 ? '' : 's'}
                         </Text>
-                      ) : null}
-                    </Group>
-                    {selectedResource ? (
-                      renderResourceDetails(selectedResource)
-                    ) : (
-                      <Text c="dimmed">Select a resource to edit its details.</Text>
-                    )}
-                  </Stack>
-                </Paper>
-              </SimpleGrid>
+                      </Group>
+                      {resources.length === 0 ? (
+                        <Text c="dimmed">No resources added yet.</Text>
+                      ) : (
+                        <Stack gap="xs">
+                          {resources.map((resource, index) => {
+                            const resourceId = resource.resource_id || ''
+                            const isSelected = resource.resource_id === selectedResourceId
+                            return (
+                              <Paper
+                                key={resource.resource_id || String(index)}
+                                withBorder
+                                p="sm"
+                                radius="md"
+                                onClick={() => {
+                                  if (!resourceId) return
+                                  setSelectedResourceId(resourceId)
+                                }}
+                                style={{
+                                  cursor: 'pointer',
+                                  borderColor: isSelected ? 'var(--mantine-color-blue-5)' : undefined
+                                }}
+                              >
+                                <Group justify="space-between" align="flex-start" wrap="nowrap">
+                                  <Group align="flex-start" gap="sm" wrap="nowrap">
+                                    <Badge variant="light">{index + 1}</Badge>
+                                    <Stack gap={2}>
+                                      <Text fw={500}>{displayResourceType(resource.type)}</Text>
+                                      <Text size="sm" c="dimmed">
+                                        {resourceSubtitle(resource)}
+                                      </Text>
+                                      <Text size="xs" c="dimmed">
+                                        Targets: inherits policy targets
+                                      </Text>
+                                    </Stack>
+                                  </Group>
+                                  <Group gap="xs" wrap="nowrap">
+                                    <ActionIcon
+                                      variant="subtle"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        moveResource(index, index - 1)
+                                      }}
+                                      disabled={index === 0}
+                                      aria-label="Move resource up"
+                                    >
+                                      <IconChevronUp size={16} />
+                                    </ActionIcon>
+                                    <ActionIcon
+                                      variant="subtle"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        moveResource(index, index + 1)
+                                      }}
+                                      disabled={index === resources.length - 1}
+                                      aria-label="Move resource down"
+                                    >
+                                      <IconChevronDown size={16} />
+                                    </ActionIcon>
+                                    <Button
+                                      variant="subtle"
+                                      color="red"
+                                      size="xs"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        if (!resourceId) return
+                                        removeResource(resourceId)
+                                      }}
+                                    >
+                                      Remove
+                                    </Button>
+                                  </Group>
+                                </Group>
+                              </Paper>
+                            )
+                          })}
+                        </Stack>
+                      )}
+                    </Stack>
+                  </Paper>
+                </Box>
+
+                <Box style={{ flex: '1 1 56%', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                  <Paper withBorder p="md" radius="md" style={{ flex: 1 }}>
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="center">
+                        <Title order={4}>
+                          {selectedResource ? displayResourceType(selectedResource.type) : 'Item details'}
+                        </Title>
+                        {selectedResource ? (
+                          <Text size="sm" c="dimmed">
+                            {selectedResource.resource_id}
+                          </Text>
+                        ) : null}
+                      </Group>
+                      {selectedResource ? (
+                        renderResourceDetails(selectedResource)
+                      ) : (
+                        <Text c="dimmed">Select a resource to edit its details.</Text>
+                      )}
+                    </Stack>
+                  </Paper>
+                </Box>
+              </Group>
             </Stack>
           </Tabs.Panel>
 
@@ -1333,7 +1402,6 @@ export default function PolicyDetailPage() {
                                 placeholder={devicesQuery.isLoading ? 'Loading…' : 'Select a device'}
                                 searchable
                                 clearable
-                                w={360}
                                 value={newTargetValue || null}
                                 onChange={(v) => setNewTargetValue(v || '')}
                                 data={(devicesQuery.data || []).map((d: DeviceSummary) => ({
@@ -1348,7 +1416,6 @@ export default function PolicyDetailPage() {
                                 placeholder={deviceGroupsQuery.isLoading ? 'Loading…' : 'Select a group'}
                                 searchable
                                 clearable
-                                w={360}
                                 value={newTargetValue || null}
                                 onChange={(v) => setNewTargetValue(v || '')}
                                 data={(deviceGroupsQuery.data || []).map((g) => ({
@@ -1360,7 +1427,6 @@ export default function PolicyDetailPage() {
                               <TextInput
                                 label="Tag"
                                 placeholder="e.g. site=denver or role=workstation"
-                                w={360}
                                 value={newTargetValue}
                                 onChange={(e) => setNewTargetValue(e.currentTarget.value)}
                               />
@@ -1545,7 +1611,7 @@ tag:..."
                           </Table.Thead>
                           <Table.Tbody>
                             {filteredTargets.map((t) => (
-                              <Table.Tr key={t.id}>
+                              <Table.Tr key={t.id || `${t.target_type}:${t.target_value}`}>
                                 <Table.Td>
                                   <Badge variant="light">{t.target_type}</Badge>
                                 </Table.Td>
@@ -1557,7 +1623,7 @@ tag:..."
                                     size="sm"
                                     variant="subtle"
                                     color="red"
-                                    onClick={() => removeTarget.mutate(t.id)}
+                                    onClick={() => removeTarget.mutate(t)}
                                     title="Remove target"
                                   >
                                     ×
@@ -1621,6 +1687,6 @@ tag:..."
             : null
         }
       />
-    </Box>
+    </Container>
   )
 }
