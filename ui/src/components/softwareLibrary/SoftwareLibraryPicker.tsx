@@ -91,7 +91,7 @@ function SoftwareListPane({
   onSearchChange: (value: string) => void
 }) {
   return (
-    <Stack gap="sm" style={{ flex: 1, minWidth: 360 }}>
+    <Stack gap="sm" style={{ flex: '0 0 36%', minWidth: 320 }}>
       <Group>
         <TextInput
           placeholder="Search library (name, id, kind)"
@@ -175,7 +175,7 @@ function ScriptListPane({
   onSearchChange: (value: string) => void
 }) {
   return (
-    <Stack gap="sm" style={{ flex: 1, minWidth: 360 }}>
+    <Stack gap="sm" style={{ flex: '0 0 36%', minWidth: 320 }}>
       <Group>
         <TextInput
           placeholder="Search scripts (name, id, language)"
@@ -268,9 +268,11 @@ function SoftwareDetailPane({
 }) {
   if (!item) {
     return (
-      <Paper withBorder radius="md" p="lg" style={{ minHeight: 420, flex: 1 }}>
-        <Text c="dimmed">Select an item to view details.</Text>
-      </Paper>
+      <Stack gap="sm" style={{ flex: '1 1 64%', minWidth: 420, overflow: 'auto' }}>
+        <Paper withBorder radius="md" p="lg" style={{ minHeight: 420 }}>
+          <Text c="dimmed">Select an item to view details.</Text>
+        </Paper>
+      </Stack>
     )
   }
 
@@ -278,7 +280,7 @@ function SoftwareDetailPane({
   const kindLabel = displayKind(item)
 
   return (
-    <Stack gap="sm" style={{ flex: 1, minWidth: 360 }}>
+    <Stack gap="sm" style={{ flex: '1 1 64%', minWidth: 420, overflow: 'auto' }}>
       <Paper withBorder radius="md" p="md" style={{ minHeight: 420, position: 'relative' }}>
         <Stack gap="xs">
           <Group justify="space-between" align="flex-start">
@@ -424,14 +426,16 @@ function ScriptDetailPane({
 }) {
   if (!item) {
     return (
-      <Paper withBorder radius="md" p="lg" style={{ minHeight: 420, flex: 1 }}>
-        <Text c="dimmed">Select a script to view details.</Text>
-      </Paper>
+      <Stack gap="sm" style={{ flex: '1 1 64%', minWidth: 420, overflow: 'auto' }}>
+        <Paper withBorder radius="md" p="lg" style={{ minHeight: 420 }}>
+          <Text c="dimmed">Select a script to view details.</Text>
+        </Paper>
+      </Stack>
     )
   }
 
   return (
-    <Stack gap="sm" style={{ flex: 1, minWidth: 360 }}>
+    <Stack gap="sm" style={{ flex: '1 1 64%', minWidth: 420, overflow: 'auto' }}>
       <Paper withBorder radius="md" p="md" style={{ minHeight: 420, position: 'relative' }}>
         <Stack gap="xs">
           <Group justify="space-between" align="flex-start">
@@ -708,7 +712,7 @@ export default function SoftwareLibraryPicker({
             </Tabs.List>
 
             <Tabs.Panel value="software" pt="md">
-              <Group align="flex-start" gap="lg" wrap="nowrap">
+              <Group align="stretch" gap="lg" wrap="nowrap">
                 <SoftwareListPane
                   items={items}
                   isLoading={listLoading}
@@ -737,7 +741,7 @@ export default function SoftwareLibraryPicker({
             </Tabs.Panel>
 
             <Tabs.Panel value="scripts" pt="md">
-              <Group align="flex-start" gap="lg" wrap="nowrap">
+              <Group align="stretch" gap="lg" wrap="nowrap">
                 <ScriptListPane
                   items={scriptItems}
                   isLoading={scriptLoading}
