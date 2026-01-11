@@ -215,7 +215,14 @@ export default function PolicyDetailPage() {
       if (hasGroupTargets) {
         try {
           const groupsResp = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
-          const groups = (groupsResp?.device_groups ?? groupsResp?.groups ?? groupsResp?.items ?? []) as DeviceGroupSummary[]
+          const rawGroups = (groupsResp?.device_groups ?? groupsResp?.groups ?? groupsResp?.items ?? []) as any[]
+          const groups: DeviceGroupSummary[] = rawGroups
+            .map((group) => ({
+              group_id: group.group_id || group.id,
+              name: group.name,
+              description: group.description
+            }))
+            .filter((group) => !!group.group_id)
           const groupAssignments = await Promise.all(
             groups.map((group) => apiAny.listDeviceGroupAssignments(session?.tenantId, group.group_id))
           )
@@ -277,7 +284,14 @@ export default function PolicyDetailPage() {
     enabled: !!session?.tenantId && typeof apiAny.listDeviceGroups === 'function',
     queryFn: async () => {
       const res = await apiAny.listDeviceGroups(session?.tenantId, { limit: 200, offset: 0 })
-      return (res?.items ?? res?.groups ?? res ?? []) as DeviceGroupSummary[]
+      const groups = (res?.device_groups ?? res?.items ?? res?.groups ?? []) as any[]
+      return groups
+        .map((group) => ({
+          group_id: group.group_id || group.id,
+          name: group.name,
+          description: group.description
+        }))
+        .filter((group) => !!group.group_id)
     }
   })
 
