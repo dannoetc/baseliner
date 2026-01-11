@@ -163,7 +163,6 @@ export default function Shell() {
                 borderRadius: rem(12),
               }}
             >
-              <AppLogo collapsed={navCompact} />
             </Box>
 
             <Divider color="rgba(255,255,255,0.10)" />
