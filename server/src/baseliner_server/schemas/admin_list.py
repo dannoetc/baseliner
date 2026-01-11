@@ -48,6 +48,7 @@ class DeviceHealth(ORMModel):
 class DeviceSummary(ORMModel):
     id: str
     device_key: str
+    tenant_id: str | None = None
 
     # Lifecycle status (soft delete / deactivate). When omitted, treat as "active".
     status: str | None = None

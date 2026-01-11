@@ -25,6 +25,7 @@ from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
     DeviceStatus,
+    PolicyAssignment,
     ServiceApiKey,
     Tenant,
     TenantMembership,
@@ -390,7 +391,33 @@ def get_scoped_session(
         token_h = hash_token(token)
         tok = db.scalar(select(DeviceAuthToken).where(DeviceAuthToken.token_hash == token_h))
         if tok is not None:
-            tenant_id = getattr(tok, "tenant_id", None)
+            token_tenant_id = getattr(tok, "tenant_id", None)
+            device_tenant_id = None
+            inferred_tenant_id = None
+            if getattr(tok, "device_id", None):
+                dev = db.get(Device, tok.device_id)
+                device_tenant_id = getattr(dev, "tenant_id", None) if dev is not None else None
+                if dev is not None and device_tenant_id is None and token_tenant_id is None:
+                    inferred_tenant_id = db.scalar(
+                        select(PolicyAssignment.tenant_id)
+                        .where(PolicyAssignment.device_id == dev.id)
+                        .order_by(
+                            PolicyAssignment.updated_at.desc(),
+                            PolicyAssignment.created_at.desc(),
+                        )
+                        .limit(1)
+                    )
+
+                chosen_tenant_id = device_tenant_id or token_tenant_id or inferred_tenant_id
+                if dev is not None and device_tenant_id is None and chosen_tenant_id is not None:
+                    dev.tenant_id = chosen_tenant_id
+                    db.add(dev)
+
+                if chosen_tenant_id is not None and token_tenant_id != chosen_tenant_id:
+                    tok.tenant_id = chosen_tenant_id
+                    db.add(tok)
+
+            tenant_id = device_tenant_id or token_tenant_id or inferred_tenant_id
         else:
             dev = db.scalar(
                 select(Device).where(

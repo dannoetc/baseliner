@@ -35,6 +35,18 @@ type DeviceGroupOut = {
 }
 type DeviceGroupListResponse = { items: DeviceGroupOut[] }
 
+type DeviceSummary = {
+  id: string
+  device_key?: string | null
+  hostname?: string | null
+}
+
+type DeviceGroupMembership = {
+  device_id: string
+  group_id: string
+  created_at: string
+}
+
 type EnrollTokenSummary = {
   id: string
   tenant_id: string
@@ -166,6 +178,15 @@ export default function AdminDashboardPage() {
       apiFetch<DeviceGroupListResponse>(`/api/v1/tenants/${effectiveTenantId}/device-groups`),
   })
 
+  const devicesQuery = useQuery({
+    queryKey: ['adminDevices', effectiveTenantId],
+    enabled: !!effectiveTenantId,
+    queryFn: async () => {
+      const resp = await api.listDevices({ limit: 200, offset: 0 })
+      return (resp?.items ?? resp?.devices ?? resp ?? []) as DeviceSummary[]
+    },
+  })
+
   const [newGroupName, setNewGroupName] = useState('')
   const [newGroupDesc, setNewGroupDesc] = useState('')
 
@@ -227,6 +248,61 @@ export default function AdminDashboardPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['deviceGroups', effectiveTenantId] })
+    },
+  })
+
+  const groupOptions = useMemo(() => {
+    const items = groupsQuery.data?.items ?? []
+    return items.map((g) => ({ value: g.id, label: g.name }))
+  }, [groupsQuery.data])
+
+  const deviceOptions = useMemo(() => {
+    const items = devicesQuery.data ?? []
+    return items.map((d) => ({
+      value: d.id,
+      label: d.hostname ? `${d.hostname} (${d.device_key || d.id.slice(0, 8)}…)` : d.device_key || d.id,
+    }))
+  }, [devicesQuery.data])
+
+  const [membershipGroupId, setMembershipGroupId] = useState<string | null>(null)
+  const [membershipDeviceId, setMembershipDeviceId] = useState<string | null>(null)
+
+  const membershipsQuery = useQuery({
+    queryKey: ['deviceGroupMemberships', effectiveTenantId, membershipGroupId],
+    enabled: !!effectiveTenantId && !!membershipGroupId,
+    queryFn: () =>
+      apiFetch<DeviceGroupMembership[]>(
+        `/api/v1/tenants/${effectiveTenantId}/device-groups/${membershipGroupId}/memberships`
+      ),
+  })
+
+  const addMembership = useMutation({
+    mutationFn: async () => {
+      if (!effectiveTenantId) throw new Error('Set X-Tenant-ID first')
+      if (!membershipGroupId) throw new Error('Select a device group')
+      if (!membershipDeviceId) throw new Error('Select a device')
+      return apiFetch<DeviceGroupMembership[]>(
+        `/api/v1/tenants/${effectiveTenantId}/device-groups/${membershipGroupId}/memberships`,
+        { method: 'POST', body: JSON.stringify({ device_ids: [membershipDeviceId] }) }
+      )
+    },
+    onSuccess: () => {
+      setMembershipDeviceId(null)
+      qc.invalidateQueries({ queryKey: ['deviceGroupMemberships', effectiveTenantId, membershipGroupId] })
+    },
+  })
+
+  const removeMembership = useMutation({
+    mutationFn: async (deviceId: string) => {
+      if (!effectiveTenantId) throw new Error('Set X-Tenant-ID first')
+      if (!membershipGroupId) throw new Error('Select a device group')
+      return apiFetch(
+        `/api/v1/tenants/${effectiveTenantId}/device-groups/${membershipGroupId}/memberships/${deviceId}`,
+        { method: 'DELETE' }
+      )
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['deviceGroupMemberships', effectiveTenantId, membershipGroupId] })
     },
   })
 
@@ -565,6 +641,100 @@ export default function AdminDashboardPage() {
                 </Table.Tbody>
               </Table>
             ) : null}
+
+            <Divider />
+
+            <Stack gap="xs">
+              <Text fw={600} fz={13}>
+                Group memberships
+              </Text>
+              <Group align="end" wrap="wrap">
+                <Select
+                  label="Device group"
+                  placeholder="Select group"
+                  data={groupOptions}
+                  value={membershipGroupId}
+                  onChange={setMembershipGroupId}
+                  searchable
+                  clearable
+                  style={{ minWidth: 240, flex: 1 }}
+                />
+                <Select
+                  label="Device"
+                  placeholder={devicesQuery.isLoading ? 'Loading devices…' : 'Select device'}
+                  data={deviceOptions}
+                  value={membershipDeviceId}
+                  onChange={setMembershipDeviceId}
+                  searchable
+                  clearable
+                  style={{ minWidth: 320, flex: 2 }}
+                />
+                <Button
+                  color="olive"
+                  loading={addMembership.isPending}
+                  onClick={() => addMembership.mutate()}
+                  disabled={!membershipGroupId || !membershipDeviceId}
+                >
+                  Add to group
+                </Button>
+              </Group>
+
+              {addMembership.isError ? <Text c="red">Add error: {errText(addMembership.error)}</Text> : null}
+              {membershipsQuery.isError ? (
+                <Text c="red">Memberships error: {errText(membershipsQuery.error)}</Text>
+              ) : null}
+
+              {membershipsQuery.isLoading ? <Text>Loading memberships…</Text> : null}
+
+              {membershipsQuery.data ? (
+                membershipsQuery.data.length ? (
+                  <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Added</Table.Th>
+                        <Table.Th />
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {membershipsQuery.data.map((m) => {
+                        const device = (devicesQuery.data || []).find((d) => d.id === m.device_id)
+                        const deviceLabel = device?.hostname
+                          ? `${device.hostname} (${device.device_key || device.id.slice(0, 8)}…)`
+                          : device?.device_key || m.device_id
+                        return (
+                          <Table.Tr key={`${m.group_id}-${m.device_id}`}>
+                            <Table.Td>{deviceLabel}</Table.Td>
+                            <Table.Td>
+                              <Text fz={12} c="dimmed">
+                                {fmt(m.created_at)}
+                              </Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Group justify="flex-end" gap="xs" wrap="nowrap">
+                                <Button
+                                  variant="light"
+                                  size="xs"
+                                  color="red"
+                                  loading={removeMembership.isPending}
+                                  onClick={() => removeMembership.mutate(m.device_id)}
+                                >
+                                  Remove
+                                </Button>
+                              </Group>
+                            </Table.Td>
+                          </Table.Tr>
+                        )
+                      })}
+                    </Table.Tbody>
+                  </Table>
+                ) : (
+                  <Text fz={12} c="dimmed">
+                    No memberships yet.
+                  </Text>
+                )
+              ) : null}
+            </Stack>
           </Stack>
         )}
       </Card>

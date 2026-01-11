@@ -4,23 +4,25 @@ import {
   Badge,
   Box,
   Button,
+  Card,
   Divider,
   Group,
   Loader,
   Modal,
-  Paper,
   ScrollArea,
   Stack,
   Table,
   Tabs,
   Text,
   TextInput,
+  Textarea,
   Title,
   Tooltip
 } from '@mantine/core'
 import { api, SoftwareLibraryListItem, SoftwareLibraryScope } from '../lib/api'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
+import { displayResourceType } from '../lib/resourceDisplay'
 
 function formatDate(v?: string | null) {
   if (!v) return '—'
@@ -167,8 +169,8 @@ export default function SoftwareLibraryPage() {
         </Group>
       </Group>
 
-      <Group gap="md" align="flex-start">
-        <Paper withBorder radius="md" p="md" style={{ flex: 1, minWidth: 520 }}>
+      <Group gap="md" align="flex-start" wrap="nowrap">
+        <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
           <Stack gap="sm">
             <Tabs value={tab} onChange={(v) => setTab((v as TabKey) || tab)}>
               <Tabs.List>
@@ -223,7 +225,7 @@ export default function SoftwareLibraryPage() {
                         onClick={() => setSelectedId(it.id)}
                         style={{
                           cursor: 'pointer',
-                          background: it.id === selectedId ? '#F4F6F1' : undefined
+                          background: it.id === selectedId ? 'var(--mantine-color-gray-1)' : undefined
                         }}
                       >
                         <Table.Td>
@@ -235,7 +237,7 @@ export default function SoftwareLibraryPage() {
                           </Stack>
                         </Table.Td>
                         <Table.Td>
-                          <Badge variant="light">{it.source_type}</Badge>
+                          <Badge variant="light">{displayResourceType(it.source_type || 'resource')}</Badge>
                         </Table.Td>
                         <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
                         <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
@@ -247,9 +249,9 @@ export default function SoftwareLibraryPage() {
               </ScrollArea>
             )}
           </Stack>
-        </Paper>
+        </Card>
 
-        <Paper withBorder radius="md" p="md" style={{ width: 420 }}>
+        <Card withBorder radius="md" style={{ width: 520, minWidth: 360 }}>
           <Stack gap="sm">
             <Group justify="space-between" align="flex-start">
               <Stack gap={2} style={{ flex: 1 }}>
@@ -284,58 +286,63 @@ export default function SoftwareLibraryPage() {
               <Text c="dimmed">Select an item to view details.</Text>
             ) : (
               <Stack gap="xs">
-                <Group justify="space-between">
-                  <Text fw={600}>Scope</Text>
-                  <Text>{selectedItem.scope}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text fw={600}>Source type</Text>
-                  <Text>{selectedItem.source_type}</Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text fw={600}>Active</Text>
-                  <Text>{selectedItem.active ? 'yes' : 'no'}</Text>
+                <Group gap="xs">
+                  <Badge variant="light">{selectedItem.scope}</Badge>
+                  <Badge variant="light">{displayResourceType(selectedItem.source_type || 'resource')}</Badge>
+                  <Badge color={selectedItem.active ? 'green' : 'gray'} variant="light">
+                    {selectedItem.active ? 'Active' : 'Inactive'}
+                  </Badge>
                 </Group>
 
                 <Divider my="sm" />
 
-                <Text fw={600}>Scripts</Text>
                 <Box>
-                  <Text size="sm" c="dimmed">
-                    Detect script:
+                  <Text size="sm" fw={600} mb={6}>
+                    Detect script
                   </Text>
-                  <Paper withBorder p="xs">
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                      {detailQuery.data?.item.detect_script || '—'}
-                    </pre>
-                  </Paper>
+                  <Textarea
+                    value={detailQuery.data?.item.detect_script || ''}
+                    readOnly
+                    minRows={4}
+                    autosize
+                    placeholder="No detect script"
+                    styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } }}
+                  />
                 </Box>
                 {selectedItem.source_type === 'powershell' ? (
                   <>
                     <Box>
-                      <Text size="sm" c="dimmed">
-                        Install:
+                      <Text size="sm" fw={600} mb={6}>
+                        Install
                       </Text>
-                      <Paper withBorder p="xs">
-                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detailQuery.data?.item.ps_script || '—'}</pre>
-                      </Paper>
+                      <Textarea
+                        value={detailQuery.data?.item.ps_script || ''}
+                        readOnly
+                        minRows={4}
+                        autosize
+                        placeholder="No install script"
+                        styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } }}
+                      />
                     </Box>
                     <Box>
-                      <Text size="sm" c="dimmed">
-                        Uninstall:
+                      <Text size="sm" fw={600} mb={6}>
+                        Uninstall
                       </Text>
-                      <Paper withBorder p="xs">
-                        <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                          {detailQuery.data?.item.ps_uninstall_script || '—'}
-                        </pre>
-                      </Paper>
+                      <Textarea
+                        value={detailQuery.data?.item.ps_uninstall_script || ''}
+                        readOnly
+                        minRows={4}
+                        autosize
+                        placeholder="No uninstall script"
+                        styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } }}
+                      />
                     </Box>
                   </>
                 ) : null}
               </Stack>
             )}
           </Stack>
-        </Paper>
+        </Card>
       </Group>
 
       <SoftwareLibraryEditorModal

@@ -200,10 +200,28 @@ def get_effective_policy(
     (type,id) for resources.
     """
     snap = compile_effective_policy(db, device)
+
+    # Determine a primary policy identity for clients that expect a single
+    # policy_id/policy_name (e.g., the agent). The effective policy may be
+    # composed from multiple sources; we pick the highest-priority source.
+    sources = (snap.meta or {}).get("sources") or []
+    primary = sources[0] if isinstance(sources, list) and sources else None
+    primary_policy_id = (
+        str(primary.get("policy_id")) if primary and primary.get("policy_id") else None
+    )
+    primary_policy_name = (
+        str(primary.get("policy_name")) if primary and primary.get("policy_name") else None
+    )
+    primary_schema_version = (
+        str(primary.get("schema_version"))
+        if primary and primary.get("schema_version") is not None
+        else "1"
+    )
+
     eff = EffectivePolicyResponse(
-        policy_id=None,
-        policy_name=None,
-        schema_version="1",
+        policy_id=primary_policy_id,
+        policy_name=primary_policy_name,
+        schema_version=primary_schema_version,
         mode=snap.mode,
         document=snap.policy,
         effective_policy_hash=str(snap.meta.get("effective_hash") or ""),
@@ -221,20 +239,11 @@ def get_effective_policy(
     response.headers["ETag"] = etag
 
     inm = request.headers.get("if-none-match")
-    if inm and _etag_matches(inm, etag):
-        return Response(
-            status_code=304,
-            headers={
-                "Cache-Control": response.headers["Cache-Control"],
-                "ETag": etag,
-                "X-Baseliner-Cache": "hit",
-            },
-        )
-
-    response.headers["X-Baseliner-Cache"] = "miss"
+    cache_hit = bool(inm and _etag_matches(inm, etag))
+    response.headers["X-Baseliner-Cache"] = "hit" if cache_hit else "miss"
 
     # Return both an envelope and flattened fields for compatibility.
-    return DevicePolicyEnvelopeResponse(
+    envelope = DevicePolicyEnvelopeResponse(
         effective_policy=eff,
         policy_id=eff.policy_id,
         policy_name=eff.policy_name,
@@ -245,6 +254,7 @@ def get_effective_policy(
         sources=eff.sources,
         compile=eff.compile,
     )
+    return envelope.model_dump()
 
 
 @router.get(

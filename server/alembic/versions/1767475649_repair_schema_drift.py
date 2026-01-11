@@ -7,10 +7,12 @@ Create Date: 2025-02-03
 
 from __future__ import annotations
 
+import uuid
+
 import sqlalchemy as sa
 from alembic import op
 
-DEFAULT_TENANT_ID = "00000000-0000-0000-0000-000000000001"
+DEFAULT_TENANT_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 
 # revision identifiers, used by Alembic.
 revision = "1767475649"
@@ -62,11 +64,16 @@ def upgrade() -> None:
                     "device_groups",
                     sa.Column("active", sa.Boolean(), nullable=False, server_default=default_true),
                 )
-                op.execute("UPDATE device_groups SET active = true")
+                # Use dialect-appropriate boolean literal
+                if dialect == "sqlite":
+                    op.execute(sa.text("UPDATE device_groups SET active = 1"))
+                else:
+                    op.execute(sa.text("UPDATE device_groups SET active = true"))
+
         # Recreate tenant/active index to match the active column name
         index_name = "ix_device_groups_tenant_id_active"
         if has_index(insp, "device_groups", index_name):
-            op.execute(f"DROP INDEX IF EXISTS {index_name}")
+            op.execute(sa.text(f"DROP INDEX IF EXISTS {index_name}"))
         op.create_index(index_name, "device_groups", ["tenant_id", "active"], unique=False)
 
     # ------------------------------------------------------------------
@@ -77,11 +84,21 @@ def upgrade() -> None:
         insp, "device_auth_tokens", "tenant_id"
     ):
         op.add_column("device_auth_tokens", sa.Column("tenant_id", sa.UUID(), nullable=True))
-        op.execute(
-            sa.text(
-                "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
-            ).bindparams(tid=DEFAULT_TENANT_ID)
-        )
+
+        if dialect == "postgresql":
+            # IMPORTANT: cast bind to UUID so psycopg doesn't treat it as VARCHAR
+            op.execute(
+                sa.text(
+                    "UPDATE device_auth_tokens SET tenant_id = (:tid)::uuid WHERE tenant_id IS NULL"
+                ).bindparams(tid=str(DEFAULT_TENANT_ID))
+            )
+        else:
+            op.execute(
+                sa.text(
+                    "UPDATE device_auth_tokens SET tenant_id = :tid WHERE tenant_id IS NULL"
+                ).bindparams(tid=str(DEFAULT_TENANT_ID))
+            )
+
         if not has_index(insp, "device_auth_tokens", "ix_device_auth_tokens_tenant_id"):
             op.create_index(
                 "ix_device_auth_tokens_tenant_id",
@@ -89,6 +106,7 @@ def upgrade() -> None:
                 ["tenant_id"],
                 unique=False,
             )
+
         if dialect == "postgresql":
             op.alter_column("device_auth_tokens", "tenant_id", nullable=False)
             try:
@@ -101,7 +119,6 @@ def upgrade() -> None:
                     ondelete="RESTRICT",
                 )
             except Exception:
-                # If the FK already exists, keep going.
                 pass
 
     # ------------------------------------------------------------------
@@ -153,7 +170,13 @@ def upgrade() -> None:
                     server_default=default_true,
                 ),
             )
-            op.execute(sa.text("UPDATE policy_assignments SET active = true WHERE active IS NULL"))
+            if dialect == "sqlite":
+                op.execute(sa.text("UPDATE policy_assignments SET active = 1 WHERE active IS NULL"))
+            else:
+                op.execute(
+                    sa.text("UPDATE policy_assignments SET active = true WHERE active IS NULL")
+                )
+
             if dialect == "sqlite":
                 with op.batch_alter_table("policy_assignments") as batch:
                     batch.alter_column(

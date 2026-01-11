@@ -113,6 +113,8 @@ def load_config(
     tags_val = raw.get("tags")
     if isinstance(tags_val, dict):
         cfg.tags = dict(tags_val)
+    elif isinstance(tags_val, list):
+        cfg.tags = {str(tag): True for tag in tags_val}
 
     # Env overrides (tolerant; ignore bad values rather than crash)
     if env.get("BASELINER_SERVER_URL"):
