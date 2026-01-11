@@ -306,6 +306,9 @@ export default function PolicyDetailPage() {
     queryKey: ['policy-targets', policyId],
     enabled: !!policyId && !isNew,
     queryFn: async (): Promise<PolicyTargetsResult> => {
+      if (!policyId) {
+        return { targets: [] }
+      }
       if (typeof apiAny.listPolicyTargets === 'function') {
         const res = await apiAny.listPolicyTargets(policyId)
         return { targets: (res?.items ?? res?.targets ?? res ?? []) as PolicyTarget[] }
