@@ -1,11 +1,18 @@
 /// <reference types="vite/client" />
 
+interface ImportMetaEnv {
+  readonly VITE_API_BASE_URL?: string;
+}
+interface ImportMeta {
+  readonly env: ImportMetaEnv;
+}
+
 declare global {
   interface Window {
     __BASELINER__?: {
-      API_BASE_URL?: string
-    }
+      API_BASE_URL?: string;
+    };
   }
 }
 
-export {}
+export { };
