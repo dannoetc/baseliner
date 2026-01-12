@@ -3,11 +3,11 @@ import hmac
 import sys
 from pathlib import Path
 
+from baseliner_agent.enroll_utils import derive_bulk_enroll_token
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
-
-from baseliner_agent.enroll_utils import derive_bulk_enroll_token
 
 
 def test_derive_bulk_enroll_token() -> None:

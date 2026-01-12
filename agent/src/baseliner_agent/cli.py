@@ -61,7 +61,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # ENROLL
-    p_enroll = sub.add_parser("enroll", help="Enroll this device using a single-use or bulk enrollment token")
+    p_enroll = sub.add_parser(
+        "enroll", help="Enroll this device using a single-use or bulk enrollment token"
+    )
     p_enroll.add_argument(
         "--server",
         required=(cfg.server_url is None),
@@ -207,7 +209,9 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            if (args.bulk_token_id and not args.bulk_secret) or (args.bulk_secret and not args.bulk_token_id):
+            if (args.bulk_token_id and not args.bulk_secret) or (
+                args.bulk_secret and not args.bulk_token_id
+            ):
                 print(
                     "[ERROR] --bulk-token-id and --bulk-secret must be provided together",
                     file=sys.stderr,
