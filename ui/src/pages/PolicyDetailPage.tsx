@@ -250,7 +250,7 @@ export default function PolicyDetailPage() {
         )
         groupAssignments.forEach((resp, index) => {
           const group = groups[index]
-          const assignments = resp?.assignments ?? []
+          const assignments = Array.isArray(resp) ? resp : resp?.assignments ?? resp?.items ?? []
           assignments
             .filter((assignment: any) => assignment?.policy_id === id)
             .forEach(() => {
@@ -1332,6 +1332,15 @@ export default function PolicyDetailPage() {
                   </Text>
                 </Stack>
               </Group>
+              {status ? (
+                <Text
+                  size="sm"
+                  c={status.toLowerCase().includes('error') ? 'red' : 'teal'}
+                  style={{ whiteSpace: 'pre-wrap' }}
+                >
+                  {status}
+                </Text>
+              ) : null}
 
               {isNew ? (
                 <Paper withBorder p="md" radius="md">
