@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     rate_limit_reports_ip_per_minute: int = 60
     rate_limit_reports_ip_burst: int = 10
 
+    # If true, reject enrollments when a device_key already exists for the tenant.
+    enforce_device_key_uniqueness: bool = False
+
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
     oidc_required_for_admin: bool = False

@@ -7,6 +7,7 @@ from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
+from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.db.models import (
     Device,
@@ -18,6 +19,7 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.observability.metrics import record_enroll_attempt
 from baseliner_server.schemas.enroll import EnrollRequest, EnrollResponse
+from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import rotate_device_token
 
 router = APIRouter(tags=["enroll"])
@@ -138,6 +140,13 @@ def enroll(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device belongs to a different tenant; cannot enroll",
+        )
+
+    if device is not None and settings.enforce_device_key_uniqueness:
+        record_enroll_attempt(outcome="fail", reason="duplicate")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device key already enrolled; device_key must be unique within the tenant",
         )
 
     if device is not None and device.status != DeviceStatus.active:
@@ -285,6 +294,23 @@ def enroll(
         record_enroll_attempt(outcome="fail", reason="used")
         detail = "Enroll token usage limit reached" if is_bulk else "Enroll token already used"
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    if is_bulk:
+        emit_admin_audit(
+            scoped_db.db,
+            request,
+            tenant_id=tenant_id,
+            actor_id=payload.device_key,
+            actor_type="device",
+            action="enroll.bulk",
+            target_type="enroll_token",
+            target_id=str(enroll_token.id),
+            data={
+                "token_kind": enroll_token.kind,
+                "token_id": str(enroll_token.id),
+                "device_key": payload.device_key,
+            },
+        )
 
     scoped_db.commit()
     record_enroll_attempt(outcome="success", reason="other")
