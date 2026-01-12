@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, cast, desc, func, or_, select, Text
+from sqlalchemy import Text, and_, case, cast, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -122,12 +122,12 @@ from baseliner_server.schemas.admin_list import (
     RunSummary,
 )
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
-from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.device_commands import (
     DeviceCommandRecord,
     EnqueueDeviceCommandRequest,
 )
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
+from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
 from baseliner_server.schemas.membership_admin import (
     RemoveTenantMemberResponse,
@@ -4688,7 +4688,9 @@ def tail_log_events(
                 stmt = stmt.where(LogEvent.message.ilike(f"%{q}%"))
 
             stmt = stmt.where(
-                or_(LogEvent.ts > cursor_ts, and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id))
+                or_(
+                    LogEvent.ts > cursor_ts, and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id)
+                )
             )
             stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(200)
 
@@ -4731,7 +4733,9 @@ def list_audit_events(
     action: str | None = Query(None, description="Filter by action"),
     target_type: str | None = Query(None, description="Filter by target_type"),
     target_id: str | None = Query(None, description="Filter by target_id"),
-    q: str | None = Query(None, description="Free-text search across action, target_id, request_path"),
+    q: str | None = Query(
+        None, description="Free-text search across action, target_id, request_path"
+    ),
 ) -> AuditListResponse:
     """List audit events (admin actions), newest first."""
 
