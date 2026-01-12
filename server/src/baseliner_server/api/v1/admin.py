@@ -4553,7 +4553,7 @@ def list_logs(
         stmt = stmt.where(Run.correlation_id == correlation_id)
     if level:
         try:
-            levels = [LogLevel(l) for l in level]
+            levels = [LogLevel(level_value) for level_value in level]
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid level")
         stmt = stmt.where(LogEvent.level.in_(levels))
@@ -4658,7 +4658,7 @@ def tail_log_events(
     parsed_levels: list[LogLevel] | None = None
     if level:
         try:
-            parsed_levels = [LogLevel(l) for l in level]
+            parsed_levels = [LogLevel(level_value) for level_value in level]
         except ValueError:
             raise HTTPException(status_code=400, detail="Invalid level")
 
