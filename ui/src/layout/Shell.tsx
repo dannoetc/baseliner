@@ -1,4 +1,5 @@
 import { AppLogo } from '../components/AppLogo'
+import { Link } from 'react-router-dom'
 import type { CSSProperties, ElementType } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
@@ -25,11 +26,12 @@ import {
   IconHelpCircle,
   IconLibrary,
   IconLayoutDashboard,
+  IconListDetails,
   IconMenu2,
-  IconPlayerPlay,
   IconReportAnalytics,
   IconSearch,
   IconSettings,
+  IconLogs,
 } from '@tabler/icons-react'
 
 const HEADER_H = 64
@@ -74,16 +76,16 @@ const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
-  { label: 'Runs', icon: IconPlayerPlay, to: '/runs' },
   { label: 'Reports', icon: IconReportAnalytics, to: '/reports' },
-  { label: 'Software Library', icon: IconLibrary, to: '/software-library' },
-  { label: 'Script Library', icon: IconFileText, to: '/script-library' },
+  { label: 'Logs', icon: IconListDetails, to: '/logs' },
+  { label: 'Library', icon: IconLibrary, to: '/library' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
 
 function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active: boolean; compact: boolean; onNavigate?: () => void }) {
   const Icon = item.icon
-
+  const iconSize = compact ? 24 : 18
+  const iconStroke = compact ? 2.5 : 2.2
   const button = (
     <UnstyledButton
       component={NavLink}
@@ -94,15 +96,21 @@ function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active
         width: '100%',
         display: 'block',
         overflow: 'hidden',
-        padding: compact ? rem(10) : `${rem(10)} ${rem(12)}`,
+        padding: compact ? rem(12) : `${rem(10)} ${rem(12)}`,
         borderRadius: rem(10),
         textDecoration: 'none',
         background: active ? 'rgba(255,255,255,0.10)' : 'transparent',
         border: active ? '1px solid rgba(255,255,255,0.14)' : '1px solid transparent',
       }}
     >
+
       <Group gap={compact ? 0 : 10} wrap="nowrap" justify={compact ? 'center' : 'flex-start'} style={{ width: '100%', minWidth: 0 }}>
-        <Icon size={18} stroke={2.2} color={active ? 'rgba(255,255,255,0.90)' : 'rgba(255,255,255,0.80)'} />
+
+        <Icon
+          size={iconSize}
+          stroke={iconStroke}
+          color={active ? 'rgba(255,255,255,0.90)' : 'rgba(255,255,255,0.80)'}
+        />
         {!compact && (
           <Text c={active ? 'gray.0' : 'rgba(255,255,255,0.78)'} fw={active ? 600 : 500} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {item.label}
@@ -125,7 +133,6 @@ export default function Shell() {
   const location = useLocation()
 
   const navBg = makeNavBackground(-HEADER_H)
-  const headerBg = makeNavBackground(0)
   const NAV_W = 260;
   const NAV_W_COMPACT = 76;
   const NAV_W_MOBILE = 220;
@@ -155,18 +162,6 @@ export default function Shell() {
       <AppShell.Navbar p={0}>
         <Stack gap="md" style={{ height: '100%' }}>
           <Stack gap={6} px={navCompact ? 'xs' : 'md'} pt="md">
-            <Box
-              style={{
-                display: 'flex',
-                justifyContent: navCompact ? 'center' : 'flex-start',
-                padding: navCompact ? rem(6) : rem(8),
-                borderRadius: rem(12),
-              }}
-            >
-            </Box>
-
-            <Divider color="rgba(255,255,255,0.10)" />
-
             {navItems.map((item) => {
               const active = location.pathname.startsWith(item.to)
               return (
@@ -220,142 +215,48 @@ export default function Shell() {
       </AppShell.Navbar>
 
       <AppShell.Header>
-        <Group h="100%" wrap="nowrap" gap={0} align="stretch">
-          <Box
-            w={isMobile ? NAV_W_MOBILE : navWidth}
-            px={navCompact || isMobile ? 'xs' : 'md'}
-            style={{
-              ...headerBg,
-              display: 'flex',
-              alignItems: 'center',
-              borderRight: '1px solid rgba(255,255,255,0.06)',
-              boxShadow: 'inset 0 -1px 0 rgba(255,255,255,0.06)',
-            }}
-          >
-            <Group gap="sm" wrap="nowrap" style={{ width: '100%' }}>
-              <ActionIcon
-                variant="subtle"
-                onClick={() => {
-                  if (isMobile) {
-                    toggleMobile()
-                  } else {
-                    toggleNavCompact()
-                  }
-                }}
-                aria-label="Toggle navigation"
-                styles={{ root: { color: 'rgba(255,255,255,0.92)' } }}
-              >
-                <IconMenu2 size={18} stroke={2.3} />
-              </ActionIcon>
+        <Box
+          style={{
+            height: isMobile ? 112 : HEADER_H,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingLeft: rem(8),
+            paddingRight: rem(14),
+            background: "var(--mantine-color-gray-0)",
+            boxShadow:
+              'inset 0 -1px 0 rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.50)',
+          }}
+        >
+          {/* Left: hamburger */}
+          <Group gap={8} wrap="nowrap" align="center">
+            <ActionIcon
+              variant="subtle"
+              size="md"
+              onClick={() => {
+                if (isMobile) toggleMobile()
+                else toggleNavCompact()
+              }}
+              aria-label="Toggle navigation"
+            >
+              <IconMenu2 size={20} stroke={2.3} />
+            </ActionIcon>
 
-              <AppLogo collapsed={navCompact || isMobile} />
-            </Group>
-          </Box>
+            <UnstyledButton component={Link} to="/dashboard" style={{ display: 'flex' }}>
+              <AppLogo collapsed={navCompact} markH={34} wordmarkH={22} />
+            </UnstyledButton>
+          </Group>
 
-          <Box
-            style={{
-              flex: 1,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'flex-end',
-              paddingLeft: rem(28),
-              paddingRight: rem(18),
-              // Keep the header bright and readable against the dashboard background.
-              background: 'rgba(255,255,255,0.92)',
-              boxShadow:
-                'inset 0 -1px 0 rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.50), inset 1px 0 0 rgba(0,0,0,0.04)',
-            }}
-          >
-            {isMobile ? (
-              <Stack gap={8} style={{ width: '100%' }}>
-                <Group justify="flex-end" wrap="nowrap" gap="sm">
-                  <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
-                    <IconHelpCircle size={22} />
-                  </ActionIcon>
-
-                  <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
-                    <IconBell size={22} />
-                  </ActionIcon>
-
-                  <Menu position="bottom-end" shadow="md" width={220}>
-                    <Menu.Target>
-                      <UnstyledButton
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: rem(10),
-                          padding: `${rem(6)} ${rem(8)}`,
-                          borderRadius: rem(999),
-                          background: 'rgba(255,255,255,0.72)',
-                          border: '1px solid rgba(0,0,0,0.06)',
-                        }}
-                      >
-                        <Avatar size={34} radius="xl" color="olive">
-                          M
-                        </Avatar>
-                        <IconChevronDown size={16} />
-                      </UnstyledButton>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item>Profile</Menu.Item>
-                      <Menu.Item>Settings</Menu.Item>
-                      <Menu.Item color="red">Sign Out</Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
-                </Group>
-
-                <TextInput
-                  placeholder="Search devices, policies, reports..."
-                  size="md"
-                  radius="xl"
-                  w="100%"
-                  leftSectionPointerEvents="none"
-                  leftSection={<IconSearch size={18} />}
-                  styles={{
-                    input: {
-                      backgroundColor: 'var(--mantine-color-olive-6)',
-                      border: '1px solid rgba(0,0,0,0.06)',
-                      color: 'var(--mantine-color-gray-0)',
-                      height: rem(40),
-                      fontSize: rem(14),
-                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
-                      '&::placeholder': { color: 'rgba(255,255,255,0.62)' },
-                    },
-                    section: { color: 'rgba(255,255,255,0.78)' }
-                  }}
-                />
-              </Stack>
-            ) : (
-              <Group gap="md" wrap="nowrap">
-                <TextInput
-                  placeholder="Search devices, policies, reports..."
-                  radius="xl"
-                  size="md"
-                  w="clamp(280px, 34vw, 520px)"
-                  leftSectionPointerEvents="none"
-                  leftSection={<IconSearch size={18} />}
-                  styles={{
-                    input: {
-                      backgroundColor: 'var(--mantine-color-olive-6)',
-                      border: '1px solid rgba(0,0,0,0.06)',
-                      color: 'var(--mantine-color-gray-0)',
-                      height: rem(40),
-                      boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
-                      '&::placeholder': {
-                        color: 'rgba(255,255,255,0.62)',
-                      },
-                    },
-                    section: {
-                      color: 'rgba(255,255,255,0.72)',
-                    },
-                  }}
-                />
+          {/* Right: your existing header content */}
+          {isMobile ? (
+            <Stack gap={8} style={{ width: '100%' }}>
+              <Group justify="flex-end" wrap="nowrap" gap="sm">
+                <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
+                  <IconHelpCircle size={22} />
+                </ActionIcon>
 
                 <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
-                  <IconBell size={23} />
-                </ActionIcon>
-                <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
-                  <IconHelpCircle size={23} />
+                  <IconBell size={22} />
                 </ActionIcon>
 
                 <Menu position="bottom-end" shadow="md" width={220}>
@@ -365,30 +266,110 @@ export default function Shell() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: rem(10),
-                        padding: `${rem(8)} ${rem(10)}`,
+                        padding: `${rem(6)} ${rem(8)}`,
                         borderRadius: rem(999),
                         background: 'rgba(255,255,255,0.72)',
                         border: '1px solid rgba(0,0,0,0.06)',
                       }}
                     >
-                      <Avatar size={37} radius="xl" color="olive">
-                        B
+                      <Avatar size={34} radius="xl" color="olive">
+                        M
                       </Avatar>
-
                       <IconChevronDown size={16} />
                     </UnstyledButton>
                   </Menu.Target>
                   <Menu.Dropdown>
                     <Menu.Item>Profile</Menu.Item>
                     <Menu.Item>Settings</Menu.Item>
-                    <Menu.Divider />
-                    <Menu.Item color="red">Sign out</Menu.Item>
+                    <Menu.Item color="red">Sign Out</Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
               </Group>
-            )}
-          </Box>
-        </Group>
+
+              <TextInput
+                placeholder="Search devices, policies, reports..."
+                size="md"
+                radius="xl"
+                w="100%"
+                leftSectionPointerEvents="none"
+                leftSection={<IconSearch size={18} />}
+                styles={{
+                  input: {
+                    backgroundColor: 'var(--mantine-color-olive-6)',
+                    border: '1px solid rgba(0,0,0,0.06)',
+                    color: 'var(--mantine-color-gray-0)',
+                    height: rem(40),
+                    fontSize: rem(14),
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+                    '&::placeholder': { color: 'rgba(255,255,255,0.62)' },
+                  },
+                  section: { color: 'rgba(255,255,255,0.78)' }
+                }}
+              />
+            </Stack>
+          ) : (
+            <Group gap="md" wrap="nowrap">
+              <TextInput
+                placeholder="Search devices, policies, reports..."
+                radius="xl"
+                size="md"
+                w="clamp(280px, 34vw, 520px)"
+                leftSectionPointerEvents="none"
+                leftSection={<IconSearch size={18} />}
+                styles={{
+                  input: {
+                    backgroundColor: 'var(--mantine-color-olive-6)',
+                    border: '1px solid rgba(0,0,0,0.06)',
+                    color: 'var(--mantine-color-gray-0)',
+                    height: rem(40),
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+                    '&::placeholder': {
+                      color: 'rgba(255,255,255,0.62)',
+                    },
+                  },
+                  section: {
+                    color: 'rgba(255,255,255,0.72)',
+                  },
+                }}
+              />
+
+              <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
+                <IconBell size={23} />
+              </ActionIcon>
+              <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
+                <IconHelpCircle size={23} />
+              </ActionIcon>
+
+              <Menu position="bottom-end" shadow="md" width={220}>
+                <Menu.Target>
+                  <UnstyledButton
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: rem(10),
+                      padding: `${rem(8)} ${rem(10)}`,
+                      borderRadius: rem(999),
+                      background: 'rgba(255,255,255,0.72)',
+                      border: '1px solid rgba(0,0,0,0.06)',
+                    }}
+                  >
+                    <Avatar size={37} radius="xl" color="olive">
+                      B
+                    </Avatar>
+
+                    <IconChevronDown size={16} />
+                  </UnstyledButton>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item>Profile</Menu.Item>
+                  <Menu.Item>Settings</Menu.Item>
+                  <Menu.Divider />
+                  <Menu.Item color="red">Sign out</Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </Group>
+          )}
+        </Box>
       </AppShell.Header>
 
       <AppShell.Main>
