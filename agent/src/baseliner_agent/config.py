@@ -15,6 +15,8 @@ except Exception:  # pragma: no cover
 class AgentConfig:
     server_url: str | None = None
     enroll_token: str | None = None
+    bulk_token_id: str | None = None
+    bulk_secret: str | None = None
     tenant_id: str | None = None
 
     # Scheduling knobs used by `baseliner-agent run-loop`.
@@ -93,6 +95,10 @@ def load_config(
         cfg.server_url = raw["server_url"]
     if isinstance(raw.get("enroll_token"), str):
         cfg.enroll_token = raw["enroll_token"]
+    if isinstance(raw.get("bulk_token_id"), str):
+        cfg.bulk_token_id = raw["bulk_token_id"]
+    if isinstance(raw.get("bulk_secret"), str):
+        cfg.bulk_secret = raw["bulk_secret"]
     if isinstance(raw.get("tenant_id"), str):
         cfg.tenant_id = raw["tenant_id"]
     if isinstance(raw.get("poll_interval_seconds"), int):
@@ -122,6 +128,12 @@ def load_config(
 
     if env.get("BASELINER_ENROLL_TOKEN"):
         cfg.enroll_token = env["BASELINER_ENROLL_TOKEN"].strip() or cfg.enroll_token
+
+    if env.get("BASELINER_BULK_TOKEN_ID"):
+        cfg.bulk_token_id = env["BASELINER_BULK_TOKEN_ID"].strip() or cfg.bulk_token_id
+
+    if env.get("BASELINER_BULK_SECRET"):
+        cfg.bulk_secret = env["BASELINER_BULK_SECRET"].strip() or cfg.bulk_secret
 
     if env.get("BASELINER_TENANT_ID"):
         cfg.tenant_id = env["BASELINER_TENANT_ID"].strip() or cfg.tenant_id
