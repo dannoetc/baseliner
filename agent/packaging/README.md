@@ -48,6 +48,7 @@ Run install from the extracted bundle directory:
 ```powershell
 pwsh -File .\Install-BaselinerAgent.ps1 `
   -ServerUrl "http://localhost:8000" `
+  -TenantId "<tenant-id>" `
   -EnrollToken "<one-time-token>" `
   -DeviceKey $env:COMPUTERNAME `
   -Tags "env=dev,site=denver" `
@@ -61,6 +62,7 @@ Bulk token enrollment (alternative to `-EnrollToken`):
 ```powershell
 pwsh -File .\Install-BaselinerAgent.ps1 `
   -ServerUrl "http://localhost:8000" `
+  -TenantId "<tenant-id>" `
   -BulkTokenId "<token-id>" `
   -BulkSecret "<secret>" `
   -DeviceKey $env:COMPUTERNAME

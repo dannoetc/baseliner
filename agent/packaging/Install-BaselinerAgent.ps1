@@ -15,6 +15,9 @@ param(
     # Default to hostname.
     [string]$DeviceKey = $env:COMPUTERNAME,
 
+    # Optional: tenant id for multi-tenant enrollments.
+    [string]$TenantId = "",
+
     # Comma-separated tags, e.g. "env=dev,site=denver"
     [string]$Tags = "",
 
@@ -250,6 +253,9 @@ Set-TomlKey -Path $configPath -Key "server_url" -ValueLiteral (Toml-StringLitera
 Set-TomlKey -Path $configPath -Key "poll_interval_seconds" -ValueLiteral "$IntervalSeconds"
 Set-TomlKey -Path $configPath -Key "heartbeat_interval_seconds" -ValueLiteral "$HeartbeatIntervalSeconds"
 Set-TomlKey -Path $configPath -Key "jitter_seconds" -ValueLiteral "$JitterSeconds"
+if ($TenantId) {
+    Set-TomlKey -Path $configPath -Key "tenant_id" -ValueLiteral (Toml-StringLiteral -Value $TenantId)
+}
 
 # Runner script: runs run-loop and appends output to dedicated log (with simple rotation)
 $runner = @'
