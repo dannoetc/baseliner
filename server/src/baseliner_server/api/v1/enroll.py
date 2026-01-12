@@ -97,6 +97,8 @@ def enroll(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token invalid")
     if enroll_token.allowed_tags:
         payload_tags = payload.tags or {}
+        # Require dict-like tags with truthy values (not just key presence), so callers
+        # cannot satisfy allowed_tags by sending {"tag": false} or an empty placeholder.
         missing_tags = [tag for tag in enroll_token.allowed_tags if not payload_tags.get(tag)]
         if missing_tags:
             record_enroll_attempt(outcome="fail", reason="invalid")

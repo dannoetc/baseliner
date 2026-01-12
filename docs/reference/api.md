@@ -21,9 +21,23 @@ Placeholder for API docs.
 
 ## Enroll tokens (admin)
 
-- `POST /api/v1/admin/enroll-tokens` → mint a single-use enroll token (returns the raw token once)
+- `POST /api/v1/admin/enroll-tokens` → mint an enroll token (returns the raw token once)
 - `GET /api/v1/admin/enroll-tokens` → list tokens (metadata only)
 - `POST /api/v1/admin/enroll-tokens/{token_id}/revoke` → revoke/expire a token immediately
+
+Enroll tokens are **single-use** by default (`kind="single"`). Bulk tokens (`kind="bulk"`) must set
+`max_uses >= 1`, increment `uses_count` on each successful enrollment, and are considered **used**
+once `used_at` is set or (for bulk) when `uses_count >= max_uses`. Tokens may also constrain
+enrollment via `allowed_prefix`, `allowed_tags`, or `device_group_id`.
+
+Minimal bulk token request:
+
+```json
+{
+  "kind": "bulk",
+  "max_uses": 3
+}
+```
 
 ## Enrollment (device bootstrap)
 

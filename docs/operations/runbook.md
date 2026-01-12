@@ -59,6 +59,15 @@ curl -sS -X POST "$BASE/api/v1/admin/enroll-tokens" \
   -d '{"ttl_seconds":86400,"note":"24h token"}'
 ```
 
+Create a bulk token (reusable up to max_uses):
+
+```bash
+curl -sS -X POST "$BASE/api/v1/admin/enroll-tokens" \
+  -H "X-Admin-Key: $ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"kind":"bulk","max_uses":3,"note":"bulk enroll"}'
+```
+
 List tokens (metadata only):
 
 ```bash
@@ -76,8 +85,10 @@ curl -sS -X POST "$BASE/api/v1/admin/enroll-tokens/$TOKEN_ID/revoke" \
 ```
 
 Notes:
-- Tokens are **single-use** (server marks them used on successful enrollment).
-- Revocation is implemented by setting `expires_at` to “now”, so enrollment treats it as expired.
+- Tokens are **single-use** by default (`kind="single"`). Use `kind="bulk"` with `max_uses >= 1` to allow reuse.
+- `uses_count` increments on each successful enrollment; a token is considered **used** when `used_at` is set
+  or (for bulk tokens) when `uses_count >= max_uses`.
+- Tokens can be constrained via `allowed_prefix`, `allowed_tags`, or `device_group_id` at creation time.
 
 
 ### List audit events
