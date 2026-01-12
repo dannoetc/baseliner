@@ -83,7 +83,12 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
       setNextCursor(resp.next_cursor)
       setItems((prev) => (append ? [...prev, ...resp.items] : resp.items))
     } catch (err) {
-      setError('Unable to load logs.')
+      const status = (err as { status?: number })?.status
+      if (status === 404) {
+        setError('Logs API is not available for this environment.')
+      } else {
+        setError('Unable to load logs.')
+      }
     } finally {
       setLoading(false)
     }

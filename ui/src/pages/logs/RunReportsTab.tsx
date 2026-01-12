@@ -61,7 +61,12 @@ export default function RunReportsTab() {
       setOffset((prev) => (reset ? resp.items.length : prev + resp.items.length))
       setTotal(resp.total ?? 0)
     } catch (err) {
-      setError('Unable to load runs.')
+      const status = (err as { status?: number })?.status
+      if (status === 404) {
+        setError('Runs API is not available for this environment.')
+      } else {
+        setError('Unable to load runs.')
+      }
     } finally {
       setLoading(false)
     }

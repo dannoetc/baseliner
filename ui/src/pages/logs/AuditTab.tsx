@@ -91,7 +91,12 @@ export default function AuditTab() {
       setNextCursor(resp.next_cursor)
       setItems((prev) => (append ? [...prev, ...resp.items] : resp.items))
     } catch (err) {
-      setError('Unable to load audit events.')
+      const status = (err as { status?: number })?.status
+      if (status === 404) {
+        setError('Audit API is not available for this environment.')
+      } else {
+        setError('Unable to load audit events.')
+      }
     } finally {
       setLoading(false)
     }
