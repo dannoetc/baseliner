@@ -42,7 +42,12 @@ Tags can be supplied via `BASELINER_TAGS` using comma-separated values such as `
 
 ### Enroll (one-time)
 ```powershell
-python -m baseliner_agent enroll --server http://localhost:8000 --enroll-token <TOKEN> --device-key TEST-DEVICE-001
+python -m baseliner_agent enroll --server http://localhost:8000 --tenant-id <TENANT_ID> --enroll-token <TOKEN> --device-key TEST-DEVICE-001
+```
+
+### Enroll (bulk token + secret)
+```powershell
+python -m baseliner_agent enroll --server http://localhost:8000 --tenant-id <TENANT_ID> --bulk-token-id <TOKEN_ID> --bulk-secret <SECRET> --device-key TEST-DEVICE-001
 ```
 
 ### Enroll (bulk token + secret)

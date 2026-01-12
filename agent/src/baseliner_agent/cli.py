@@ -92,6 +92,12 @@ def main(argv: list[str] | None = None) -> int:
         "--device-key", required=True, help="Stable unique device key (e.g. hostname or asset tag)"
     )
     p_enroll.add_argument(
+        "--tenant-id",
+        required=False,
+        default=getattr(cfg, "tenant_id", None),
+        help="Tenant id for multi-tenant enrollments (overrides config)",
+    )
+    p_enroll.add_argument(
         "--tags",
         default="",
         help="Comma-separated tags as key=value pairs (e.g. env=dev,site=denver)",
@@ -235,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
                 device_key=args.device_key,
                 tags=tags,
                 state_dir=state_dir,
-                tenant_id=getattr(cfg, "tenant_id", None),
+                tenant_id=args.tenant_id,
             )
             return 0
 
