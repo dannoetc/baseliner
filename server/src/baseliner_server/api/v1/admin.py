@@ -11,7 +11,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, desc, func, or_, select
+from sqlalchemy import and_, case, cast, desc, func, or_, select, Text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -4558,7 +4558,12 @@ def list_logs(
             raise HTTPException(status_code=400, detail="Invalid level")
         stmt = stmt.where(LogEvent.level.in_(levels))
     if q:
-        stmt = stmt.where(LogEvent.message.ilike(f"%{q}%"))
+        stmt = stmt.where(
+            or_(
+                LogEvent.message.ilike(f"%{q}%"),
+                cast(LogEvent.data, Text).ilike(f"%{q}%"),
+            )
+        )
     if start_ts:
         stmt = stmt.where(LogEvent.ts >= start_ts)
     if end_ts:

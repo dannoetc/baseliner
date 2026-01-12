@@ -47,6 +47,7 @@ export default function RunReportsTab() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
+  const [total, setTotal] = useState(0)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
 
   const limit = 50
@@ -57,7 +58,8 @@ export default function RunReportsTab() {
     try {
       const resp = await apiFetch<RunsListResponse>(`/api/v1/admin/runs?limit=${limit}&offset=${reset ? 0 : offset}`)
       setRuns((prev) => (reset ? resp.items : [...prev, ...resp.items]))
-      setOffset((prev) => (reset ? limit : prev + limit))
+      setOffset((prev) => (reset ? resp.items.length : prev + resp.items.length))
+      setTotal(resp.total ?? 0)
     } catch (err) {
       setError('Unable to load runs.')
     } finally {
@@ -69,7 +71,7 @@ export default function RunReportsTab() {
     loadRuns(true)
   }, [])
 
-  const canLoadMore = useMemo(() => runs.length > 0, [runs.length])
+  const canLoadMore = useMemo(() => runs.length > 0 && runs.length < total, [runs.length, total])
 
   return (
     <Stack gap="md">
