@@ -14,11 +14,14 @@ function _defaultApiBaseUrlFromWindow(): string {
 }
 
 export function apiBaseUrl(): string {
-  const runtime = window.__BASELINER__?.API_BASE_URL
-  const env = (import.meta as any).env?.VITE_API_BASE_URL
-  const fallback = _defaultApiBaseUrlFromWindow()
-  return (runtime || env || fallback).replace(/\/$/, '')
+  const runtime = window.__BASELINER__?.API_BASE_URL?.trim()
+  const env = import.meta.env.VITE_API_BASE_URL?.trim()
+
+  // If you explicitly set runtime or env, always respect it.
+  const chosen = runtime || env || _defaultApiBaseUrlFromWindow()
+  return chosen.replace(/\/$/, '')
 }
+
 
 export const STORAGE_KEYS = {
   apiBaseUrl: 'baseliner.apiBaseUrl',
