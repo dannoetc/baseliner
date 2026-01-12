@@ -10,7 +10,7 @@ param(
     # Path to extracted bundle directory that contains:
     # - Install-BaselinerAgent.ps1
     # - Uninstall-BaselinerAgent.ps1
-    # - baseliner-agent\baseliner-agent.exe  (onedir)
+    # - baseliner-agent.exe  (onedir output, flat)
     [Parameter(Mandatory)]
     [string]$BundleDir,
 

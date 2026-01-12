@@ -27,6 +27,9 @@ Configuration is resolved in this order: defaults → `agent.toml` → environme
 Environment variable overrides:
 - `BASELINER_SERVER_URL`
 - `BASELINER_ENROLL_TOKEN`
+- `BASELINER_BULK_TOKEN_ID`
+- `BASELINER_BULK_SECRET`
+- `BASELINER_TENANT_ID`
 - `BASELINER_POLL_INTERVAL_SECONDS`
 - `BASELINER_LOG_LEVEL`
 - `BASELINER_STATE_DIR`
@@ -39,7 +42,12 @@ Tags can be supplied via `BASELINER_TAGS` using comma-separated values such as `
 
 ### Enroll (one-time)
 ```powershell
-python -m baseliner_agent enroll --server http://localhost:8000 --enroll-token <TOKEN> --device-key TEST-DEVICE-001
+python -m baseliner_agent enroll --server http://localhost:8000 --tenant-id <TENANT_ID> --enroll-token <TOKEN> --device-key TEST-DEVICE-001
+```
+
+### Enroll (bulk token + secret)
+```powershell
+python -m baseliner_agent enroll --server http://localhost:8000 --tenant-id <TENANT_ID> --bulk-token-id <TOKEN_ID> --bulk-secret <SECRET> --device-key TEST-DEVICE-001
 ```
 
 ### Run once

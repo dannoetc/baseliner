@@ -1,19 +1,33 @@
+import hashlib
+import hmac
+import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, case, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
+from baseliner_server.core.config import settings
+from baseliner_server.core.crypto import decrypt_secret
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
-from baseliner_server.db.models import Device, DeviceAuthToken, DeviceStatus, EnrollToken
+from baseliner_server.db.models import (
+    Device,
+    DeviceAuthToken,
+    DeviceGroup,
+    DeviceGroupMembership,
+    DeviceStatus,
+    EnrollToken,
+)
 from baseliner_server.observability.metrics import record_enroll_attempt
 from baseliner_server.schemas.enroll import EnrollRequest, EnrollResponse
+from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import rotate_device_token
 
 router = APIRouter(tags=["enroll"])
+logger = logging.getLogger(__name__)
 
 
 def _coerce_aware_utc(dt: datetime) -> datetime:
@@ -27,6 +41,24 @@ def _coerce_aware_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _parse_bulk_enroll_token(value: str) -> tuple[uuid.UUID, str] | None:
+    parts = value.split(".", 1)
+    if len(parts) != 2:
+        return None
+    token_id_raw, signature = parts
+    try:
+        token_id = uuid.UUID(token_id_raw)
+    except Exception:
+        return None
+    if not signature:
+        return None
+    return token_id, signature
+
+
+def _bulk_token_signature(secret: str, device_key: str) -> str:
+    return hmac.new(secret.encode("utf-8"), device_key.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
 @router.post("/enroll", response_model=EnrollResponse)
@@ -49,8 +81,55 @@ def enroll(
     request.state.tenant_context = tenant_ctx
     request.state.scoped_session = scoped_db
 
-    token_hash = hash_token(payload.enroll_token)
-    enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.token_hash == token_hash))
+    derived_token = _parse_bulk_enroll_token(payload.enroll_token)
+    derived_validated = False
+    enroll_token = None
+    if derived_token is not None:
+        token_id, signature = derived_token
+        enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.id == token_id))
+        if enroll_token and (enroll_token.kind or "single").lower() == "bulk":
+            bulk_secret_plain = None
+            if enroll_token.bulk_secret_encrypted:
+                try:
+                    bulk_secret_plain = decrypt_secret(enroll_token.bulk_secret_encrypted)
+                except RuntimeError as exc:
+                    if "BASELINER_BULK_SECRET_KEY" in str(exc):
+                        raise HTTPException(
+                            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail=(
+                                "Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured"
+                            ),
+                        ) from exc
+                    record_enroll_attempt(outcome="fail", reason="invalid")
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                    ) from exc
+            elif enroll_token.bulk_secret:
+                logger.warning(
+                    "Enroll token %s uses deprecated plaintext bulk_secret fallback",
+                    enroll_token.id,
+                )
+                bulk_secret_plain = enroll_token.bulk_secret
+
+            if not bulk_secret_plain:
+                record_enroll_attempt(outcome="fail", reason="invalid")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                )
+            expected = _bulk_token_signature(bulk_secret_plain, payload.device_key)
+            if not hmac.compare_digest(expected, signature):
+                record_enroll_attempt(outcome="fail", reason="invalid")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                )
+            derived_validated = True
+        else:
+            enroll_token = None
+    if enroll_token is None:
+        token_hash = hash_token(payload.enroll_token)
+        enroll_token = scoped_db.scalar(
+            select(EnrollToken).where(EnrollToken.token_hash == token_hash)
+        )
 
     if not enroll_token:
         record_enroll_attempt(outcome="fail", reason="invalid")
@@ -64,14 +143,53 @@ def enroll(
     if enroll_token.revoked_at is not None:
         record_enroll_attempt(outcome="fail", reason="revoked")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
-    if enroll_token.used_at is not None:
+    token_kind = (enroll_token.kind or "single").lower()
+    is_bulk = token_kind == "bulk"
+    if is_bulk and not derived_validated:
+        record_enroll_attempt(outcome="fail", reason="invalid")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
+    if not is_bulk and enroll_token.used_at is not None:
         record_enroll_attempt(outcome="fail", reason="used")
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used"
         )
+    if (
+        is_bulk
+        and enroll_token.max_uses is not None
+        and enroll_token.uses_count >= enroll_token.max_uses
+    ):
+        record_enroll_attempt(outcome="fail", reason="used")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Enroll token usage limit reached"
+        )
     if enroll_token.expires_at is not None and _coerce_aware_utc(enroll_token.expires_at) <= now:
         record_enroll_attempt(outcome="fail", reason="expired")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token expired")
+    if enroll_token.allowed_prefix and not payload.device_key.startswith(
+        enroll_token.allowed_prefix
+    ):
+        record_enroll_attempt(outcome="fail", reason="invalid")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token invalid")
+    if enroll_token.allowed_tags:
+        payload_tags = payload.tags or {}
+        # Require dict-like tags with truthy values (not just key presence), so callers
+        # cannot satisfy allowed_tags by sending {"tag": false} or an empty placeholder.
+        missing_tags = [tag for tag in enroll_token.allowed_tags if not payload_tags.get(tag)]
+        if missing_tags:
+            record_enroll_attempt(outcome="fail", reason="invalid")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Enroll token invalid"
+            )
+    if enroll_token.device_group_id is not None:
+        group = scoped_db.scalar(
+            select(DeviceGroup).where(
+                DeviceGroup.id == enroll_token.device_group_id,
+                DeviceGroup.tenant_id == tenant_id,
+            )
+        )
+        if group is None:
+            record_enroll_attempt(outcome="fail", reason="invalid")
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token invalid")
 
     # Create or update device
     device = db.scalar(
@@ -95,6 +213,13 @@ def enroll(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Device belongs to a different tenant; cannot enroll",
+        )
+
+    if device is not None and settings.enforce_device_key_uniqueness:
+        record_enroll_attempt(outcome="fail", reason="duplicate")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Device key already enrolled; device_key must be unique within the tenant",
         )
 
     if device is not None and device.status != DeviceStatus.active:
@@ -123,6 +248,14 @@ def enroll(
         )
         scoped_db.add(device)
         scoped_db.flush()  # get device.id
+        if enroll_token.device_group_id is not None:
+            scoped_db.add(
+                DeviceGroupMembership(
+                    tenant_id=tenant_id,
+                    group_id=enroll_token.device_group_id,
+                    device_id=device.id,
+                )
+            )
 
         # History row for the minted token.
         scoped_db.add(
@@ -155,6 +288,21 @@ def enroll(
 
         device.last_seen_at = now
         scoped_db.add(device)
+        if enroll_token.device_group_id is not None:
+            membership = scoped_db.scalar(
+                select(DeviceGroupMembership).where(
+                    DeviceGroupMembership.group_id == enroll_token.device_group_id,
+                    DeviceGroupMembership.device_id == device.id,
+                )
+            )
+            if membership is None:
+                scoped_db.add(
+                    DeviceGroupMembership(
+                        tenant_id=tenant_id,
+                        group_id=enroll_token.device_group_id,
+                        device_id=device.id,
+                    )
+                )
 
     # Mark token used atomically.
     # IMPORTANT: disable ORM "evaluate" synchronization for this bulk update.
@@ -163,26 +311,78 @@ def enroll(
     # evaluator to raise "can't compare offset-naive and offset-aware datetimes".
     # We don't rely on in-session synchronization here, so `synchronize_session=False`
     # is safe and avoids the crash.
-    stmt = (
-        update(EnrollToken)
-        .where(
-            and_(
-                EnrollToken.id == enroll_token.id,
-                EnrollToken.used_at.is_(None),
-                EnrollToken.revoked_at.is_(None),
-                or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now_db),
+    if is_bulk:
+        stmt = (
+            update(EnrollToken)
+            .where(
+                and_(
+                    EnrollToken.id == enroll_token.id,
+                    EnrollToken.used_at.is_(None),
+                    EnrollToken.revoked_at.is_(None),
+                    or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now_db),
+                    or_(
+                        EnrollToken.max_uses.is_(None),
+                        EnrollToken.uses_count < EnrollToken.max_uses,
+                    ),
+                )
             )
+            .values(
+                uses_count=EnrollToken.uses_count + 1,
+                used_by_device_id=device.id,
+                used_at=case(
+                    (
+                        and_(
+                            EnrollToken.max_uses.is_not(None),
+                            EnrollToken.uses_count + 1 >= EnrollToken.max_uses,
+                        ),
+                        now_db,
+                    ),
+                    else_=EnrollToken.used_at,
+                ),
+            )
+            .execution_options(synchronize_session=False)
         )
-        .values(used_at=now_db, used_by_device_id=device.id)
-        .execution_options(synchronize_session=False)
-    )
+    else:
+        stmt = (
+            update(EnrollToken)
+            .where(
+                and_(
+                    EnrollToken.id == enroll_token.id,
+                    EnrollToken.used_at.is_(None),
+                    EnrollToken.revoked_at.is_(None),
+                    or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now_db),
+                )
+            )
+            .values(
+                used_at=now_db,
+                used_by_device_id=device.id,
+                uses_count=EnrollToken.uses_count + 1,
+            )
+            .execution_options(synchronize_session=False)
+        )
     update_result = scoped_db.execute(stmt)
 
     if update_result.rowcount != 1:
         scoped_db.rollback()
         record_enroll_attempt(outcome="fail", reason="used")
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail="Enroll token already used"
+        detail = "Enroll token usage limit reached" if is_bulk else "Enroll token already used"
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
+
+    if is_bulk:
+        emit_admin_audit(
+            scoped_db.db,
+            request,
+            tenant_id=tenant_id,
+            actor_id=payload.device_key,
+            actor_type="device",
+            action="enroll.bulk",
+            target_type="enroll_token",
+            target_id=str(enroll_token.id),
+            data={
+                "token_kind": enroll_token.kind,
+                "token_id": str(enroll_token.id),
+                "device_key": payload.device_key,
+            },
         )
 
     scoped_db.commit()

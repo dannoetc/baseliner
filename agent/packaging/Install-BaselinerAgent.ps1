@@ -3,11 +3,20 @@ param(
     [Parameter(Mandatory)]
     [string]$ServerUrl,
 
-    # One-time enroll token. Required if the device is not enrolled yet, or if -ReEnroll is set.
+    # Single-use enroll token. Required if the device is not enrolled yet, or if -ReEnroll is set.
     [string]$EnrollToken = "",
+
+    # Bulk enroll token id. Use with -BulkSecret instead of -EnrollToken.
+    [string]$BulkTokenId = "",
+
+    # Bulk enroll token secret. Use with -BulkTokenId instead of -EnrollToken.
+    [string]$BulkSecret = "",
 
     # Default to hostname.
     [string]$DeviceKey = $env:COMPUTERNAME,
+
+    # Optional: tenant id for multi-tenant enrollments.
+    [string]$TenantId = "",
 
     # Comma-separated tags, e.g. "env=dev,site=denver"
     [string]$Tags = "",
@@ -184,6 +193,12 @@ if (-not (Test-IsAdministrator)) {
 if ($IntervalSeconds -lt 30) { throw "IntervalSeconds must be >= 30 (got $IntervalSeconds)" }
 if ($HeartbeatIntervalSeconds -lt 0) { throw "HeartbeatIntervalSeconds must be >= 0 (got $HeartbeatIntervalSeconds)" }
 if ($JitterSeconds -lt 0) { throw "JitterSeconds must be >= 0 (got $JitterSeconds)" }
+if ($EnrollToken -and ($BulkTokenId -or $BulkSecret)) {
+    throw "Use either -EnrollToken or the -BulkTokenId/-BulkSecret pair."
+}
+if (($BulkTokenId -and -not $BulkSecret) -or ($BulkSecret -and -not $BulkTokenId)) {
+    throw "-BulkTokenId and -BulkSecret must be provided together."
+}
 
 $PackagingDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -238,6 +253,9 @@ Set-TomlKey -Path $configPath -Key "server_url" -ValueLiteral (Toml-StringLitera
 Set-TomlKey -Path $configPath -Key "poll_interval_seconds" -ValueLiteral "$IntervalSeconds"
 Set-TomlKey -Path $configPath -Key "heartbeat_interval_seconds" -ValueLiteral "$HeartbeatIntervalSeconds"
 Set-TomlKey -Path $configPath -Key "jitter_seconds" -ValueLiteral "$JitterSeconds"
+if ($TenantId) {
+    Set-TomlKey -Path $configPath -Key "tenant_id" -ValueLiteral (Toml-StringLiteral -Value $TenantId)
+}
 
 # Runner script: runs run-loop and appends output to dedicated log (with simple rotation)
 $runner = @'
@@ -311,8 +329,8 @@ $hasToken = Test-Path -LiteralPath $tokenPath
 
 if (-not $SkipEnroll) {
     if ($ReEnroll -or (-not $hasToken)) {
-        if (-not $EnrollToken) {
-            throw "EnrollToken is required for initial enrollment (or ReEnroll)."
+        if (-not $EnrollToken -and -not $BulkTokenId) {
+            throw "EnrollToken or BulkTokenId/BulkSecret is required for initial enrollment (or ReEnroll)."
         }
         Write-Host "[INFO] Enrolling device..."
         $enrollArgs = @(
@@ -320,9 +338,13 @@ if (-not $SkipEnroll) {
             "--state-dir", $stateDir,
             "enroll",
             "--server", $ServerUrl,
-            "--enroll-token", $EnrollToken,
             "--device-key", $DeviceKey
         )
+        if ($BulkTokenId) {
+            $enrollArgs += @("--bulk-token-id", $BulkTokenId, "--bulk-secret", $BulkSecret)
+        } else {
+            $enrollArgs += @("--enroll-token", $EnrollToken)
+        }
         if (-not [string]::IsNullOrWhiteSpace($Tags)) {
             $enrollArgs += @("--tags", $Tags)
         }
