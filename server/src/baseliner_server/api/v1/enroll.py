@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.api.deps import _enforce_tenant_active, _get_tenant, get_db, hash_token
 from baseliner_server.core.config import settings
+from baseliner_server.core.crypto import decrypt_secret
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, TenantScopedSession
 from baseliner_server.db.models import (
     Device,
@@ -25,6 +27,7 @@ from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import rotate_device_token
 
 router = APIRouter(tags=["enroll"])
+logger = logging.getLogger(__name__)
 
 
 def _coerce_aware_utc(dt: datetime) -> datetime:
@@ -85,12 +88,35 @@ def enroll(
         token_id, signature = derived_token
         enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.id == token_id))
         if enroll_token and (enroll_token.kind or "single").lower() == "bulk":
-            if not enroll_token.bulk_secret:
+            bulk_secret_plain = None
+            if enroll_token.bulk_secret_encrypted:
+                try:
+                    bulk_secret_plain = decrypt_secret(enroll_token.bulk_secret_encrypted)
+                except RuntimeError as exc:
+                    if "BASELINER_BULK_SECRET_KEY" in str(exc):
+                        raise HTTPException(
+                            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail=(
+                                "Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured"
+                            ),
+                        ) from exc
+                    record_enroll_attempt(outcome="fail", reason="invalid")
+                    raise HTTPException(
+                        status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                    ) from exc
+            elif enroll_token.bulk_secret:
+                logger.warning(
+                    "Enroll token %s uses deprecated plaintext bulk_secret fallback",
+                    enroll_token.id,
+                )
+                bulk_secret_plain = enroll_token.bulk_secret
+
+            if not bulk_secret_plain:
                 record_enroll_attempt(outcome="fail", reason="invalid")
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
                 )
-            expected = _bulk_token_signature(enroll_token.bulk_secret, payload.device_key)
+            expected = _bulk_token_signature(bulk_secret_plain, payload.device_key)
             if not hmac.compare_digest(expected, signature):
                 record_enroll_attempt(outcome="fail", reason="invalid")
                 raise HTTPException(

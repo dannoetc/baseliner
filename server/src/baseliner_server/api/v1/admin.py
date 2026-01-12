@@ -30,6 +30,7 @@ from baseliner_server.api.deps import (
     require_admin_scope,
 )
 from baseliner_server.core.config import settings
+from baseliner_server.core.crypto import encrypt_secret
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -108,6 +109,7 @@ from baseliner_server.schemas.admin import (
     RevokeEnrollTokenRequest,
     RevokeEnrollTokenResponse,
     RotateDeviceTokenResponse,
+    RotateEnrollTokenSecretResponse,
     RunDebugSummary,
     UpsertGroupPolicyAssignmentRequest,
 )
@@ -2951,11 +2953,19 @@ def create_enroll_token(
     raw = secrets.token_urlsafe(24)
     bulk_secret: str | None = None
     bulk_instructions: str | None = None
+    bulk_secret_encrypted: str | None = None
     if payload.kind == "bulk":
         bulk_secret = secrets.token_urlsafe(32)
         bulk_instructions = (
             "Derived enroll token format: <token_id>.<HMAC_SHA256(bulk_secret, device_key)>"
         )
+        try:
+            bulk_secret_encrypted = encrypt_secret(bulk_secret)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
+            ) from exc
     if payload.device_group_id is not None:
         group = db.scalar(
             select(DeviceGroup).where(
@@ -2977,7 +2987,7 @@ def create_enroll_token(
         allowed_prefix=payload.allowed_prefix,
         allowed_tags=payload.allowed_tags,
         device_group_id=payload.device_group_id,
-        bulk_secret=bulk_secret,
+        bulk_secret_encrypted=bulk_secret_encrypted,
         note=payload.note,
         revoked_at=None,
         issued_by_admin_key_id=getattr(admin_key, "id", None),
@@ -2998,6 +3008,8 @@ def create_enroll_token(
             "ttl_seconds": payload.ttl_seconds,
             "expires_in_seconds": payload.expires_in_seconds,
             "note": payload.note,
+            "kind": tok.kind,
+            "bulk_secret_generated": bool(bulk_secret),
         },
     )
 
@@ -3212,6 +3224,58 @@ def revoke_enroll_token(
         revoked_at=tok.revoked_at or now,
         expires_at=tok.expires_at,
         note=tok.note,
+    )
+
+
+@router.post(
+    "/admin/enroll-tokens/{token_id}/rotate-secret",
+    response_model=RotateEnrollTokenSecretResponse,
+)
+def rotate_enroll_token_secret(
+    request: Request,
+    token_id: uuid.UUID,
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RotateEnrollTokenSecretResponse:
+    tok = db.scalar(
+        select(EnrollToken).where(EnrollToken.tenant_id == db.tenant.id, EnrollToken.id == token_id)
+    )
+    if not tok:
+        raise HTTPException(status_code=404, detail="Enroll token not found")
+    if (tok.kind or "single") != "bulk":
+        raise HTTPException(status_code=409, detail="Enroll token is not bulk")
+
+    bulk_secret = secrets.token_urlsafe(32)
+    try:
+        tok.bulk_secret_encrypted = encrypt_secret(bulk_secret)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
+        ) from exc
+
+    rotated_at = utcnow()
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=db.tenant.id,
+        actor_id=admin_actor,
+        action="enroll.token.rotate_bulk_secret",
+        target_type="enroll_token",
+        target_id=str(tok.id),
+        data={"kind": tok.kind},
+    )
+    db.add(tok)
+    db.commit()
+
+    return RotateEnrollTokenSecretResponse(
+        token_id=str(tok.id),
+        rotated_at=rotated_at,
+        bulk_secret=bulk_secret,
+        bulk_token_instructions=(
+            "Derived enroll token format: <token_id>.<HMAC_SHA256(bulk_secret, device_key)>"
+        ),
     )
 
 

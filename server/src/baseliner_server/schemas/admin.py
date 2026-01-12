@@ -71,7 +71,9 @@ class CreateEnrollTokenResponse(BaseModel):
     allowed_prefix: str | None = None
     allowed_tags: list[str] | None = None
     device_group_id: str | None = None
-    bulk_secret: str | None = None
+    bulk_secret: str | None = Field(
+        default=None, description="Returned only at creation/rotation; store securely."
+    )
     bulk_token_instructions: str | None = None
 
 
@@ -130,6 +132,13 @@ class RevokeEnrollTokenResponse(BaseModel):
     revoked_at: datetime
     expires_at: datetime | None = None
     note: str | None = None
+
+
+class RotateEnrollTokenSecretResponse(BaseModel):
+    token_id: str
+    rotated_at: datetime
+    bulk_secret: str = Field(description="Returned only at rotation; store securely.")
+    bulk_token_instructions: str
 
 
 class AssignPolicyRequest(BaseModel):
@@ -375,6 +384,7 @@ __all__ = [
     # enroll
     "CreateEnrollTokenRequest",
     "CreateEnrollTokenResponse",
+    "RotateEnrollTokenSecretResponse",
     # assignments
     "AssignPolicyRequest",
     "AssignPolicyResponse",

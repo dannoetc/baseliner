@@ -7,6 +7,7 @@ Examples assume:
 ```bash
 export BASE="http://localhost:8000"
 export ADMIN_KEY="change-me-too"
+export BASELINER_BULK_SECRET_KEY="<fernet-key>"
 ```
 
 If using TLS overlay:
@@ -68,6 +69,20 @@ curl -sS -X POST "$BASE/api/v1/admin/enroll-tokens" \
   -d '{"kind":"bulk","max_uses":3,"note":"bulk enroll"}'
 ```
 
+Bulk tokens return a `bulk_secret` **only once** at creation. Store it securely and derive
+per-device tokens using:
+
+```
+<token_id>.<HMAC_SHA256(bulk_secret, device_key)>
+```
+
+Rotate the bulk secret (returns a new secret once):
+
+```bash
+curl -sS -X POST "$BASE/api/v1/admin/enroll-tokens/$TOKEN_ID/rotate-secret" \
+  -H "X-Admin-Key: $ADMIN_KEY"
+```
+
 List tokens (metadata only):
 
 ```bash
@@ -89,6 +104,7 @@ Notes:
 - `uses_count` increments on each successful enrollment; a token is considered **used** when `used_at` is set
   or (for bulk tokens) when `uses_count >= max_uses`.
 - Tokens can be constrained via `allowed_prefix`, `allowed_tags`, or `device_group_id` at creation time.
+- Bulk secrets are encrypted at rest using `BASELINER_BULK_SECRET_KEY` (required for create/rotate).
 
 
 ### List audit events

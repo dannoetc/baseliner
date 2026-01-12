@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,6 +47,10 @@ class Settings(BaseSettings):
 
     # If true, reject enrollments when a device_key already exists for the tenant.
     enforce_device_key_uniqueness: bool = False
+
+    # Key for encrypting bulk enroll secrets (Fernet urlsafe base64, 32-byte key).
+    # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+    bulk_secret_key: str | None = Field(default=None, alias="BASELINER_BULK_SECRET_KEY")
 
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
