@@ -150,7 +150,7 @@ try {
         if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force -LiteralPath $stage }
         New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-        Copy-Item -Recurse -Force -LiteralPath (Join-Path $agentRoot "dist\baseliner-agent\*") -Destination $stage
+        Copy-Item -Recurse -Force -Path (Join-Path $agentRoot "dist\baseliner-agent\*") -Destination $stage
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\Install-BaselinerAgent.ps1") -Destination (Join-Path $stage "Install-BaselinerAgent.ps1")
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\Uninstall-BaselinerAgent.ps1") -Destination (Join-Path $stage "Uninstall-BaselinerAgent.ps1")
         Copy-Item -Force -LiteralPath (Join-Path $agentRoot "packaging\README.md") -Destination (Join-Path $stage "README.md")
