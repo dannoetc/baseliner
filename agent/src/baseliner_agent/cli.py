@@ -12,6 +12,7 @@ from typing import Any
 from .agent import enroll_device, heartbeat_once, run_once
 from .agent_health import build_health, write_health
 from .config import default_config_path, load_config, merge_tags
+from .enroll_utils import derive_bulk_enroll_token
 from .state import AgentState, default_state_dir
 from .support_bundle import create_support_bundle, default_bundle_path
 from .winget import configure_winget
@@ -60,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # ENROLL
-    p_enroll = sub.add_parser("enroll", help="Enroll this device using a one-time enrollment token")
+    p_enroll = sub.add_parser("enroll", help="Enroll this device using a single-use or bulk enrollment token")
     p_enroll.add_argument(
         "--server",
         required=(cfg.server_url is None),
@@ -69,9 +70,21 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_enroll.add_argument(
         "--enroll-token",
-        required=(cfg.enroll_token is None),
+        required=False,
         default=cfg.enroll_token,
-        help="One-time enroll token minted by admin endpoint",
+        help="Single-use enroll token minted by admin endpoint",
+    )
+    p_enroll.add_argument(
+        "--bulk-token-id",
+        required=False,
+        default=getattr(cfg, "bulk_token_id", None),
+        help="Bulk enroll token id (combine with --bulk-secret to derive an enroll token)",
+    )
+    p_enroll.add_argument(
+        "--bulk-secret",
+        required=False,
+        default=getattr(cfg, "bulk_secret", None),
+        help="Bulk enroll token secret (combine with --bulk-token-id to derive an enroll token)",
     )
     p_enroll.add_argument(
         "--device-key", required=True, help="Stable unique device key (e.g. hostname or asset tag)"
@@ -188,9 +201,33 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "enroll":
             tags_cli = _parse_tags(args.tags)
             tags = merge_tags(cfg.tags, tags_cli)
+            if args.enroll_token and (args.bulk_token_id or args.bulk_secret):
+                print(
+                    "[ERROR] Use either --enroll-token or the --bulk-token-id/--bulk-secret pair",
+                    file=sys.stderr,
+                )
+                return 2
+            if (args.bulk_token_id and not args.bulk_secret) or (args.bulk_secret and not args.bulk_token_id):
+                print(
+                    "[ERROR] --bulk-token-id and --bulk-secret must be provided together",
+                    file=sys.stderr,
+                )
+                return 2
+            enroll_token = _resolve_enroll_token(
+                enroll_token=args.enroll_token,
+                bulk_token_id=args.bulk_token_id,
+                bulk_secret=args.bulk_secret,
+                device_key=args.device_key,
+            )
+            if not enroll_token:
+                print(
+                    "[ERROR] Provide --enroll-token or both --bulk-token-id and --bulk-secret",
+                    file=sys.stderr,
+                )
+                return 2
             enroll_device(
                 server=args.server,
-                enroll_token=args.enroll_token,
+                enroll_token=enroll_token,
                 device_key=args.device_key,
                 tags=tags,
                 state_dir=state_dir,
@@ -337,11 +374,16 @@ def _auto_enroll_if_needed(*, server: str, state_dir: str, cfg) -> None:
         existing_token = state.load_device_token(state_dir)
     except Exception:
         existing_token = None
-    enroll_token = getattr(cfg, "enroll_token", None) or ""
+    device_key = state.device_key or socket.gethostname()
+    enroll_token = _resolve_enroll_token(
+        enroll_token=getattr(cfg, "enroll_token", None),
+        bulk_token_id=getattr(cfg, "bulk_token_id", None),
+        bulk_secret=getattr(cfg, "bulk_secret", None),
+        device_key=device_key,
+    )
     if existing_token or not enroll_token:
         return
 
-    device_key = state.device_key or socket.gethostname()
     tags = getattr(cfg, "tags", {}) or {}
 
     try:
@@ -371,10 +413,31 @@ def _parse_tags(s: str) -> dict[str, Any]:
     return out
 
 
+def _resolve_enroll_token(
+    *,
+    enroll_token: str | None,
+    bulk_token_id: str | None,
+    bulk_secret: str | None,
+    device_key: str,
+) -> str | None:
+    enroll_token = enroll_token.strip() if enroll_token else None
+    bulk_token_id = bulk_token_id.strip() if bulk_token_id else None
+    bulk_secret = bulk_secret.strip() if bulk_secret else None
+    if enroll_token and (bulk_token_id or bulk_secret):
+        return None
+    if bulk_token_id or bulk_secret:
+        if not bulk_token_id or not bulk_secret:
+            return None
+        return derive_bulk_enroll_token(bulk_token_id, bulk_secret, device_key)
+    return enroll_token
+
+
 def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
     return {
         "server_url": cfg.server_url,
         "enroll_token": "***redacted***" if getattr(cfg, "enroll_token", None) else None,
+        "bulk_token_id": getattr(cfg, "bulk_token_id", None),
+        "bulk_secret": "***redacted***" if getattr(cfg, "bulk_secret", None) else None,
         "poll_interval_seconds": cfg.poll_interval_seconds,
         "heartbeat_interval_seconds": getattr(cfg, "heartbeat_interval_seconds", 0),
         "jitter_seconds": getattr(cfg, "jitter_seconds", 0),
