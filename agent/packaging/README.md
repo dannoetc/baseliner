@@ -30,7 +30,7 @@ Outputs:
 - `agent\out\baseliner-agent-bundle.zip`
 
 Bundle contents:
-- `baseliner-agent\...` (PyInstaller onedir output)
+- `baseliner-agent.exe` + supporting files (PyInstaller onedir output, flat in the zip)
 - `Install-BaselinerAgent.ps1`
 - `Uninstall-BaselinerAgent.ps1`
 - `README.md`
@@ -54,6 +54,16 @@ pwsh -File .\Install-BaselinerAgent.ps1 `
   -IntervalSeconds 900 `
   -HeartbeatIntervalSeconds 60 `
   -JitterSeconds 30
+```
+
+Bulk token enrollment (alternative to `-EnrollToken`):
+
+```powershell
+pwsh -File .\Install-BaselinerAgent.ps1 `
+  -ServerUrl "http://localhost:8000" `
+  -BulkTokenId "<token-id>" `
+  -BulkSecret "<secret>" `
+  -DeviceKey $env:COMPUTERNAME
 ```
 
 Installs:

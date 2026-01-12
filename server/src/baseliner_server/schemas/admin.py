@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -30,6 +30,13 @@ from pydantic import BaseModel, Field, model_validator
 
 
 class CreateEnrollTokenRequest(BaseModel):
+    kind: Literal["single", "bulk"] = "single"
+
+    max_uses: int | None = None
+    allowed_prefix: str | None = None
+    allowed_tags: list[str] | None = None
+    device_group_id: uuid.UUID | None = None
+
     # If provided, the token becomes invalid after this time.
     expires_at: datetime | None = None
 
@@ -41,6 +48,15 @@ class CreateEnrollTokenRequest(BaseModel):
 
     note: str | None = None
 
+    @model_validator(mode="after")
+    def _validate_usage_fields(self) -> "CreateEnrollTokenRequest":
+        if self.kind == "bulk":
+            if self.max_uses is None or self.max_uses < 1:
+                raise ValueError("max_uses must be set for bulk enroll tokens")
+        if self.max_uses is not None and self.max_uses < 1:
+            raise ValueError("max_uses must be at least 1")
+        return self
+
 
 class CreateEnrollTokenResponse(BaseModel):
     token_id: str
@@ -49,6 +65,16 @@ class CreateEnrollTokenResponse(BaseModel):
     tenant_id: str
     created_at: datetime
     expires_at: datetime | None = None
+    kind: str = "single"
+    max_uses: int | None = None
+    uses_count: int = 0
+    allowed_prefix: str | None = None
+    allowed_tags: list[str] | None = None
+    device_group_id: str | None = None
+    bulk_secret: str | None = Field(
+        default=None, description="Returned only at creation/rotation; store securely."
+    )
+    bulk_token_instructions: str | None = None
 
 
 class CreateAgentInstallerRequest(BaseModel):
@@ -82,6 +108,12 @@ class EnrollTokenSummary(BaseModel):
     used_by_device_id: str | None = None
     note: str | None = None
     status: str
+    kind: str = "single"
+    max_uses: int | None = None
+    uses_count: int = 0
+    allowed_prefix: str | None = None
+    allowed_tags: list[str] | None = None
+    device_group_id: str | None = None
 
 
 class EnrollTokensListResponse(BaseModel):
@@ -100,6 +132,13 @@ class RevokeEnrollTokenResponse(BaseModel):
     revoked_at: datetime
     expires_at: datetime | None = None
     note: str | None = None
+
+
+class RotateEnrollTokenSecretResponse(BaseModel):
+    token_id: str
+    rotated_at: datetime
+    bulk_secret: str = Field(description="Returned only at rotation; store securely.")
+    bulk_token_instructions: str
 
 
 class AssignPolicyRequest(BaseModel):
@@ -345,6 +384,7 @@ __all__ = [
     # enroll
     "CreateEnrollTokenRequest",
     "CreateEnrollTokenResponse",
+    "RotateEnrollTokenSecretResponse",
     # assignments
     "AssignPolicyRequest",
     "AssignPolicyResponse",

@@ -56,6 +56,12 @@ type EnrollTokenSummary = {
   revoked_at?: string | null
   note?: string | null
   status: string
+  kind?: string
+  max_uses?: number | null
+  uses_count?: number | null
+  allowed_prefix?: string | null
+  allowed_tags?: string[] | null
+  device_group_id?: string | null
 }
 type EnrollTokensListResponse = { items: EnrollTokenSummary[]; total: number; limit: number; offset: number }
 type CreateEnrollTokenResponse = {
@@ -64,6 +70,20 @@ type CreateEnrollTokenResponse = {
   tenant_id: string
   created_at: string
   expires_at?: string | null
+  kind?: string
+  max_uses?: number | null
+  uses_count?: number | null
+  allowed_prefix?: string | null
+  allowed_tags?: string[] | null
+  device_group_id?: string | null
+  bulk_secret?: string | null
+  bulk_token_instructions?: string | null
+}
+type RotateEnrollTokenSecretResponse = {
+  token_id: string
+  rotated_at: string
+  bulk_secret: string
+  bulk_token_instructions: string
 }
 
 function fmt(raw?: string | null): string {
@@ -256,6 +276,11 @@ export default function AdminDashboardPage() {
     return items.map((g) => ({ value: g.id, label: g.name }))
   }, [groupsQuery.data])
 
+  const groupNameById = useMemo(() => {
+    const items = groupsQuery.data?.items ?? []
+    return new Map(items.map((g) => [g.id, g.name]))
+  }, [groupsQuery.data])
+
   const deviceOptions = useMemo(() => {
     const items = devicesQuery.data ?? []
     return items.map((d) => ({
@@ -324,8 +349,14 @@ export default function AdminDashboardPage() {
   })
 
   const [tokenTtlSeconds, setTokenTtlSeconds] = useState<string | number>(86400)
+  const [tokenKind, setTokenKind] = useState<'single' | 'bulk'>('single')
+  const [tokenMaxUses, setTokenMaxUses] = useState<string | number>(3)
+  const [tokenAllowedPrefix, setTokenAllowedPrefix] = useState('')
+  const [tokenAllowedTags, setTokenAllowedTags] = useState('')
+  const [tokenDeviceGroupId, setTokenDeviceGroupId] = useState<string | null>(null)
   const [tokenNote, setTokenNote] = useState('')
   const [lastToken, setLastToken] = useState<CreateEnrollTokenResponse | null>(null)
+  const [rotatedToken, setRotatedToken] = useState<RotateEnrollTokenSecretResponse | null>(null)
 
   const [installerModalOpen, setInstallerModalOpen] = useState(false)
   const [installerTtlSeconds, setInstallerTtlSeconds] = useState<string | number>(3600)
@@ -335,8 +366,27 @@ export default function AdminDashboardPage() {
   const createToken = useMutation({
     mutationFn: async () => {
       if (!effectiveTenantId) throw new Error('Set X-Tenant-ID first')
-      const payload: { ttl_seconds?: number; note?: string } = {}
+      const payload: {
+        ttl_seconds?: number
+        note?: string
+        kind?: string
+        max_uses?: number
+        allowed_prefix?: string
+        allowed_tags?: string[]
+        device_group_id?: string
+      } = {}
       if (typeof tokenTtlSeconds === 'number' && tokenTtlSeconds > 0) payload.ttl_seconds = tokenTtlSeconds
+      if (tokenKind === 'bulk') payload.kind = tokenKind
+      if (tokenKind === 'bulk' && typeof tokenMaxUses === 'number' && tokenMaxUses > 0)
+        payload.max_uses = tokenMaxUses
+      if (tokenAllowedPrefix.trim()) payload.allowed_prefix = tokenAllowedPrefix.trim()
+      if (tokenAllowedTags.trim()) {
+        payload.allowed_tags = tokenAllowedTags
+          .split(',')
+          .map((t) => t.trim())
+          .filter((t) => t)
+      }
+      if (tokenDeviceGroupId) payload.device_group_id = tokenDeviceGroupId
       if (tokenNote.trim()) payload.note = tokenNote.trim()
       return apiFetch<CreateEnrollTokenResponse>('/api/v1/admin/enroll-tokens', {
         method: 'POST',
@@ -345,7 +395,23 @@ export default function AdminDashboardPage() {
     },
     onSuccess: (resp) => {
       setLastToken(resp)
+      setRotatedToken(null)
       setTokenNote('')
+      qc.invalidateQueries({ queryKey: ['enrollTokens', effectiveTenantId] })
+    },
+  })
+
+  const rotateTokenSecret = useMutation({
+    mutationFn: async (tokenId: string) => {
+      return apiFetch<RotateEnrollTokenSecretResponse>(
+        `/api/v1/admin/enroll-tokens/${tokenId}/rotate-secret`,
+        {
+          method: 'POST',
+        }
+      )
+    },
+    onSuccess: (resp) => {
+      setRotatedToken(resp)
       qc.invalidateQueries({ queryKey: ['enrollTokens', effectiveTenantId] })
     },
   })
@@ -760,7 +826,10 @@ export default function AdminDashboardPage() {
         </Group>
 
         <Text fz={12} c="dimmed" mb="sm">
-          Create a one-time enrollment token for effective tenant: <Text component="span" fw={700}>{effectiveTenantId || 'none'}</Text>
+          Create an enrollment token for effective tenant:{' '}
+          <Text component="span" fw={700}>
+            {effectiveTenantId || 'none'}
+          </Text>
         </Text>
 
         {!effectiveTenantId ? (
@@ -779,6 +848,27 @@ export default function AdminDashboardPage() {
                 clampBehavior="strict"
                 style={{ width: 180 }}
               />
+              <Select
+                label="Token kind"
+                value={tokenKind}
+                onChange={(value) => setTokenKind((value as 'single' | 'bulk') || 'single')}
+                data={[
+                  { value: 'single', label: 'Single-use' },
+                  { value: 'bulk', label: 'Bulk' },
+                ]}
+                style={{ width: 160 }}
+              />
+              {tokenKind === 'bulk' ? (
+                <NumberInput
+                  label="Max uses"
+                  value={tokenMaxUses}
+                  onChange={setTokenMaxUses}
+                  min={1}
+                  step={1}
+                  clampBehavior="strict"
+                  style={{ width: 140 }}
+                />
+              ) : null}
               <TextInput
                 label="Note (optional)"
                 value={tokenNote}
@@ -790,6 +880,34 @@ export default function AdminDashboardPage() {
                 Create token
               </Button>
             </Group>
+
+            {tokenKind === 'bulk' ? (
+              <Group align="end">
+                <TextInput
+                  label="Allowed prefix"
+                  value={tokenAllowedPrefix}
+                  onChange={(e) => setTokenAllowedPrefix(e.currentTarget.value)}
+                  placeholder="DEVICE-"
+                  style={{ flex: 1 }}
+                />
+                <TextInput
+                  label="Allowed tags (comma-separated)"
+                  value={tokenAllowedTags}
+                  onChange={(e) => setTokenAllowedTags(e.currentTarget.value)}
+                  placeholder="env:prod,region:us"
+                  style={{ flex: 1 }}
+                />
+                <Select
+                  label="Device group"
+                  value={tokenDeviceGroupId}
+                  data={groupOptions}
+                  searchable
+                  clearable
+                  onChange={setTokenDeviceGroupId}
+                  style={{ flex: 1 }}
+                />
+              </Group>
+            ) : null}
 
             {createToken.isError ? <Text c="red">Create error: {errText(createToken.error)}</Text> : null}
 
@@ -804,6 +922,42 @@ export default function AdminDashboardPage() {
                 <Text fz={12} mt={6} style={{ wordBreak: 'break-all' }}>
                   {lastToken.token}
                 </Text>
+                {lastToken.bulk_secret ? (
+                  <>
+                    <Text fz={12} fw={600} mt="sm">
+                      Bulk secret (shown once)
+                    </Text>
+                    <Text fz={12} style={{ wordBreak: 'break-all' }}>
+                      {lastToken.bulk_secret}
+                    </Text>
+                    <Text fz={12} c="dimmed">
+                      {lastToken.bulk_token_instructions ||
+                        'Derived enroll token format: <token_id>.<HMAC_SHA256(bulk_secret, device_key)>'}
+                    </Text>
+                  </>
+                ) : null}
+              </Card>
+            ) : null}
+
+            {rotatedToken ? (
+              <Card withBorder radius="md" padding="sm">
+                <Text fw={700} fz={13}>
+                  Rotated bulk secret
+                </Text>
+                <Text fz={12} c="dimmed">
+                  Token ID: {rotatedToken.token_id}
+                </Text>
+                {rotatedToken.bulk_secret ? (
+                  <>
+                    <Text fz={12} mt={6} style={{ wordBreak: 'break-all' }}>
+                      {rotatedToken.bulk_secret}
+                    </Text>
+                    <Text fz={12} c="dimmed">
+                      {rotatedToken.bulk_token_instructions ||
+                        'Derived enroll token format: <token_id>.<HMAC_SHA256(bulk_secret, device_key)>'}
+                    </Text>
+                  </>
+                ) : null}
               </Card>
             ) : null}
 
@@ -834,53 +988,111 @@ export default function AdminDashboardPage() {
                 <Table.Thead>
                   <Table.Tr>
                     <Table.Th>Status</Table.Th>
+                    <Table.Th>Kind</Table.Th>
                     <Table.Th>Created</Table.Th>
                     <Table.Th>Expires</Table.Th>
+                    <Table.Th>Constraints</Table.Th>
                     <Table.Th>Note</Table.Th>
                     <Table.Th />
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
-                  {tokensQuery.data.items.map((t) => (
-                    <Table.Tr key={t.id}>
-                      <Table.Td>
-                        <Badge
-                          variant="light"
-                          color={t.status === 'active' ? 'green' : t.status === 'used' ? 'blue' : t.status === 'revoked' ? 'red' : 'gray'}
-                        >
-                          {t.status}
-                        </Badge>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text fz={12} c="dimmed">
-                          {fmt(t.created_at)}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text fz={12} c="dimmed">
-                          {fmt(t.expires_at)}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text fz={12} c="dimmed" lineClamp={2}>
-                          {t.note || ''}
-                        </Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Group justify="flex-end" gap="xs" wrap="nowrap">
-                          {t.status === 'active' ? (
-                            <Button variant="light" size="xs" color="red" onClick={() => openRevoke(t.id)}>
-                              Revoke
-                            </Button>
-                          ) : (
-                            <Text fz={12} c="dimmed">
-                              —
-                            </Text>
-                          )}
-                        </Group>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
+                  {tokensQuery.data.items.map((t) => {
+                    const groupLabel = t.device_group_id
+                      ? groupNameById.get(t.device_group_id) || `${t.device_group_id.slice(0, 8)}…`
+                      : null
+                    return (
+                      <Table.Tr key={t.id}>
+                        <Table.Td>
+                          <Badge
+                            variant="light"
+                            color={
+                              t.status === 'active'
+                                ? 'green'
+                                : t.status === 'used'
+                                  ? 'blue'
+                                  : t.status === 'revoked'
+                                    ? 'red'
+                                    : 'gray'
+                            }
+                          >
+                            {t.status}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12} c="dimmed">
+                            {t.kind || 'single'}
+                            {t.kind === 'bulk' && typeof t.uses_count === 'number' && typeof t.max_uses === 'number'
+                              ? ` (${t.uses_count}/${t.max_uses})`
+                              : ''}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12} c="dimmed">
+                            {fmt(t.created_at)}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12} c="dimmed">
+                            {fmt(t.expires_at)}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Stack gap={2}>
+                            {t.allowed_prefix ? (
+                              <Text fz={12} c="dimmed">
+                                Prefix: {t.allowed_prefix}
+                              </Text>
+                            ) : null}
+                            {t.allowed_tags?.length ? (
+                              <Text fz={12} c="dimmed">
+                                Tags: {t.allowed_tags.join(', ')}
+                              </Text>
+                            ) : null}
+                            {groupLabel ? (
+                              <Text fz={12} c="dimmed">
+                                Group: {groupLabel}
+                              </Text>
+                            ) : null}
+                            {!t.allowed_prefix && !t.allowed_tags?.length && !groupLabel ? (
+                              <Text fz={12} c="dimmed">
+                                —
+                              </Text>
+                            ) : null}
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12} c="dimmed" lineClamp={2}>
+                            {t.note || ''}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Group justify="flex-end" gap="xs" wrap="nowrap">
+                            {t.status === 'active' ? (
+                              <Button variant="light" size="xs" color="red" onClick={() => openRevoke(t.id)}>
+                                Revoke
+                              </Button>
+                            ) : (
+                              <Text fz={12} c="dimmed">
+                                —
+                              </Text>
+                            )}
+                            {t.kind === 'bulk' ? (
+                              <Button
+                                variant="light"
+                                size="xs"
+                                color="blue"
+                                loading={rotateTokenSecret.isPending}
+                                onClick={() => rotateTokenSecret.mutate(t.id)}
+                              >
+                                Rotate secret
+                              </Button>
+                            ) : null}
+                          </Group>
+                        </Table.Td>
+                      </Table.Tr>
+                    )
+                  })}
                 </Table.Tbody>
               </Table>
             ) : null}
