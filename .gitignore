@@ -84,6 +84,10 @@ logs/
 *.pid
 *.sock
 
+# Allow UI logs page directory
+!ui/src/pages/logs/
+!ui/src/pages/logs/**
+
 # ------------------------------------------------------------
 # Databases / local state
 # ------------------------------------------------------------

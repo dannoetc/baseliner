@@ -1,6 +1,8 @@
 import hashlib
 import io
+import json
 import secrets
+import time
 import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -8,7 +10,8 @@ from pathlib import Path as FilePath
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
-from sqlalchemy import and_, case, desc, func, or_, select
+from fastapi.responses import StreamingResponse
+from sqlalchemy import and_, case, cast, desc, func, or_, select, Text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -59,6 +62,7 @@ from baseliner_server.db.models import (
     DeviceStatus,
     EnrollToken,
     LogEvent,
+    LogLevel,
     MembershipRole,
     Policy,
     PolicyAssignment,
@@ -118,6 +122,7 @@ from baseliner_server.schemas.admin_list import (
     RunSummary,
 )
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
+from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.device_commands import (
     DeviceCommandRecord,
     EnqueueDeviceCommandRequest,
@@ -4502,6 +4507,214 @@ def upsert_policy(
 
 
 @router.get(
+    "/admin/logs",
+    response_model=LogsListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_logs(
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    run_id: uuid.UUID | None = Query(None),
+    run_item_id: uuid.UUID | None = Query(None),
+    device_id: uuid.UUID | None = Query(None),
+    correlation_id: str | None = Query(None),
+    level: list[str] | None = Query(None),
+    q: str | None = Query(None),
+    start_ts: datetime | None = Query(None),
+    end_ts: datetime | None = Query(None),
+    limit: int = Query(100, ge=1, le=500),
+    cursor: str | None = Query(None, description="Pagination cursor from a previous response"),
+) -> LogsListResponse:
+    """List log events (newest first)."""
+
+    def _parse_cursor(value: str) -> tuple[datetime, uuid.UUID]:
+        try:
+            ts_s, id_s = value.split("|", 1)
+            ts = datetime.fromisoformat(ts_s.replace("Z", "+00:00"))
+            if ts.tzinfo is not None:
+                ts = ts.astimezone(timezone.utc).replace(tzinfo=None)
+            return ts, uuid.UUID(id_s)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Invalid cursor")
+
+    stmt = (
+        select(LogEvent, Run.device_id, Run.correlation_id)
+        .join(Run, Run.id == LogEvent.run_id)
+        .where(LogEvent.tenant_id == tenant.id)
+    )
+
+    if run_id:
+        stmt = stmt.where(LogEvent.run_id == run_id)
+    if run_item_id:
+        stmt = stmt.where(LogEvent.run_item_id == run_item_id)
+    if device_id:
+        stmt = stmt.where(Run.device_id == device_id)
+    if correlation_id:
+        stmt = stmt.where(Run.correlation_id == correlation_id)
+    if level:
+        try:
+            levels = [LogLevel(level_value) for level_value in level]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid level")
+        stmt = stmt.where(LogEvent.level.in_(levels))
+    if q:
+        stmt = stmt.where(
+            or_(
+                LogEvent.message.ilike(f"%{q}%"),
+                cast(LogEvent.data, Text).ilike(f"%{q}%"),
+            )
+        )
+    if start_ts:
+        stmt = stmt.where(LogEvent.ts >= start_ts)
+    if end_ts:
+        stmt = stmt.where(LogEvent.ts <= end_ts)
+
+    if cursor:
+        cur_ts, cur_id = _parse_cursor(cursor)
+        stmt = stmt.where(
+            or_(LogEvent.ts < cur_ts, and_(LogEvent.ts == cur_ts, LogEvent.id < cur_id))
+        )
+
+    stmt = stmt.order_by(desc(LogEvent.ts), desc(LogEvent.id)).limit(limit + 1)
+    rows = list(db.execute(stmt).all())
+
+    next_cursor: str | None = None
+    if len(rows) > limit:
+        last = rows[limit - 1][0]
+        next_cursor = f"{last.ts.isoformat()}|{last.id}"
+        rows = rows[:limit]
+
+    items = [
+        LogEventOut(
+            id=str(log_event.id),
+            ts=log_event.ts,
+            level=_status(log_event.level) or "info",
+            message=log_event.message,
+            data=log_event.data or {},
+            run_id=str(log_event.run_id),
+            run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
+            device_id=str(dev_id) if dev_id else None,
+            correlation_id=corr_id,
+        )
+        for log_event, dev_id, corr_id in rows
+    ]
+
+    return LogsListResponse(items=items, limit=limit, next_cursor=next_cursor)
+
+
+@router.get(
+    "/admin/logs/{log_id}",
+    response_model=LogEventOut,
+    dependencies=[Depends(require_admin)],
+)
+def get_log_event(
+    tenant: TenantContext = Depends(get_tenant_context),
+    log_id: uuid.UUID = Path(...),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> LogEventOut:
+    row = db.execute(
+        select(LogEvent, Run.device_id, Run.correlation_id)
+        .join(Run, Run.id == LogEvent.run_id)
+        .where(LogEvent.id == log_id, LogEvent.tenant_id == tenant.id)
+    ).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Log event not found")
+
+    log_event, device_id, correlation_id = row
+
+    return LogEventOut(
+        id=str(log_event.id),
+        ts=log_event.ts,
+        level=_status(log_event.level) or "info",
+        message=log_event.message,
+        data=log_event.data or {},
+        run_id=str(log_event.run_id),
+        run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
+        device_id=str(device_id) if device_id else None,
+        correlation_id=correlation_id,
+    )
+
+
+@router.get(
+    "/admin/logs/tail",
+    dependencies=[Depends(require_admin)],
+)
+def tail_log_events(
+    tenant: TenantContext = Depends(get_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    run_id: uuid.UUID | None = Query(None),
+    run_item_id: uuid.UUID | None = Query(None),
+    device_id: uuid.UUID | None = Query(None),
+    correlation_id: str | None = Query(None),
+    level: list[str] | None = Query(None),
+    q: str | None = Query(None),
+    start_ts: datetime | None = Query(None),
+    interval_ms: int = Query(2000, ge=250, le=10000),
+) -> StreamingResponse:
+    """Stream log events over SSE (newest events only)."""
+
+    cursor_ts = start_ts or utcnow()
+    cursor_id = uuid.UUID(int=0)
+    parsed_levels: list[LogLevel] | None = None
+    if level:
+        try:
+            parsed_levels = [LogLevel(level_value) for level_value in level]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid level")
+
+    def _serialize(event: LogEventOut) -> str:
+        return json.dumps(event.model_dump(), default=str)
+
+    def _event_stream():
+        nonlocal cursor_ts, cursor_id
+        while True:
+            stmt = (
+                select(LogEvent, Run.device_id, Run.correlation_id)
+                .join(Run, Run.id == LogEvent.run_id)
+                .where(LogEvent.tenant_id == tenant.id)
+            )
+
+            if run_id:
+                stmt = stmt.where(LogEvent.run_id == run_id)
+            if run_item_id:
+                stmt = stmt.where(LogEvent.run_item_id == run_item_id)
+            if device_id:
+                stmt = stmt.where(Run.device_id == device_id)
+            if correlation_id:
+                stmt = stmt.where(Run.correlation_id == correlation_id)
+            if parsed_levels:
+                stmt = stmt.where(LogEvent.level.in_(parsed_levels))
+            if q:
+                stmt = stmt.where(LogEvent.message.ilike(f"%{q}%"))
+
+            stmt = stmt.where(
+                or_(LogEvent.ts > cursor_ts, and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id))
+            )
+            stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(200)
+
+            rows = list(db.execute(stmt).all())
+            for log_event, dev_id, corr_id in rows:
+                cursor_ts = log_event.ts
+                cursor_id = log_event.id
+                payload = LogEventOut(
+                    id=str(log_event.id),
+                    ts=log_event.ts,
+                    level=_status(log_event.level) or "info",
+                    message=log_event.message,
+                    data=log_event.data or {},
+                    run_id=str(log_event.run_id),
+                    run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
+                    device_id=str(dev_id) if dev_id else None,
+                    correlation_id=corr_id,
+                )
+                yield f"data: {_serialize(payload)}\n\n"
+
+            time.sleep(interval_ms / 1000)
+
+    return StreamingResponse(_event_stream(), media_type="text/event-stream")
+
+
+@router.get(
     "/admin/audit",
     response_model=AuditListResponse,
     dependencies=[Depends(require_admin)],
@@ -4511,9 +4724,14 @@ def list_audit_events(
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(100, ge=1, le=500),
     cursor: str | None = Query(None, description="Pagination cursor from a previous response"),
+    start_ts: datetime | None = Query(None),
+    end_ts: datetime | None = Query(None),
+    actor_type: str | None = Query(None, description="Filter by actor_type"),
+    actor_id: str | None = Query(None, description="Filter by actor_id"),
     action: str | None = Query(None, description="Filter by action"),
     target_type: str | None = Query(None, description="Filter by target_type"),
     target_id: str | None = Query(None, description="Filter by target_id"),
+    q: str | None = Query(None, description="Free-text search across action, target_id, request_path"),
 ) -> AuditListResponse:
     """List audit events (admin actions), newest first."""
 
@@ -4532,10 +4750,27 @@ def list_audit_events(
 
     if action:
         stmt = stmt.where(AuditLog.action == action)
+    if actor_type:
+        stmt = stmt.where(AuditLog.actor_type == actor_type)
+    if actor_id:
+        stmt = stmt.where(AuditLog.actor_id == actor_id)
     if target_type:
         stmt = stmt.where(AuditLog.target_type == target_type)
     if target_id:
         stmt = stmt.where(AuditLog.target_id == target_id)
+    if start_ts:
+        stmt = stmt.where(AuditLog.ts >= start_ts)
+    if end_ts:
+        stmt = stmt.where(AuditLog.ts <= end_ts)
+    if q:
+        stmt = stmt.where(
+            or_(
+                AuditLog.action.ilike(f"%{q}%"),
+                AuditLog.target_id.ilike(f"%{q}%"),
+                AuditLog.request_path.ilike(f"%{q}%"),
+                AuditLog.actor_id.ilike(f"%{q}%"),
+            )
+        )
 
     if cursor:
         cur_ts, cur_id = _parse_cursor(cursor)
@@ -4791,10 +5026,25 @@ def list_runs(
     if device_id:
         base = base.where(Run.device_id == device_id)
 
+    log_counts = (
+        select(LogEvent.run_id, func.count().label("logs_count"))
+        .where(LogEvent.tenant_id == tenant.id)
+        .group_by(LogEvent.run_id)
+        .subquery()
+    )
+
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
-    stmt = base.order_by(desc(Run.started_at)).offset(offset).limit(limit)
-    runs = list(db.scalars(stmt).all())
+    stmt = (
+        select(Run, log_counts.c.logs_count)
+        .select_from(Run)
+        .outerjoin(log_counts, log_counts.c.run_id == Run.id)
+        .where(Run.tenant_id == tenant.id)
+    )
+    if device_id:
+        stmt = stmt.where(Run.device_id == device_id)
+    stmt = stmt.order_by(desc(Run.started_at)).offset(offset).limit(limit)
+    rows = list(db.execute(stmt).all())
 
     return RunsListResponse(
         items=[
@@ -4809,8 +5059,9 @@ def list_runs(
                 agent_version=r.agent_version,
                 summary=r.summary or {},
                 policy_snapshot=r.policy_snapshot or {},
+                logs_count=int(logs_count) if logs_count is not None else None,
             )
-            for r in runs
+            for r, logs_count in rows
         ],
         limit=limit,
         offset=offset,

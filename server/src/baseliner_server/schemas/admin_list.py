@@ -97,6 +97,7 @@ class RunSummary(ORMModel):
     agent_version: str | None = None
     summary: dict[str, Any] = Field(default_factory=dict)
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
+    logs_count: int | None = None
 
 
 class RunsListResponse(ORMModel):
