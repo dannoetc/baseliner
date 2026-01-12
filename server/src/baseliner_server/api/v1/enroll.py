@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import secrets
 import uuid
 from datetime import datetime, timezone
@@ -38,6 +40,24 @@ def _coerce_aware_utc(dt: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+def _parse_bulk_enroll_token(value: str) -> tuple[uuid.UUID, str] | None:
+    parts = value.split(".", 1)
+    if len(parts) != 2:
+        return None
+    token_id_raw, signature = parts
+    try:
+        token_id = uuid.UUID(token_id_raw)
+    except Exception:
+        return None
+    if not signature:
+        return None
+    return token_id, signature
+
+
+def _bulk_token_signature(secret: str, device_key: str) -> str:
+    return hmac.new(secret.encode("utf-8"), device_key.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
 @router.post("/enroll", response_model=EnrollResponse)
 def enroll(
     request: Request, payload: EnrollRequest, db: Session = Depends(get_db)
@@ -58,8 +78,32 @@ def enroll(
     request.state.tenant_context = tenant_ctx
     request.state.scoped_session = scoped_db
 
-    token_hash = hash_token(payload.enroll_token)
-    enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.token_hash == token_hash))
+    derived_token = _parse_bulk_enroll_token(payload.enroll_token)
+    derived_validated = False
+    enroll_token = None
+    if derived_token is not None:
+        token_id, signature = derived_token
+        enroll_token = scoped_db.scalar(select(EnrollToken).where(EnrollToken.id == token_id))
+        if enroll_token and (enroll_token.kind or "single").lower() == "bulk":
+            if not enroll_token.bulk_secret:
+                record_enroll_attempt(outcome="fail", reason="invalid")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                )
+            expected = _bulk_token_signature(enroll_token.bulk_secret, payload.device_key)
+            if not hmac.compare_digest(expected, signature):
+                record_enroll_attempt(outcome="fail", reason="invalid")
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token"
+                )
+            derived_validated = True
+        else:
+            enroll_token = None
+    if enroll_token is None:
+        token_hash = hash_token(payload.enroll_token)
+        enroll_token = scoped_db.scalar(
+            select(EnrollToken).where(EnrollToken.token_hash == token_hash)
+        )
 
     if not enroll_token:
         record_enroll_attempt(outcome="fail", reason="invalid")
@@ -75,6 +119,9 @@ def enroll(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Enroll token revoked")
     token_kind = (enroll_token.kind or "single").lower()
     is_bulk = token_kind == "bulk"
+    if is_bulk and not derived_validated:
+        record_enroll_attempt(outcome="fail", reason="invalid")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid enroll token")
     if not is_bulk and enroll_token.used_at is not None:
         record_enroll_attempt(outcome="fail", reason="used")
         raise HTTPException(

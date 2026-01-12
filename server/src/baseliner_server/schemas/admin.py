@@ -71,6 +71,8 @@ class CreateEnrollTokenResponse(BaseModel):
     allowed_prefix: str | None = None
     allowed_tags: list[str] | None = None
     device_group_id: str | None = None
+    bulk_secret: str | None = None
+    bulk_token_instructions: str | None = None
 
 
 class CreateAgentInstallerRequest(BaseModel):

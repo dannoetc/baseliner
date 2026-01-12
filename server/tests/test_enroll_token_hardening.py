@@ -1,3 +1,5 @@
+import hashlib
+import hmac
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +35,13 @@ def _new_tenant(db, name: str) -> Tenant:
     db.flush()
     db.commit()
     return tenant
+
+
+def _bulk_enroll_token(token_id: str, bulk_secret: str, device_key: str) -> str:
+    signature = hmac.new(
+        bulk_secret.encode("utf-8"), device_key.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return f"{token_id}.{signature}"
 
 
 def test_tenant_admin_issue_and_list_tokens(client, db):
@@ -214,8 +223,9 @@ def test_bulk_enroll_token_max_uses_concurrent(db_engine):
             )
             assert created.status_code == 200, created.text
             token_body = created.json()
-            token = token_body["token"]
-            token_id = uuid.UUID(token_body["token_id"])
+            bulk_secret = token_body["bulk_secret"]
+            token_id = token_body["token_id"]
+            assert bulk_secret
 
         barrier = threading.Barrier(10)
 
@@ -224,7 +234,10 @@ def test_bulk_enroll_token_max_uses_concurrent(db_engine):
                 barrier.wait()
                 return thread_client.post(
                     "/api/v1/enroll",
-                    json=_make_enroll_payload(token, device_key=f"CONCURRENT-{idx}"),
+                    json=_make_enroll_payload(
+                        _bulk_enroll_token(token_id, bulk_secret, f"CONCURRENT-{idx}"),
+                        device_key=f"CONCURRENT-{idx}",
+                    ),
                 )
 
         with ThreadPoolExecutor(max_workers=10) as executor:
@@ -240,7 +253,9 @@ def test_bulk_enroll_token_max_uses_concurrent(db_engine):
 
         verify_session = SessionLocal()
         try:
-            tok_row = verify_session.scalar(select(EnrollToken).where(EnrollToken.id == token_id))
+            tok_row = verify_session.scalar(
+                select(EnrollToken).where(EnrollToken.id == uuid.UUID(token_id))
+            )
             assert tok_row is not None
             assert tok_row.uses_count == 2
             assert tok_row.used_at is not None

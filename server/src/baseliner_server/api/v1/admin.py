@@ -2949,6 +2949,13 @@ def create_enroll_token(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> CreateEnrollTokenResponse:
     raw = secrets.token_urlsafe(24)
+    bulk_secret: str | None = None
+    bulk_instructions: str | None = None
+    if payload.kind == "bulk":
+        bulk_secret = secrets.token_urlsafe(32)
+        bulk_instructions = (
+            "Derived enroll token format: <token_id>.<HMAC_SHA256(bulk_secret, device_key)>"
+        )
     if payload.device_group_id is not None:
         group = db.scalar(
             select(DeviceGroup).where(
@@ -2970,6 +2977,7 @@ def create_enroll_token(
         allowed_prefix=payload.allowed_prefix,
         allowed_tags=payload.allowed_tags,
         device_group_id=payload.device_group_id,
+        bulk_secret=bulk_secret,
         note=payload.note,
         revoked_at=None,
         issued_by_admin_key_id=getattr(admin_key, "id", None),
@@ -3007,6 +3015,8 @@ def create_enroll_token(
         allowed_prefix=tok.allowed_prefix,
         allowed_tags=tok.allowed_tags,
         device_group_id=str(tok.device_group_id) if tok.device_group_id else None,
+        bulk_secret=bulk_secret,
+        bulk_token_instructions=bulk_instructions,
     )
 
 

@@ -428,6 +428,7 @@ class EnrollToken(Base):
     uses_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     allowed_prefix: Mapped[str | None] = mapped_column(String(128), nullable=True)
     allowed_tags: Mapped[list[str] | None] = mapped_column(JSON_COL, nullable=True)
+    bulk_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
     device_group_id: Mapped[uuid.UUID | None] = mapped_column(
         GUID(), ForeignKey("device_groups.id", ondelete="SET NULL"), nullable=True
     )
