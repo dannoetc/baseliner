@@ -6,9 +6,9 @@ type AppLogoProps = {
     wordmarkH?: number;
 };
 
-export function AppLogo({ collapsed = false, markH = 22, wordmarkH = 16, }: AppLogoProps) {
+export function AppLogo({ collapsed = false, markH = 34, wordmarkH = 22, }: AppLogoProps) {
     return (
-        <Group gap={10} wrap="nowrap" style={{ minWidth: 0, justifyContent: collapsed ? 'center' : 'flex-start' }}>
+        <Group gap={6} wrap="nowrap" style={{ minWidth: 0, justifyContent: collapsed ? 'center' : 'flex-start', alignItems: 'center', }}>
             <Image
                 src={new URL('../assets/Favicon.svg', import.meta.url).toString()}
                 alt="Baseliner"
@@ -19,7 +19,7 @@ export function AppLogo({ collapsed = false, markH = 22, wordmarkH = 16, }: AppL
 
             {!collapsed && (
                 <Image
-                    src={new URL('../assets/UI Logo.svg', import.meta.url).toString()}
+                    src={new URL('../assets/Wordmark logo.svg', import.meta.url).toString()}
                     alt="Baseliner"
                     width="auto"
                     height={wordmarkH}
