@@ -2949,12 +2949,27 @@ def create_enroll_token(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> CreateEnrollTokenResponse:
     raw = secrets.token_urlsafe(24)
+    if payload.device_group_id is not None:
+        group = db.scalar(
+            select(DeviceGroup).where(
+                DeviceGroup.id == payload.device_group_id, DeviceGroup.tenant_id == db.tenant.id
+            )
+        )
+        if group is None:
+            raise HTTPException(status_code=404, detail="Device group not found")
+
     tok = EnrollToken(
         tenant_id=db.tenant.id,
         token_hash=hash_token(raw),
         created_at=utcnow(),
         expires_at=_compute_enroll_token_expires_at(payload),
         used_at=None,
+        kind=payload.kind,
+        max_uses=payload.max_uses,
+        uses_count=0,
+        allowed_prefix=payload.allowed_prefix,
+        allowed_tags=payload.allowed_tags,
+        device_group_id=payload.device_group_id,
         note=payload.note,
         revoked_at=None,
         issued_by_admin_key_id=getattr(admin_key, "id", None),
@@ -2986,6 +3001,12 @@ def create_enroll_token(
         tenant_id=str(tok.tenant_id),
         created_at=tok.created_at,
         expires_at=tok.expires_at,
+        kind=tok.kind,
+        max_uses=tok.max_uses,
+        uses_count=tok.uses_count,
+        allowed_prefix=tok.allowed_prefix,
+        allowed_tags=tok.allowed_tags,
+        device_group_id=str(tok.device_group_id) if tok.device_group_id else None,
     )
 
 
@@ -3011,22 +3032,32 @@ def list_enroll_tokens(
     now = utcnow()
     clauses = [EnrollToken.tenant_id == db.tenant.id]
 
+    def _used_clause() -> Any:
+        return or_(
+            EnrollToken.used_at.is_not(None),
+            and_(
+                EnrollToken.kind == "bulk",
+                EnrollToken.max_uses.is_not(None),
+                EnrollToken.uses_count >= EnrollToken.max_uses,
+            ),
+        )
+
     def _status_clauses(value: str) -> list[Any]:
         normalized_status = (value or "").lower()
         if normalized_status == "active":
             return [
                 EnrollToken.revoked_at.is_(None),
-                EnrollToken.used_at.is_(None),
+                ~_used_clause(),
                 or_(EnrollToken.expires_at.is_(None), EnrollToken.expires_at > now),
             ]
         if normalized_status == "used":
-            return [EnrollToken.used_at.is_not(None)]
+            return [_used_clause()]
         if normalized_status == "revoked":
             return [EnrollToken.revoked_at.is_not(None)]
         if normalized_status == "expired":
             return [
                 EnrollToken.revoked_at.is_(None),
-                EnrollToken.used_at.is_(None),
+                ~_used_clause(),
                 EnrollToken.expires_at.is_not(None),
                 EnrollToken.expires_at <= now,
             ]
@@ -3042,7 +3073,7 @@ def list_enroll_tokens(
         if include_used_specified or include_expired_specified:
             disjuncts = [and_(*_status_clauses("active"))]
             if include_used and include_used_specified:
-                disjuncts.append(EnrollToken.used_at.is_not(None))
+                disjuncts.append(_used_clause())
             if include_expired and include_expired_specified:
                 disjuncts.append(and_(*_status_clauses("expired")))
             clauses.append(or_(*disjuncts))
@@ -3078,6 +3109,8 @@ def list_enroll_tokens(
             return "revoked"
         if t.used_at is not None:
             return "used"
+        if t.kind == "bulk" and t.max_uses is not None and t.uses_count >= t.max_uses:
+            return "used"
         expires_at = _as_utc_naive(t.expires_at) if t.expires_at is not None else None
         if expires_at is not None and expires_at <= now:
             return "expired"
@@ -3096,6 +3129,12 @@ def list_enroll_tokens(
                 used_by_device_id=str(t.used_by_device_id) if t.used_by_device_id else None,
                 note=t.note,
                 status=_status_for(t),
+                kind=t.kind,
+                max_uses=t.max_uses,
+                uses_count=t.uses_count,
+                allowed_prefix=t.allowed_prefix,
+                allowed_tags=t.allowed_tags,
+                device_group_id=str(t.device_group_id) if t.device_group_id else None,
             )
         )
 

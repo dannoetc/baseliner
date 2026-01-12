@@ -423,6 +423,15 @@ class EnrollToken(Base):
 
     token_hash: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
 
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, default="single")
+    max_uses: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    uses_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    allowed_prefix: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    allowed_tags: Mapped[list[str] | None] = mapped_column(JSON_COL, nullable=True)
+    device_group_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("device_groups.id", ondelete="SET NULL"), nullable=True
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
