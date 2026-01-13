@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, } from '@mantine/core'
 import classes from './DashboardPage.module.css'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
@@ -20,6 +21,7 @@ import {
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
+import { api, type ApiError } from '../lib/api'
 
 
 ChartJS.register(
@@ -38,6 +40,23 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
+
+type AttentionRow = {
+  pill: number
+  device: string
+  reason: string
+  severity: Severity
+  lastSeen: string
+}
+
+type RunRow = {
+  id: string
+  host: string
+  os: string
+  status: string
+  time: string
+  duration: string
+}
 
 
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
@@ -305,14 +324,43 @@ function DevicePill({ n }: { n: number }) {
   )
 }
 
-function OverviewChart() {
-  const bars = [6, 4, 3, 7, 14, 12, 16, 13, 18, 22, 17, 14, 9, 7]
-  const line = [2, 2, 3, 4, 7, 6, 8, 9, 11, 10, 12, 14, 16, 18]
+function OverviewChart({
+  bars,
+  line,
+  labels,
+  hasData,
+}: {
+  bars: number[]
+  line: number[]
+  labels: string[]
+  hasData: boolean
+}) {
+  if (!hasData) {
+    return (
+      <Box
+        style={{
+          position: 'relative',
+          height: 148,
+          borderRadius: 10,
+          border: '1px solid var(--mantine-color-gray-4)',
+          background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-1))',
+          padding: 12,
+          display: 'grid',
+          placeItems: 'center',
+        }}
+      >
+        <Text size="sm" c="gray.6">
+          No run data yet
+        </Text>
+      </Box>
+    )
+  }
+
   const max = Math.max(...bars, ...line) + 5
-  const highlightIdx = [6, 9, 12]
+  const highlightIdx = [line.length - 1]
 
   const data = {
-    labels: bars.map((_, i) => `p-${i}`),
+    labels,
     datasets: [
       {
         type: 'bar' as const,
@@ -407,32 +455,245 @@ function ViewAllButton({
   )
 }
 
+const normalizeStatus = (value?: string | null) => (value || '').toLowerCase()
+
+const formatRelativeTime = (value?: string | null) => {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const diffMs = Date.now() - date.getTime()
+  const diffMinutes = Math.round(diffMs / 60000)
+  if (diffMinutes < 1) return 'just now'
+  if (diffMinutes < 60) return `${diffMinutes} min${diffMinutes === 1 ? '' : 's'} ago`
+  const diffHours = Math.round(diffMinutes / 60)
+  if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? '' : 's'} ago`
+  const diffDays = Math.round(diffHours / 24)
+  return `${diffDays} day${diffDays === 1 ? '' : 's'} ago`
+}
+
+const formatDuration = (start?: string | null, end?: string | null) => {
+  if (!start || !end) return '—'
+  const startDate = new Date(start)
+  const endDate = new Date(end)
+  if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return '—'
+  const seconds = Math.max(0, Math.round((endDate.getTime() - startDate.getTime()) / 1000))
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  const remainder = seconds % 60
+  return `${minutes}m ${remainder}s`
+}
+
+const resolveRunStatus = (run: any) => {
+  const status = normalizeStatus(run?.status || run?.summary?.status)
+  if (status) return status
+  return 'unknown'
+}
+
+const isRunFailure = (run: any) => {
+  const status = resolveRunStatus(run)
+  return ['failed', 'error', 'unhealthy', 'critical'].includes(status)
+}
+
 export default function DashboardPage() {
+  const [devices, setDevices] = useState<any[]>([])
+  const [runs, setRuns] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    let active = true
+
+    const loadData = async () => {
+      setLoading(true)
+      const devicesPromise = (async () => {
+        try {
+          return await api.listDevices({ limit: 1000, include_health: true })
+        } catch (err) {
+          const apiErr = err as ApiError
+          if (apiErr?.status === 422) {
+            return api.listDevices({ limit: 1000 })
+          }
+          throw err
+        }
+      })()
+
+      const [devicesResult, runsResult] = await Promise.allSettled([
+        devicesPromise,
+        api.listRuns({ limit: 30 }),
+      ])
+
+      if (!active) return
+
+      if (devicesResult.status === 'fulfilled') {
+        setDevices(devicesResult.value?.items || [])
+      } else {
+        console.error('Failed to load devices', devicesResult.reason)
+        setDevices([])
+      }
+
+      if (runsResult.status === 'fulfilled') {
+        setRuns(runsResult.value?.items || [])
+      } else {
+        console.error('Failed to load runs', runsResult.reason)
+        setRuns([])
+      }
+
+      setLoading(false)
+    }
+
+    loadData()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const deviceHealthSummary = useMemo(() => {
+    const total = devices.length
+    let online = 0
+    let stale = 0
+    let unhealthy = 0
+    let healthy = 0
+
+    devices.forEach((device) => {
+      const status = normalizeStatus(device?.health?.status || device?.status)
+      if (['ok', 'healthy', 'online'].includes(status)) {
+        online += 1
+        healthy += 1
+      } else if (['stale', 'offline'].includes(status)) {
+        stale += 1
+      } else if (status) {
+        unhealthy += 1
+      }
+    })
+
+    return { total, online, stale, unhealthy, healthy }
+  }, [devices])
+
+  const attentionRows = useMemo<AttentionRow[]>(() => {
+    const rows: AttentionRow[] = []
+    devices.forEach((device: any) => {
+      const status = normalizeStatus(device?.health?.status || device?.status)
+      const isStale = ['stale', 'offline'].includes(status)
+      const isOk = ['ok', 'healthy', 'online'].includes(status)
+      const needsAttention = !isOk || isStale
+      if (!needsAttention) return
+
+      let severity: Severity = 'Info'
+      if (['critical', 'unhealthy', 'error', 'failed'].includes(status)) severity = 'Critical'
+      else if (['warning', 'stale', 'offline'].includes(status)) severity = 'Warning'
+
+      rows.push({
+        pill: severity === 'Critical' ? 1 : severity === 'Warning' ? 2 : 3,
+        device: device.hostname || device.device_key || device.id,
+        reason: device?.health?.reason || device?.health?.message || device?.status || 'Needs attention',
+        severity,
+        lastSeen: formatRelativeTime(device?.last_seen_at),
+      })
+    })
+
+    return rows.slice(0, 6)
+  }, [devices])
+
+  const runRows = useMemo<RunRow[]>(() => {
+    const sorted = [...runs].sort((a, b) => {
+      const aTime = new Date(a?.started_at || 0).getTime()
+      const bTime = new Date(b?.started_at || 0).getTime()
+      return bTime - aTime
+    })
+
+    return sorted.slice(0, 4).map((run: any) => ({
+      id: run.id,
+      host: run.device_hostname || run.hostname || run.device_id || run.id,
+      os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
+      status: resolveRunStatus(run),
+      time: formatRelativeTime(run.started_at),
+      duration: formatDuration(run.started_at, run.ended_at),
+    }))
+  }, [runs])
+
+  const overviewData = useMemo(() => {
+    const days = Array.from({ length: 14 }, (_, idx) => {
+      const date = new Date()
+      date.setDate(date.getDate() - (13 - idx))
+      const key = date.toISOString().slice(0, 10)
+      return { key, label: date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) }
+    })
+
+    const byDay = new Map<string, { total: number; failed: number }>()
+    days.forEach((day) => byDay.set(day.key, { total: 0, failed: 0 }))
+
+    runs.forEach((run: any) => {
+      const startedAt = run?.started_at
+      if (!startedAt) return
+      const date = new Date(startedAt)
+      if (Number.isNaN(date.getTime())) return
+      const key = date.toISOString().slice(0, 10)
+      const entry = byDay.get(key)
+      if (!entry) return
+      entry.total += 1
+      if (isRunFailure(run)) entry.failed += 1
+    })
+
+    const bars = days.map((day) => byDay.get(day.key)?.total || 0)
+    const line = days.map((day) => byDay.get(day.key)?.failed || 0)
+    const hasData = bars.some((v) => v > 0) || line.some((v) => v > 0)
+
+    return {
+      bars,
+      line,
+      labels: days.map((day) => day.label),
+      hasData,
+    }
+  }, [runs])
+
+  const mostRecentRun = useMemo(() => {
+    const sorted = [...runs].sort((a, b) => {
+      const aTime = new Date(a?.started_at || 0).getTime()
+      const bTime = new Date(b?.started_at || 0).getTime()
+      return bTime - aTime
+    })
+    return sorted[0]
+  }, [runs])
+
+  const complianceValue = deviceHealthSummary.total
+    ? `${Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100)}%`
+    : '—'
+
+  const failuresValue = runs.filter((run) => isRunFailure(run)).length
+
+  const driftValue = deviceHealthSummary.stale
+
   return (
     <Stack gap="lg">
       <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="lg" verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
-        <KpiCard tone="devices" title="Devices" value="384" subtitle="30 online, 21 stale" right={<SparkArea />} />
+        <KpiCard
+          tone="devices"
+          title="Devices"
+          value={loading ? '—' : String(deviceHealthSummary.total)}
+          subtitle={loading ? 'Loading device health...' : `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`}
+          right={<SparkArea />}
+        />
 
         <KpiCard
           title="Compliance"
-          value="91%"
-          subtitle="+ 2% last 24h"
+          value={complianceValue}
+          subtitle={deviceHealthSummary.total ? `${deviceHealthSummary.healthy} healthy devices` : 'No devices yet'}
           subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
-          right={<MiniRing labelValue="91%" variant="compliance" />}
+          right={<MiniRing labelValue={complianceValue} variant="compliance" />}
         />
 
         <KpiCard
           title="Failures"
-          value="4"
-          subtitle="+ 1 vs previous"
+          value={String(failuresValue)}
+          subtitle={runs.length ? `${runs.length} runs tracked` : 'No runs yet'}
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
           right={<SparkArea variant="failures" />}
         />
 
         <KpiCard
           title="Drift"
-          value="9"
-          subtitle="+ 3 vs previous"
+          value={String(driftValue)}
+          subtitle={deviceHealthSummary.stale ? `${deviceHealthSummary.stale} stale devices` : 'No drift reported'}
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
           right={<MiniRing labelValue="91%" variant="drift" />}
         />
@@ -485,26 +746,29 @@ export default function DashboardPage() {
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
-                      {[
-                        { pill: 1, device: 'beta-laptop', reason: 'Policy Audit Failed', sev: 'Critical', seen: '4 hours ago' },
-                        { pill: 2, device: 'delta-db', reason: 'May require system', sev: 'Warning', seen: '39 mins ago' },
-                        { pill: 1, device: 'gamma-web', reason: 'Policy Mismatch Detected', sev: 'Critical', seen: '2 hours ago' },
-                        { pill: 2, device: 'epsilon-api', reason: 'May require system', sev: 'Warning', seen: '42 mins ago' },
-                        { pill: 1, device: 'beta-laptop', reason: 'Service check failed', sev: 'Critical', seen: '1 day ago' },
-                        { pill: 1, device: 'delta-db', reason: 'Policy Audit Failed', sev: 'Critical', seen: '1 day ago' },
-                      ].map((row, idx) => (
-                        <Table.Tr key={idx}>
-                          <Table.Td>
-                            <Group gap={10}>
-                              <DevicePill n={row.pill} />
-                              <Text fw={600}>{row.device}</Text>
-                            </Group>
+                      {attentionRows.length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={4}>
+                            <Text size="sm" c="dimmed">
+                              {loading ? 'Loading devices...' : 'No devices need attention.'}
+                            </Text>
                           </Table.Td>
-                          <Table.Td c="gray.8">{row.reason}</Table.Td>
-                          <Table.Td><SeverityBadge severity={row.sev as Severity} /></Table.Td>
-                          <Table.Td c="gray.7">{row.seen}</Table.Td>
                         </Table.Tr>
-                      ))}
+                      ) : (
+                        attentionRows.map((row, idx) => (
+                          <Table.Tr key={`${row.device}-${idx}`}>
+                            <Table.Td>
+                              <Group gap={10}>
+                                <DevicePill n={row.pill} />
+                                <Text fw={600}>{row.device}</Text>
+                              </Group>
+                            </Table.Td>
+                            <Table.Td c="gray.8">{row.reason}</Table.Td>
+                            <Table.Td><SeverityBadge severity={row.severity} /></Table.Td>
+                            <Table.Td c="gray.7">{row.lastSeen}</Table.Td>
+                          </Table.Tr>
+                        ))
+                      )}
                     </Table.Tbody>
                   </Table>
                 </Box>
@@ -531,13 +795,18 @@ export default function DashboardPage() {
               </Group>
             </Group>
 
-            <OverviewChart />
+            <OverviewChart
+              bars={overviewData.bars}
+              line={overviewData.line}
+              labels={overviewData.labels}
+              hasData={overviewData.hasData}
+            />
 
             <Group justify="space-between" mt="sm">
-              <Text size="sm" c="gray.7">Last Run: <Text span c="gray.9" fw={600}>2 mins ago</Text></Text>
-              <Text size="sm" c="gray.7">Online: <Text span c="gray.9" fw={600}>30</Text></Text>
-              <Text size="sm" c="gray.7">Stale: <Text span c="gray.9" fw={600}>21</Text></Text>
-              <Text size="sm" c="gray.7">Unhealthy: <Text span c="gray.9" fw={600}>5</Text></Text>
+              <Text size="sm" c="gray.7">Last Run: <Text span c="gray.9" fw={600}>{formatRelativeTime(mostRecentRun?.started_at)}</Text></Text>
+              <Text size="sm" c="gray.7">Online: <Text span c="gray.9" fw={600}>{deviceHealthSummary.online}</Text></Text>
+              <Text size="sm" c="gray.7">Stale: <Text span c="gray.9" fw={600}>{deviceHealthSummary.stale}</Text></Text>
+              <Text size="sm" c="gray.7">Unhealthy: <Text span c="gray.9" fw={600}>{deviceHealthSummary.unhealthy}</Text></Text>
             </Group>
           </Card>
 
@@ -564,38 +833,43 @@ export default function DashboardPage() {
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
-                {[
-                  { host: 'alpha-server', os: 'Linux', status: 'Healthy', time: '26s', dur: '26s' },
-                  { host: 'beta-laptop', os: 'Windows', status: 'Stale', time: '1m 11s', dur: '1m 11s' },
-                  { host: 'gamma-web', os: 'Windows', status: 'Unknown', time: '35s', dur: '40s' },
-                  { host: 'gamma-web', os: 'Windows', status: 'Unknown', time: '59s', dur: '59s' },
-                ].map((r, idx) => (
-                  <Table.Tr key={idx}>
-                    <Table.Td fw={600}>{r.host}</Table.Td>
-                    <Table.Td c="gray.8">{r.os}</Table.Td>
-                    <Table.Td>
-                      <Badge
-                        radius="sm"
-                        variant="filled"
-                        styles={{
-                          root: { height: rem(22), paddingInline: rem(10) },
-                          label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
-                        }}
-                        color={
-                          r.status === 'Healthy'
-                            ? 'olive.6'
-                            : r.status === 'Stale'
-                              ? 'orange.5'
-                              : 'gray.7'
-                        }
-                      >
-                        {r.status}
-                      </Badge>
+                {runRows.length === 0 ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={5}>
+                      <Text size="sm" c="dimmed">
+                        {loading ? 'Loading runs...' : 'No recent runs yet.'}
+                      </Text>
                     </Table.Td>
-                    <Table.Td c="gray.8">{r.time}</Table.Td>
-                    <Table.Td c="gray.8">{r.dur}</Table.Td>
                   </Table.Tr>
-                ))}
+                ) : (
+                  runRows.map((run) => (
+                    <Table.Tr key={run.id}>
+                      <Table.Td fw={600}>{run.host}</Table.Td>
+                      <Table.Td c="gray.8">{run.os}</Table.Td>
+                      <Table.Td>
+                        <Badge
+                          radius="sm"
+                          variant="filled"
+                          styles={{
+                            root: { height: rem(22), paddingInline: rem(10) },
+                            label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
+                          }}
+                          color={
+                            run.status === 'healthy' || run.status === 'ok' || run.status === 'success'
+                              ? 'olive.6'
+                              : run.status === 'stale'
+                                ? 'orange.5'
+                                : 'gray.7'
+                          }
+                        >
+                          {run.status}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td c="gray.8">{run.time}</Table.Td>
+                      <Table.Td c="gray.8">{run.duration}</Table.Td>
+                    </Table.Tr>
+                  ))
+                )}
               </Table.Tbody>
             </Table>
           </Card>
