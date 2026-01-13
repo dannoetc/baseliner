@@ -5,6 +5,29 @@ export type ApiError = {
   detail: any
 }
 
+export type TenantSummary = {
+  id: string
+  name: string
+  [key: string]: any
+}
+
+export type RunSummary = {
+  id: string
+  status?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  agent_version?: string | null
+  device_id?: string | null
+  device_hostname?: string | null
+  summary?: any
+  [key: string]: any
+}
+
+export type RunsListResponse = {
+  items: RunSummary[]
+  total?: number
+}
+
 async function parseJsonSafe(resp: Response): Promise<any> {
   const text = await resp.text()
   if (!text) return null
@@ -256,9 +279,16 @@ export type PolicyAssignTargetRequest = {
 
 export const api = {
   whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
+  listTenants: () => apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
+    '/api/v1/admin/tenants'
+  ),
   listDevices: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },
+  listRuns: (params: Record<string, any> = {}) =>
+    apiFetch<RunsListResponse>(`/api/v1/admin/runs${buildQueryString(params)}`),
+  searchAdmin: (q: string) =>
+    apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),
   listPolicies: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/policies${buildQueryString(params)}`)
