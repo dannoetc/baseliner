@@ -21,7 +21,7 @@ import {
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
-import { api } from '../lib/api'
+import { api, type ApiError } from '../lib/api'
 
 
 ChartJS.register(
@@ -504,8 +504,20 @@ export default function DashboardPage() {
 
     const loadData = async () => {
       setLoading(true)
+      const devicesPromise = (async () => {
+        try {
+          return await api.listDevices({ limit: 1000, include_health: true })
+        } catch (err) {
+          const apiErr = err as ApiError
+          if (apiErr?.status === 422) {
+            return api.listDevices({ limit: 1000 })
+          }
+          throw err
+        }
+      })()
+
       const [devicesResult, runsResult] = await Promise.allSettled([
-        api.listDevices({ limit: 1000, include_health: true }),
+        devicesPromise,
         api.listRuns({ limit: 30 }),
       ])
 
