@@ -21,7 +21,12 @@ import {
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
-import { api, type ApiError } from '../lib/api'
+import {
+  api,
+  DEFAULT_DEVICE_LIMIT,
+  fetchDevicesWithFallback,
+  type ApiError,
+} from '../lib/api'
 
 
 ChartJS.register(
@@ -56,45 +61,6 @@ type RunRow = {
   status: string
   time: string
   duration: string
-}
-
-const DEFAULT_DEVICE_LIMIT = 200
-
-const fetchDevicesWithFallback = async (params: Record<string, any> = {}) => {
-  const limit = params.limit ?? DEFAULT_DEVICE_LIMIT
-  const nextParams = { ...params, limit }
-  try {
-    return await api.listDevices({ ...nextParams, include_health: true })
-  } catch (err) {
-    const apiErr = err as ApiError
-    if (apiErr?.status !== 422) throw err
-    console.error('Device list rejected include_health', err, apiErr?.detail)
-    try {
-      return await api.listDevices(nextParams)
-    } catch (retryErr) {
-      const retryApiErr = retryErr as ApiError
-      if (retryApiErr?.status !== 422) throw retryErr
-      console.error('Device list rejected without health', retryErr, retryApiErr?.detail)
-      if (limit > 50) {
-        return api.listDevices({ ...nextParams, limit: 50 })
-      }
-      throw retryErr
-    }
-  }
-}
-
-const fetchAllDevicesPaged = async (targetCount = 1000) => {
-  const pageSize = DEFAULT_DEVICE_LIMIT
-  let offset = 0
-  const items: any[] = []
-  while (items.length < targetCount) {
-    const resp = await fetchDevicesWithFallback({ limit: pageSize, offset })
-    const pageItems = resp?.items || []
-    items.push(...pageItems)
-    if (pageItems.length < pageSize) break
-    offset += pageSize
-  }
-  return items
 }
 
 
@@ -602,6 +568,15 @@ export default function DashboardPage() {
     () => devices.some((device) => device?.health),
     [devices]
   )
+  const deviceNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    devices.forEach((device) => {
+      if (device?.id) {
+        map.set(device.id, device.hostname || device.device_key || device.id)
+      }
+    })
+    return map
+  }, [devices])
 
   const attentionRows = useMemo<AttentionRow[]>(() => {
     if (!hasHealthData) return []
@@ -638,13 +613,18 @@ export default function DashboardPage() {
 
     return sorted.slice(0, 4).map((run: any) => ({
       id: run.id,
-      host: run.device_hostname || run.hostname || run.device_id || run.id,
+      host:
+        run.device_hostname ||
+        run.hostname ||
+        (run.device_id ? deviceNameById.get(run.device_id) : '') ||
+        run.device_id ||
+        run.id,
       os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
       status: resolveRunStatus(run),
       time: formatRelativeTime(run.started_at),
       duration: formatDuration(run.started_at, run.ended_at),
     }))
-  }, [runs])
+  }, [runs, deviceNameById])
 
   const overviewData = useMemo(() => {
     const days = Array.from({ length: 14 }, (_, idx) => {
