@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
@@ -14,6 +15,13 @@ export default function DeviceDetailPage() {
   if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
   const data = q.data
+  const healthUnavailable = data?.health === null
+
+  useEffect(() => {
+    if (data?.detail !== undefined) {
+      console.debug('Device debug detail', data.detail)
+    }
+  }, [data?.detail])
 
   return (
     <div>
@@ -21,6 +29,23 @@ export default function DeviceDetailPage() {
       <p style={{ color: '#6b7280', marginTop: 0 }}>
         This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>.
       </p>
+      {healthUnavailable ? (
+        <div
+          style={{
+            border: '1px solid #f59e0b',
+            backgroundColor: '#fffbeb',
+            color: '#92400e',
+            padding: '12px',
+            borderRadius: '8px',
+            marginBottom: '16px'
+          }}
+        >
+          <strong>Health data not available on server.</strong> Ensure the device agent is running
+          and has performed a heartbeat or run. On the device, run:{' '}
+          <code>baseliner-agent health show --state-dir &lt;state-dir&gt;</code> and{' '}
+          <code>baseliner-agent run-once --server &lt;server&gt;</code>.
+        </div>
+      ) : null}
 
       <h3>Summary</h3>
       <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.device, null, 2)}</pre>
