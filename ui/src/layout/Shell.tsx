@@ -337,7 +337,7 @@ export default function Shell() {
         const sorted = Array.from(unique.values()).sort((a, b) => {
           const scoreDiff = scoreSearchResult(a, query) - scoreSearchResult(b, query)
           if (scoreDiff !== 0) return scoreDiff
-          return a.label.localeCompare(b.label)
+          return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
         })
         setSearchResults(sorted.slice(0, 12))
         setSearchLoading(false)

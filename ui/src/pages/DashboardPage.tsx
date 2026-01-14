@@ -605,25 +605,33 @@ export default function DashboardPage() {
   }, [devices, hasHealthData])
 
   const runRows = useMemo<RunRow[]>(() => {
-    const sorted = [...runs].sort((a, b) => {
+    const filteredRuns = runs.filter((run: any) => {
+      const kind = String(run?.kind || run?.summary?.kind || '').toLowerCase()
+      return kind !== 'heartbeat'
+    })
+    const sorted = [...filteredRuns].sort((a, b) => {
       const aTime = new Date(a?.started_at || 0).getTime()
       const bTime = new Date(b?.started_at || 0).getTime()
       return bTime - aTime
     })
 
-    return sorted.slice(0, 4).map((run: any) => ({
-      id: run.id,
-      host:
-        run.device_hostname ||
-        run.hostname ||
-        (run.device_id ? deviceNameById.get(run.device_id) : '') ||
-        run.device_id ||
-        run.id,
-      os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
-      status: resolveRunStatus(run),
-      time: formatRelativeTime(run.started_at),
-      duration: formatDuration(run.started_at, run.ended_at),
-    }))
+    return sorted.slice(0, 4).map((run: any) => {
+      const status = resolveRunStatus(run)
+      const normalizedStatus = status === 'successful' ? 'success' : status
+      return {
+        id: run.id,
+        host:
+          run.device_hostname ||
+          run.hostname ||
+          (run.device_id ? deviceNameById.get(run.device_id) : '') ||
+          run.device_id ||
+          run.id,
+        os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
+        status: normalizedStatus,
+        time: formatRelativeTime(run.started_at),
+        duration: formatDuration(run.started_at, run.ended_at),
+      }
+    })
   }, [runs, deviceNameById])
 
   const overviewData = useMemo(() => {
@@ -850,7 +858,7 @@ export default function DashboardPage() {
           <Card bg="gray.0" radius="md" shadow="sm" withBorder>
             <Group justify="space-between" mb="sm" wrap="nowrap">
               <Text fw={700} size="lg">Recent Runs</Text>
-              <ViewAllButton to="/runs">View all ›</ViewAllButton>
+              <ViewAllButton to="/logs?tab=runs">View all ›</ViewAllButton>
             </Group>
 
             <Table
