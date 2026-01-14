@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Alert, Badge, Button, Group, Loader, Stack, Table, Text } from '@mantine/core'
-import { apiFetch } from '../../lib/api'
+import {
+  apiFetch,
+  DEFAULT_DEVICE_LIMIT,
+  fetchDevicesWithFallback,
+  type ApiError,
+} from '../../lib/api'
 import RunDetailModal from './RunDetailModal'
 
 type RunSummary = {
@@ -49,6 +54,7 @@ export default function RunReportsTab() {
   const [offset, setOffset] = useState(0)
   const [total, setTotal] = useState(0)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
+  const [deviceNameById, setDeviceNameById] = useState<Record<string, string>>({})
 
   const limit = 50
 
@@ -74,6 +80,29 @@ export default function RunReportsTab() {
 
   useEffect(() => {
     loadRuns(true)
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const loadDevices = async () => {
+      try {
+        const resp = await fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT, offset: 0 })
+        const map: Record<string, string> = {}
+        ;(resp?.items || []).forEach((device: any) => {
+          if (device?.id) {
+            map[device.id] = device.hostname || device.device_key || device.id
+          }
+        })
+        if (active) setDeviceNameById(map)
+      } catch (err) {
+        const apiErr = err as ApiError
+        console.error('Failed to load devices', err, apiErr?.detail)
+      }
+    }
+    loadDevices()
+    return () => {
+      active = false
+    }
   }, [])
 
   const canLoadMore = useMemo(() => runs.length > 0 && runs.length < total, [runs.length, total])
@@ -111,7 +140,9 @@ export default function RunReportsTab() {
               return (
                 <Table.Tr key={run.id} tabIndex={0}>
                   <Table.Td>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</Table.Td>
-                  <Table.Td>{run.device_id ?? '—'}</Table.Td>
+                  <Table.Td>
+                    {run.device_id ? deviceNameById[run.device_id] ?? run.device_id : '—'}
+                  </Table.Td>
                   <Table.Td>{run.kind ?? '—'}</Table.Td>
                   <Table.Td>
                     <Badge variant="light" color={STATUS_COLORS[run.status ?? 'unknown'] ?? 'gray'}>
@@ -141,7 +172,12 @@ export default function RunReportsTab() {
         </Button>
       </Group>
 
-      <RunDetailModal runId={selectedRun} opened={!!selectedRun} onClose={() => setSelectedRun(null)} />
+      <RunDetailModal
+        runId={selectedRun}
+        opened={!!selectedRun}
+        onClose={() => setSelectedRun(null)}
+        deviceNameById={deviceNameById}
+      />
     </Stack>
   )
 }

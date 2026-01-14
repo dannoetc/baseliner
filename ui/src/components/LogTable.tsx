@@ -38,9 +38,10 @@ export type LogTableProps = {
   items: LogEvent[]
   onViewRun?: (runId: string) => void
   buildLogLink?: (event: LogEvent) => string
+  deviceNameById?: Record<string, string>
 }
 
-export default function LogTable({ items, onViewRun, buildLogLink }: LogTableProps) {
+export default function LogTable({ items, onViewRun, buildLogLink, deviceNameById }: LogTableProps) {
   const [expanded, setExpanded] = useState<LogEvent | null>(null)
 
   const sorted = useMemo(() => {
@@ -94,7 +95,9 @@ export default function LogTable({ items, onViewRun, buildLogLink }: LogTablePro
                 <Text fz={12}>{log.run_item_id ?? '—'}</Text>
               </Table.Td>
               <Table.Td>
-                <Text fz={12}>{log.device_id ?? '—'}</Text>
+                <Text fz={12}>
+                  {log.device_id ? deviceNameById?.[log.device_id] ?? log.device_id : '—'}
+                </Text>
               </Table.Td>
               <Table.Td>
                 <Text fz={12} lineClamp={2} style={{ maxWidth: 200 }}>

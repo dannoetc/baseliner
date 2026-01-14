@@ -1,7 +1,8 @@
 import { AppLogo } from '../components/AppLogo'
 import { Link } from 'react-router-dom'
 import type { CSSProperties, ElementType } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   ActionIcon,
   AppShell,
@@ -9,6 +10,7 @@ import {
   Box,
   Divider,
   Group,
+  Paper,
   Menu,
   Stack,
   Text,
@@ -33,6 +35,8 @@ import {
   IconSettings,
   IconLogs,
 } from '@tabler/icons-react'
+import { api, type ApiError, type TenantSummary } from '../lib/api'
+import { clearSession, loadSession, saveSession } from '../lib/auth'
 
 const HEADER_H = 64
 
@@ -71,6 +75,12 @@ function makeNavBackground(offsetY: number): CSSProperties {
 }
 
 type NavItem = { label: string; icon: ElementType; to: string }
+type SearchResult = {
+  id: string
+  label: string
+  description?: string
+  kind: 'device' | 'policy'
+}
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
@@ -128,9 +138,62 @@ function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active
   )
 }
 
+function normalizeSearchResults(data: any): SearchResult[] {
+  const results: SearchResult[] = []
+  const pushDevice = (device: any) =>
+    results.push({
+      id: device.id,
+      label: device.hostname || device.device_key || device.id,
+      description: [device.os, device.os_version].filter(Boolean).join(' '),
+      kind: 'device',
+    })
+  const pushPolicy = (policy: any) =>
+    results.push({
+      id: policy.id,
+      label: policy.name || policy.id,
+      description: policy.is_active ? 'Active policy' : 'Inactive policy',
+      kind: 'policy',
+    })
+
+  if (Array.isArray(data?.items)) {
+    for (const item of data.items) {
+      if (item?.kind === 'device' || item?.type === 'device') {
+        pushDevice(item)
+      } else if (item?.kind === 'policy' || item?.type === 'policy') {
+        pushPolicy(item)
+      } else if (item?.device_id || item?.hostname) {
+        pushDevice(item)
+      } else if (item?.name) {
+        pushPolicy(item)
+      }
+    }
+  }
+
+  if (Array.isArray(data?.devices)) data.devices.forEach(pushDevice)
+  if (Array.isArray(data?.policies)) data.policies.forEach(pushPolicy)
+
+  return results
+}
+
+function scoreSearchResult(result: SearchResult, query: string) {
+  const label = result.label.toLowerCase()
+  if (label === query) return 0
+  if (label.startsWith(query)) return 1
+  if (label.includes(query)) return 2
+  return 3
+}
+
 export default function Shell() {
   const isMobile = useMediaQuery('(max-width: 768px)')
   const location = useLocation()
+  const navigate = useNavigate()
+
+  const [whoami, setWhoami] = useState<any | null>(null)
+  const [tenants, setTenants] = useState<TenantSummary[]>([])
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([])
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
 
   const navBg = makeNavBackground(-HEADER_H)
   const NAV_W = 260;
@@ -147,6 +210,237 @@ export default function Shell() {
 
   const navWidth = navCompact ? NAV_W_COMPACT : NAV_W;
   const navbarWidth = isMobile ? NAV_W_MOBILE : navWidth;
+
+  useEffect(() => {
+    let active = true
+
+    const loadWhoami = async () => {
+      try {
+        const data = await api.whoami()
+        if (active) setWhoami(data)
+      } catch (err) {
+        console.error('Failed to load whoami', err)
+        if (active) setWhoami(null)
+      }
+    }
+
+    const loadTenants = async () => {
+      try {
+        const data = await api.listTenants()
+        const items = data?.items ?? data?.tenants ?? []
+        if (active) setTenants(items)
+      } catch (err) {
+        console.error('Failed to load tenants', err)
+        if (active) setTenants([])
+      }
+    }
+
+    loadWhoami()
+    loadTenants()
+
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const userProfile = useMemo(() => {
+    const name =
+      whoami?.user?.name ||
+      whoami?.name ||
+      whoami?.username ||
+      whoami?.email ||
+      'Admin'
+    const email = whoami?.user?.email || whoami?.email || ''
+    const initials = name
+      .split(' ')
+      .map((part: string) => part[0])
+      .filter(Boolean)
+      .slice(0, 2)
+      .join('')
+      .toUpperCase()
+    return { name, email, initials: initials || 'A' }
+  }, [whoami])
+
+  const selectedTenantId = whoami?.tenant?.id || whoami?.tenant_id || loadSession()?.tenantId
+  const selectedTenantName =
+    whoami?.tenant?.name ||
+    tenants.find((tenant) => tenant.id === selectedTenantId)?.name ||
+    'Select tenant'
+
+  useEffect(() => {
+    const trimmed = searchQuery.trim()
+    if (!trimmed) {
+      setSearchResults([])
+      setSearchError('')
+      setSearchLoading(false)
+      return
+    }
+
+    let active = true
+    setSearchLoading(true)
+    setSearchError('')
+
+    const timeout = setTimeout(async () => {
+      const results: SearchResult[] = []
+      try {
+        const data = await api.searchAdmin(trimmed)
+        results.push(...normalizeSearchResults(data))
+      } catch (err) {
+        const apiErr = err as ApiError
+        if (apiErr?.status === 404) {
+          try {
+            const [devicesResult, policiesResult] = await Promise.allSettled([
+              api.listDevices({ q: trimmed, limit: 6 }),
+              api.listPolicies({ q: trimmed, limit: 6 }),
+            ])
+
+            if (devicesResult.status === 'fulfilled') {
+              const devices = devicesResult.value?.items || []
+              devices.forEach((device: any) =>
+                results.push({
+                  id: device.id,
+                  label: device.hostname || device.device_key || device.id,
+                  description: [device.os, device.os_version].filter(Boolean).join(' '),
+                  kind: 'device',
+                })
+              )
+            }
+
+            if (policiesResult.status === 'fulfilled') {
+              const policies = policiesResult.value?.items || []
+              policies.forEach((policy: any) =>
+                results.push({
+                  id: policy.id,
+                  label: policy.name || policy.id,
+                  description: policy.is_active ? 'Active policy' : 'Inactive policy',
+                  kind: 'policy',
+                })
+              )
+            }
+          } catch (fallbackErr) {
+            console.error('Search fallback failed', fallbackErr)
+            setSearchError('Search unavailable')
+          }
+        } else {
+          console.error('Search failed', err)
+          setSearchError('Search unavailable')
+        }
+      }
+
+      if (active) {
+        const query = trimmed.toLowerCase()
+        const filtered = results.filter((result) => result.label.toLowerCase().includes(query))
+        const unique = new Map<string, SearchResult>()
+        filtered.forEach((result) => {
+          unique.set(`${result.kind}-${result.id}`, result)
+        })
+        const sorted = Array.from(unique.values()).sort((a, b) => {
+          const scoreDiff = scoreSearchResult(a, query) - scoreSearchResult(b, query)
+          if (scoreDiff !== 0) return scoreDiff
+          return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+        })
+        setSearchResults(sorted.slice(0, 12))
+        setSearchLoading(false)
+      }
+    }, 300)
+
+    return () => {
+      active = false
+      clearTimeout(timeout)
+    }
+  }, [searchQuery])
+
+  const handleTenantSelect = (tenantId: string) => {
+    const session = loadSession()
+    if (!session) return
+    saveSession({ ...session, tenantId })
+    window.location.reload()
+  }
+
+  const handleSearchSelect = (result: SearchResult) => {
+    if (result.kind === 'device') navigate(`/devices/${result.id}`)
+    if (result.kind === 'policy') navigate(`/policies/${result.id}`)
+    setSearchQuery('')
+    setSearchResults([])
+  }
+
+  const handleSignOut = () => {
+    clearSession()
+    navigate('/login')
+  }
+
+  const searchDropdownVisible =
+    searchQuery.trim().length > 0 && (searchLoading || searchError || searchResults.length > 0)
+
+  const searchInput = (
+    <Box style={{ position: 'relative', width: '100%' }}>
+      <TextInput
+        placeholder="Search devices, policies, reports..."
+        radius="xl"
+        size="md"
+        w="100%"
+        leftSectionPointerEvents="none"
+        leftSection={<IconSearch size={18} />}
+        value={searchQuery}
+        onChange={(event) => setSearchQuery(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && searchResults[0]) {
+            handleSearchSelect(searchResults[0])
+          }
+        }}
+        styles={{
+          input: {
+            backgroundColor: 'var(--mantine-color-olive-6)',
+            border: '1px solid rgba(0,0,0,0.06)',
+            color: 'var(--mantine-color-gray-0)',
+            height: rem(40),
+            fontSize: rem(14),
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
+            '&::placeholder': { color: 'rgba(255,255,255,0.62)' },
+          },
+          section: { color: 'rgba(255,255,255,0.78)' },
+        }}
+      />
+      {searchDropdownVisible && (
+        <Paper
+          shadow="md"
+          radius="md"
+          p="xs"
+          style={{
+            position: 'absolute',
+            top: 'calc(100% + 6px)',
+            left: 0,
+            right: 0,
+            zIndex: 10,
+          }}
+        >
+          <Stack gap={6}>
+            {searchLoading && <Text size="sm">Searching…</Text>}
+            {searchError && <Text size="sm" c="red.6">{searchError}</Text>}
+            {!searchLoading && !searchError && searchResults.length === 0 && (
+              <Text size="sm" c="dimmed">No results</Text>
+            )}
+            {!searchLoading && !searchError && searchResults.map((result) => (
+              <UnstyledButton
+                key={`${result.kind}-${result.id}`}
+                onClick={() => handleSearchSelect(result)}
+                style={{ textAlign: 'left', padding: `${rem(6)} ${rem(8)}`, borderRadius: rem(8) }}
+              >
+                <Text fw={600} size="sm">
+                  {result.label}
+                </Text>
+                {result.description && (
+                  <Text size="xs" c="dimmed">
+                    {result.description}
+                  </Text>
+                )}
+              </UnstyledButton>
+            ))}
+          </Stack>
+        </Paper>
+      )}
+    </Box>
+  )
 
   return (
     <AppShell
@@ -179,37 +473,57 @@ export default function Shell() {
           <Box px="md" pb="md" style={{ marginTop: 'auto' }}>
             <Divider my="md" color="rgba(255,255,255,0.10)" style={{ borderTopStyle: 'solid' }} />
 
-            <UnstyledButton
-              style={{
-                width: '100%',
-                padding: `${rem(10)} ${rem(12)}`,
-                borderRadius: rem(10),
-                background: 'rgba(255,255,255,0.10)',
-              }}
-            >
-              <Group justify="space-between" wrap="nowrap">
-                <Group gap={10} wrap="nowrap" style={{ minWidth: 0 }}>
-                  <Box
-                    style={{
-                      width: 18,
-                      height: 18,
-                      borderRadius: 999,
-                      background: 'var(--mantine-color-olive-6)',
-                      flex: '0 0 auto',
-                    }}
-                  />
-                  {!navCompact && (
-                    <Text c="gray.0" fw={600} style={{ whitespace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      Acme Corp
-                    </Text>
-                  )}
-                </Group>
+            <Menu position="top" withArrow width={240}>
+              <Menu.Target>
+                <UnstyledButton
+                  style={{
+                    width: '100%',
+                    padding: `${rem(10)} ${rem(12)}`,
+                    borderRadius: rem(10),
+                    background: 'rgba(255,255,255,0.10)',
+                  }}
+                >
+                  <Group justify="space-between" wrap="nowrap">
+                    <Group gap={10} wrap="nowrap" style={{ minWidth: 0 }}>
+                      <Box
+                        style={{
+                          width: 18,
+                          height: 18,
+                          borderRadius: 999,
+                          background: 'var(--mantine-color-olive-6)',
+                          flex: '0 0 auto',
+                        }}
+                      />
+                      {!navCompact && (
+                        <Text c="gray.0" fw={600} style={{ whitespace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {selectedTenantName}
+                        </Text>
+                      )}
+                    </Group>
 
-                {!navCompact && (
-                  <IconChevronDown size={16} stroke={2.2} color="rgba(255,255,255,0.78)" />
+                    {!navCompact && (
+                      <IconChevronDown size={16} stroke={2.2} color="rgba(255,255,255,0.78)" />
+                    )}
+                  </Group>
+                </UnstyledButton>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Label>Tenants</Menu.Label>
+                {tenants.length === 0 ? (
+                  <Menu.Item disabled>No tenants available</Menu.Item>
+                ) : (
+                  tenants.map((tenant) => (
+                    <Menu.Item
+                      key={tenant.id}
+                      disabled={tenant.id === selectedTenantId}
+                      onClick={() => handleTenantSelect(tenant.id)}
+                    >
+                      {tenant.name}
+                    </Menu.Item>
+                  ))
                 )}
-              </Group>
-            </UnstyledButton>
+              </Menu.Dropdown>
+            </Menu>
           </Box>
         </Stack>
       </AppShell.Navbar>
@@ -273,7 +587,7 @@ export default function Shell() {
                       }}
                     >
                       <Avatar size={34} radius="xl" color="olive">
-                        M
+                        {userProfile.initials}
                       </Avatar>
                       <IconChevronDown size={16} />
                     </UnstyledButton>
@@ -281,57 +595,16 @@ export default function Shell() {
                   <Menu.Dropdown>
                     <Menu.Item>Profile</Menu.Item>
                     <Menu.Item>Settings</Menu.Item>
-                    <Menu.Item color="red">Sign Out</Menu.Item>
+                    <Menu.Item color="red" onClick={handleSignOut}>Sign Out</Menu.Item>
                   </Menu.Dropdown>
                 </Menu>
               </Group>
 
-              <TextInput
-                placeholder="Search devices, policies, reports..."
-                size="md"
-                radius="xl"
-                w="100%"
-                leftSectionPointerEvents="none"
-                leftSection={<IconSearch size={18} />}
-                styles={{
-                  input: {
-                    backgroundColor: 'var(--mantine-color-olive-6)',
-                    border: '1px solid rgba(0,0,0,0.06)',
-                    color: 'var(--mantine-color-gray-0)',
-                    height: rem(40),
-                    fontSize: rem(14),
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
-                    '&::placeholder': { color: 'rgba(255,255,255,0.62)' },
-                  },
-                  section: { color: 'rgba(255,255,255,0.78)' }
-                }}
-              />
+              {searchInput}
             </Stack>
           ) : (
             <Group gap="md" wrap="nowrap">
-              <TextInput
-                placeholder="Search devices, policies, reports..."
-                radius="xl"
-                size="md"
-                w="clamp(280px, 34vw, 520px)"
-                leftSectionPointerEvents="none"
-                leftSection={<IconSearch size={18} />}
-                styles={{
-                  input: {
-                    backgroundColor: 'var(--mantine-color-olive-6)',
-                    border: '1px solid rgba(0,0,0,0.06)',
-                    color: 'var(--mantine-color-gray-0)',
-                    height: rem(40),
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
-                    '&::placeholder': {
-                      color: 'rgba(255,255,255,0.62)',
-                    },
-                  },
-                  section: {
-                    color: 'rgba(255,255,255,0.72)',
-                  },
-                }}
-              />
+              <Box style={{ width: 'clamp(280px, 34vw, 520px)' }}>{searchInput}</Box>
 
               <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
                 <IconBell size={23} />
@@ -354,17 +627,17 @@ export default function Shell() {
                     }}
                   >
                     <Avatar size={37} radius="xl" color="olive">
-                      B
+                      {userProfile.initials}
                     </Avatar>
 
                     <IconChevronDown size={16} />
                   </UnstyledButton>
                 </Menu.Target>
                 <Menu.Dropdown>
-                  <Menu.Item>Profile</Menu.Item>
-                  <Menu.Item>Settings</Menu.Item>
+                  <Menu.Item>{userProfile.name}</Menu.Item>
+                  {userProfile.email && <Menu.Item>{userProfile.email}</Menu.Item>}
                   <Menu.Divider />
-                  <Menu.Item color="red">Sign out</Menu.Item>
+                  <Menu.Item color="red" onClick={handleSignOut}>Sign out</Menu.Item>
                 </Menu.Dropdown>
               </Menu>
             </Group>
