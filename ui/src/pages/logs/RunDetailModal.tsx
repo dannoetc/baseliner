@@ -45,7 +45,17 @@ const statusColor: Record<string, string> = {
   fail: 'red'
 }
 
-export default function RunDetailModal({ runId, opened, onClose }: { runId: string | null; opened: boolean; onClose: () => void }) {
+export default function RunDetailModal({
+  runId,
+  opened,
+  onClose,
+  deviceNameById = {},
+}: {
+  runId: string | null
+  opened: boolean
+  onClose: () => void
+  deviceNameById?: Record<string, string>
+}) {
   const [data, setData] = useState<RunDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -106,7 +116,7 @@ export default function RunDetailModal({ runId, opened, onClose }: { runId: stri
             <Stack gap={2}>
               <Text fw={600}>{data.id}</Text>
               <Text fz={12} c="dimmed">
-                {data.device_id} • {new Date(data.started_at).toLocaleString()}
+                {deviceNameById[data.device_id] ?? data.device_id} • {new Date(data.started_at).toLocaleString()}
               </Text>
             </Stack>
             <Group>
@@ -149,7 +159,7 @@ export default function RunDetailModal({ runId, opened, onClose }: { runId: stri
             <Text fw={600} fz={13}>
               Logs
             </Text>
-            <LogTable items={logItems} />
+            <LogTable items={logItems} deviceNameById={deviceNameById} />
           </Stack>
         </Stack>
       )}

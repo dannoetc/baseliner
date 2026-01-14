@@ -5,6 +5,31 @@ export type ApiError = {
   detail: any
 }
 
+export type TenantSummary = {
+  id: string
+  name: string
+  [key: string]: any
+}
+
+export type RunSummary = {
+  id: string
+  status?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  agent_version?: string | null
+  device_id?: string | null
+  device_hostname?: string | null
+  summary?: any
+  [key: string]: any
+}
+
+export type RunsListResponse = {
+  items: RunSummary[]
+  total?: number
+}
+
+export const DEFAULT_DEVICE_LIMIT = 200
+
 async function parseJsonSafe(resp: Response): Promise<any> {
   const text = await resp.text()
   if (!text) return null
@@ -198,6 +223,44 @@ const buildQueryString = (params: Record<string, any> = {}) => {
   return queryString ? `?${queryString}` : ''
 }
 
+export async function fetchDevicesWithFallback(params: Record<string, any> = {}) {
+  const limit = params.limit ?? DEFAULT_DEVICE_LIMIT
+  const nextParams = { ...params, limit }
+
+  try {
+    return await apiFetch<any>(`/api/v1/admin/devices${buildQueryString({ ...nextParams, include_health: true })}`)
+  } catch (err) {
+    const apiErr = err as ApiError
+    if (apiErr?.status !== 422) throw err
+    console.error('Device list rejected include_health', err, apiErr?.detail)
+    try {
+      return await apiFetch<any>(`/api/v1/admin/devices${buildQueryString(nextParams)}`)
+    } catch (retryErr) {
+      const retryApiErr = retryErr as ApiError
+      if (retryApiErr?.status !== 422) throw retryErr
+      console.error('Device list rejected without health', retryErr, retryApiErr?.detail)
+      if (limit > 50) {
+        return apiFetch<any>(`/api/v1/admin/devices${buildQueryString({ ...nextParams, limit: 50 })}`)
+      }
+      throw retryErr
+    }
+  }
+}
+
+export async function fetchAllDevicesPaged(targetCount = 1000) {
+  const pageSize = DEFAULT_DEVICE_LIMIT
+  let offset = 0
+  const items: any[] = []
+  while (items.length < targetCount) {
+    const resp = await fetchDevicesWithFallback({ limit: pageSize, offset })
+    const pageItems = resp?.items || []
+    items.push(...pageItems)
+    if (pageItems.length < pageSize) break
+    offset += pageSize
+  }
+  return items
+}
+
 // Convenience helpers
 // -----------------------------
 // Targeting (device groups / devices)
@@ -256,9 +319,16 @@ export type PolicyAssignTargetRequest = {
 
 export const api = {
   whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
+  listTenants: () => apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
+    '/api/v1/admin/tenants'
+  ),
   listDevices: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },
+  listRuns: (params: Record<string, any> = {}) =>
+    apiFetch<RunsListResponse>(`/api/v1/admin/runs${buildQueryString(params)}`),
+  searchAdmin: (q: string) =>
+    apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),
   listPolicies: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/policies${buildQueryString(params)}`)
