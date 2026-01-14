@@ -58,6 +58,45 @@ type RunRow = {
   duration: string
 }
 
+const DEFAULT_DEVICE_LIMIT = 200
+
+const fetchDevicesWithFallback = async (params: Record<string, any> = {}) => {
+  const limit = params.limit ?? DEFAULT_DEVICE_LIMIT
+  const nextParams = { ...params, limit }
+  try {
+    return await api.listDevices({ ...nextParams, include_health: true })
+  } catch (err) {
+    const apiErr = err as ApiError
+    if (apiErr?.status !== 422) throw err
+    console.error('Device list rejected include_health', err, apiErr?.detail)
+    try {
+      return await api.listDevices(nextParams)
+    } catch (retryErr) {
+      const retryApiErr = retryErr as ApiError
+      if (retryApiErr?.status !== 422) throw retryErr
+      console.error('Device list rejected without health', retryErr, retryApiErr?.detail)
+      if (limit > 50) {
+        return api.listDevices({ ...nextParams, limit: 50 })
+      }
+      throw retryErr
+    }
+  }
+}
+
+const fetchAllDevicesPaged = async (targetCount = 1000) => {
+  const pageSize = DEFAULT_DEVICE_LIMIT
+  let offset = 0
+  const items: any[] = []
+  while (items.length < targetCount) {
+    const resp = await fetchDevicesWithFallback({ limit: pageSize, offset })
+    const pageItems = resp?.items || []
+    items.push(...pageItems)
+    if (pageItems.length < pageSize) break
+    offset += pageSize
+  }
+  return items
+}
+
 
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
@@ -498,26 +537,16 @@ export default function DashboardPage() {
   const [devices, setDevices] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [deviceLoadError, setDeviceLoadError] = useState('')
 
   useEffect(() => {
     let active = true
 
     const loadData = async () => {
       setLoading(true)
-      const devicesPromise = (async () => {
-        try {
-          return await api.listDevices({ limit: 1000, include_health: true })
-        } catch (err) {
-          const apiErr = err as ApiError
-          if (apiErr?.status === 422) {
-            return api.listDevices({ limit: 1000 })
-          }
-          throw err
-        }
-      })()
-
+      setDeviceLoadError('')
       const [devicesResult, runsResult] = await Promise.allSettled([
-        devicesPromise,
+        fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
         api.listRuns({ limit: 30 }),
       ])
 
@@ -526,7 +555,9 @@ export default function DashboardPage() {
       if (devicesResult.status === 'fulfilled') {
         setDevices(devicesResult.value?.items || [])
       } else {
-        console.error('Failed to load devices', devicesResult.reason)
+        const err = devicesResult.reason as ApiError
+        console.error('Failed to load devices', err, err?.detail)
+        setDeviceLoadError('Unable to load devices. Please try again.')
         setDevices([])
       }
 
@@ -555,32 +586,36 @@ export default function DashboardPage() {
     let healthy = 0
 
     devices.forEach((device) => {
-      const status = normalizeStatus(device?.health?.status || device?.status)
-      if (['ok', 'healthy', 'online'].includes(status)) {
+      const status = normalizeStatus(device?.health?.status)
+      if (status === 'ok') {
         online += 1
         healthy += 1
-      } else if (['stale', 'offline'].includes(status)) {
-        stale += 1
-      } else if (status) {
-        unhealthy += 1
       }
+      if (device?.health?.stale) stale += 1
+      if (device?.health && status && status !== 'ok') unhealthy += 1
     })
 
     return { total, online, stale, unhealthy, healthy }
   }, [devices])
 
+  const hasHealthData = useMemo(
+    () => devices.some((device) => device?.health),
+    [devices]
+  )
+
   const attentionRows = useMemo<AttentionRow[]>(() => {
+    if (!hasHealthData) return []
     const rows: AttentionRow[] = []
     devices.forEach((device: any) => {
-      const status = normalizeStatus(device?.health?.status || device?.status)
-      const isStale = ['stale', 'offline'].includes(status)
-      const isOk = ['ok', 'healthy', 'online'].includes(status)
+      const status = normalizeStatus(device?.health?.status)
+      const isStale = Boolean(device?.health?.stale)
+      const isOk = status === 'ok'
       const needsAttention = !isOk || isStale
       if (!needsAttention) return
 
       let severity: Severity = 'Info'
       if (['critical', 'unhealthy', 'error', 'failed'].includes(status)) severity = 'Critical'
-      else if (['warning', 'stale', 'offline'].includes(status)) severity = 'Warning'
+      else if (['warning'].includes(status) || isStale) severity = 'Warning'
 
       rows.push({
         pill: severity === 'Critical' ? 1 : severity === 'Warning' ? 2 : 3,
@@ -592,7 +627,7 @@ export default function DashboardPage() {
     })
 
     return rows.slice(0, 6)
-  }, [devices])
+  }, [devices, hasHealthData])
 
   const runRows = useMemo<RunRow[]>(() => {
     const sorted = [...runs].sort((a, b) => {
@@ -655,7 +690,7 @@ export default function DashboardPage() {
     return sorted[0]
   }, [runs])
 
-  const complianceValue = deviceHealthSummary.total
+  const complianceValue = hasHealthData && deviceHealthSummary.total
     ? `${Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100)}%`
     : '—'
 
@@ -670,14 +705,24 @@ export default function DashboardPage() {
           tone="devices"
           title="Devices"
           value={loading ? '—' : String(deviceHealthSummary.total)}
-          subtitle={loading ? 'Loading device health...' : `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`}
+          subtitle={
+            loading
+              ? 'Loading device health...'
+              : hasHealthData
+                ? `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`
+                : 'Health data unavailable'
+          }
           right={<SparkArea />}
         />
 
         <KpiCard
           title="Compliance"
           value={complianceValue}
-          subtitle={deviceHealthSummary.total ? `${deviceHealthSummary.healthy} healthy devices` : 'No devices yet'}
+          subtitle={
+            hasHealthData && deviceHealthSummary.total
+              ? `${deviceHealthSummary.healthy} healthy devices`
+              : 'No health data available'
+          }
           subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
           right={<MiniRing labelValue={complianceValue} variant="compliance" />}
         />
@@ -693,7 +738,13 @@ export default function DashboardPage() {
         <KpiCard
           title="Drift"
           value={String(driftValue)}
-          subtitle={deviceHealthSummary.stale ? `${deviceHealthSummary.stale} stale devices` : 'No drift reported'}
+          subtitle={
+            hasHealthData
+              ? deviceHealthSummary.stale
+                ? `${deviceHealthSummary.stale} stale devices`
+                : 'No drift reported'
+              : 'No health data available'
+          }
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
           right={<MiniRing labelValue="91%" variant="drift" />}
         />
@@ -750,7 +801,13 @@ export default function DashboardPage() {
                         <Table.Tr>
                           <Table.Td colSpan={4}>
                             <Text size="sm" c="dimmed">
-                              {loading ? 'Loading devices...' : 'No devices need attention.'}
+                              {loading
+                                ? 'Loading devices...'
+                                : deviceLoadError
+                                  ? deviceLoadError
+                                  : hasHealthData
+                                    ? 'No devices need attention.'
+                                    : 'Device health details unavailable — showing general device list.'}
                             </Text>
                           </Table.Td>
                         </Table.Tr>
