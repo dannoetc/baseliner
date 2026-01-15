@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Button, Group, Modal, SegmentedControl, Stack, Switch, Text, TextInput, Textarea } from '@mantine/core'
 import { api, SoftwareLibraryItemDetail, SoftwareLibraryScope } from '../../lib/api'
+import CodeEditor from '../CodeEditor'
 import ScriptLibrarySelect from '../scriptLibrary/ScriptLibrarySelect'
 
 function formatError(err: unknown): string {
@@ -239,35 +240,48 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
 
         {form.source_type === 'powershell' ? (
           <>
-            <Textarea
-              label="Detect script"
-              minRows={3}
+            <Text size="sm" fw={500}>
+              Detect script
+            </Text>
+            <CodeEditor
               value={form.detect_script}
-              onChange={(e) => setForm((s) => ({ ...s, detect_script: e.currentTarget.value }))}
-              required
+              onChange={(value) => setForm((s) => ({ ...s, detect_script: value }))}
+              minHeight={160}
+              placeholder="Detect script"
+              ariaLabel="Detect script"
+              language="powershell"
             />
             {detectMissing ? (
               <Text size="xs" c="red">
                 Detect script is required.
               </Text>
             ) : null}
-            <Textarea
-              label="Install script"
-              minRows={4}
+            <Text size="sm" fw={500}>
+              Install script
+            </Text>
+            <CodeEditor
               value={form.ps_script}
-              onChange={(e) => setForm((s) => ({ ...s, ps_script: e.currentTarget.value }))}
-              required
+              onChange={(value) => setForm((s) => ({ ...s, ps_script: value }))}
+              minHeight={240}
+              placeholder="Install script"
+              ariaLabel="Install script"
+              language="powershell"
             />
             {installMissing ? (
               <Text size="xs" c="red">
                 Install script is required.
               </Text>
             ) : null}
-            <Textarea
-              label="Uninstall script (optional)"
-              minRows={4}
+            <Text size="sm" fw={500}>
+              Uninstall script (optional)
+            </Text>
+            <CodeEditor
               value={form.ps_uninstall_script}
-              onChange={(e) => setForm((s) => ({ ...s, ps_uninstall_script: e.currentTarget.value }))}
+              onChange={(value) => setForm((s) => ({ ...s, ps_uninstall_script: value }))}
+              minHeight={240}
+              placeholder="Uninstall script (optional)"
+              ariaLabel="Uninstall script"
+              language="powershell"
             />
           </>
         ) : (
