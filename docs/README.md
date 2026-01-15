@@ -15,6 +15,8 @@ This folder contains the living documentation for the Baseliner monorepo.
 - `docs/development/` — local dev, testing, contributing conventions
 - `docs/operations/` — deployment, nginx/certbot overlay, runtime knobs
 - `docs/reference/` — API, configuration, schemas
+ - `docs/agent/` — Windows agent packaging + usage
+ - `docs/server/` — server-specific notes (migrations, tenancy)
 
 ## Conventions
 

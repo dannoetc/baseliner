@@ -1,21 +1,94 @@
 # Development setup
 
-This is a placeholder for the full dev setup instructions.
+## Requirements
 
-## Repo layout
+- Python **3.12** (server + agent tooling)
+- Docker + Docker Compose (recommended for API + Postgres + UI)
+- Node.js 18+ (UI development)
 
-- `server/` — FastAPI API + migrations
-- `agent/` — Python agent
-- `shared/` — shared libs (if any)
-- `deploy/` — nginx overlays, deployment assets
+## Quick start (Docker, recommended)
 
-## Python version
+From repo root:
 
-Baseliner targets **Python 3.12 only**.
+```bash
+docker compose up --build
+```
 
-## TODO
+This starts:
 
-- Document recommended virtualenv setup (server + agent)
-- Document `docker compose` dev-up flow
-- Document seed scripts (`server/scripts/seed_dev.py`, `Seed-Dev.ps1`)
-- Add a short “smoke test” sequence for local dev
+- API: `http://localhost:8000`
+- UI: `http://localhost:8080`
+- Postgres: `localhost:5432`
+
+Windows convenience wrapper:
+
+```powershell
+.\tools\dev-scripts\Dev-Up.ps1
+```
+
+## Local server (without Docker API)
+
+1. Start Postgres only:
+
+   ```bash
+   docker compose up -d db
+   ```
+
+2. Create a virtual environment + install dependencies:
+
+   ```bash
+   cd server
+   python -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+3. Copy config:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+4. Apply migrations + run the API:
+
+   ```bash
+   alembic upgrade head
+   uvicorn baseliner_server.main:app --reload
+   ```
+
+## UI development (Vite)
+
+```bash
+cd ui
+npm install
+UI_API_BASE_URL=http://localhost:8000 npm run dev
+```
+
+Vite serves the UI at `http://localhost:5173`.
+
+## Agent development (Windows)
+
+```powershell
+cd agent
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+# Enroll once
+python -m baseliner_agent enroll --server http://localhost:8000 --enroll-token <TOKEN> --device-key MY-DEVICE
+
+# Apply policy once
+python -m baseliner_agent run-once --server http://localhost:8000
+```
+
+## Seed data (dev)
+
+```bash
+python server/scripts/seed_dev.py seed --create-token --policy-file policies/baseliner-windows-core.json
+```
+
+PowerShell wrapper:
+
+```powershell
+.\tools\dev-scripts\Seed-Dev.ps1
+```
