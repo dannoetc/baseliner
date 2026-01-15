@@ -174,7 +174,15 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
   const title = isEdit ? 'Edit library item' : 'Add library item'
 
   return (
-    <Modal opened={opened} onClose={handleClose} title={title} size="lg" padding="lg" centered>
+    <Modal
+      opened={opened}
+      onClose={handleClose}
+      title={title}
+      size="lg"
+      padding="lg"
+      centered
+      styles={{ body: { overflow: 'visible' } }}
+    >
       <Stack gap="sm">
         <TextInput
           label="Name"
