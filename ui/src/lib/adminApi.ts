@@ -1,4 +1,5 @@
-import { apiFetch } from "./api";
+import { ApiError, apiFetch } from "./api";
+import type { DeviceListResponse, PolicyListResponse } from "./adminTypes";
 
 export type AdminScope = "tenant_admin" | "superadmin" | string;
 
@@ -51,6 +52,7 @@ export interface AdminKeySummary {
   prefix: string;
   scopes: string[];
   created_at: string;
+  created_by?: string | null;
   revoked_at?: string | null;
   expires_at?: string | null;
   last_used_at?: string | null;
@@ -77,6 +79,7 @@ export interface ServiceKeySummary {
   prefix: string;
   scopes: string[];
   created_at: string;
+  created_by?: string | null;
   revoked_at?: string | null;
   expires_at?: string | null;
   last_used_at?: string | null;
@@ -143,11 +146,41 @@ export interface AuditListResponse {
   next_cursor?: string | null;
 }
 
+function buildQueryString(params: Record<string, unknown> = {}): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    qs.set(key, String(value));
+  }
+  const query = qs.toString();
+  return query ? `?${query}` : "";
+}
+
 function withTenant(init: RequestInit | undefined, tenantId?: string): RequestInit | undefined {
   if (!tenantId) return init;
   const headers = new Headers((init?.headers as HeadersInit) ?? {});
   headers.set("X-Tenant-ID", tenantId);
   return { ...(init ?? {}), headers };
+}
+
+export function formatAdminError(err: unknown): string {
+  if (err && typeof err === "object" && "status" in err) {
+    const apiErr = err as ApiError;
+    const detail = apiErr.detail;
+    if (detail === null || detail === undefined || detail === "") {
+      return `HTTP ${apiErr.status}`;
+    }
+    if (typeof detail === "string") {
+      return `HTTP ${apiErr.status}: ${detail}`;
+    }
+    try {
+      return `HTTP ${apiErr.status}: ${JSON.stringify(detail)}`;
+    } catch {
+      return `HTTP ${apiErr.status}: ${String(detail)}`;
+    }
+  }
+  if (err instanceof Error) return err.message;
+  return "Unknown error";
 }
 
 export async function adminWhoami(): Promise<AdminWhoAmI> {
@@ -266,4 +299,42 @@ export async function pruneTenant(
 export async function listAudit(tenantId: string, cursor?: string | null): Promise<AuditListResponse> {
   const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
   return apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId));
+}
+
+export async function listAuditEvents(
+  tenantId: string | null | undefined,
+  params: {
+    limit?: number;
+    cursor?: string | null;
+    action?: string | null;
+    target_type?: string | null;
+    target_id?: string | null;
+    actor?: string | null;
+    from?: string | null;
+    to?: string | null;
+  } = {}
+): Promise<AuditListResponse> {
+  const qs = buildQueryString({
+    limit: params.limit,
+    cursor: params.cursor,
+    action: params.action,
+    target_type: params.target_type,
+    target_id: params.target_id,
+    actor: params.actor,
+    from: params.from,
+    to: params.to,
+  });
+  return apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId ?? undefined));
+}
+
+export async function listDevices(params: Record<string, unknown> = {}): Promise<DeviceListResponse> {
+  return apiFetch(`/api/v1/admin/devices${buildQueryString(params)}`);
+}
+
+export async function listPolicies(params: Record<string, unknown> = {}): Promise<PolicyListResponse> {
+  return apiFetch(`/api/v1/admin/policies${buildQueryString(params)}`);
+}
+
+export async function deactivateDevice(deviceId: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
 }
