@@ -19,6 +19,7 @@ export default function DevicesPage() {
 
   const items = (devicesQuery.data?.items ?? []) as any[]
   const total = (devicesQuery.data?.total ?? items.length) as number
+  console.log('first device', items[0])
 
   // UI-only search until server supports q=
   const filteredItems = useMemo(() => {
@@ -38,6 +39,14 @@ export default function DevicesPage() {
   if (devicesQuery.isError) {
     return <Text c="red">Failed to load devices</Text>
   }
+
+  const healthLabel = (h: any) => {
+    if (!h) return 'Unknown'
+    if (typeof h === 'string') return h
+    if (typeof h === 'object') return String(h.status ?? 'Unknown')
+    return 'unknown'
+  }
+
   return (
     <Stack gap="lg">
       {/* (A) PAGE HEADER */}
@@ -87,7 +96,7 @@ export default function DevicesPage() {
             value={q}
             onChange={(e) => setQ(e.currentTarget.value)}
             placeholder="Search by hostname, IP address, or serial number..."
-            leftSection={<IconSearch size={rem(16)} />}
+            leftSection={<IconSearch size={16} />}
             radius="md"
           />
 
@@ -186,8 +195,8 @@ export default function DevicesPage() {
                   </Table.Td>
 
                   <Table.Td>
-                    <Badge color={d.health ? 'olive' : 'gray'} variant="filled">
-                      {d.health ?? 'Unknown'}
+                    <Badge color={healthLabel(d.health) ? 'olive' : 'gray'} variant="filled">
+                      {healthLabel(d.health)}
                     </Badge>
                   </Table.Td>
                 </Table.Tr>
