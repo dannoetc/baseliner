@@ -1599,9 +1599,12 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
     state.last_heartbeat_status = "succeeded" if post_ok else "failed"
     state.save(state_dir)
     try:
-        write_health(state_dir, state=state)
-    except Exception:
-        pass
+        hp = write_health(state_dir, state=state)
+        if log_console:
+            print(f"[heartbeat] wrote health to {hp}")
+    except Exception as e:
+        if log_console:
+            print(f"[heartbeat] failed to write health: {e}")
 
     if log_console:
         if post_ok:
