@@ -61,7 +61,7 @@ function formatError(err: unknown): string {
 }
 
 function getPreferredSha(item?: SoftwareLibraryListItem | null) {
-  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || ''
+  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || item?.sha256 || ''
 }
 
 function PreviewBlock({
@@ -190,7 +190,11 @@ export default function SoftwareLibraryPage() {
     enabled: !!selectedId
   })
 
-  const detailSha = useMemo(() => getPreferredSha(detailQuery.data?.item || selectedItem), [detailQuery.data, selectedItem])
+  const detailItem = useMemo(
+    () => (detailQuery.data?.item as SoftwareLibraryListItem | undefined) || selectedItem,
+    [detailQuery.data, selectedItem]
+  )
+  const detailSha = useMemo(() => getPreferredSha(detailItem), [detailItem])
   const detailShaLabel = detailSha ? (detailSha.length > 12 ? `${detailSha.slice(0, 12)}…` : detailSha) : '—'
 
   const handleCopy = async (key: string, value?: string | null) => {
