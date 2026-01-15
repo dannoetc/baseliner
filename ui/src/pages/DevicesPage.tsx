@@ -1,75 +1,234 @@
+import { Badge, Box, Button, Card, Checkbox, Group, Menu, SimpleGrid, Stack, Table, Text, TextInput, rem, Select } from '@mantine/core'
+import { IconChevronDown, IconPlus, IconSearch } from '@tabler/icons-react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
-import { Badge, Card, Group, Table, Text, Title } from '@mantine/core'
 import { api } from '../lib/api'
-
-function fmt(ts?: string | null) {
-  if (!ts) return ''
-  try {
-    return new Date(ts).toLocaleString()
-  } catch {
-    return ts
-  }
-}
-
+import { Link } from 'react-router-dom'
 export default function DevicesPage() {
-  const q = useQuery({
-    queryKey: ['devices'],
-    queryFn: () => api.listDevices({ limit: 100, offset: 0, include_health: true })
+  const [q, setQ] = useState('')
+  const [offset, setOffset] = useState(0)
+  const limit = 50
+
+  // Holds the Ids of checked rows
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  const devicesQuery = useQuery({
+    queryKey: ['devices', { limit, offset, include_health: true }],
+    queryFn: () => api.listDevices({ limit, offset, include_health: true }),
   })
 
-  if (q.isLoading) return <Text>Loading…</Text>
-  if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
+  const items = (devicesQuery.data?.items ?? []) as any[]
+  const total = (devicesQuery.data?.total ?? items.length) as number
+  console.log('first device', items[0])
 
-  const items: any[] = q.data?.items || []
+  // UI-only search until server supports q=
+  const filteredItems = useMemo(() => {
+    const needle = q.trim().toLowerCase()
+    if (!needle) return items
+    return items.filter((d) => {
+      const host = String(d.hostname ?? '').toLowerCase()
+      const key = String(d.device_key ?? '').toLowerCase()
+      return host.includes(needle) || key.includes(needle)
+    })
+  }, [items, q])
+
+  if (devicesQuery.isLoading) {
+    return <Text>Loading devices...</Text>
+  }
+
+  if (devicesQuery.isError) {
+    return <Text c="red">Failed to load devices</Text>
+  }
+
+  const healthLabel = (h: any) => {
+    if (!h) return 'Unknown'
+    if (typeof h === 'string') return h
+    if (typeof h === 'object') return String(h.status ?? 'Unknown')
+    return 'unknown'
+  }
 
   return (
-    <Card withBorder radius="lg" padding="md">
-      <Group justify="space-between" mb="sm">
-        <Title order={2} m={0} fz={18} c="#1F2937">
-          Devices
-        </Title>
-        <Text fz={12} c="dimmed">
-          Showing {items.length} devices (limit=100)
-        </Text>
+    <Stack gap="lg">
+      {/* (A) PAGE HEADER */}
+      <Group justify="space-between" align="flex-end" wrap="nowrap">
+        <Box>
+          <Text fw={800} fz={28} lh={1.1}>
+            Devices
+          </Text>
+          <Text c="gray.7" fz={14} mt={4}>
+            View and manage enrolled endpoints
+          </Text>
+        </Box>
+
+        {/* OPENS ENROLL MODAL/PAGE & BULK ACTIONS */}
+        <Group gap="sm">
+          <Menu shadow="md" width={220} position="bottom-end">
+            <Menu.Target>
+              <Button
+                variant="default"
+                radius="md"
+                rightSection={<IconChevronDown size={16} />}
+                disabled={selectedIds.length === 0}
+              >
+                Actions
+              </Button>
+            </Menu.Target>
+
+            <Menu.Dropdown>
+              <Menu.Item disabled>Assign policy</Menu.Item>
+              <Menu.Item disabled>Move to group</Menu.Item>
+              <Menu.Item disabled>Revoke token</Menu.Item>
+              <Menu.Divider />
+              <Menu.Item disabled color="red">Delete devices</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+
+          <Button leftSection={<IconPlus size={16} />} radius="md" color="olive">
+            Add device
+          </Button>
+        </Group>
       </Group>
 
-      <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Hostname</Table.Th>
-            <Table.Th>OS</Table.Th>
-            <Table.Th>Status</Table.Th>
-            <Table.Th>Last seen</Table.Th>
-            <Table.Th>Health</Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {items.map((d) => (
-            <Table.Tr key={d.id}>
-              <Table.Td>
-                <Text component={Link} to={`/devices/${d.id}`} fw={600} c="olive" style={{ textDecoration: 'none' }}>
-                  {d.hostname || d.device_key || d.id}
-                </Text>
-              </Table.Td>
-              <Table.Td>{[d.os, d.os_version].filter(Boolean).join(' ')}</Table.Td>
-              <Table.Td>{d.status}</Table.Td>
-              <Table.Td>{fmt(d.last_seen_at)}</Table.Td>
-              <Table.Td>
-                {d.health?.status ? (
-                  <Badge variant="light" color={(d.health.status || '').toLowerCase() === 'unhealthy' ? 'red' : 'green'}>
-                    {d.health.status}
-                  </Badge>
-                ) : (
-                  <Text fz={12} c="dimmed">
-                    —
-                  </Text>
-                )}
-              </Table.Td>
+      {/* (B) CONTROLS ROW */}
+      <Card withBorder radius="md" shadow="sm" bg="gray.0">
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md" verticalSpacing="md">
+          <TextInput
+            value={q}
+            onChange={(e) => setQ(e.currentTarget.value)}
+            placeholder="Search by hostname, IP address, or serial number..."
+            leftSection={<IconSearch size={16} />}
+            radius="md"
+          />
+
+          <Select placeholder="Device group" radius="md" data={['All groups', 'Workstations', 'Finance', 'Engineering']} defaultValue="All groups" clearable={false} />
+
+          <Select placeholder="Status" radius="md" data={['active', 'deleted']} clearable />
+
+          <Select
+            placeholder="Sort"
+            radius="md"
+            data={['Last seen (newest)', 'Last seen (Oldest)', 'Hostname (A-Z)']}
+            defaultValue="Last seen (newest)"
+          />
+        </SimpleGrid>
+      </Card>
+
+      {/* (C) DEVICES TABLE */}
+      <Card withBorder radius="md" shadow="sm" bg="gray.0">
+        <Table verticalSpacing="md" highlightOnHover>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th style={{ width: 44 }}>
+                <Checkbox aria-label="Select all devices"
+                  checked={filteredItems.length > 0 && selectedIds.length < filteredItems.length}
+                  indeterminate={selectedIds.length > 0 && selectedIds.length < filteredItems.length}
+                  onChange={(e) => {
+                    if (e.currentTarget.checked) {
+                      setSelectedIds(filteredItems.map((d) => d.id))
+                    } else {
+                      setSelectedIds([])
+                    }
+                  }}
+                />
+              </Table.Th>
+
+              <Table.Th>Devices</Table.Th>
+              <Table.Th>Device Groups</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th>Last Seen</Table.Th>
+              <Table.Th>Last Run</Table.Th>
+              <Table.Th>Health</Table.Th>
             </Table.Tr>
-          ))}
-        </Table.Tbody>
-      </Table>
-    </Card>
+          </Table.Thead>
+
+          <Table.Tbody>
+            {filteredItems.map((d) => {
+              const checked = selectedIds.includes(d.id)
+
+              return (
+                <Table.Tr key={d.id}>
+                  <Table.Td>
+                    <Checkbox
+                      aria-label={`Select device ${d.hostname}`}
+                      checked={checked}
+                      onChange={(e) => {
+                        const on = e.currentTarget.checked
+                        setSelectedIds((prev) =>
+                          on ? [...prev, d.id] : prev.filter((id) => id !== d.id)
+                        )
+                      }}
+                    />
+                  </Table.Td>
+
+                  <Table.Td>
+                    <Text
+                      component={Link}
+                      to={`/devices/${d.id}`}
+                      fw={700}
+                      style={{ textDecoration: 'none', color: 'inherit' }}
+                    >
+                      {d.hostname}
+                    </Text>
+                    <Text c="gray.6" fz={12}>
+                      device_key: {d.device_key}
+                    </Text>
+                  </Table.Td>
+
+                  <Table.Td>
+                    <Badge color={d.status === 'active' ? 'olive' : 'gray'} variant="filled">
+                      {d.status ?? 'Unknown'}
+                    </Badge>
+                  </Table.Td>
+
+                  <Table.Td c="gray.7">
+                    {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '-'}
+                  </Table.Td>
+
+                  <Table.Td>
+                    {d.last_run?.status ? (
+                      <Badge color={d.last_run.status === 'succeeded' ? 'olive' : 'red'} variant="filled">
+                        {d.last_run.status}
+                      </Badge>
+                    ) : (
+                      <Text c="gray.6" fz={13}>-</Text>
+                    )}
+                  </Table.Td>
+
+                  <Table.Td>
+                    <Badge color={healthLabel(d.health) ? 'olive' : 'gray'} variant="filled">
+                      {healthLabel(d.health)}
+                    </Badge>
+                  </Table.Td>
+                </Table.Tr>
+              )
+            })}
+          </Table.Tbody>
+        </Table>
+      </Card>
+
+      {/* (D) Footer / PAGINATION STUB */}
+      <Group justify="space-between">
+        <Text c="gray.7" fz={13}>
+          Showing 1-100 of 384
+        </Text>
+        <Group gap="xs">
+          <Button
+            variant="default"
+            size="xs"
+            onClick={() => setOffset(Math.max(0, offset - limit))}
+            disabled={offset === 0}>
+            Prev
+          </Button>
+
+          <Button variant="default"
+            size="xs"
+            onClick={() => setOffset(offset + limit)}
+            disabled={offset + limit >= total}
+          >
+            Next
+          </Button>
+        </Group>
+      </Group>
+    </Stack>
   )
 }

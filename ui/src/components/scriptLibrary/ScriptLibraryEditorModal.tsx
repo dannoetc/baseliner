@@ -7,11 +7,11 @@ import {
   Stack,
   Switch,
   Text,
-  Textarea,
-  TextInput,
+  TextInput
 } from '@mantine/core'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ScriptLibraryItemDetail, ScriptScope, ScriptLanguage } from '../../lib/api'
+import CodeEditor from '../CodeEditor'
 
 type Props = {
   opened: boolean
@@ -136,16 +136,19 @@ export default function ScriptLibraryEditorModal({
           </Text>
         ) : null}
 
-        <Textarea
-          label="Body"
-          value={body}
-          onChange={(e) => setBody(e.currentTarget.value)}
-          placeholder="# PowerShell script"
-          autosize
-          minRows={12}
-          styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } }}
-          required
-        />
+        <Stack gap={6}>
+          <Text size="sm" fw={500}>
+            Body
+          </Text>
+          <CodeEditor
+            value={body}
+            onChange={setBody}
+            minHeight={280}
+            placeholder="# PowerShell script"
+            ariaLabel="Script body"
+            language="powershell"
+          />
+        </Stack>
 
         <Switch label="Active" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
 

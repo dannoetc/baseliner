@@ -21,7 +21,8 @@ import {
   Tooltip
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
-import { IconArrowsMaximize, IconArrowsMinimize, IconCopy } from '@tabler/icons-react'
+import { showNotification } from '@mantine/notifications'
+import { IconArrowsMaximize, IconCopy } from '@tabler/icons-react'
 import {
   api,
   ScriptLibraryItemDetail,
@@ -31,6 +32,7 @@ import {
 } from '../../lib/api'
 import { loadSession } from '../../lib/auth'
 import { displayResourceType } from '../../lib/resourceDisplay'
+import PreviewModal from './PreviewModal'
 
 type LibraryListItem = SoftwareLibraryListItem & { source: 'tenant' | 'global' }
 
@@ -87,14 +89,17 @@ function useCopyFeedback(timeoutMs = 1500) {
     if (!value) return
     if (!navigator?.clipboard?.writeText) {
       setCopyState({ key, status: 'error' })
+      showNotification({ title: 'Clipboard unavailable', message: 'Copy is not supported in this browser.', color: 'red' })
       setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), timeoutMs)
       return
     }
     try {
       await navigator.clipboard.writeText(value)
       setCopyState({ key, status: 'copied' })
+      showNotification({ title: 'Copied', message: 'Copied to clipboard.', color: 'green' })
     } catch {
       setCopyState({ key, status: 'error' })
+      showNotification({ title: 'Copy failed', message: 'Unable to copy to clipboard.', color: 'red' })
     }
     setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), timeoutMs)
   }
@@ -116,7 +121,7 @@ function PreviewBlock({
   value?: string | null
   placeholder?: string
 }) {
-  const [expanded, setExpanded] = useState(false)
+  const [modalOpen, setModalOpen] = useState(false)
   const { handleCopy, labelFor } = useCopyFeedback()
   const content = value?.trim() ? value : placeholder
   const copyValue = value || ''
@@ -138,19 +143,19 @@ function PreviewBlock({
               <IconCopy size={14} />
             </ActionIcon>
           </Tooltip>
-          <Tooltip label={expanded ? 'Collapse' : 'Expand'} withArrow>
+          <Tooltip label="Expand" withArrow>
             <ActionIcon
               variant="subtle"
               size="sm"
-              onClick={() => setExpanded((value) => !value)}
-              aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
+              onClick={() => setModalOpen(true)}
+              aria-label={`Expand ${label}`}
             >
-              {expanded ? <IconArrowsMinimize size={14} /> : <IconArrowsMaximize size={14} />}
+              <IconArrowsMaximize size={14} />
             </ActionIcon>
           </Tooltip>
         </Group>
       </Group>
-      <Paper withBorder p="sm" style={{ maxHeight: expanded ? 'none' : 200, overflow: 'auto' }}>
+      <Paper withBorder p="sm" style={{ maxHeight: 200, overflow: 'auto' }}>
         <Text
           component="pre"
           style={{
@@ -162,6 +167,7 @@ function PreviewBlock({
           {content}
         </Text>
       </Paper>
+      <PreviewModal opened={modalOpen} onClose={() => setModalOpen(false)} title={label} body={value ?? null} />
     </Stack>
   )
 }
@@ -236,6 +242,14 @@ function SoftwareListPane({
                       <Table.Tr
                         key={item.id}
                         onClick={() => onSelect(item.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.preventDefault()
+                            onSelect(item.id)
+                          }
+                        }}
+                        tabIndex={0}
+                        aria-label={`Select ${item.name}`}
                         style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
                       >
                         <Table.Td>
@@ -373,6 +387,14 @@ function ScriptListPane({
                     <Table.Tr
                       key={item.id}
                       onClick={() => onSelect(item.id)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          onSelect(item.id)
+                        }
+                      }}
+                      tabIndex={0}
+                      aria-label={`Select ${item.name}`}
                       style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
                     >
                       <Table.Td>
