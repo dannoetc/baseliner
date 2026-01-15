@@ -11,7 +11,6 @@ import {
   Table,
   Text,
   TextInput,
-  Title,
   Tooltip,
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
@@ -21,6 +20,7 @@ import { api, ScriptLibraryItemDetail, ScriptLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import CodeEditor from '../components/CodeEditor'
 import ScriptLibraryEditorModal from '../components/scriptLibrary/ScriptLibraryEditorModal'
+import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 
 function scopeLabel(scope: string) {
   if (scope === 'global') return 'Global'
@@ -129,24 +129,21 @@ export default function ScriptLibraryPage() {
 
   return (
     <Stack gap="md">
-      <Group justify="space-between">
-        <div>
-          <Title order={2}>Script Library</Title>
-          <Text c="dimmed" size="sm">
-            Reusable scripts for policies and software installs.
-          </Text>
-        </div>
-
-        <Button
-          leftSection={<IconPlus size={16} />}
-          onClick={() => {
-            setEditingId(null)
-            createHandlers.open()
-          }}
-        >
-          New script
-        </Button>
-      </Group>
+      <LibraryHeader
+        title="Script Library"
+        subtitle="Reusable scripts for policies and software installs."
+        actions={
+          <Button
+            leftSection={<IconPlus size={16} />}
+            onClick={() => {
+              setEditingId(null)
+              createHandlers.open()
+            }}
+          >
+            New script
+          </Button>
+        }
+      />
 
       <Group align="flex-start" wrap="nowrap">
         <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
@@ -200,40 +197,33 @@ export default function ScriptLibraryPage() {
         <Card withBorder radius="md" style={{ width: 520 }}>
           {selectedItem ? (
             <Stack gap="sm">
-              <Group justify="space-between" align="flex-start">
-                <div>
-                  <Text fw={700} size="lg">
-                    {selectedItem.name}
-                  </Text>
-                  {selectedItem.description ? (
-                    <Text size="sm" c="dimmed">
-                      {selectedItem.description}
-                    </Text>
-                  ) : null}
-                </div>
-
-                <Group gap={6}>
-                  <ActionIcon
-                    variant="subtle"
-                    onClick={() => {
-                      setEditingId(selectedItem.id)
-                      editHandlers.open()
-                    }}
-                  >
-                    <IconPencil size={16} />
-                  </ActionIcon>
-                  <ActionIcon
-                    variant="subtle"
-                    color="red"
-                    onClick={() => {
-                      if (!confirm('Delete this script? This cannot be undone.')) return
-                      deleteMutation.mutate(selectedItem.id)
-                    }}
-                  >
-                    <IconTrash size={16} />
-                  </ActionIcon>
-                </Group>
-              </Group>
+              <LibraryDetailHeader
+                title={selectedItem.name}
+                subtitle={selectedItem.description ?? undefined}
+                actions={
+                  <Group gap={6}>
+                    <ActionIcon
+                      variant="subtle"
+                      onClick={() => {
+                        setEditingId(selectedItem.id)
+                        editHandlers.open()
+                      }}
+                    >
+                      <IconPencil size={16} />
+                    </ActionIcon>
+                    <ActionIcon
+                      variant="subtle"
+                      color="red"
+                      onClick={() => {
+                        if (!confirm('Delete this script? This cannot be undone.')) return
+                        deleteMutation.mutate(selectedItem.id)
+                      }}
+                    >
+                      <IconTrash size={16} />
+                    </ActionIcon>
+                  </Group>
+                }
+              />
 
               <Group>
                 <Badge variant="light">{selectedItem.language}</Badge>
