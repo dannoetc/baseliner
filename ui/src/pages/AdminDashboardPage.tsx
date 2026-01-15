@@ -121,7 +121,7 @@ export default function AdminDashboardPage() {
     return (
       <Box p="lg">
         <Alert title="Superadmin scope required" color="red">
-          Your admin key scope is <Code>{String(whoamiQ.data?.scope ?? "unknown")}</Code>. This console currently targets
+          Your admin key scope is <Code>{String(whoamiQ.data?.scope ?? "unknown")}</Code>. This console currently targets{" "}
           <Code>superadmin</Code> keys.
         </Alert>
       </Box>
