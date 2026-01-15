@@ -364,7 +364,7 @@ function normalizeAuditEvent(event: RawAuditEvent): AuditEvent {
   };
 }
 
-export async function listAuditEvents(
+const listAuditEvents = async (
   tenantId: string | null | undefined,
   params: {
     limit?: number;
@@ -377,7 +377,7 @@ export async function listAuditEvents(
     to?: string | null;
     q?: string | null;
   } = {}
-): Promise<AuditListResponse> {
+): Promise<AuditListResponse> => {
   const qs = buildQueryString({
     limit: params.limit,
     cursor: params.cursor,
@@ -397,54 +397,18 @@ export async function listAuditEvents(
     items: (res.items ?? []).map(normalizeAuditEvent),
     next_cursor: res.next_cursor ?? null,
   };
-}
+};
 
-export async function listDevices(params: Record<string, unknown> = {}): Promise<DeviceListResponse> {
+const listDevices = async (params: Record<string, unknown> = {}): Promise<DeviceListResponse> => {
   return apiFetch(`/api/v1/admin/devices${buildQueryString(params)}`);
-}
+};
 
-export async function listPolicies(params: Record<string, unknown> = {}): Promise<PolicyListResponse> {
+const listPolicies = async (params: Record<string, unknown> = {}): Promise<PolicyListResponse> => {
   return apiFetch(`/api/v1/admin/policies${buildQueryString(params)}`);
-}
+};
 
-export async function deactivateDevice(deviceId: string): Promise<void> {
+const deactivateDevice = async (deviceId: string): Promise<void> => {
   await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
-}
+};
 
-export async function listAuditEvents(
-  tenantId: string | null | undefined,
-  params: {
-    limit?: number;
-    cursor?: string | null;
-    action?: string | null;
-    target_type?: string | null;
-    target_id?: string | null;
-    actor?: string | null;
-    from?: string | null;
-    to?: string | null;
-  } = {}
-): Promise<AuditListResponse> {
-  const qs = buildQueryString({
-    limit: params.limit,
-    cursor: params.cursor,
-    action: params.action,
-    target_type: params.target_type,
-    target_id: params.target_id,
-    actor: params.actor,
-    from: params.from,
-    to: params.to,
-  });
-  return apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId ?? undefined));
-}
-
-export async function listDevices(params: Record<string, unknown> = {}): Promise<DeviceListResponse> {
-  return apiFetch(`/api/v1/admin/devices${buildQueryString(params)}`);
-}
-
-export async function listPolicies(params: Record<string, unknown> = {}): Promise<PolicyListResponse> {
-  return apiFetch(`/api/v1/admin/policies${buildQueryString(params)}`);
-}
-
-export async function deactivateDevice(deviceId: string): Promise<void> {
-  await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
-}
+export { listAuditEvents, listDevices, listPolicies, deactivateDevice };
