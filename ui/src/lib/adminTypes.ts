@@ -48,6 +48,7 @@ export type AuditSearchFilters = {
   action?: string | null;
   targetType?: string | null;
   targetId?: string | null;
+  q?: string | null;
   from: string;
   to: string;
 };

@@ -665,7 +665,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
                   </Table.Td>
                   <Table.Td>
                     <Group gap={6}>
-                      {k.scopes.map((s) => (
+                      {(k.scopes && k.scopes.length > 0 ? k.scopes : k.scope ? [k.scope] : []).map((s) => (
                         <Badge key={s} variant="light">
                           {s}
                         </Badge>

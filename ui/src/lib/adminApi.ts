@@ -55,7 +55,8 @@ export interface AdminKeySummary {
   id: string;
   note?: string | null;
   prefix: string;
-  scopes: string[];
+  scope?: string | null;
+  scopes?: string[];
   created_at: string;
   created_by?: string | null;
   revoked_at?: string | null;
@@ -73,6 +74,8 @@ export interface IssueAdminKeyResponse {
   note?: string | null;
   scope: string;
   key: string; // plaintext - show once
+  admin_key?: string;
+  token?: string;
   created_at: string;
   expires_at?: string | null;
 }
@@ -145,6 +148,21 @@ export interface AuditEvent {
   subject?: string | null;
   context?: Record<string, any> | null;
 }
+
+type RawAuditEvent = {
+  id: string;
+  ts: string;
+  actor_type?: string | null;
+  actor_id?: string | null;
+  action: string;
+  target_type?: string | null;
+  target_id?: string | null;
+  request_method?: string | null;
+  request_path?: string | null;
+  correlation_id?: string | null;
+  remote_addr?: string | null;
+  data?: Record<string, any> | null;
+};
 
 export interface AuditListResponse {
   items: AuditEvent[];
@@ -235,17 +253,28 @@ export async function removeTenantMember(tenantId: string, membershipId: string)
 
 export async function listAdminKeys(tenantId: string): Promise<AdminKeySummary[]> {
   const res = (await apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys?limit=200&offset=0`)) as AdminKeyListResponse;
-  return res.items ?? [];
+  return (res.items ?? []).map((item) => {
+    const scopes = Array.isArray(item.scopes)
+      ? item.scopes
+      : item.scope
+      ? [item.scope]
+      : [];
+    return { ...item, scopes };
+  });
 }
 
 export async function issueAdminKey(
   tenantId: string,
   payload: { scope: "tenant_admin" | "superadmin"; note?: string }
 ): Promise<IssueAdminKeyResponse> {
-  return apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys`, {
+  const res = (await apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys`, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  })) as IssueAdminKeyResponse;
+  return {
+    ...res,
+    key: res.key ?? res.admin_key ?? res.token ?? "",
+  };
 }
 
 export async function revokeAdminKey(tenantId: string, keyId: string): Promise<void> {
@@ -303,7 +332,83 @@ export async function pruneTenant(
 
 export async function listAudit(tenantId: string, cursor?: string | null): Promise<AuditListResponse> {
   const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId));
+  const res = (await apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId))) as {
+    items?: RawAuditEvent[];
+    next_cursor?: string | null;
+  };
+  return {
+    items: (res.items ?? []).map(normalizeAuditEvent),
+    next_cursor: res.next_cursor ?? null,
+  };
+}
+
+function normalizeAuditEvent(event: RawAuditEvent): AuditEvent {
+  const actorParts = [event.actor_type, event.actor_id].filter(Boolean);
+  return {
+    id: event.id,
+    created_at: event.ts,
+    actor: actorParts.length > 0 ? actorParts.join(":") : "unknown",
+    action: event.action,
+    subject: event.target_id ?? null,
+    context: {
+      ...(event.data ?? {}),
+      actor_type: event.actor_type ?? null,
+      actor_id: event.actor_id ?? null,
+      target_type: event.target_type ?? null,
+      target_id: event.target_id ?? null,
+      request_method: event.request_method ?? null,
+      request_path: event.request_path ?? null,
+      correlation_id: event.correlation_id ?? null,
+      remote_addr: event.remote_addr ?? null,
+    },
+  };
+}
+
+export async function listAuditEvents(
+  tenantId: string | null | undefined,
+  params: {
+    limit?: number;
+    cursor?: string | null;
+    action?: string | null;
+    target_type?: string | null;
+    target_id?: string | null;
+    actor?: string | null;
+    from?: string | null;
+    to?: string | null;
+    q?: string | null;
+  } = {}
+): Promise<AuditListResponse> {
+  const qs = buildQueryString({
+    limit: params.limit,
+    cursor: params.cursor,
+    action: params.action,
+    target_type: params.target_type,
+    target_id: params.target_id,
+    actor_id: params.actor,
+    start_ts: params.from,
+    end_ts: params.to,
+    q: params.q,
+  });
+  const res = (await apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId ?? undefined))) as {
+    items?: RawAuditEvent[];
+    next_cursor?: string | null;
+  };
+  return {
+    items: (res.items ?? []).map(normalizeAuditEvent),
+    next_cursor: res.next_cursor ?? null,
+  };
+}
+
+export async function listDevices(params: Record<string, unknown> = {}): Promise<DeviceListResponse> {
+  return apiFetch(`/api/v1/admin/devices${buildQueryString(params)}`);
+}
+
+export async function listPolicies(params: Record<string, unknown> = {}): Promise<PolicyListResponse> {
+  return apiFetch(`/api/v1/admin/policies${buildQueryString(params)}`);
+}
+
+export async function deactivateDevice(deviceId: string): Promise<void> {
+  await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
 }
 
 export async function listAuditEvents(

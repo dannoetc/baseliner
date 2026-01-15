@@ -39,6 +39,7 @@ function isoHoursAgo(hours: number) {
 export default function AuditSearchPanel({ tenantOptions, defaultTenantId }: AuditSearchPanelProps) {
   const [tenantId, setTenantId] = useState<string | null>(defaultTenantId);
   const [actor, setActor] = useState("");
+  const [query, setQuery] = useState("");
   const [action, setAction] = useState<string | null>(null);
   const [targetType, setTargetType] = useState("");
   const [targetId, setTargetId] = useState("");
@@ -55,13 +56,14 @@ export default function AuditSearchPanel({ tenantOptions, defaultTenantId }: Aud
     () => ({
       tenantId,
       actor: actor.trim() || null,
+      q: query.trim() || null,
       action,
       targetType: targetType.trim() || null,
       targetId: targetId.trim() || null,
       from,
       to,
     }),
-    [tenantId, actor, action, targetType, targetId, from, to]
+    [tenantId, actor, action, targetType, targetId, from, to, query]
   );
 
   const hasTimeRange = Boolean(from.trim() && to.trim());
@@ -78,6 +80,7 @@ export default function AuditSearchPanel({ tenantOptions, defaultTenantId }: Aud
         actor: searchFilters.actor ?? undefined,
         from: searchFilters.from,
         to: searchFilters.to,
+        q: searchFilters.q ?? undefined,
       }),
     enabled: canSearch && searchToken > 0,
     staleTime: 10_000,
@@ -99,7 +102,7 @@ export default function AuditSearchPanel({ tenantOptions, defaultTenantId }: Aud
               searchable
               w={360}
             />
-            <TextInput label="Actor" placeholder="admin@example.com" value={actor} onChange={(e) => setActor(e.currentTarget.value)} />
+            <TextInput label="Actor ID" placeholder="admin@example.com" value={actor} onChange={(e) => setActor(e.currentTarget.value)} />
             <Select
               label="Event type"
               placeholder="Any action"
@@ -112,6 +115,7 @@ export default function AuditSearchPanel({ tenantOptions, defaultTenantId }: Aud
             />
             <TextInput label="Target type" placeholder="device" value={targetType} onChange={(e) => setTargetType(e.currentTarget.value)} />
             <TextInput label="Target ID" placeholder="device-id" value={targetId} onChange={(e) => setTargetId(e.currentTarget.value)} />
+            <TextInput label="Search text" placeholder="search action/target/actor/path" value={query} onChange={(e) => setQuery(e.currentTarget.value)} />
           </Group>
           <Group align="flex-end" wrap="wrap">
             <TextInput label="From (ISO time)" value={from} onChange={(e) => setFrom(e.currentTarget.value)} w={320} />
