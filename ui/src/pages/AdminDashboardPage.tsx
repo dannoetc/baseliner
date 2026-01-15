@@ -23,6 +23,11 @@ import {
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { loadSession, saveSession } from "../lib/auth";
 import * as adminApi from "../lib/adminApi";
+import AuditSearchPanel from "../components/admin/AuditSearchPanel";
+import ConfirmDangerModal from "../components/admin/ConfirmDangerModal";
+import MaintenancePanel from "../components/admin/MaintenancePanel";
+import StaleDevicesPanel from "../components/admin/StaleDevicesPanel";
+import TenantHealthPanel from "../components/admin/TenantHealthPanel";
 
 /**
  * Superadmin Console (Phase 1)
@@ -106,7 +111,7 @@ export default function AdminDashboardPage() {
     return (
       <Box p="lg">
         <Alert title="Failed to load /admin/whoami" color="red">
-          {(whoamiQ.error as Error)?.message ?? "Unknown error"}
+          {adminApi.formatAdminError(whoamiQ.error)}
         </Alert>
       </Box>
     );
@@ -158,7 +163,7 @@ export default function AdminDashboardPage() {
 
         {tenantsQ.isError && (
           <Alert title="Failed to load tenants" color="red">
-            {(tenantsQ.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(tenantsQ.error)}
           </Alert>
         )}
 
@@ -177,6 +182,7 @@ export default function AdminDashboardPage() {
             <Tabs.Tab value="audit" disabled={!selectedTenantId}>
               Audit
             </Tabs.Tab>
+            <Tabs.Tab value="auditSearch">Audit Search</Tabs.Tab>
           </Tabs.List>
 
           <Tabs.Panel value="tenants" pt="md">
@@ -196,11 +202,15 @@ export default function AdminDashboardPage() {
           </Tabs.Panel>
 
           <Tabs.Panel value="maintenance" pt="md">
-            <TenantMaintenancePanel tenantId={selectedTenantId} />
+            <MaintenancePanel tenantId={selectedTenantId} />
           </Tabs.Panel>
 
           <Tabs.Panel value="audit" pt="md">
             <TenantAuditPanel tenantId={selectedTenantId} />
+          </Tabs.Panel>
+
+          <Tabs.Panel value="auditSearch" pt="md">
+            <AuditSearchPanel tenantOptions={tenantOptions} defaultTenantId={selectedTenantId} />
           </Tabs.Panel>
         </Tabs>
 
@@ -259,7 +269,7 @@ function TenantsPanel({
 
         {createTenantM.isError && (
           <Alert mt="sm" title="Create tenant failed" color="red">
-            {(createTenantM.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(createTenantM.error)}
           </Alert>
         )}
       </Paper>
@@ -301,6 +311,7 @@ function TenantRow({
   onSelect: (tenantId: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const [pendingActive, setPendingActive] = useState<boolean | null>(null);
   const toggleActiveM = useMutation({
     mutationFn: (isActive: boolean) => adminApi.updateTenant(tenant.id, { is_active: isActive }),
     onSuccess: async () => {
@@ -309,34 +320,51 @@ function TenantRow({
   });
 
   return (
-    <Table.Tr>
-      <Table.Td>
-        <Text fw={600}>{tenant.name}</Text>
-      </Table.Td>
-      <Table.Td>
-        <Code>{tenant.id}</Code>
-      </Table.Td>
-      <Table.Td>
-        <Text>{new Date(tenant.created_at).toLocaleString()}</Text>
-      </Table.Td>
-      <Table.Td>
-        <Switch
-          checked={tenant.is_active}
-          onChange={(e) => toggleActiveM.mutate(e.currentTarget.checked)}
-          disabled={toggleActiveM.isPending}
-        />
-      </Table.Td>
-      <Table.Td>
-        <Group justify="flex-end">
-          <Button size="xs" variant="light" onClick={() => onSelect(tenant.id)}>
-            Use context
-          </Button>
-          <Button size="xs" onClick={() => onManage(tenant.id)}>
-            Manage
-          </Button>
-        </Group>
-      </Table.Td>
-    </Table.Tr>
+    <>
+      <Table.Tr>
+        <Table.Td>
+          <Text fw={600}>{tenant.name}</Text>
+        </Table.Td>
+        <Table.Td>
+          <Code>{tenant.id}</Code>
+        </Table.Td>
+        <Table.Td>
+          <Text>{new Date(tenant.created_at).toLocaleString()}</Text>
+        </Table.Td>
+        <Table.Td>
+          <Switch
+            checked={tenant.is_active}
+            onChange={(e) => setPendingActive(e.currentTarget.checked)}
+            disabled={toggleActiveM.isPending}
+          />
+        </Table.Td>
+        <Table.Td>
+          <Group justify="flex-end">
+            <Button size="xs" variant="light" onClick={() => onSelect(tenant.id)}>
+              Use context
+            </Button>
+            <Button size="xs" onClick={() => onManage(tenant.id)}>
+              Manage
+            </Button>
+          </Group>
+        </Table.Td>
+      </Table.Tr>
+      <ConfirmDangerModal
+        opened={pendingActive !== null}
+        onClose={() => setPendingActive(null)}
+        onConfirm={() => {
+          if (pendingActive === null) return;
+          toggleActiveM.mutate(pendingActive);
+          setPendingActive(null);
+        }}
+        title="Update tenant status"
+        description="This action activates or deactivates the tenant. Type the tenant id to confirm."
+        confirmValue={tenant.id}
+        confirmLabel="Type tenant id"
+        confirmButtonLabel="Confirm status change"
+        loading={toggleActiveM.isPending}
+      />
+    </>
   );
 }
 
@@ -370,10 +398,20 @@ function TenantManageModal({ tenantId }: { tenantId: string }) {
 
       <Tabs defaultValue="members" keepMounted={false}>
         <Tabs.List>
+          <Tabs.Tab value="health">Health</Tabs.Tab>
+          <Tabs.Tab value="staleDevices">Stale Devices</Tabs.Tab>
           <Tabs.Tab value="members">Members</Tabs.Tab>
           <Tabs.Tab value="adminKeys">Admin keys</Tabs.Tab>
           <Tabs.Tab value="serviceKeys">Service keys</Tabs.Tab>
         </Tabs.List>
+
+        <Tabs.Panel value="health" pt="md">
+          <TenantHealthPanel tenantId={tenantId} />
+        </Tabs.Panel>
+
+        <Tabs.Panel value="staleDevices" pt="md">
+          <StaleDevicesPanel tenantId={tenantId} />
+        </Tabs.Panel>
 
         <Tabs.Panel value="members" pt="md">
           <TenantMembersPanel tenantId={tenantId} />
@@ -401,6 +439,7 @@ function TenantMembersPanel({ tenantId }: { tenantId: string }) {
 
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("admin");
+  const [confirmRemove, setConfirmRemove] = useState<adminApi.TenantMemberSummary | null>(null);
 
   const upsertM = useMutation({
     mutationFn: () => adminApi.upsertTenantMember(tenantId, { email: email.trim(), role }),
@@ -445,7 +484,7 @@ function TenantMembersPanel({ tenantId }: { tenantId: string }) {
 
         {upsertM.isError && (
           <Alert mt="sm" title="Upsert member failed" color="red">
-            {(upsertM.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(upsertM.error)}
           </Alert>
         )}
       </Paper>
@@ -458,7 +497,7 @@ function TenantMembersPanel({ tenantId }: { tenantId: string }) {
 
         {membersQ.isError ? (
           <Alert title="Failed to load members" color="red">
-            {(membersQ.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(membersQ.error)}
           </Alert>
         ) : (
           <Table striped highlightOnHover withTableBorder>
@@ -488,8 +527,7 @@ function TenantMembersPanel({ tenantId }: { tenantId: string }) {
                         variant="light"
                         color="red"
                         onClick={() => {
-                          if (!window.confirm(`Remove ${m.email} from tenant?`)) return;
-                          removeM.mutate(m.membership_id);
+                          setConfirmRemove(m);
                         }}
                         disabled={removeM.isPending}
                       >
@@ -503,6 +541,22 @@ function TenantMembersPanel({ tenantId }: { tenantId: string }) {
           </Table>
         )}
       </Paper>
+
+      <ConfirmDangerModal
+        opened={!!confirmRemove}
+        onClose={() => setConfirmRemove(null)}
+        onConfirm={() => {
+          if (!confirmRemove) return;
+          removeM.mutate(confirmRemove.membership_id);
+          setConfirmRemove(null);
+        }}
+        title="Remove member"
+        description={`Remove ${confirmRemove?.email ?? "member"} from this tenant? Type the tenant id to confirm.`}
+        confirmValue={tenantId}
+        confirmLabel="Type tenant id"
+        confirmButtonLabel="Remove member"
+        loading={removeM.isPending}
+      />
     </Stack>
   );
 }
@@ -518,6 +572,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
   const [note, setNote] = useState("");
   const [scope, setScope] = useState<"tenant_admin" | "superadmin">("tenant_admin");
   const [issuedKey, setIssuedKey] = useState<adminApi.IssueAdminKeyResponse | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState<adminApi.AdminKeySummary | null>(null);
 
   const issueM = useMutation({
     mutationFn: () => adminApi.issueAdminKey(tenantId, { scope, note: note.trim() || undefined }),
@@ -553,7 +608,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
               { value: "superadmin", label: "superadmin" },
             ]}
             value={scope}
-            onChange={(v) => setScope((v as any) ?? "tenant_admin")}
+            onChange={(v) => setScope(v === "superadmin" ? "superadmin" : "tenant_admin")}
             w={180}
           />
           <Button onClick={() => issueM.mutate()} disabled={issueM.isPending}>
@@ -563,7 +618,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
 
         {issueM.isError && (
           <Alert mt="sm" title="Issue key failed" color="red">
-            {(issueM.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(issueM.error)}
           </Alert>
         )}
 
@@ -585,7 +640,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
 
         {keysQ.isError ? (
           <Alert title="Failed to load admin keys" color="red">
-            {(keysQ.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(keysQ.error)}
           </Alert>
         ) : (
           <Table striped highlightOnHover withTableBorder>
@@ -594,6 +649,8 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
                 <Table.Th>Prefix</Table.Th>
                 <Table.Th>Scopes</Table.Th>
                 <Table.Th>Created</Table.Th>
+                <Table.Th>Created by</Table.Th>
+                <Table.Th>Last used</Table.Th>
                 <Table.Th>Status</Table.Th>
                 <Table.Th></Table.Th>
               </Table.Tr>
@@ -614,7 +671,9 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
                       ))}
                     </Group>
                   </Table.Td>
-                  <Table.Td>{new Date(k.created_at).toLocaleString()}</Table.Td>
+                  <Table.Td>{k.created_at ? new Date(k.created_at).toLocaleString() : "unknown"}</Table.Td>
+                  <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
+                  <Table.Td>{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : "unknown"}</Table.Td>
                   <Table.Td>
                     {k.revoked_at ? (
                       <Badge color="red" variant="light">
@@ -634,8 +693,7 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
                         color="red"
                         disabled={!!k.revoked_at || revokeM.isPending}
                         onClick={() => {
-                          if (!window.confirm(`Revoke admin key ${k.prefix}?`)) return;
-                          revokeM.mutate(k.id);
+                          setConfirmRevoke(k);
                         }}
                       >
                         Revoke
@@ -648,6 +706,22 @@ function TenantAdminKeysPanel({ tenantId }: { tenantId: string }) {
           </Table>
         )}
       </Paper>
+
+      <ConfirmDangerModal
+        opened={!!confirmRevoke}
+        onClose={() => setConfirmRevoke(null)}
+        onConfirm={() => {
+          if (!confirmRevoke) return;
+          revokeM.mutate(confirmRevoke.id);
+          setConfirmRevoke(null);
+        }}
+        title="Revoke admin key"
+        description="Revoking a key disables access immediately. Type the key id to confirm."
+        confirmValue={confirmRevoke?.id ?? ""}
+        confirmLabel="Type key id"
+        confirmButtonLabel="Revoke key"
+        loading={revokeM.isPending}
+      />
     </Stack>
   );
 }
@@ -663,6 +737,7 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<string[]>(["device:enroll"]);
   const [issuedKey, setIssuedKey] = useState<adminApi.CreateServiceKeyResponse | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState<adminApi.ServiceKeySummary | null>(null);
 
   const createM = useMutation({
     mutationFn: () =>
@@ -715,7 +790,7 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
 
         {createM.isError && (
           <Alert mt="sm" title="Create service key failed" color="red">
-            {(createM.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(createM.error)}
           </Alert>
         )}
 
@@ -737,7 +812,7 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
 
         {keysQ.isError ? (
           <Alert title="Failed to load service keys" color="red">
-            {(keysQ.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(keysQ.error)}
           </Alert>
         ) : (
           <Table striped highlightOnHover withTableBorder>
@@ -747,6 +822,8 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
                 <Table.Th>Prefix</Table.Th>
                 <Table.Th>Scopes</Table.Th>
                 <Table.Th>Created</Table.Th>
+                <Table.Th>Created by</Table.Th>
+                <Table.Th>Last used</Table.Th>
                 <Table.Th>Status</Table.Th>
                 <Table.Th></Table.Th>
               </Table.Tr>
@@ -770,7 +847,9 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
                       ))}
                     </Group>
                   </Table.Td>
-                  <Table.Td>{new Date(k.created_at).toLocaleString()}</Table.Td>
+                  <Table.Td>{k.created_at ? new Date(k.created_at).toLocaleString() : "unknown"}</Table.Td>
+                  <Table.Td>{k.created_by ?? "unknown"}</Table.Td>
+                  <Table.Td>{k.last_used_at ? new Date(k.last_used_at).toLocaleString() : "unknown"}</Table.Td>
                   <Table.Td>
                     {k.revoked_at ? (
                       <Badge color="red" variant="light">
@@ -790,8 +869,7 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
                         color="red"
                         disabled={!!k.revoked_at || revokeM.isPending}
                         onClick={() => {
-                          if (!window.confirm(`Revoke service key ${k.prefix}?`)) return;
-                          revokeM.mutate(k.id);
+                          setConfirmRevoke(k);
                         }}
                       >
                         Revoke
@@ -804,6 +882,22 @@ function TenantServiceKeysPanel({ tenantId }: { tenantId: string }) {
           </Table>
         )}
       </Paper>
+
+      <ConfirmDangerModal
+        opened={!!confirmRevoke}
+        onClose={() => setConfirmRevoke(null)}
+        onConfirm={() => {
+          if (!confirmRevoke) return;
+          revokeM.mutate(confirmRevoke.id);
+          setConfirmRevoke(null);
+        }}
+        title="Revoke service key"
+        description="Revoking a key disables access immediately. Type the key id to confirm."
+        confirmValue={confirmRevoke?.id ?? ""}
+        confirmLabel="Type key id"
+        confirmButtonLabel="Revoke key"
+        loading={revokeM.isPending}
+      />
     </Stack>
   );
 }
@@ -814,6 +908,7 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
   const [note, setNote] = useState("");
   const [ttlSeconds, setTtlSeconds] = useState<number | "">(7 * 24 * 3600);
   const [issuedToken, setIssuedToken] = useState<adminApi.CreateEnrollTokenResponse | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState<adminApi.EnrollTokenSummary | null>(null);
 
   const tokensQ = useQuery({
     queryKey: ["admin", "enrollTokens", tenantId, showAll],
@@ -868,7 +963,7 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
 
         {createM.isError && (
           <Alert mt="sm" title="Create enroll token failed" color="red">
-            {(createM.error as Error)?.message ?? "Unknown error"}
+            {adminApi.formatAdminError(createM.error)}
           </Alert>
         )}
 
@@ -892,7 +987,7 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
 
       {tokensQ.isError ? (
         <Alert title="Failed to load enroll tokens" color="red">
-          {(tokensQ.error as Error)?.message ?? "Unknown error"}
+          {adminApi.formatAdminError(tokensQ.error)}
         </Alert>
       ) : (
         <Paper p="md" withBorder>
@@ -927,8 +1022,7 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
                         color="red"
                         disabled={t.status !== "active" || revokeM.isPending}
                         onClick={() => {
-                          if (!window.confirm(`Revoke enroll token ${t.id}?`)) return;
-                          revokeM.mutate(t.id);
+                          setConfirmRevoke(t);
                         }}
                       >
                         Revoke
@@ -941,6 +1035,22 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
           </Table>
         </Paper>
       )}
+
+      <ConfirmDangerModal
+        opened={!!confirmRevoke}
+        onClose={() => setConfirmRevoke(null)}
+        onConfirm={() => {
+          if (!confirmRevoke) return;
+          revokeM.mutate(confirmRevoke.id);
+          setConfirmRevoke(null);
+        }}
+        title="Revoke enroll token"
+        description="Revoking a token prevents further enrollments. Type the token id to confirm."
+        confirmValue={confirmRevoke?.id ?? ""}
+        confirmLabel="Type token id"
+        confirmButtonLabel="Revoke token"
+        loading={revokeM.isPending}
+      />
     </Stack>
   );
 }
@@ -963,98 +1073,12 @@ function TenantKeysPanel({ tenantId }: { tenantId: string | null }) {
   );
 }
 
-function TenantMaintenancePanel({ tenantId }: { tenantId: string | null }) {
-  const queryClient = useQueryClient();
-  const [keepDays, setKeepDays] = useState<number | "">(30);
-  const [keepRunsPerDevice, setKeepRunsPerDevice] = useState<number | "">(10);
-  const [dryRun, setDryRun] = useState(true);
-  const [lastResult, setLastResult] = useState<adminApi.PruneResponse | null>(null);
-
-  const pruneM = useMutation({
-    mutationFn: () =>
-      adminApi.pruneTenant(tenantId!, {
-        keep_days: typeof keepDays === "number" ? keepDays : 30,
-        keep_runs_per_device: typeof keepRunsPerDevice === "number" ? keepRunsPerDevice : 10,
-        dry_run: dryRun,
-      }),
-    onSuccess: async (res) => {
-      setLastResult(res);
-      // audit + other items might update
-      await queryClient.invalidateQueries({ queryKey: ["admin", "audit", tenantId] });
-    },
-  });
-
-  if (!tenantId) {
-    return (
-      <Alert title="No tenant selected" color="yellow">
-        Pick a tenant in the header.
-      </Alert>
-    );
-  }
-
-  return (
-    <Stack gap="md">
-      <Paper p="md" withBorder>
-        <Title order={4}>Prune (dangerous)</Title>
-        <Text c="dimmed" mb="sm">
-          Deletes old data for the selected tenant. Start with <b>dry run</b>.
-        </Text>
-
-        <Group align="flex-end" wrap="wrap">
-          <NumberInput
-            label="Keep days"
-            value={keepDays}
-            onChange={(v) => setKeepDays(typeof v === "number" ? v : "")}
-            min={1}
-            w={160}
-          />
-          <NumberInput
-            label="Keep runs per device"
-            value={keepRunsPerDevice}
-            onChange={(v) => setKeepRunsPerDevice(typeof v === "number" ? v : "")}
-            min={0}
-            w={200}
-          />
-          <Switch checked={dryRun} onChange={(e) => setDryRun(e.currentTarget.checked)} label="Dry run" />
-          <Button
-            color={dryRun ? "blue" : "red"}
-            onClick={() => {
-              if (!dryRun) {
-                const ok = window.confirm(
-                  "You are about to perform a NON-dry-run prune that deletes data. Continue?"
-                );
-                if (!ok) return;
-              }
-              pruneM.mutate();
-            }}
-            disabled={pruneM.isPending}
-          >
-            {pruneM.isPending ? "Running…" : dryRun ? "Run dry prune" : "Run prune (delete)"}
-          </Button>
-        </Group>
-
-        {pruneM.isError && (
-          <Alert mt="sm" title="Prune failed" color="red">
-            {(pruneM.error as Error)?.message ?? "Unknown error"}
-          </Alert>
-        )}
-
-        {lastResult ? (
-          <Alert mt="sm" title="Result" color={lastResult.dry_run ? "blue" : "yellow"}>
-            <Code block>{JSON.stringify(lastResult, null, 2)}</Code>
-          </Alert>
-        ) : null}
-      </Paper>
-    </Stack>
-  );
-}
-
 function TenantAuditPanel({ tenantId }: { tenantId: string | null }) {
   const [cursor, setCursor] = useState<string | null>(null);
 
   const auditQ = useQuery({
     queryKey: ["admin", "audit", tenantId, cursor],
-    queryFn: () => adminApi.listAudit(tenantId!, cursor),
+    queryFn: () => adminApi.listAuditEvents(tenantId, { cursor, limit: 50 }),
     enabled: !!tenantId,
     staleTime: 10_000,
   });
@@ -1096,7 +1120,7 @@ function TenantAuditPanel({ tenantId }: { tenantId: string | null }) {
         </Group>
       ) : auditQ.isError ? (
         <Alert title="Failed to load audit events" color="red">
-          {(auditQ.error as Error)?.message ?? "Unknown error"}
+          {adminApi.formatAdminError(auditQ.error)}
         </Alert>
       ) : (
         <Paper p="md" withBorder>
