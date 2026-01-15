@@ -28,6 +28,8 @@ export type RunsListResponse = {
   total?: number
 }
 
+export const DEFAULT_DEVICE_LIMIT = 200
+
 async function parseJsonSafe(resp: Response): Promise<any> {
   const text = await resp.text()
   if (!text) return null
@@ -219,6 +221,44 @@ const buildQueryString = (params: Record<string, any> = {}) => {
   }
   const queryString = qs.toString()
   return queryString ? `?${queryString}` : ''
+}
+
+export async function fetchDevicesWithFallback(params: Record<string, any> = {}) {
+  const limit = params.limit ?? DEFAULT_DEVICE_LIMIT
+  const nextParams = { ...params, limit }
+
+  try {
+    return await apiFetch<any>(`/api/v1/admin/devices${buildQueryString({ ...nextParams, include_health: true })}`)
+  } catch (err) {
+    const apiErr = err as ApiError
+    if (apiErr?.status !== 422) throw err
+    console.error('Device list rejected include_health', err, apiErr?.detail)
+    try {
+      return await apiFetch<any>(`/api/v1/admin/devices${buildQueryString(nextParams)}`)
+    } catch (retryErr) {
+      const retryApiErr = retryErr as ApiError
+      if (retryApiErr?.status !== 422) throw retryErr
+      console.error('Device list rejected without health', retryErr, retryApiErr?.detail)
+      if (limit > 50) {
+        return apiFetch<any>(`/api/v1/admin/devices${buildQueryString({ ...nextParams, limit: 50 })}`)
+      }
+      throw retryErr
+    }
+  }
+}
+
+export async function fetchAllDevicesPaged(targetCount = 1000) {
+  const pageSize = DEFAULT_DEVICE_LIMIT
+  let offset = 0
+  const items: any[] = []
+  while (items.length < targetCount) {
+    const resp = await fetchDevicesWithFallback({ limit: pageSize, offset })
+    const pageItems = resp?.items || []
+    items.push(...pageItems)
+    if (pageItems.length < pageSize) break
+    offset += pageSize
+  }
+  return items
 }
 
 // Convenience helpers

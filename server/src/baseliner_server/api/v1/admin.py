@@ -4295,6 +4295,88 @@ def debug_device_bundle(
             duration_ms=duration_ms,
         )
 
+    from baseliner_server.schemas.admin_list import DeviceHealth, RunSummaryLite
+
+    # Health summary (align with /admin/devices list semantics).
+    now = datetime.now(timezone.utc)
+
+    def _age_seconds(then: datetime | None) -> int | None:
+        if not then:
+            return None
+        t = then
+        if t.tzinfo is None:
+            t = t.replace(tzinfo=timezone.utc)
+        else:
+            t = t.astimezone(timezone.utc)
+        return int((now - t).total_seconds())
+
+    last_apply_run = db.scalar(
+        select(Run)
+        .where(
+            Run.device_id == device.id,
+            Run.tenant_id == tenant.id,
+            Run.kind == "apply",
+        )
+        .order_by(desc(Run.started_at), desc(Run.id))
+        .limit(1)
+    )
+
+    apply_run_at = None
+    apply_run_status = None
+    if last_apply_run:
+        apply_run_at = last_apply_run.ended_at or last_apply_run.started_at
+        apply_run_status = _status(last_apply_run.status)
+
+    health_obj: DeviceHealth | None = None
+    if apply_run_at is not None or device.last_seen_at is not None:
+        seen_age_s = _age_seconds(device.last_seen_at)
+        run_age_s = _age_seconds(apply_run_at)
+
+        offline = (seen_age_s is None) or (seen_age_s > 3600)
+        stale = (run_age_s is None) or (run_age_s > 1800)
+        last_run_failed = bool(apply_run_status and apply_run_status.lower() != "succeeded")
+
+        if offline:
+            health_status = "offline"
+            reason = "device has not checked in recently"
+        elif last_run_failed:
+            health_status = "warn"
+            reason = "latest apply run failed"
+        elif stale:
+            health_status = "warn"
+            reason = "stale apply"
+        else:
+            health_status = "ok"
+            reason = None
+
+        health_obj = DeviceHealth(
+            status=health_status,
+            now=now,
+            last_seen_at=device.last_seen_at,
+            last_run_at=apply_run_at,
+            last_run_status=apply_run_status,
+            last_run_kind="apply" if apply_run_at is not None else None,
+            seen_age_seconds=seen_age_s,
+            run_age_seconds=run_age_s,
+            stale=bool(stale),
+            offline=bool(offline),
+            reason=reason,
+        )
+
+    last_run_lite: RunSummaryLite | None = None
+    if last_run_summary is not None:
+        last_run_lite = RunSummaryLite(
+            id=last_run_summary.id,
+            correlation_id=last_run_summary.correlation_id,
+            kind=last_run_summary.summary.get("run_kind"),
+            started_at=last_run_summary.started_at,
+            ended_at=last_run_summary.ended_at,
+            status=last_run_summary.status,
+            agent_version=last_run_summary.agent_version,
+            effective_policy_hash=last_run_summary.effective_policy_hash,
+            summary=last_run_summary.summary or {},
+        )
+
     device_summary = DeviceSummary(
         id=str(device.id),
         device_key=device.device_key,
@@ -4311,6 +4393,8 @@ def debug_device_bundle(
         enrolled_at=device.enrolled_at,
         last_seen_at=device.last_seen_at,
         tags=device.tags or {},
+        last_run=last_run_lite,
+        health=health_obj,
     )
 
     return DeviceDebugResponse(

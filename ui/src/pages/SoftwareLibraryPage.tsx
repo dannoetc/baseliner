@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ActionIcon,
   Badge,
   Box,
   Button,
@@ -19,6 +20,8 @@ import {
   Title,
   Tooltip
 } from '@mantine/core'
+import { IconCopy } from '@tabler/icons-react'
+import { useDebouncedValue } from '@mantine/hooks'
 import { api, SoftwareLibraryListItem, SoftwareLibraryScope } from '../lib/api'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
@@ -56,6 +59,10 @@ function formatError(err: unknown): string {
   }
 }
 
+function getPreferredSha(item?: SoftwareLibraryListItem | null) {
+  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || ''
+}
+
 type TabKey = 'tenant' | 'global'
 
 export default function SoftwareLibraryPage() {
@@ -65,7 +72,10 @@ export default function SoftwareLibraryPage() {
 
   const [tab, setTab] = useState<TabKey>(tenantId ? 'tenant' : 'global')
   const [search, setSearch] = useState('')
+  const [debouncedSearch] = useDebouncedValue(search, 350)
   const [includeInactive, setIncludeInactive] = useState(false)
+  const [limit] = useState(50)
+  const [offset, setOffset] = useState(0)
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
@@ -74,26 +84,28 @@ export default function SoftwareLibraryPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleteItem, setDeleteItem] = useState<SoftwareLibraryListItem | null>(null)
 
+  const [copyState, setCopyState] = useState<{ key: string; status: 'copied' | 'error' } | null>(null)
+
   const scope: SoftwareLibraryScope = tab === 'tenant' ? 'tenant' : 'global'
 
   const listQuery = useQuery({
-    queryKey: ['software-library-items', scope, tenantId, search, includeInactive],
+    queryKey: ['software-library-items', scope, tenantId, debouncedSearch, includeInactive, limit, offset],
     queryFn: () => {
       if (scope === 'tenant') {
         if (!tenantId) throw new Error('Tenant is required for tenant library')
         return api.listTenantSoftwareLibrary({
           tenantId,
-          q: search || undefined,
+          q: debouncedSearch || undefined,
           include_inactive: includeInactive ? 'true' : 'false',
-          limit: 100,
-          offset: 0
+          limit,
+          offset
         })
       }
       return api.listGlobalSoftwareLibrary({
-        q: search || undefined,
+        q: debouncedSearch || undefined,
         include_inactive: includeInactive ? 'true' : 'false',
-        limit: 100,
-        offset: 0
+        limit,
+        offset
       })
     },
     staleTime: 30_000
@@ -110,6 +122,30 @@ export default function SoftwareLibraryPage() {
     },
     enabled: !!selectedId
   })
+
+  const detailSha = useMemo(() => getPreferredSha(detailQuery.data?.item || selectedItem), [detailQuery.data, selectedItem])
+  const detailShaLabel = detailSha ? (detailSha.length > 12 ? `${detailSha.slice(0, 12)}…` : detailSha) : '—'
+
+  const handleCopy = async (key: string, value?: string | null) => {
+    if (!value) return
+    if (!navigator?.clipboard?.writeText) {
+      setCopyState({ key, status: 'error' })
+      setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), 1500)
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopyState({ key, status: 'copied' })
+    } catch {
+      setCopyState({ key, status: 'error' })
+    }
+    setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), 1500)
+  }
+
+  const copyLabel = (key: string) => {
+    if (copyState?.key !== key) return 'Copy'
+    return copyState.status === 'copied' ? 'Copied' : 'Clipboard unavailable'
+  }
 
   // Keep a reasonable selection as lists change.
   if (items.length > 0 && !selectedId) {
@@ -172,7 +208,13 @@ export default function SoftwareLibraryPage() {
       <Group gap="md" align="flex-start" wrap="nowrap">
         <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
           <Stack gap="sm">
-            <Tabs value={tab} onChange={(v) => setTab((v as TabKey) || tab)}>
+            <Tabs
+              value={tab}
+              onChange={(v) => {
+                setTab((v as TabKey) || tab)
+                setOffset(0)
+              }}
+            >
               <Tabs.List>
                 <Tabs.Tab value="tenant" disabled={!tenantId}>
                   Tenant
@@ -185,7 +227,10 @@ export default function SoftwareLibraryPage() {
               <TextInput
                 placeholder="Search by name, id, or source type…"
                 value={search}
-                onChange={(e) => setSearch(e.currentTarget.value)}
+                onChange={(e) => {
+                  setSearch(e.currentTarget.value)
+                  setOffset(0)
+                }}
                 style={{ flex: 1 }}
               />
               <Tooltip label="Toggle to show inactive items" withArrow>
@@ -207,46 +252,56 @@ export default function SoftwareLibraryPage() {
             ) : items.length === 0 ? (
               <Text c="dimmed">No library items found.</Text>
             ) : (
-              <ScrollArea h={520}>
-                <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Name</Table.Th>
-                      <Table.Th>Source</Table.Th>
-                      <Table.Th>Active</Table.Th>
-                      <Table.Th>Validated</Table.Th>
-                      <Table.Th>Updated</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {items.map((it) => (
-                      <Table.Tr
-                        key={it.id}
-                        onClick={() => setSelectedId(it.id)}
-                        style={{
-                          cursor: 'pointer',
-                          background: it.id === selectedId ? 'var(--mantine-color-gray-1)' : undefined
-                        }}
-                      >
-                        <Table.Td>
-                          <Stack gap={2}>
-                            <Text fw={600}>{it.name}</Text>
-                            <Text size="xs" c="dimmed">
-                              {it.id}
-                            </Text>
-                          </Stack>
-                        </Table.Td>
-                        <Table.Td>
-                          <Badge variant="light">{displayResourceType(it.source_type || 'resource')}</Badge>
-                        </Table.Td>
-                        <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
-                        <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
-                        <Table.Td>{formatDate(it.updated_at)}</Table.Td>
+              <Stack gap="xs">
+                <ScrollArea h={520}>
+                  <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Name</Table.Th>
+                        <Table.Th>Source</Table.Th>
+                        <Table.Th>Active</Table.Th>
+                        <Table.Th>Validated</Table.Th>
+                        <Table.Th>Updated</Table.Th>
                       </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </ScrollArea>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {items.map((it) => (
+                        <Table.Tr
+                          key={it.id}
+                          onClick={() => setSelectedId(it.id)}
+                          style={{
+                            cursor: 'pointer',
+                            background: it.id === selectedId ? 'var(--mantine-color-gray-1)' : undefined
+                          }}
+                        >
+                          <Table.Td>
+                            <Stack gap={2}>
+                              <Text fw={600}>{it.name}</Text>
+                              <Text size="xs" c="dimmed">
+                                {it.id}
+                              </Text>
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge variant="light">{displayResourceType(it.source_type || 'resource')}</Badge>
+                          </Table.Td>
+                          <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
+                          <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
+                          <Table.Td>{formatDate(it.updated_at)}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+                <Group justify="space-between">
+                  <Button variant="default" onClick={() => setOffset((v) => Math.max(0, v - limit))} disabled={offset === 0}>
+                    Prev
+                  </Button>
+                  <Button variant="default" onClick={() => setOffset((v) => v + limit)} disabled={items.length < limit}>
+                    Next
+                  </Button>
+                </Group>
+              </Stack>
             )}
           </Stack>
         </Card>
@@ -257,9 +312,38 @@ export default function SoftwareLibraryPage() {
               <Stack gap={2} style={{ flex: 1 }}>
                 <Title order={4}>{selectedItem?.name ?? 'Select an item'}</Title>
                 {selectedItem ? (
-                  <Text size="sm" c="dimmed">
-                    {selectedItem.id}
-                  </Text>
+                  <Stack gap={2}>
+                    <Group gap="xs">
+                      <Text size="sm" c="dimmed">
+                        ID: {selectedItem.id}
+                      </Text>
+                      <Tooltip label={copyLabel('detail-id')} withArrow>
+                        <ActionIcon
+                          variant="subtle"
+                          size="sm"
+                          onClick={() => handleCopy('detail-id', selectedItem.id)}
+                          aria-label="Copy ID"
+                        >
+                          <IconCopy size={14} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
+                    <Group gap="xs">
+                      <Text size="sm" c="dimmed">
+                        SHA: {detailShaLabel}
+                      </Text>
+                      <Tooltip label={copyLabel('detail-sha')} withArrow>
+                        <ActionIcon
+                          variant="subtle"
+                          size="sm"
+                          onClick={() => handleCopy('detail-sha', detailSha)}
+                          aria-label="Copy SHA"
+                        >
+                          <IconCopy size={14} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Group>
+                  </Stack>
                 ) : null}
               </Stack>
 

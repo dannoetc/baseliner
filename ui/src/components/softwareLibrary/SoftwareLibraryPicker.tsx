@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  ActionIcon,
   Badge,
   Box,
   Button,
@@ -16,9 +17,11 @@ import {
   Tabs,
   Text,
   TextInput,
-  Title
+  Title,
+  Tooltip
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
+import { IconArrowsMaximize, IconArrowsMinimize, IconCopy } from '@tabler/icons-react'
 import {
   api,
   ScriptLibraryItemDetail,
@@ -59,16 +62,108 @@ function displayKind(item: LibraryListItem): string {
 }
 
 function displaySha(item: LibraryListItem, detail?: SoftwareLibraryItemDetail): string {
-  const sha =
+  const sha = getPreferredSha(item, detail)
+  if (sha) return shortSha(sha)
+  const fallback = (item.id || '').slice(0, 8)
+  return fallback ? `${fallback}…` : '—'
+}
+
+function getPreferredSha(item: LibraryListItem, detail?: SoftwareLibraryItemDetail): string {
+  return (
     detail?.sha256_install ||
     detail?.sha256_detect ||
     detail?.sha256_uninstall ||
     item.sha256_install ||
     item.sha256_detect ||
-    item.sha256_uninstall
-  if (sha) return shortSha(sha)
-  const fallback = (item.id || '').slice(0, 8)
-  return fallback ? `${fallback}…` : '—'
+    item.sha256_uninstall ||
+    ''
+  )
+}
+
+function useCopyFeedback(timeoutMs = 1500) {
+  const [copyState, setCopyState] = useState<{ key: string; status: 'copied' | 'error' } | null>(null)
+
+  const handleCopy = async (key: string, value?: string | null) => {
+    if (!value) return
+    if (!navigator?.clipboard?.writeText) {
+      setCopyState({ key, status: 'error' })
+      setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), timeoutMs)
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(value)
+      setCopyState({ key, status: 'copied' })
+    } catch {
+      setCopyState({ key, status: 'error' })
+    }
+    setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), timeoutMs)
+  }
+
+  const labelFor = (key: string) => {
+    if (copyState?.key !== key) return 'Copy'
+    return copyState.status === 'copied' ? 'Copied' : 'Clipboard unavailable'
+  }
+
+  return { handleCopy, labelFor }
+}
+
+function PreviewBlock({
+  label,
+  value,
+  placeholder = 'Preview unavailable'
+}: {
+  label: string
+  value?: string | null
+  placeholder?: string
+}) {
+  const [expanded, setExpanded] = useState(false)
+  const { handleCopy, labelFor } = useCopyFeedback()
+  const content = value?.trim() ? value : placeholder
+  const copyValue = value || ''
+
+  return (
+    <Stack gap={6}>
+      <Group justify="space-between" align="center">
+        <Text fw={600} size="sm">
+          {label}
+        </Text>
+        <Group gap="xs">
+          <Tooltip label={labelFor(`${label}-copy`)} withArrow>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              onClick={() => handleCopy(`${label}-copy`, copyValue)}
+              aria-label={`Copy ${label}`}
+            >
+              <IconCopy size={14} />
+            </ActionIcon>
+          </Tooltip>
+          <Tooltip label={expanded ? 'Collapse' : 'Expand'} withArrow>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              onClick={() => setExpanded((value) => !value)}
+              aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
+            >
+              {expanded ? <IconArrowsMinimize size={14} /> : <IconArrowsMaximize size={14} />}
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+      </Group>
+      <Paper withBorder p="sm" style={{ maxHeight: expanded ? 'none' : 200, overflow: 'auto' }}>
+        <Text
+          component="pre"
+          style={{
+            margin: 0,
+            whiteSpace: 'pre-wrap',
+            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+          }}
+        >
+          {content}
+        </Text>
+      </Paper>
+    </Stack>
+  )
 }
 
 function SoftwareListPane({
@@ -79,7 +174,11 @@ function SoftwareListPane({
   selectedId,
   onSelect,
   search,
-  onSearchChange
+  onSearchChange,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext
 }: {
   items: LibraryListItem[]
   isLoading: boolean
@@ -89,7 +188,13 @@ function SoftwareListPane({
   onSelect: (id: string) => void
   search: string
   onSearchChange: (value: string) => void
+  canPrev: boolean
+  canNext: boolean
+  onPrev: () => void
+  onNext: () => void
 }) {
+  const { handleCopy, labelFor } = useCopyFeedback()
+
   return (
     <Stack gap="sm" style={{ flex: '0 0 36%', minWidth: 320 }}>
       <Group>
@@ -112,43 +217,88 @@ function SoftwareListPane({
         ) : items.length === 0 ? (
           <Text c="dimmed">No items found.</Text>
         ) : (
-          <ScrollArea h={360}>
-            <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Kind</Table.Th>
-                  <Table.Th>SHA256</Table.Th>
-                  <Table.Th>Source</Table.Th>
-                  <Table.Th>Version</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {items.map((item) => (
-                  <Table.Tr
-                    key={item.id}
-                    onClick={() => onSelect(item.id)}
-                    style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
-                  >
-                    <Table.Td>
-                      <Stack gap={2}>
-                        <Text fw={600}>{item.name}</Text>
-                        <Text size="xs" c="dimmed">
-                          {item.id}
-                        </Text>
-                      </Stack>
-                    </Table.Td>
-                    <Table.Td>{displayKind(item)}</Table.Td>
-                    <Table.Td>{displaySha(item)}</Table.Td>
-                    <Table.Td>
-                      <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
-                    </Table.Td>
-                    <Table.Td>{item.winget_version || '—'}</Table.Td>
+          <Stack gap="xs">
+            <ScrollArea h={360}>
+              <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Name</Table.Th>
+                    <Table.Th>Kind</Table.Th>
+                    <Table.Th>SHA256</Table.Th>
+                    <Table.Th>Source</Table.Th>
+                    <Table.Th>Version</Table.Th>
                   </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </ScrollArea>
+                </Table.Thead>
+                <Table.Tbody>
+                  {items.map((item) => {
+                    const fullSha = getPreferredSha(item)
+                    return (
+                      <Table.Tr
+                        key={item.id}
+                        onClick={() => onSelect(item.id)}
+                        style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
+                      >
+                        <Table.Td>
+                          <Stack gap={2}>
+                            <Text fw={600}>{item.name}</Text>
+                            <Group gap={4} wrap="nowrap">
+                              <Text size="xs" c="dimmed">
+                                {item.id}
+                              </Text>
+                              <Tooltip label={labelFor(`${item.id}-id`)} withArrow>
+                                <ActionIcon
+                                  variant="subtle"
+                                  size="xs"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    handleCopy(`${item.id}-id`, item.id)
+                                  }}
+                                  aria-label="Copy ID"
+                                >
+                                  <IconCopy size={12} />
+                                </ActionIcon>
+                              </Tooltip>
+                            </Group>
+                          </Stack>
+                        </Table.Td>
+                        <Table.Td>{displayKind(item)}</Table.Td>
+                        <Table.Td>
+                          <Group gap={4} wrap="nowrap">
+                            <Text size="sm">{displaySha(item)}</Text>
+                            <Tooltip label={labelFor(`${item.id}-sha`)} withArrow>
+                              <ActionIcon
+                                variant="subtle"
+                                size="xs"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  handleCopy(`${item.id}-sha`, fullSha)
+                                }}
+                                aria-label="Copy SHA"
+                              >
+                                <IconCopy size={12} />
+                              </ActionIcon>
+                            </Tooltip>
+                          </Group>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
+                        </Table.Td>
+                        <Table.Td>{item.winget_version || '—'}</Table.Td>
+                      </Table.Tr>
+                    )
+                  })}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+            <Group justify="space-between">
+              <Button variant="default" onClick={onPrev} disabled={!canPrev}>
+                Prev
+              </Button>
+              <Button variant="default" onClick={onNext} disabled={!canNext}>
+                Next
+              </Button>
+            </Group>
+          </Stack>
         )}
       </Paper>
     </Stack>
@@ -163,7 +313,11 @@ function ScriptListPane({
   selectedId,
   onSelect,
   search,
-  onSearchChange
+  onSearchChange,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext
 }: {
   items: ScriptLibraryListItem[]
   isLoading: boolean
@@ -173,7 +327,13 @@ function ScriptListPane({
   onSelect: (id: string) => void
   search: string
   onSearchChange: (value: string) => void
+  canPrev: boolean
+  canNext: boolean
+  onPrev: () => void
+  onNext: () => void
 }) {
+  const { handleCopy, labelFor } = useCopyFeedback()
+
   return (
     <Stack gap="sm" style={{ flex: '0 0 36%', minWidth: 320 }}>
       <Group>
@@ -196,43 +356,85 @@ function ScriptListPane({
         ) : items.length === 0 ? (
           <Text c="dimmed">No scripts found.</Text>
         ) : (
-          <ScrollArea h={360}>
-            <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Language</Table.Th>
-                  <Table.Th>SHA256</Table.Th>
-                  <Table.Th>Scope</Table.Th>
-                  <Table.Th>Updated</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {items.map((item) => (
-                  <Table.Tr
-                    key={item.id}
-                    onClick={() => onSelect(item.id)}
-                    style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
-                  >
-                    <Table.Td>
-                      <Stack gap={2}>
-                        <Text fw={600}>{item.name}</Text>
-                        <Text size="xs" c="dimmed">
-                          {item.id}
-                        </Text>
-                      </Stack>
-                    </Table.Td>
-                    <Table.Td>{displayResourceType(`script.${item.language || 'script'}`)}</Table.Td>
-                    <Table.Td>{shortSha(item.sha256)}</Table.Td>
-                    <Table.Td>
-                      <Badge color={item.scope === 'tenant' ? 'blue' : 'gray'}>{item.scope}</Badge>
-                    </Table.Td>
-                    <Table.Td>{item.updated_at?.slice(0, 10) || '—'}</Table.Td>
+          <Stack gap="xs">
+            <ScrollArea h={360}>
+              <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Name</Table.Th>
+                    <Table.Th>Language</Table.Th>
+                    <Table.Th>SHA256</Table.Th>
+                    <Table.Th>Scope</Table.Th>
+                    <Table.Th>Updated</Table.Th>
                   </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </ScrollArea>
+                </Table.Thead>
+                <Table.Tbody>
+                  {items.map((item) => (
+                    <Table.Tr
+                      key={item.id}
+                      onClick={() => onSelect(item.id)}
+                      style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
+                    >
+                      <Table.Td>
+                        <Stack gap={2}>
+                          <Text fw={600}>{item.name}</Text>
+                          <Group gap={4} wrap="nowrap">
+                            <Text size="xs" c="dimmed">
+                              {item.id}
+                            </Text>
+                            <Tooltip label={labelFor(`${item.id}-id`)} withArrow>
+                              <ActionIcon
+                                variant="subtle"
+                                size="xs"
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  handleCopy(`${item.id}-id`, item.id)
+                                }}
+                                aria-label="Copy ID"
+                              >
+                                <IconCopy size={12} />
+                              </ActionIcon>
+                            </Tooltip>
+                          </Group>
+                        </Stack>
+                      </Table.Td>
+                      <Table.Td>{displayResourceType(`script.${item.language || 'script'}`)}</Table.Td>
+                      <Table.Td>
+                        <Group gap={4} wrap="nowrap">
+                          <Text size="sm">{shortSha(item.sha256)}</Text>
+                          <Tooltip label={labelFor(`${item.id}-sha`)} withArrow>
+                            <ActionIcon
+                              variant="subtle"
+                              size="xs"
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                handleCopy(`${item.id}-sha`, item.sha256)
+                              }}
+                              aria-label="Copy SHA"
+                            >
+                              <IconCopy size={12} />
+                            </ActionIcon>
+                          </Tooltip>
+                        </Group>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge color={item.scope === 'tenant' ? 'blue' : 'gray'}>{item.scope}</Badge>
+                      </Table.Td>
+                      <Table.Td>{item.updated_at?.slice(0, 10) || '—'}</Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+            <Group justify="space-between">
+              <Button variant="default" onClick={onPrev} disabled={!canPrev}>
+                Prev
+              </Button>
+              <Button variant="default" onClick={onNext} disabled={!canNext}>
+                Next
+              </Button>
+            </Group>
+          </Stack>
         )}
       </Paper>
     </Stack>
@@ -278,6 +480,8 @@ function SoftwareDetailPane({
 
   const titleSha = displaySha(item, detail)
   const kindLabel = displayKind(item)
+  const fullSha = getPreferredSha(item, detail)
+  const { handleCopy, labelFor } = useCopyFeedback()
 
   return (
     <Stack gap="sm" style={{ flex: '1 1 64%', minWidth: 420, overflow: 'auto' }}>
@@ -290,9 +494,38 @@ function SoftwareDetailPane({
                 <Badge variant="light">{kindLabel}</Badge>
                 <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
               </Group>
-              <Text size="sm" c="dimmed">
-                SHA: {titleSha}
-              </Text>
+              <Stack gap={2}>
+                <Group gap={6}>
+                  <Text size="sm" c="dimmed">
+                    ID: {item.id}
+                  </Text>
+                  <Tooltip label={labelFor(`${item.id}-detail-id`)} withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={() => handleCopy(`${item.id}-detail-id`, item.id)}
+                      aria-label="Copy ID"
+                    >
+                      <IconCopy size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+                <Group gap={6}>
+                  <Text size="sm" c="dimmed">
+                    SHA: {titleSha}
+                  </Text>
+                  <Tooltip label={labelFor(`${item.id}-detail-sha`)} withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={() => handleCopy(`${item.id}-detail-sha`, fullSha)}
+                      aria-label="Copy SHA"
+                    >
+                      <IconCopy size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              </Stack>
             </Stack>
             <SegmentedControl
               data={[
@@ -353,26 +586,9 @@ function SoftwareDetailPane({
                 </Group>
               ) : detail ? (
                 <Stack gap="sm">
-                  <Text fw={600} size="sm">
-                    Detect
-                  </Text>
-                  <Paper withBorder p="sm">
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detail.detect_script || 'Preview unavailable'}</pre>
-                  </Paper>
-                  <Text fw={600} size="sm">
-                    Install / Remediate
-                  </Text>
-                  <Paper withBorder p="sm">
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detail.ps_script || 'Preview unavailable'}</pre>
-                  </Paper>
-                  <Text fw={600} size="sm">
-                    Uninstall
-                  </Text>
-                  <Paper withBorder p="sm">
-                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                      {detail.ps_uninstall_script || 'Preview unavailable'}
-                    </pre>
-                  </Paper>
+                  <PreviewBlock label="Detect" value={detail.detect_script} />
+                  <PreviewBlock label="Install / Remediate" value={detail.ps_script} />
+                  <PreviewBlock label="Uninstall" value={detail.ps_uninstall_script} />
                 </Stack>
               ) : (
                 <Text c="dimmed">Preview unavailable</Text>
@@ -411,6 +627,44 @@ function SoftwareDetailPane({
   )
 }
 
+function ScriptDetailMeta({ item }: { item: ScriptLibraryListItem }) {
+  const { handleCopy, labelFor } = useCopyFeedback()
+  return (
+    <Stack gap={2}>
+      <Group gap={6}>
+        <Text size="sm" c="dimmed">
+          ID: {item.id}
+        </Text>
+        <Tooltip label={labelFor(`${item.id}-script-id`)} withArrow>
+          <ActionIcon
+            variant="subtle"
+            size="sm"
+            onClick={() => handleCopy(`${item.id}-script-id`, item.id)}
+            aria-label="Copy ID"
+          >
+            <IconCopy size={14} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+      <Group gap={6}>
+        <Text size="sm" c="dimmed">
+          SHA: {shortSha(item.sha256)}
+        </Text>
+        <Tooltip label={labelFor(`${item.id}-script-sha`)} withArrow>
+          <ActionIcon
+            variant="subtle"
+            size="sm"
+            onClick={() => handleCopy(`${item.id}-script-sha`, item.sha256)}
+            aria-label="Copy SHA"
+          >
+            <IconCopy size={14} />
+          </ActionIcon>
+        </Tooltip>
+      </Group>
+    </Stack>
+  )
+}
+
 function ScriptDetailPane({
   item,
   detail,
@@ -445,9 +699,7 @@ function ScriptDetailPane({
                 <Badge variant="light">{displayResourceType(`script.${item.language || 'script'}`)}</Badge>
                 <Badge color={item.scope === 'tenant' ? 'blue' : 'gray'}>{item.scope}</Badge>
               </Group>
-              <Text size="sm" c="dimmed">
-                SHA: {shortSha(item.sha256)}
-              </Text>
+              <ScriptDetailMeta item={item} />
             </Stack>
           </Group>
 
@@ -465,12 +717,7 @@ function ScriptDetailPane({
                   {detail.description}
                 </Text>
               ) : null}
-              <Text fw={600} size="sm">
-                Body
-              </Text>
-              <Paper withBorder p="sm">
-                <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{detail.body || 'Preview unavailable'}</pre>
-              </Paper>
+              <PreviewBlock label="Body" value={detail.body} />
             </Stack>
           ) : (
             <Text c="dimmed">Preview unavailable</Text>
@@ -513,8 +760,12 @@ export default function SoftwareLibraryPicker({
   const [activeTab, setActiveTab] = useState<'software' | 'scripts'>('software')
   const [softwareSearch, setSoftwareSearch] = useState('')
   const [scriptSearch, setScriptSearch] = useState('')
-  const [debouncedSoftwareSearch] = useDebouncedValue(softwareSearch, 250)
-  const [debouncedScriptSearch] = useDebouncedValue(scriptSearch, 250)
+  const [debouncedSoftwareSearch] = useDebouncedValue(softwareSearch, 350)
+  const [debouncedScriptSearch] = useDebouncedValue(scriptSearch, 350)
+  const [softwareLimit] = useState(50)
+  const [softwareOffset, setSoftwareOffset] = useState(0)
+  const [scriptLimit] = useState(50)
+  const [scriptOffset, setScriptOffset] = useState(0)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedScriptId, setSelectedScriptId] = useState<string | null>(null)
   const [ensure, setEnsure] = useState<'present' | 'absent'>('present')
@@ -527,14 +778,16 @@ export default function SoftwareLibraryPicker({
     isError: listIsError,
     error: listError
   } = useQuery({
-    queryKey: ['software-library-picker', debouncedSoftwareSearch],
+    queryKey: ['software-library-picker', debouncedSoftwareSearch, softwareLimit, softwareOffset],
     queryFn: async () => {
       const session = loadSession()
       const queries: Promise<{ items: SoftwareLibraryListItem[] }>[] = [
-        api.listGlobalSoftwareLibrary({ q: debouncedSoftwareSearch, limit: 50, offset: 0 })
+        api.listGlobalSoftwareLibrary({ q: debouncedSoftwareSearch, limit: softwareLimit, offset: softwareOffset })
       ]
       if (session?.tenantId) {
-        queries.unshift(api.listTenantSoftwareLibrary({ q: debouncedSoftwareSearch, limit: 50, offset: 0 }))
+        queries.unshift(
+          api.listTenantSoftwareLibrary({ q: debouncedSoftwareSearch, limit: softwareLimit, offset: softwareOffset })
+        )
       }
       const [tenantResp, globalResp] = session?.tenantId ? await Promise.all(queries) : [null, await queries[0]]
 
@@ -553,12 +806,12 @@ export default function SoftwareLibraryPicker({
     isError: scriptIsError,
     error: scriptError
   } = useQuery({
-    queryKey: ['script-library-picker', debouncedScriptSearch],
+    queryKey: ['script-library-picker', debouncedScriptSearch, scriptLimit, scriptOffset],
     queryFn: async () => {
       const resp = await api.listScriptLibraryItems({
         q: debouncedScriptSearch,
-        limit: 50,
-        offset: 0,
+        limit: scriptLimit,
+        offset: scriptOffset,
         include_inactive: true
       })
       const items = resp?.items || []
@@ -705,7 +958,14 @@ export default function SoftwareLibraryPicker({
     <>
       <Modal opened={opened} onClose={onClose} title="Software & Script Library" size="xl" padding="lg">
         <Stack gap="md">
-          <Tabs value={activeTab} onChange={(value) => setActiveTab(value as 'software' | 'scripts')}>
+          <Tabs
+            value={activeTab}
+            onChange={(value) => {
+              setActiveTab(value as 'software' | 'scripts')
+              setSoftwareOffset(0)
+              setScriptOffset(0)
+            }}
+          >
             <Tabs.List>
               <Tabs.Tab value="software">Software</Tabs.Tab>
               <Tabs.Tab value="scripts">Scripts</Tabs.Tab>
@@ -721,7 +981,14 @@ export default function SoftwareLibraryPicker({
                   selectedId={selectedId}
                   onSelect={(id) => setSelectedId(id)}
                   search={softwareSearch}
-                  onSearchChange={setSoftwareSearch}
+                  onSearchChange={(value) => {
+                    setSoftwareSearch(value)
+                    setSoftwareOffset(0)
+                  }}
+                  canPrev={softwareOffset > 0}
+                  canNext={items.length >= softwareLimit}
+                  onPrev={() => setSoftwareOffset((value) => Math.max(0, value - softwareLimit))}
+                  onNext={() => setSoftwareOffset((value) => value + softwareLimit)}
                 />
                 <SoftwareDetailPane
                   item={selectedItem}
@@ -750,7 +1017,14 @@ export default function SoftwareLibraryPicker({
                   selectedId={selectedScriptId}
                   onSelect={(id) => setSelectedScriptId(id)}
                   search={scriptSearch}
-                  onSearchChange={setScriptSearch}
+                  onSearchChange={(value) => {
+                    setScriptSearch(value)
+                    setScriptOffset(0)
+                  }}
+                  canPrev={scriptOffset > 0}
+                  canNext={scriptItems.length >= scriptLimit}
+                  onPrev={() => setScriptOffset((value) => Math.max(0, value - scriptLimit))}
+                  onNext={() => setScriptOffset((value) => value + scriptLimit)}
                 />
                 <ScriptDetailPane
                   item={selectedScript}

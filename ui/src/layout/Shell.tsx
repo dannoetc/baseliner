@@ -175,6 +175,14 @@ function normalizeSearchResults(data: any): SearchResult[] {
   return results
 }
 
+function scoreSearchResult(result: SearchResult, query: string) {
+  const label = result.label.toLowerCase()
+  if (label === query) return 0
+  if (label.startsWith(query)) return 1
+  if (label.includes(query)) return 2
+  return 3
+}
+
 export default function Shell() {
   const isMobile = useMediaQuery('(max-width: 768px)')
   const location = useLocation()
@@ -320,7 +328,18 @@ export default function Shell() {
       }
 
       if (active) {
-        setSearchResults(results.slice(0, 12))
+        const query = trimmed.toLowerCase()
+        const filtered = results.filter((result) => result.label.toLowerCase().includes(query))
+        const unique = new Map<string, SearchResult>()
+        filtered.forEach((result) => {
+          unique.set(`${result.kind}-${result.id}`, result)
+        })
+        const sorted = Array.from(unique.values()).sort((a, b) => {
+          const scoreDiff = scoreSearchResult(a, query) - scoreSearchResult(b, query)
+          if (scoreDiff !== 0) return scoreDiff
+          return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+        })
+        setSearchResults(sorted.slice(0, 12))
         setSearchLoading(false)
       }
     }, 300)
