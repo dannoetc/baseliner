@@ -89,6 +89,7 @@ export type SoftwareLibraryListItem = {
   id: string
   name: string
   kind?: string
+  sha256?: string
   sha256_detect?: string
   sha256_install?: string
   sha256_uninstall?: string
