@@ -88,6 +88,7 @@ export type SoftwareLibraryListItem = {
   // Legacy/list fields
   id: string
   name: string
+  description?: string | null
   kind?: string
   sha256_detect?: string
   sha256_install?: string
