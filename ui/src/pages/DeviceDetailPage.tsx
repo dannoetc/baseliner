@@ -11,17 +11,17 @@ export default function DeviceDetailPage() {
     queryFn: () => api.deviceDebug(deviceId!)
   })
 
+  useEffect(() => {
+    if (q.data?.detail !== undefined) {
+      console.debug('Device debug detail', q.data.detail)
+    }
+  }, [q.data?.detail])
+
   if (q.isLoading) return <div>Loading…</div>
   if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
   const data = q.data
   const healthUnavailable = data?.health === null
-
-  useEffect(() => {
-    if (data?.detail !== undefined) {
-      console.debug('Device debug detail', data.detail)
-    }
-  }, [data?.detail])
 
   return (
     <div>
