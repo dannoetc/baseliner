@@ -111,6 +111,11 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
 
   const isEdit = !!form.id
 
+  const nameMissing = !form.name.trim()
+  const detectMissing = form.source_type === 'powershell' && !form.detect_script.trim()
+  const installMissing = form.source_type === 'powershell' && !form.ps_script.trim()
+  const wingetIdMissing = form.source_type === 'winget' && !form.winget_id.trim()
+
   const isValid = useMemo(() => {
     if (!form.name.trim()) return false
     if (form.source_type === 'powershell') {
@@ -174,7 +179,15 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
   const title = isEdit ? 'Edit library item' : 'Add library item'
 
   return (
-    <Modal opened={opened} onClose={handleClose} title={title} size="lg" padding="lg" centered>
+    <Modal
+      opened={opened}
+      onClose={handleClose}
+      title={title}
+      size="lg"
+      padding="lg"
+      centered
+      styles={{ body: { overflow: 'visible' } }}
+    >
       <Stack gap="sm">
         <TextInput
           label="Name"
@@ -182,6 +195,11 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
           onChange={(e) => setForm((s) => ({ ...s, name: e.currentTarget.value }))}
           required
         />
+        {nameMissing ? (
+          <Text size="xs" c="red">
+            Name is required.
+          </Text>
+        ) : null}
 
         <Group grow>
           <TextInput
@@ -228,6 +246,11 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               onChange={(e) => setForm((s) => ({ ...s, detect_script: e.currentTarget.value }))}
               required
             />
+            {detectMissing ? (
+              <Text size="xs" c="red">
+                Detect script is required.
+              </Text>
+            ) : null}
             <Textarea
               label="Install script"
               minRows={4}
@@ -235,6 +258,11 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               onChange={(e) => setForm((s) => ({ ...s, ps_script: e.currentTarget.value }))}
               required
             />
+            {installMissing ? (
+              <Text size="xs" c="red">
+                Install script is required.
+              </Text>
+            ) : null}
             <Textarea
               label="Uninstall script (optional)"
               minRows={4}
@@ -250,6 +278,11 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               onChange={(e) => setForm((s) => ({ ...s, winget_id: e.currentTarget.value }))}
               required
             />
+            {wingetIdMissing ? (
+              <Text size="xs" c="red">
+                WinGet ID is required.
+              </Text>
+            ) : null}
             <Group grow>
               <TextInput
                 label="Source (optional)"
