@@ -7,7 +7,6 @@ Examples assume:
 ```bash
 export BASE="http://localhost:8000"
 export ADMIN_KEY="change-me-too"
-export BASELINER_BULK_SECRET_KEY="<fernet-key>"
 ```
 
 If using TLS overlay:
@@ -16,10 +15,19 @@ If using TLS overlay:
 export BASE="https://$BASELINER_DOMAIN"
 ```
 
+If creating bulk enroll tokens, export:
+
+```bash
+export BASELINER_BULK_SECRET_KEY="<fernet-key>"
+```
+
 ## Health
 
 ```bash
 curl -i "$BASE/health"
+curl -i "$BASE/healthz"
+curl -i "$BASE/readyz"
+curl -i "$BASE/version"
 ```
 
 ## Logs
@@ -27,6 +35,7 @@ curl -i "$BASE/health"
 ```bash
 docker compose logs -f --tail 200 api
 docker compose logs -f --tail 200 db
+docker compose logs -f --tail 200 ui
 ```
 
 TLS overlay:
@@ -135,7 +144,9 @@ Invoke-RestMethod -Headers $Headers -Method GET `
 ## Enroll a device (manual)
 
 ```bash
-curl -sS -X POST "$BASE/api/v1/enroll"   -H "Content-Type: application/json"   -d '{
+curl -sS -X POST "$BASE/api/v1/enroll" \
+  -H "Content-Type: application/json" \
+  -d '{
     "enroll_token": "'"$ENROLL_TOKEN"'",
     "device_key": "DESKTOP-FTVVO4A",
     "hostname": "DESKTOP-FTVVO4A",

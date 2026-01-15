@@ -8,6 +8,7 @@ This is a practical list of the failures we’ve actually hit while deploying Ba
 
 ```bash
 docker compose logs -f --tail 200 api
+docker compose logs -f --tail 200 ui
 ```
 
 If using the nginx/certbot overlay:
@@ -27,6 +28,8 @@ docker exec baseliner-nginx nginx -t
 
 ```bash
 curl -i http://localhost:8000/health
+curl -i http://localhost:8000/readyz
+curl -i http://localhost:8000/version
 ```
 
 ---
@@ -110,8 +113,3 @@ Use this to correlate:
 - agent logs → API logs → run detail in admin
 
 ---
-
-## TODO
-
-- Add examples for “nginx 429 vs API 429” identification
-- Add a short section on support bundle contents (agent-side)

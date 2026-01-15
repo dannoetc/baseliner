@@ -5,6 +5,7 @@ The Baseliner agent is a Windows-first MVP that:
 - Enrolls to the Baseliner server using a one-time enroll token
 - Fetches the device's effective policy, applies it, and posts a detailed run report (`run_kind=apply`)
 - Optionally posts lightweight **heartbeat** runs between applies (`run_kind=heartbeat`)
+- Polls for **device commands** and executes them on schedule
 
 ## Install and update (Windows)
 
@@ -46,7 +47,17 @@ pwsh -File .\Install-BaselinerAgent.ps1 `
   -Tags "env=dev,site=denver" `
   -IntervalSeconds 900 `
   -HeartbeatIntervalSeconds 60 `
-  -JitterSeconds 30
+  -JitterSeconds 60
+
+Bulk token enrollment (reusable tokens) uses `-BulkTokenId` + `-BulkSecret` instead of `-EnrollToken`:
+
+```powershell
+pwsh -File .\Install-BaselinerAgent.ps1 `
+  -ServerUrl "http://localhost:8000" `
+  -BulkTokenId "<bulk-token-id>" `
+  -BulkSecret "<bulk-secret>" `
+  -DeviceKey $env:COMPUTERNAME
+```
 ```
 
 By default this installs:
@@ -65,6 +76,7 @@ The cadence is controlled by `C:\\ProgramData\\Baseliner\\agent.toml`:
 
 - `poll_interval_seconds` (apply cadence)
 - `heartbeat_interval_seconds` (set `0` to disable)
+- `command_poll_interval_seconds` (device command poll interval)
 - `jitter_seconds` (also used as a one-time startup jitter)
 
 To change the schedule:
@@ -90,6 +102,9 @@ Default locations:
 - Health file: `C:\\ProgramData\\Baseliner\\health.json`
 
 The agent supports overriding configuration via environment variables; see `docs\\reference\\configuration.md`.
+
+Tenant-aware deployments can set `tenant_id` in `agent.toml` (or `BASELINER_TENANT_ID`)
+to enroll into a specific tenant.
 
 ## Running manually
 
@@ -145,3 +160,13 @@ $Cfg = Join-Path $State "agent.toml"
 ```
 
 The command prints the created zip path.
+
+## Script and software library resolution
+
+When policies reference `script_library` or `software.library_item` resources, the agent resolves
+script bodies on-demand using device auth:
+
+- `GET /api/v1/device/script-library/{item_id}/body`
+- `GET /api/v1/device/software-library/items/{item_id}/script?kind=<kind>`
+
+Resolved scripts are cached locally with ETags to minimize network traffic.

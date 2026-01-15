@@ -9,7 +9,8 @@ Docs for deploying and operating Baseliner.
 - **Runbook**: `runbook.md`
 - **Database operations** (backups, migrations, downgrade policy): `database.md`
 
-## TODO
+## Notes
 
-- Document recommended nginx/app rate limit defaults for small/medium fleets
-- Document proxy/LB setups (real IP header + trusted CIDRs)
+- The nginx overlay can terminate TLS for both **UI** and **API** hostnames.
+- App-layer rate limiting is enabled by default; nginx rate limiting is optional and
+  configured via environment variables in the overlay.

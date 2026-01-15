@@ -7,17 +7,55 @@ Baseliner is configured primarily via environment variables. In dev, we typicall
 
 These values are loaded by the server settings object (`server/src/baseliner_server/core/config.py`).
 
-### Required
+### Core secrets
 
 - `DATABASE_URL`
   SQLAlchemy DB URL. Example (docker compose):
   `postgresql+psycopg://baseliner:baseliner@db:5432/baseliner`
-
 - `BASELINER_ADMIN_KEY`
-  Admin API key. Sent as the `X-Admin-Key` header for all `/api/v1/admin/*` routes.
-
+  Admin API key. Sent as the `X-Admin-Key` header for admin routes.
 - `BASELINER_TOKEN_PEPPER`
-  Secret “pepper” used when hashing tokens (enroll tokens + device tokens). **Treat like a password**.
+  Secret pepper used when hashing enroll + device tokens.
+- `SERVICE_API_KEY_PEPPER`
+  Secret pepper used for service API keys.
+- `BASELINER_BULK_SECRET_KEY` (optional)
+  Fernet key required for bulk enroll token creation/rotation.
+
+### Operational toggles
+
+- `PUBLIC_BASE_URL` (optional): override public URL advertised to agents/installers.
+- `READYZ_REQUIRE_DB` (default `true`)
+- `READYZ_REQUIRE_ALEMBIC` (default `true`)
+- `METRICS_ENABLED` (default `false`): enables `/metrics`.
+- `ENFORCE_DEVICE_KEY_UNIQUENESS` (default `false`): block enroll if device_key already exists.
+
+### CORS (browser UI)
+
+- `CORS_ALLOWED_ORIGINS` (comma-separated list)
+- `CORS_ALLOW_ALL` (default `false`)
+
+### Request hardening (app layer)
+
+- `MAX_REQUEST_BODY_BYTES_DEFAULT`
+- `MAX_REQUEST_BODY_BYTES_DEVICE_REPORTS`
+- `RATE_LIMIT_ENABLED`
+- `RATE_LIMIT_REPORTS_PER_MINUTE`
+- `RATE_LIMIT_REPORTS_BURST`
+- `RATE_LIMIT_REPORTS_IP_PER_MINUTE`
+- `RATE_LIMIT_REPORTS_IP_BURST`
+
+### OIDC (optional)
+
+- `OIDC_ENABLED`
+- `OIDC_REQUIRED_FOR_ADMIN`
+- `ALLOW_ADMIN_KEYS_WITH_OIDC`
+- `OIDC_ISSUER`
+- `OIDC_AUDIENCE`
+- `OIDC_JWKS_URL`
+- `OIDC_DISCOVERY_URL`
+- `OIDC_TENANT_HEADER` (default `X-Baseliner-Tenant`)
+- `OIDC_JWKS_CACHE_SECONDS`
+- `OIDC_CLOCK_SKEW_SECONDS`
 
 ### Tooling convenience
 
@@ -31,6 +69,7 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 DATABASE_URL=postgresql+psycopg://baseliner:baseliner@db:5432/baseliner
 BASELINER_ADMIN_KEY=change-me-too
 BASELINER_TOKEN_PEPPER=change-me-too
+SERVICE_API_KEY_PEPPER=change-me-too
 ```
 
 ## Agent (Windows)
@@ -44,20 +83,24 @@ The agent reads configuration from (lowest precedence to highest):
 
 ### Agent config file keys (`agent.toml`)
 
-These are parsed by `agent/src/baseliner_agent/config.py`.
+These are parsed by `agent/src/baseliner_agent/config.py`. Both top-level keys and a `[agent]`
+table are supported.
 
 - `server_url` (string)
 - `enroll_token` (string, optional; usually only used for initial enrollment)
+- `bulk_token_id` / `bulk_secret` (strings, optional; derive enroll token)
+- `tenant_id` (string, optional)
 
 **Run-loop scheduling**
 
 - `poll_interval_seconds` (int; apply cadence)
 - `heartbeat_interval_seconds` (int; set `0` to disable)
+- `command_poll_interval_seconds` (int; device command poll cadence)
 - `jitter_seconds` (int; random 0..jitter sleep used at startup and between cycles)
 
 Other:
 
-- `log_level` (string; currently informational)
+- `log_level` (string)
 - `tags` (table/dict of key/value pairs)
 - `state_dir` (string; defaults to `C:\ProgramData\Baseliner`)
 - `winget_path` (string; optional override for `winget.exe` when running as SYSTEM)
@@ -68,6 +111,7 @@ Example:
 server_url = "https://api.example.com"
 poll_interval_seconds = 900
 heartbeat_interval_seconds = 60
+command_poll_interval_seconds = 15
 jitter_seconds = 30
 log_level = "info"
 
@@ -82,8 +126,12 @@ These override config file values when set:
 
 - `BASELINER_SERVER_URL`
 - `BASELINER_ENROLL_TOKEN`
+- `BASELINER_BULK_TOKEN_ID`
+- `BASELINER_BULK_SECRET`
+- `BASELINER_TENANT_ID`
 - `BASELINER_POLL_INTERVAL_SECONDS`
 - `BASELINER_HEARTBEAT_INTERVAL_SECONDS`
+- `BASELINER_COMMAND_POLL_INTERVAL_SECONDS`
 - `BASELINER_JITTER_SECONDS`
 - `BASELINER_LOG_LEVEL`
 - `BASELINER_STATE_DIR`
@@ -96,7 +144,8 @@ The agent also supports:
 
 ### Scheduling knobs
 
-When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the Scheduled Task runs a **single long-lived**:
+When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the Scheduled Task runs a
+**single long-lived** process:
 
 - `baseliner-agent run-loop`
 
@@ -104,6 +153,7 @@ The cadence is controlled by `agent.toml`:
 
 - `poll_interval_seconds`
 - `heartbeat_interval_seconds`
+- `command_poll_interval_seconds`
 - `jitter_seconds`
 
 To change the cadence:
@@ -117,9 +167,10 @@ When using `docker-compose.nginx-certbot.yml`:
 
 ### Required
 
+- `BASELINER_UI_DOMAIN`
+  UI DNS name (e.g. `ui.example.com`).
 - `BASELINER_DOMAIN`
-  Public DNS name (e.g. `api.example.com`).
-
+  API DNS name (e.g. `api.example.com`).
 - `CERTBOT_EMAIL`
   Email for Let’s Encrypt registration / expiry notices.
 
