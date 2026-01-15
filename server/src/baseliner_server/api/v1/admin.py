@@ -4295,7 +4295,7 @@ def debug_device_bundle(
             duration_ms=duration_ms,
         )
 
-    from baseliner_server.schemas.admin_list import DeviceHealth
+    from baseliner_server.schemas.admin_list import DeviceHealth, RunSummaryLite
 
     # Health summary (align with /admin/devices list semantics).
     now = datetime.now(timezone.utc)
@@ -4363,6 +4363,20 @@ def debug_device_bundle(
             reason=reason,
         )
 
+    last_run_lite: RunSummaryLite | None = None
+    if last_run_summary is not None:
+        last_run_lite = RunSummaryLite(
+            id=last_run_summary.id,
+            correlation_id=last_run_summary.correlation_id,
+            kind=last_run_summary.summary.get("run_kind"),
+            started_at=last_run_summary.started_at,
+            ended_at=last_run_summary.ended_at,
+            status=last_run_summary.status,
+            agent_version=last_run_summary.agent_version,
+            effective_policy_hash=last_run_summary.effective_policy_hash,
+            summary=last_run_summary.summary or {},
+        )
+
     device_summary = DeviceSummary(
         id=str(device.id),
         device_key=device.device_key,
@@ -4379,6 +4393,7 @@ def debug_device_bundle(
         enrolled_at=device.enrolled_at,
         last_seen_at=device.last_seen_at,
         tags=device.tags or {},
+        last_run=last_run_lite,
         health=health_obj,
     )
 
