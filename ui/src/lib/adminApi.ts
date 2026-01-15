@@ -4,13 +4,18 @@ import type { DeviceListResponse, PolicyListResponse } from "./adminTypes";
 export type AdminScope = "tenant_admin" | "superadmin" | string;
 
 export interface AdminWhoAmI {
-  user_id: string;
-  email: string;
   tenant_id: string;
-  scope: AdminScope;
-  created_at?: string | null;
-  revoked_at?: string | null;
-  note?: string | null;
+  effective_tenant_id: string;
+  requested_tenant_id?: string | null;
+  tenant_mismatch?: boolean;
+  admin_key: {
+    id: string;
+    tenant_id: string;
+    scope: AdminScope;
+    created_at: string;
+    revoked_at?: string | null;
+    note?: string | null;
+  };
 }
 
 export interface TenantSummary {

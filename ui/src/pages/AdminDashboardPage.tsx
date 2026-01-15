@@ -51,7 +51,7 @@ export default function AdminDashboardPage() {
     staleTime: 30_000,
   });
 
-  const isSuperadmin = (whoamiQ.data?.scope ?? "") === "superadmin";
+  const isSuperadmin = (whoamiQ.data?.admin_key?.scope ?? "") === "superadmin";
 
   const tenantsQ = useQuery({
     queryKey: ["admin", "tenants"],
@@ -121,8 +121,8 @@ export default function AdminDashboardPage() {
     return (
       <Box p="lg">
         <Alert title="Superadmin scope required" color="red">
-          Your admin key scope is <Code>{String(whoamiQ.data?.scope ?? "unknown")}</Code>. This console currently targets{" "}
-          <Code>superadmin</Code> keys.
+          Your admin key scope is <Code>{String(whoamiQ.data?.admin_key?.scope ?? "unknown")}</Code>. This console currently
+          targets <Code>superadmin</Code> keys.
         </Alert>
       </Box>
     );
@@ -135,7 +135,8 @@ export default function AdminDashboardPage() {
           <Stack gap={2}>
             <Title order={2}>Superadmin Console</Title>
             <Text c="dimmed">
-              Logged in as <b>{whoamiQ.data?.email}</b> • scope <Badge variant="light">superadmin</Badge>
+              Admin key <Code>{whoamiQ.data?.admin_key?.id ?? "unknown"}</Code> • scope{" "}
+              <Badge variant="light">superadmin</Badge>
             </Text>
           </Stack>
 
