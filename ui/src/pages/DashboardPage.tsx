@@ -21,7 +21,12 @@ import {
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
-import { api, type ApiError } from '../lib/api'
+import {
+  api,
+  DEFAULT_DEVICE_LIMIT,
+  fetchDevicesWithFallback,
+  type ApiError,
+} from '../lib/api'
 
 
 ChartJS.register(
@@ -498,26 +503,16 @@ export default function DashboardPage() {
   const [devices, setDevices] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [deviceLoadError, setDeviceLoadError] = useState('')
 
   useEffect(() => {
     let active = true
 
     const loadData = async () => {
       setLoading(true)
-      const devicesPromise = (async () => {
-        try {
-          return await api.listDevices({ limit: 1000, include_health: true })
-        } catch (err) {
-          const apiErr = err as ApiError
-          if (apiErr?.status === 422) {
-            return api.listDevices({ limit: 1000 })
-          }
-          throw err
-        }
-      })()
-
+      setDeviceLoadError('')
       const [devicesResult, runsResult] = await Promise.allSettled([
-        devicesPromise,
+        fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
         api.listRuns({ limit: 30 }),
       ])
 
@@ -526,7 +521,9 @@ export default function DashboardPage() {
       if (devicesResult.status === 'fulfilled') {
         setDevices(devicesResult.value?.items || [])
       } else {
-        console.error('Failed to load devices', devicesResult.reason)
+        const err = devicesResult.reason as ApiError
+        console.error('Failed to load devices', err, err?.detail)
+        setDeviceLoadError('Unable to load devices. Please try again.')
         setDevices([])
       }
 
@@ -555,32 +552,45 @@ export default function DashboardPage() {
     let healthy = 0
 
     devices.forEach((device) => {
-      const status = normalizeStatus(device?.health?.status || device?.status)
-      if (['ok', 'healthy', 'online'].includes(status)) {
+      const status = normalizeStatus(device?.health?.status)
+      if (status === 'ok') {
         online += 1
         healthy += 1
-      } else if (['stale', 'offline'].includes(status)) {
-        stale += 1
-      } else if (status) {
-        unhealthy += 1
       }
+      if (device?.health?.stale) stale += 1
+      if (device?.health && status && status !== 'ok') unhealthy += 1
     })
 
     return { total, online, stale, unhealthy, healthy }
   }, [devices])
 
+  const hasHealthData = useMemo(
+    () => devices.some((device) => device?.health),
+    [devices]
+  )
+  const deviceNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    devices.forEach((device) => {
+      if (device?.id) {
+        map.set(device.id, device.hostname || device.device_key || device.id)
+      }
+    })
+    return map
+  }, [devices])
+
   const attentionRows = useMemo<AttentionRow[]>(() => {
+    if (!hasHealthData) return []
     const rows: AttentionRow[] = []
     devices.forEach((device: any) => {
-      const status = normalizeStatus(device?.health?.status || device?.status)
-      const isStale = ['stale', 'offline'].includes(status)
-      const isOk = ['ok', 'healthy', 'online'].includes(status)
+      const status = normalizeStatus(device?.health?.status)
+      const isStale = Boolean(device?.health?.stale)
+      const isOk = status === 'ok'
       const needsAttention = !isOk || isStale
       if (!needsAttention) return
 
       let severity: Severity = 'Info'
       if (['critical', 'unhealthy', 'error', 'failed'].includes(status)) severity = 'Critical'
-      else if (['warning', 'stale', 'offline'].includes(status)) severity = 'Warning'
+      else if (['warning'].includes(status) || isStale) severity = 'Warning'
 
       rows.push({
         pill: severity === 'Critical' ? 1 : severity === 'Warning' ? 2 : 3,
@@ -592,24 +602,37 @@ export default function DashboardPage() {
     })
 
     return rows.slice(0, 6)
-  }, [devices])
+  }, [devices, hasHealthData])
 
   const runRows = useMemo<RunRow[]>(() => {
-    const sorted = [...runs].sort((a, b) => {
+    const filteredRuns = runs.filter((run: any) => {
+      const kind = String(run?.kind || run?.summary?.kind || '').toLowerCase()
+      return kind !== 'heartbeat'
+    })
+    const sorted = [...filteredRuns].sort((a, b) => {
       const aTime = new Date(a?.started_at || 0).getTime()
       const bTime = new Date(b?.started_at || 0).getTime()
       return bTime - aTime
     })
 
-    return sorted.slice(0, 4).map((run: any) => ({
-      id: run.id,
-      host: run.device_hostname || run.hostname || run.device_id || run.id,
-      os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
-      status: resolveRunStatus(run),
-      time: formatRelativeTime(run.started_at),
-      duration: formatDuration(run.started_at, run.ended_at),
-    }))
-  }, [runs])
+    return sorted.slice(0, 4).map((run: any) => {
+      const status = resolveRunStatus(run)
+      const normalizedStatus = status === 'successful' ? 'success' : status
+      return {
+        id: run.id,
+        host:
+          run.device_hostname ||
+          run.hostname ||
+          (run.device_id ? deviceNameById.get(run.device_id) : '') ||
+          run.device_id ||
+          run.id,
+        os: [run.device_os, run.device_os_version].filter(Boolean).join(' ') || '—',
+        status: normalizedStatus,
+        time: formatRelativeTime(run.started_at),
+        duration: formatDuration(run.started_at, run.ended_at),
+      }
+    })
+  }, [runs, deviceNameById])
 
   const overviewData = useMemo(() => {
     const days = Array.from({ length: 14 }, (_, idx) => {
@@ -655,7 +678,7 @@ export default function DashboardPage() {
     return sorted[0]
   }, [runs])
 
-  const complianceValue = deviceHealthSummary.total
+  const complianceValue = hasHealthData && deviceHealthSummary.total
     ? `${Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100)}%`
     : '—'
 
@@ -670,14 +693,24 @@ export default function DashboardPage() {
           tone="devices"
           title="Devices"
           value={loading ? '—' : String(deviceHealthSummary.total)}
-          subtitle={loading ? 'Loading device health...' : `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`}
+          subtitle={
+            loading
+              ? 'Loading device health...'
+              : hasHealthData
+                ? `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`
+                : 'Health data unavailable'
+          }
           right={<SparkArea />}
         />
 
         <KpiCard
           title="Compliance"
           value={complianceValue}
-          subtitle={deviceHealthSummary.total ? `${deviceHealthSummary.healthy} healthy devices` : 'No devices yet'}
+          subtitle={
+            hasHealthData && deviceHealthSummary.total
+              ? `${deviceHealthSummary.healthy} healthy devices`
+              : 'No health data available'
+          }
           subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
           right={<MiniRing labelValue={complianceValue} variant="compliance" />}
         />
@@ -693,7 +726,13 @@ export default function DashboardPage() {
         <KpiCard
           title="Drift"
           value={String(driftValue)}
-          subtitle={deviceHealthSummary.stale ? `${deviceHealthSummary.stale} stale devices` : 'No drift reported'}
+          subtitle={
+            hasHealthData
+              ? deviceHealthSummary.stale
+                ? `${deviceHealthSummary.stale} stale devices`
+                : 'No drift reported'
+              : 'No health data available'
+          }
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
           right={<MiniRing labelValue="91%" variant="drift" />}
         />
@@ -750,7 +789,13 @@ export default function DashboardPage() {
                         <Table.Tr>
                           <Table.Td colSpan={4}>
                             <Text size="sm" c="dimmed">
-                              {loading ? 'Loading devices...' : 'No devices need attention.'}
+                              {loading
+                                ? 'Loading devices...'
+                                : deviceLoadError
+                                  ? deviceLoadError
+                                  : hasHealthData
+                                    ? 'No devices need attention.'
+                                    : 'Device health details unavailable — showing general device list.'}
                             </Text>
                           </Table.Td>
                         </Table.Tr>
@@ -813,7 +858,7 @@ export default function DashboardPage() {
           <Card bg="gray.0" radius="md" shadow="sm" withBorder>
             <Group justify="space-between" mb="sm" wrap="nowrap">
               <Text fw={700} size="lg">Recent Runs</Text>
-              <ViewAllButton to="/runs">View all ›</ViewAllButton>
+              <ViewAllButton to="/logs?tab=runs">View all ›</ViewAllButton>
             </Group>
 
             <Table

@@ -23,6 +23,7 @@ compose() {
   DOCKER_CONFIG="${DOCKER_CONFIG}" docker compose --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "$@"
 }
 
+# ===== small helpers / existing behavior for status/logs =====
 if [[ ${1-} == "--status" ]]; then
   compose ps
   exit 0
@@ -34,6 +35,69 @@ if [[ ${1-} == "--logs" ]]; then
   exit 0
 fi
 
+# ===== new: argument parsing for clean / rebuild =====
+CLEAN_ONLY=0
+REBUILD=0
+WIPE_VOLUMES=0
+
+# Support combined flags, e.g. ./deploy_baseliner.sh --rebuild --wipe-volumes
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --clean-only) CLEAN_ONLY=1; shift ;;
+    --rebuild)    REBUILD=1; shift ;;
+    --wipe-volumes) WIPE_VOLUMES=1; shift ;;
+    --status|--logs)
+      # handled above; break so we don't consume them
+      break
+      ;;
+    *) 
+      # unknown/positional; break so main flow can proceed
+      break
+      ;;
+  esac
+done
+
+# ===== new functions for cleaning / rebuilding =====
+clean_images() {
+  echo "[INFO] Stopping and removing compose-managed containers and images."
+  if [[ "${WIPE_VOLUMES}" -eq 1 ]]; then
+    echo "[WARN] --wipe-volumes specified: volumes WILL be removed (this may delete DB/data)."
+    compose down --rmi all --volumes --remove-orphans || true
+  else
+    compose down --rmi all --remove-orphans || true
+  fi
+
+  echo "[INFO] Pruning builder cache (may free many GBs)."
+  docker builder prune --all --force || true
+
+  echo "[INFO] Pruning dangling images."
+  docker image prune -f || true
+
+  echo "[OK] Clean step complete."
+}
+
+rebuild_images() {
+  echo "[INFO] Performing clean rebuild (remove images + build --no-cache)."
+  clean_images
+
+  echo "[INFO] Building images (no cache) for api, ui, and nginx."
+  # build explicitly the app images; keep the same compose set so overrides apply
+  compose build --no-cache api ui nginx
+  echo "[OK] Build complete."
+}
+
+# If user just wanted to clean, do it and exit
+if [[ "${CLEAN_ONLY}" -eq 1 && "${REBUILD}" -eq 0 ]]; then
+  clean_images
+  exit 0
+fi
+
+# If rebuild requested, perform it (and then proceed to start/migrate/readiness below)
+if [[ "${REBUILD}" -eq 1 ]]; then
+  rebuild_images
+fi
+
+# ===== existing script flow (pull/start/migrate/readiness) =====
 pull_core_images() {
   echo "[INFO] Pulling application images (IMAGE_TAG=${IMAGE_TAG})."
   compose pull api ui certbot db
@@ -86,9 +150,14 @@ print_summary() {
   fi
 }
 
-echo "[STEP] Pulling images."
-pull_core_images
-pull_nginx_image
+# If we did a rebuild earlier we already built; otherwise pull as before
+if [[ "${REBUILD}" -eq 0 ]]; then
+  echo "[STEP] Pulling images."
+  pull_core_images
+  pull_nginx_image
+else
+  echo "[STEP] Using images built by --rebuild."
+fi
 
 echo "[STEP] Starting services."
 compose up -d --remove-orphans
