@@ -10,7 +10,6 @@ import {
   Stack,
   Table,
   Text,
-  Textarea,
   TextInput,
   Title,
   Tooltip,
@@ -20,6 +19,7 @@ import { IconPencil, IconPlus, IconSearch, IconStar, IconStarFilled, IconTrash }
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ScriptLibraryItemDetail, ScriptLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
+import CodeEditor from '../components/CodeEditor'
 import ScriptLibraryEditorModal from '../components/scriptLibrary/ScriptLibraryEditorModal'
 
 function scopeLabel(scope: string) {
@@ -247,12 +247,13 @@ export default function ScriptLibraryPage() {
                 <Text size="sm" fw={600} mb={6}>
                   Body
                 </Text>
-                <Textarea
+                <CodeEditor
                   value={selectedItem.body ?? ''}
+                  onChange={() => {}}
                   readOnly
-                  minRows={14}
-                  autosize
-                  styles={{ input: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' } }}
+                  minHeight={320}
+                  ariaLabel="Script body"
+                  language="powershell"
                 />
               </div>
             </Stack>
