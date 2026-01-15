@@ -110,6 +110,28 @@ $Cfg = Join-Path $State "agent.toml"
 & $Exe --config $Cfg --state-dir $State health show
 ```
 
+### Health checks and forcing updates
+
+To inspect the current local health snapshot:
+
+```powershell
+& $Exe --config $Cfg --state-dir $State health show
+```
+
+To force an immediate apply run:
+
+```powershell
+& $Exe --config $Cfg --state-dir $State run-once --server "http://localhost:8000"
+```
+
+To force a heartbeat (without waiting for the default schedule), run a short-lived loop with a
+heartbeat interval:
+
+```powershell
+& $Exe --config $Cfg --state-dir $State run-loop --server "http://localhost:8000" `
+  --interval 3600 --heartbeat-interval 60 --jitter 0
+```
+
 ## Support bundle
 
 To collect troubleshooting artifacts (recent logs/state/redacted config) into a zip:
