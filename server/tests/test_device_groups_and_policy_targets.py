@@ -61,19 +61,19 @@ def test_device_group_crud_and_membership(client, db):
     tenant_id = DEFAULT_TENANT_ID
 
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups",
         json={"name": "eng", "description": "engineering"},
     )
     assert r.status_code == 200
     group_id = r.json()["id"]
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups")
     assert r.status_code == 200
     body = r.json()
     assert body["items"][0]["name"] == "eng"
 
     r = client.patch(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}",
         json={"name": "eng-updated", "description": "updated"},
     )
     assert r.status_code == 200
@@ -83,7 +83,7 @@ def test_device_group_crud_and_membership(client, db):
     db.commit()
 
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(dev.id)]},
     )
     assert r.status_code == 201
@@ -92,18 +92,18 @@ def test_device_group_crud_and_membership(client, db):
     assert created[0]["device_id"] == str(dev.id)
     assert created[0]["group_id"] == group_id
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert r.status_code == 200
     memberships = r.json()
     assert len(memberships) == 1
     assert memberships[0]["device_id"] == str(dev.id)
 
     r = client.delete(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships/{dev.id}",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{dev.id}",
     )
     assert r.status_code == 204
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert r.status_code == 200
     assert r.json() == []
 
@@ -119,14 +119,14 @@ def test_device_group_crud_and_membership(client, db):
     db.add(other_group)
     db.commit()
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{other_group.id}")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{other_group.id}")
     assert r.status_code == 404
 
-    r = client.delete(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}")
+    r = client.delete(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}")
     assert r.status_code == 200
     assert r.json()["id"] == group_id
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups")
     assert r.status_code == 200
     assert r.json()["items"] == []
 
@@ -134,7 +134,7 @@ def test_device_group_crud_and_membership(client, db):
 def test_device_group_members_endpoint_removed(client, db):
     tenant_id = DEFAULT_TENANT_ID
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups",
         json={"name": "obsolete", "description": None},
     )
     assert r.status_code == 200
@@ -143,17 +143,17 @@ def test_device_group_members_endpoint_removed(client, db):
     device = _create_device(db, key="MISSING-MEMBERS-ROUTE")
     db.commit()
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/members")
     assert r.status_code == 404
 
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/members",
         json={"device_ids": [str(device.id)]},
     )
     assert r.status_code == 404
 
     r = client.delete(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/members/{device.id}",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/members/{device.id}",
     )
     assert r.status_code == 404
 
@@ -161,7 +161,7 @@ def test_device_group_members_endpoint_removed(client, db):
 def test_device_group_membership_cross_tenant_rejected(client, db):
     tenant_id = DEFAULT_TENANT_ID
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups",
         json={"name": "cross-tenant", "description": None},
     )
     assert r.status_code == 200
@@ -172,12 +172,12 @@ def test_device_group_membership_cross_tenant_rejected(client, db):
     db.commit()
 
     r = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(other_device.id)]},
     )
     assert r.status_code == 404
 
-    r = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    r = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert r.status_code == 200
     assert r.json() == []
 

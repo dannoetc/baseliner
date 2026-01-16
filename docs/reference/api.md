@@ -73,7 +73,7 @@ Device command queueing:
 - `PUT /api/v1/admin/policies/{policy_id}`
 - `POST /api/v1/admin/assign-policy`
 - `GET /api/v1/admin/devices/{device_id}/assignments`
-- `GET /api/v1/admin/device-groups/{group_id}/assignments`
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments`
 - `DELETE /api/v1/admin/devices/{device_id}/assignments/{policy_id}`
 
 ### Runs + logs
