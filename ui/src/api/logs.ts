@@ -100,6 +100,7 @@ export function tailLogs(params: TailLogsParams, onEvent: (event: LogEvent[]) =>
 export async function exportLogs(params: LogsListParams = {}): Promise<Blob> {
   const s = loadSession()
   if (!s) throw new Error('Not logged in')
+  if (!s.adminKey) throw new Error('Admin key required to export logs')
 
   const headers = new Headers()
   headers.set('X-Admin-Key', s.adminKey)
@@ -107,7 +108,7 @@ export async function exportLogs(params: LogsListParams = {}): Promise<Blob> {
   headers.set('Accept', 'application/json')
 
   const url = `${s.apiBaseUrl.replace(/\/$/, '')}/api/v1/admin/logs/export${buildQueryString(params)}`
-  const resp = await fetch(url, { headers })
+  const resp = await fetch(url, { headers, credentials: 'include' })
   if (!resp.ok) {
     throw new Error(`Failed to export logs: ${resp.status}`)
   }
