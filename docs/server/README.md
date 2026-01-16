@@ -8,6 +8,13 @@ From the `server/` directory:
 alembic upgrade head
 ```
 
+## Health endpoints
+
+- `GET /health` — lightweight liveness
+- `GET /healthz` / `GET /livez` — liveness
+- `GET /readyz` — readiness (DB + Alembic checks)
+- `GET /version` — build metadata
+
 ## Tenancy (Phase 0)
 
 The server now has a `tenants` table and a required `tenant_id` column on core tables.

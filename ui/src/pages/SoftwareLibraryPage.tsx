@@ -16,7 +16,6 @@ import {
   Tabs,
   Text,
   TextInput,
-  Title,
   Tooltip
 } from '@mantine/core'
 import { IconCopy } from '@tabler/icons-react'
@@ -27,6 +26,7 @@ import { loadSession } from '../lib/auth'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 import PreviewModal from '../components/softwareLibrary/PreviewModal'
 import { displayResourceType } from '../lib/resourceDisplay'
+import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 
 function formatDate(v?: string | null) {
   if (!v) return '—'
@@ -61,7 +61,7 @@ function formatError(err: unknown): string {
 }
 
 function getPreferredSha(item?: SoftwareLibraryListItem | null) {
-  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || ''
+  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || item?.sha256 || ''
 }
 
 function PreviewBlock({
@@ -190,7 +190,11 @@ export default function SoftwareLibraryPage() {
     enabled: !!selectedId
   })
 
-  const detailSha = useMemo(() => getPreferredSha(detailQuery.data?.item || selectedItem), [detailQuery.data, selectedItem])
+  const detailItem = useMemo(
+    () => (detailQuery.data?.item as SoftwareLibraryListItem | undefined) || selectedItem,
+    [detailQuery.data, selectedItem]
+  )
+  const detailSha = useMemo(() => getPreferredSha(detailItem), [detailItem])
   const detailShaLabel = detailSha ? (detailSha.length > 12 ? `${detailSha.slice(0, 12)}…` : detailSha) : '—'
 
   const handleCopy = async (key: string, value?: string | null) => {
@@ -261,19 +265,11 @@ export default function SoftwareLibraryPage() {
 
   return (
     <Stack gap="md">
-      <Group justify="space-between" align="flex-start">
-        <Stack gap={2}>
-          <Title order={2}>Software & Script Library</Title>
-          <Text c="dimmed">
-            Manage reusable install/ensure items. Tenant items are private to the selected tenant; global items are
-            curated and shared.
-          </Text>
-        </Stack>
-
-        <Group gap="sm">
-          <Button onClick={openCreate}>Add item</Button>
-        </Group>
-      </Group>
+      <LibraryHeader
+        title="Software & Script Library"
+        subtitle="Manage reusable install/ensure items. Tenant items are private to the selected tenant; global items are curated and shared."
+        actions={<Button onClick={openCreate}>Add item</Button>}
+      />
 
       <Group gap="md" align="flex-start" wrap="nowrap">
         <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
@@ -386,54 +382,56 @@ export default function SoftwareLibraryPage() {
 
         <Card withBorder radius="md" style={{ width: 520, minWidth: 360 }}>
           <Stack gap="sm">
-            <Group justify="space-between" align="flex-start">
-              <Stack gap={2} style={{ flex: 1 }}>
-                <Title order={4}>{selectedItem?.name ?? 'Select an item'}</Title>
-                {selectedItem ? (
-                  <Stack gap={2}>
-                    <Group gap="xs">
-                      <Text size="sm" c="dimmed">
-                        ID: {selectedItem.id}
-                      </Text>
-                      <Tooltip label={copyLabel('detail-id')} withArrow>
-                        <ActionIcon
-                          variant="subtle"
-                          size="sm"
-                          onClick={() => handleCopy('detail-id', selectedItem.id)}
-                          aria-label="Copy ID"
-                        >
-                          <IconCopy size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                    <Group gap="xs">
-                      <Text size="sm" c="dimmed">
-                        SHA: {detailShaLabel}
-                      </Text>
-                      <Tooltip label={copyLabel('detail-sha')} withArrow>
-                        <ActionIcon
-                          variant="subtle"
-                          size="sm"
-                          onClick={() => handleCopy('detail-sha', detailSha)}
-                          aria-label="Copy SHA"
-                        >
-                          <IconCopy size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Stack>
-                ) : null}
+            <LibraryDetailHeader
+              title={selectedItem?.name ?? 'Select an item'}
+              subtitle={
+                selectedItem ? selectedItem.description || `ID: ${selectedItem.id}` : undefined
+              }
+              actions={
+                <Group gap="xs">
+                  <Button variant="default" onClick={openEdit} disabled={!selectedItem}>
+                    Edit
+                  </Button>
+                  <Button color="red" variant="light" onClick={requestDelete} disabled={!selectedItem}>
+                    Delete
+                  </Button>
+                </Group>
+              }
+            />
+            {selectedItem ? (
+              <Stack gap={2}>
+                <Group gap="xs">
+                  <Text size="sm" c="dimmed">
+                    ID: {selectedItem.id}
+                  </Text>
+                  <Tooltip label={copyLabel('detail-id')} withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={() => handleCopy('detail-id', selectedItem.id)}
+                      aria-label="Copy ID"
+                    >
+                      <IconCopy size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+                <Group gap="xs">
+                  <Text size="sm" c="dimmed">
+                    SHA: {detailShaLabel}
+                  </Text>
+                  <Tooltip label={copyLabel('detail-sha')} withArrow>
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={() => handleCopy('detail-sha', detailSha)}
+                      aria-label="Copy SHA"
+                    >
+                      <IconCopy size={14} />
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
               </Stack>
-
-              <Group gap="xs">
-                <Button variant="default" onClick={openEdit} disabled={!selectedItem}>
-                  Edit
-                </Button>
-                <Button color="red" variant="light" onClick={requestDelete} disabled={!selectedItem}>
-                  Delete
-                </Button>
-              </Group>
-            </Group>
+            ) : null}
 
             <Divider />
 

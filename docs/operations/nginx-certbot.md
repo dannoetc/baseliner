@@ -1,6 +1,7 @@
 ## Optional: Nginx + Let's Encrypt (certbot) TLS overlay
 
-This overlay exists for production-ish deployments where you want TLS termination in front of the FastAPI server.
+This overlay exists for production-ish deployments where you want TLS termination in front of the
+UI + API services.
 
 ### What it does
 
@@ -8,16 +9,18 @@ This overlay exists for production-ish deployments where you want TLS terminatio
   - This avoids the nginx crash-loop you get when nginx references LE cert files that don’t exist yet.
 - Certbot obtains/renews the real Let’s Encrypt certs under `/etc/letsencrypt`.
 - Nginx periodically re-renders config + reloads, switching to the LE cert once it exists.
+- The certificate uses `BASELINER_UI_DOMAIN` as the primary name and `BASELINER_DOMAIN` as a SAN.
 
 ### Required environment variables
 
+- `BASELINER_UI_DOMAIN=ui.example.com`
 - `BASELINER_DOMAIN=api.example.com`
 - `CERTBOT_EMAIL=you@example.com`
 
 ### Bring up
 
 ```bash
-BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
+BASELINER_UI_DOMAIN=ui.example.com BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
   docker compose -f docker-compose.yml -f docker-compose.nginx-certbot.yml up -d --build
 ```
 
@@ -35,6 +38,13 @@ curl -k -i https://$BASELINER_DOMAIN/health
 curl -i https://$BASELINER_DOMAIN/health
 ```
 
+Confirm UI routing via the UI hostname:
+
+```bash
+curl -i https://$BASELINER_UI_DOMAIN/
+curl -i https://$BASELINER_UI_DOMAIN/api/health
+```
+
 ---
 
 ## Optional: nginx edge limiting (limit_req + limit_conn)
@@ -46,7 +56,7 @@ This is defense-in-depth for overload protection. Baseliner also has **app-layer
 Enable:
 
 ```bash
-BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
+BASELINER_UI_DOMAIN=ui.example.com BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
 NGINX_LIMITS_ENABLED=true \
   docker compose -f docker-compose.yml -f docker-compose.nginx-certbot.yml up -d --build
 ```
@@ -61,7 +71,7 @@ NGINX_LIMIT_REQ_GENERAL_RATE="10r/s" \
 NGINX_LIMIT_REQ_GENERAL_BURST=40 \
 NGINX_LIMIT_CONN_REPORTS_PER_IP=10 \
 NGINX_LIMIT_CONN_GENERAL_PER_IP=50 \
-BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
+BASELINER_UI_DOMAIN=ui.example.com BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
   docker compose -f docker-compose.yml -f docker-compose.nginx-certbot.yml up -d --build
 ```
 
@@ -77,12 +87,22 @@ That breaks the usefulness of per-IP limiting and makes logs less informative.
 Enable (typical `X-Forwarded-For` case):
 
 ```bash
-BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
+BASELINER_UI_DOMAIN=ui.example.com BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
 NGINX_REALIP_ENABLED=true \
 NGINX_REALIP_HEADER="X-Forwarded-For" \
 # IMPORTANT: set this to your trusted proxies/LBs (the only IPs allowed to set the real client IP)
 NGINX_REALIP_TRUSTED_CIDRS="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16" \
   docker compose -f docker-compose.yml -f docker-compose.nginx-certbot.yml up -d --build
+
+## Optional: HTTP Strict Transport Security (HSTS)
+
+Enable HSTS headers:
+
+```bash
+BASELINER_UI_DOMAIN=ui.example.com BASELINER_DOMAIN=api.example.com CERTBOT_EMAIL=you@example.com \
+ENABLE_HSTS=true \
+  docker compose -f docker-compose.yml -f docker-compose.nginx-certbot.yml up -d --build
+```
 ```
 
 **Security gotcha:** `set_real_ip_from` is a trust list. If you set it too broad (e.g. `0.0.0.0/0`), any client can spoof their IP via headers.

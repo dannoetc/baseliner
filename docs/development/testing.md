@@ -1,13 +1,25 @@
 # Testing
 
-Placeholder for testing conventions.
+## Python (server + agent)
 
-## TODO
+From repo root:
 
-- Add standard commands:
-  - `ruff format --check .`
-  - `ruff check .`
-  - `mypy`
-  - `pytest`
-- Add a minimal “run just the server tests” recipe
-- Document how to run agent unit tests (if/when added)
+```bash
+ruff format --check .
+ruff check .
+mypy server/src agent/src
+pytest -q
+```
+
+To run only server tests:
+
+```bash
+pytest -q server/tests
+```
+
+## UI (optional)
+
+```bash
+cd ui
+npm test
+```

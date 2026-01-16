@@ -21,7 +21,7 @@ Restore requires an empty target database. Stop the API first to prevent writes,
 recreate the database (or restore to a fresh instance) before loading the dump.
 
 ```bash
-docker compose down api
+docker compose stop api
 docker compose exec -T db psql -U baseliner postgres -c "DROP DATABASE IF EXISTS baseliner;"
 docker compose exec -T db psql -U baseliner postgres -c "CREATE DATABASE baseliner;"
 cat baseliner-20240101-120000.sql | docker compose exec -T db psql -U baseliner baseliner
