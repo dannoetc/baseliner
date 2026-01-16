@@ -1,7 +1,7 @@
 import { AppLogo } from '../components/AppLogo'
 import { Link } from 'react-router-dom'
 import type { CSSProperties, ElementType } from 'react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useRef } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import {
   ActionIcon,
@@ -80,6 +80,10 @@ type SearchResult = {
   label: string
   description?: string
   kind: 'device' | 'policy'
+}
+
+function includesCI(haystack: string, needle: string) {
+  return haystack.toLowerCase().includes(needle.toLowerCase())
 }
 
 const navItems: NavItem[] = [
@@ -194,7 +198,7 @@ export default function Shell() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
-
+  const reqIdRef = useRef(0);
   const navBg = makeNavBackground(-HEADER_H)
   const NAV_W = 260;
   const NAV_W_COMPACT = 76;
@@ -269,6 +273,8 @@ export default function Shell() {
 
   useEffect(() => {
     const trimmed = searchQuery.trim()
+
+    // If empty, close dropdown + stop loading
     if (!trimmed) {
       setSearchResults([])
       setSearchError('')
@@ -276,80 +282,105 @@ export default function Shell() {
       return
     }
 
-    let active = true
+    const myReqId = ++reqIdRef.current
     setSearchLoading(true)
     setSearchError('')
 
-    const timeout = setTimeout(async () => {
+    const timeout = window.setTimeout(async () => {
       const results: SearchResult[] = []
+
       try {
         const data = await api.searchAdmin(trimmed)
         results.push(...normalizeSearchResults(data))
       } catch (err) {
         const apiErr = err as ApiError
+
+        // Fallback when search endpoint isn't implemented yet
         if (apiErr?.status === 404) {
           try {
             const [devicesResult, policiesResult] = await Promise.allSettled([
-              api.listDevices({ q: trimmed, limit: 6 }),
-              api.listPolicies({ q: trimmed, limit: 6 }),
+              api.listDevices({ limit: 200 }),
+              api.listPolicies({ limit: 200 }),
             ])
 
             if (devicesResult.status === 'fulfilled') {
               const devices = devicesResult.value?.items || []
-              devices.forEach((device: any) =>
-                results.push({
-                  id: device.id,
-                  label: device.hostname || device.device_key || device.id,
-                  description: [device.os, device.os_version].filter(Boolean).join(' '),
-                  kind: 'device',
+              devices
+                .filter((d: any) => {
+                  const host = String(d.hostname ?? '')
+                  const key = String(d.device_key ?? '')
+                  return includesCI(host, trimmed) || includesCI(key, trimmed)
                 })
-              )
+                .slice(0, 6)
+                .forEach((d: any) => {
+                  results.push({
+                    id: d.id,
+                    label: d.hostname || d.device_key || d.id,
+                    description: `device_key: ${d.device_key ?? '-'}`,
+                    kind: 'device',
+                  })
+                })
             }
 
             if (policiesResult.status === 'fulfilled') {
               const policies = policiesResult.value?.items || []
-              policies.forEach((policy: any) =>
-                results.push({
-                  id: policy.id,
-                  label: policy.name || policy.id,
-                  description: policy.is_active ? 'Active policy' : 'Inactive policy',
-                  kind: 'policy',
+              policies
+                .filter((p: any) => includesCI(String(p.name ?? ''), trimmed))
+                .slice(0, 6)
+                .forEach((p: any) => {
+                  results.push({
+                    id: p.id,
+                    label: p.name || p.id,
+                    description: p.is_active ? 'Active policy' : 'Inactive policy',
+                    kind: 'policy',
+                  })
                 })
-              )
             }
           } catch (fallbackErr) {
             console.error('Search fallback failed', fallbackErr)
-            setSearchError('Search unavailable')
+            if (reqIdRef.current === myReqId) {
+              setSearchError('Search unavailable')
+              setSearchLoading(false)
+            }
+            return
           }
         } else {
           console.error('Search failed', err)
-          setSearchError('Search unavailable')
+          if (reqIdRef.current === myReqId) {
+            setSearchError('Search unavailable')
+            setSearchLoading(false)
+          }
+          return
         }
       }
 
-      if (active) {
-        const query = trimmed.toLowerCase()
-        const filtered = results.filter((result) => result.label.toLowerCase().includes(query))
-        const unique = new Map<string, SearchResult>()
-        filtered.forEach((result) => {
-          unique.set(`${result.kind}-${result.id}`, result)
-        })
-        const sorted = Array.from(unique.values()).sort((a, b) => {
-          const scoreDiff = scoreSearchResult(a, query) - scoreSearchResult(b, query)
-          if (scoreDiff !== 0) return scoreDiff
-          return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
-        })
+      // Dedupe + rank
+      const qLower = trimmed.toLowerCase()
+      const unique = new Map<string, SearchResult>()
+
+      for (const r of results) {
+        if (r.label.toLowerCase().includes(qLower)) {
+          unique.set(`${r.kind}-${r.id}`, r)
+        }
+      }
+
+      const sorted = Array.from(unique.values()).sort((a, b) => {
+        const scoreDiff = scoreSearchResult(a, qLower) - scoreSearchResult(b, qLower)
+        if (scoreDiff !== 0) return scoreDiff
+        return a.label.toLowerCase().localeCompare(b.label.toLowerCase())
+      })
+
+      // Only update UI if this is still the latest request
+      if (reqIdRef.current === myReqId) {
         setSearchResults(sorted.slice(0, 12))
         setSearchLoading(false)
       }
     }, 300)
 
     return () => {
-      active = false
       clearTimeout(timeout)
     }
   }, [searchQuery])
-
   const handleTenantSelect = (tenantId: string) => {
     const session = loadSession()
     if (!session) return
@@ -495,7 +526,7 @@ export default function Shell() {
                         }}
                       />
                       {!navCompact && (
-                        <Text c="gray.0" fw={600} style={{ whitespace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        <Text c="gray.0" fw={600} style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           {selectedTenantName}
                         </Text>
                       )}
