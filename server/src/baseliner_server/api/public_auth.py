@@ -159,7 +159,7 @@ def oidc_login(
         "code_challenge_method": "S256",
     }
 
-    redirect_url = httpx.URL(discovery.authorization_endpoint).copy_add_params(redirect_params)
+    redirect_url = httpx.URL(discovery.authorization_endpoint).copy_merge_params(redirect_params)
     response = RedirectResponse(url=str(redirect_url))
 
     response.set_cookie(
