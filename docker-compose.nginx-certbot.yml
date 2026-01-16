@@ -37,7 +37,7 @@ services:
       - certbot-var:/var/lib/letsencrypt
     entrypoint: ["/bin/sh", "-c"]
     command: |
-      set -euo pipefail
+      set -eu
       set -x
 
       : "${BASELINER_UI_DOMAIN:?Missing BASELINER_UI_DOMAIN}"
