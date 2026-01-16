@@ -100,7 +100,7 @@ fi
 # ===== existing script flow (pull/start/migrate/readiness) =====
 pull_core_images() {
   echo "[INFO] Pulling application images (IMAGE_TAG=${IMAGE_TAG})."
-  compose pull api ui certbot db
+  compose pull api ui keycloak certbot db
 }
 
 pull_nginx_image() {
