@@ -63,8 +63,8 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
       KC_HTTP_ENABLED: "false"
-      KC_HTTPS_CERTIFICATE_FILE: /etc/letsencrypt/live/${KEYCLOAK_DOMAIN}/fullchain.pem
-      KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/letsencrypt/live/${KEYCLOAK_DOMAIN}/privkey.pem
+      KC_HTTPS_CERTIFICATE_FILE: /etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/fullchain.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/letsencrypt/live/${BASELINER_UI_DOMAIN}/privkey.pem
     command: [ "start-dev" ]
     ports:
       - "4443:8443"
