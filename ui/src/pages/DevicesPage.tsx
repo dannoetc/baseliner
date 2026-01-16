@@ -133,7 +133,6 @@ export default function DevicesPage() {
               </Table.Th>
 
               <Table.Th>Devices</Table.Th>
-              <Table.Th>Device Groups</Table.Th>
               <Table.Th>Status</Table.Th>
               <Table.Th>Last Seen</Table.Th>
               <Table.Th>Last Run</Table.Th>
@@ -171,6 +170,9 @@ export default function DevicesPage() {
                     </Text>
                     <Text c="gray.6" fz={12}>
                       device_key: {d.device_key}
+                    </Text>
+                    <Text c="gray.8" fz={12}>
+                      device_group: {d.device_group_name ?? d.group_name ?? d.device_group?.name ?? '-'}
                     </Text>
                   </Table.Td>
 
