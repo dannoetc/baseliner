@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from baseliner_server import __version__
 from baseliner_server.api.metrics import router as metrics_router
 from baseliner_server.api.ops import router as ops_router
+from baseliner_server.api.public_auth import router as public_auth_router
 from baseliner_server.api.v1.router import router as v1_router
 from baseliner_server.core.config import settings
 from baseliner_server.middleware.correlation import CorrelationIdMiddleware
@@ -113,6 +114,7 @@ app.add_middleware(CorrelationIdMiddleware, log_requests=True)
 if settings.metrics_enabled:
     app.include_router(metrics_router)
 app.include_router(ops_router)
+app.include_router(public_auth_router)
 
 
 @app.get("/health")

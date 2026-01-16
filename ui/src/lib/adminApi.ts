@@ -140,6 +140,46 @@ export interface PruneResponse {
   deleted_policy_runs: number;
 }
 
+export interface TenantOidcSettings {
+  tenant_id: string;
+  enabled: boolean;
+  issuer_url?: string | null;
+  client_id?: string | null;
+  scopes?: string | null;
+  email_claim?: string | null;
+  name_claim?: string | null;
+  groups_claim?: string | null;
+  allowed_domains?: string[];
+  required_groups?: string[];
+  role_mappings?: Record<string, string>;
+  has_client_secret: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface UpsertTenantOidcSettingsRequest {
+  enabled?: boolean;
+  issuer_url?: string | null;
+  client_id?: string | null;
+  client_secret?: string | null;
+  scopes?: string | null;
+  email_claim?: string | null;
+  name_claim?: string | null;
+  groups_claim?: string | null;
+  allowed_domains?: string[] | null;
+  required_groups?: string[] | null;
+  role_mappings?: Record<string, string> | null;
+}
+
+export interface OidcDiscoveryResponse {
+  authorization_endpoint: string;
+  token_endpoint: string;
+  jwks_uri: string;
+  issuer: string;
+  supported_scopes?: string[] | null;
+}
+
 export interface AuditEvent {
   id: string;
   created_at: string;
@@ -213,6 +253,31 @@ export async function adminWhoami(): Promise<AdminWhoAmI> {
 export async function listTenants(): Promise<TenantSummary[]> {
   const res = (await apiFetch(`/api/v1/admin/tenants`)) as TenantListResponse;
   return res.items ?? [];
+}
+
+export async function getTenantOidcSettings(tenantId: string): Promise<TenantOidcSettings> {
+  return apiFetch(`/api/v1/admin/tenants/${tenantId}/oidc`);
+}
+
+export async function upsertTenantOidcSettings(
+  tenantId: string,
+  body: UpsertTenantOidcSettingsRequest,
+): Promise<TenantOidcSettings> {
+  const res = (await apiFetch(`/api/v1/admin/tenants/${tenantId}/oidc`, {
+    method: "PUT",
+    body: JSON.stringify(body ?? {}),
+  })) as { settings: TenantOidcSettings };
+  return res.settings;
+}
+
+export async function testTenantOidcSettings(
+  tenantId: string,
+  body: Pick<UpsertTenantOidcSettingsRequest, "issuer_url">,
+): Promise<OidcDiscoveryResponse> {
+  return apiFetch(`/api/v1/admin/tenants/${tenantId}/oidc/test`, {
+    method: "POST",
+    body: JSON.stringify(body ?? {}),
+  });
 }
 
 export async function createTenant(name: string): Promise<CreateTenantResponse> {
