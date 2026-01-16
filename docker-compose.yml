@@ -63,6 +63,7 @@ services:
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_PROXY: edge
       KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
       KC_HTTP_ENABLED: "true"
     command: [ "start-dev" ]
     ports: []
