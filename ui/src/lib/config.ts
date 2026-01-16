@@ -26,5 +26,6 @@ export function apiBaseUrl(): string {
 export const STORAGE_KEYS = {
   apiBaseUrl: 'baseliner.apiBaseUrl',
   adminKey: 'baseliner.adminKey',
-  tenantId: 'baseliner.tenantId'
+  tenantId: 'baseliner.tenantId',
+  authMode: 'baseliner.authMode'
 }

@@ -2,10 +2,11 @@ import { STORAGE_KEYS, apiBaseUrl } from './config'
 
 export type Session = {
   apiBaseUrl: string
-  adminKey: string
+  adminKey?: string
   tenantId?: string
   /** @deprecated Use tenantId (camelCase). Kept for backward compatibility. */
   tenant_id?: string
+  authMode?: 'admin' | 'oidc'
 }
 
 function _maybeMigrateApiBaseUrl(stored: string): string {
@@ -43,6 +44,7 @@ export function loadSession(): Session | null {
   let apiBase = localStorage.getItem(STORAGE_KEYS.apiBaseUrl) || ''
   const adminKey = localStorage.getItem(STORAGE_KEYS.adminKey) || ''
   const tenantId = localStorage.getItem(STORAGE_KEYS.tenantId) || ''
+  const authMode = (localStorage.getItem(STORAGE_KEYS.authMode) || '').trim()
 
   if (apiBase) {
     const migrated = _maybeMigrateApiBaseUrl(apiBase)
@@ -52,20 +54,31 @@ export function loadSession(): Session | null {
     }
   }
 
-  if (!apiBase || !adminKey) return null
-  return { apiBaseUrl: apiBase, adminKey, tenantId: tenantId || undefined, tenant_id: tenantId || undefined }
+  if (!apiBase) return null
+  if (!adminKey && authMode !== 'oidc') return null
+  return {
+    apiBaseUrl: apiBase,
+    adminKey: adminKey || undefined,
+    tenantId: tenantId || undefined,
+    tenant_id: tenantId || undefined,
+    authMode: authMode === 'oidc' ? 'oidc' : 'admin'
+  }
 }
 
 export function saveSession(s: Session) {
   localStorage.setItem(STORAGE_KEYS.apiBaseUrl, s.apiBaseUrl)
-  localStorage.setItem(STORAGE_KEYS.adminKey, s.adminKey)
+  if (s.adminKey) localStorage.setItem(STORAGE_KEYS.adminKey, s.adminKey)
+  else localStorage.removeItem(STORAGE_KEYS.adminKey)
   const tid = s.tenantId ?? s.tenant_id
   if (tid) localStorage.setItem(STORAGE_KEYS.tenantId, tid)
   else localStorage.removeItem(STORAGE_KEYS.tenantId)
+  if (s.authMode) localStorage.setItem(STORAGE_KEYS.authMode, s.authMode)
+  else localStorage.removeItem(STORAGE_KEYS.authMode)
 }
 
 export function clearSession() {
   localStorage.removeItem(STORAGE_KEYS.apiBaseUrl)
   localStorage.removeItem(STORAGE_KEYS.adminKey)
   localStorage.removeItem(STORAGE_KEYS.tenantId)
+  localStorage.removeItem(STORAGE_KEYS.authMode)
 }
