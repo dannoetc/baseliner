@@ -37,7 +37,8 @@ services:
       - certbot-var:/var/lib/letsencrypt
     entrypoint: ["/bin/sh", "-c"]
     command: |
-      set -eu
+      set -euo pipefail
+      set -x
 
       : "${BASELINER_UI_DOMAIN:?Missing BASELINER_UI_DOMAIN}"
       : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
@@ -54,7 +55,7 @@ services:
         : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
         echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for UI=${INITIAL_DOMAIN} (SAN: ${ALT_DOMAIN} ${KEYCLOAK_DOMAIN:-})"
         if certbot certonly --webroot -w /var/www/certbot -d "${INITIAL_DOMAIN}" -d "${ALT_DOMAIN}" ${EXTRA_DOMAIN} \
-          --email "${CERTBOT_EMAIL}" --agree-tos --non-interactive --no-eff-email; then
+          --email "${CERTBOT_EMAIL}" --agree-tos --non-interactive --no-eff-email --verbose --debug; then
           echo "[OK] Initial certificate obtained."
         else
           echo "[WARN] Initial certificate request failed; renew loop will retry."
@@ -65,7 +66,7 @@ services:
 
       echo "[INFO] Starting renewal loop (every 12h)."
       while true; do
-        if certbot renew --webroot -w /var/www/certbot --quiet; then
+        if certbot renew --webroot -w /var/www/certbot --verbose; then
           echo "[OK] Certbot renew completed."
         else
           echo "[WARN] Certbot renew failed; retrying in 12h."
