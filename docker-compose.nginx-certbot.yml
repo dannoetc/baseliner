@@ -35,51 +35,64 @@ services:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/lib/letsencrypt
-    entrypoint: ["/bin/sh", "-c"]
-    command: |
-      set -e
-      set -x
 
-      if [ -z "${BASELINER_UI_DOMAIN:-}" ] || [ -z "${BASELINER_DOMAIN:-}" ]; then
-        echo "[ERROR] Missing BASELINER_UI_DOMAIN or BASELINER_DOMAIN in certbot container env."
-        echo "[DEBUG] BASELINER_UI_DOMAIN=${BASELINER_UI_DOMAIN:-<unset>}"
-        echo "[DEBUG] BASELINER_DOMAIN=${BASELINER_DOMAIN:-<unset>}"
-        echo "[DEBUG] KEYCLOAK_DOMAIN=${KEYCLOAK_DOMAIN:-<unset>}"
-        echo "[DEBUG] CERTBOT_EMAIL=${CERTBOT_EMAIL:-<unset>}"
-        sleep 1h
-        exit 1
-      fi
+    # CRITICAL: put the whole script in entrypoint so it stays ONE arg to `sh -c`
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -eu
 
-      INITIAL_DOMAIN="${BASELINER_UI_DOMAIN}"
-      ALT_DOMAIN="${BASELINER_DOMAIN}"
-      EXTRA_DOMAIN=""
-      if [ -n "${KEYCLOAK_DOMAIN:-}" ]; then
-        EXTRA_DOMAIN="-d ${KEYCLOAK_DOMAIN}"
-      fi
+        if [ -z "$${BASELINER_UI_DOMAIN:-}" ]; then
+          echo "[ERROR] Missing BASELINER_UI_DOMAIN" >&2
+          exit 1
+        fi
+        if [ -z "$${BASELINER_DOMAIN:-}" ]; then
+          echo "[ERROR] Missing BASELINER_DOMAIN" >&2
+          exit 1
+        fi
 
-      # CERTBOT_EMAIL is only needed for initial issuance; renew doesn't need it.
-      if [ ! -f "/etc/letsencrypt/live/${INITIAL_DOMAIN}/fullchain.pem" ]; then
-        : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
-        echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for UI=${INITIAL_DOMAIN} (SAN: ${ALT_DOMAIN} ${KEYCLOAK_DOMAIN:-})"
-        if certbot certonly --webroot -w /var/www/certbot -d "${INITIAL_DOMAIN}" -d "${ALT_DOMAIN}" ${EXTRA_DOMAIN} \
-          --email "${CERTBOT_EMAIL}" --agree-tos --non-interactive --no-eff-email --verbose --debug; then
+        INITIAL_DOMAIN="$$BASELINER_UI_DOMAIN"
+        ALT_DOMAIN="$$BASELINER_DOMAIN"
+
+        DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN"
+        if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
+          DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
+        fi
+
+        mkdir -p /var/www/certbot/.well-known/acme-challenge || true
+
+        if [ ! -f "/etc/letsencrypt/live/$$INITIAL_DOMAIN/fullchain.pem" ]; then
+          if [ -z "$${CERTBOT_EMAIL:-}" ]; then
+            echo "[ERROR] Missing CERTBOT_EMAIL (required for initial issuance)" >&2
+            exit 1
+          fi
+
+          echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for: $$INITIAL_DOMAIN (SANs: $$ALT_DOMAIN $${KEYCLOAK_DOMAIN:-})"
+
+          certbot certonly --webroot -w /var/www/certbot $$DOMAINS \
+            --email "$$CERTBOT_EMAIL" --agree-tos --non-interactive --no-eff-email \
+            --preferred-challenges http \
+            --keep-until-expiring \
+            --verbose
+
           echo "[OK] Initial certificate obtained."
         else
-          echo "[WARN] Initial certificate request failed; renew loop will retry."
+          echo "[OK] Existing certificate present for $$INITIAL_DOMAIN; skipping initial issuance."
         fi
-      else
-        echo "[OK] Existing certificate present for ${INITIAL_DOMAIN}; skipping initial issuance."
-      fi
 
-      echo "[INFO] Starting renewal loop (every 12h)."
-      while true; do
-        if certbot renew --webroot -w /var/www/certbot --verbose; then
-          echo "[OK] Certbot renew completed."
-        else
-          echo "[WARN] Certbot renew failed; retrying in 12h."
-        fi
-        sleep 12h
-      done
+        echo "[INFO] Starting renewal loop (every 12h)."
+        while true; do
+          if certbot renew --webroot -w /var/www/certbot --verbose; then
+            echo "[OK] Certbot renew completed."
+          else
+            echo "[WARN] Certbot renew failed; retrying in 12h."
+          fi
+          sleep 12h
+        done
+
+    # CRITICAL: ensure nothing gets appended (prevents falling back to image defaults)
+    command: []
 
 volumes:
   certbot-www:
