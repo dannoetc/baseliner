@@ -5,13 +5,14 @@ import uuid
 from datetime import datetime, timezone
 from typing import Generator, Optional
 
-from fastapi import Depends, Header, HTTPException, Query, Request, status
+from fastapi import Cookie, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
 from baseliner_server.core.oidc import JWKSCache, OIDCConfig, OIDCValidator
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
+from baseliner_server.core.session import SessionTokenError, decode_session
 from baseliner_server.core.tenancy import (
     DEFAULT_TENANT_ID,
     TenantContext,
@@ -29,6 +30,7 @@ from baseliner_server.db.models import (
     ServiceApiKey,
     Tenant,
     TenantMembership,
+    User,
 )
 from baseliner_server.db.session import SessionLocal
 from baseliner_server.observability.metrics import record_device_auth_attempt
@@ -218,6 +220,60 @@ def _build_user_principal(
     db.commit()
 
     if selected_tenant_id is not None:
+        tenant = _get_tenant(db, selected_tenant_id)
+        _enforce_tenant_active(tenant, admin_scope="user")
+        request.state.tenant_context = TenantContext(id=selected_tenant_id, admin_scope="user")
+
+    request.state.principal_type = "user"
+    request.state.user_id = str(user.id)
+
+    return UserPrincipal.from_memberships(
+        user_id=user.id,
+        email=user.email,
+        display_name=user.display_name,
+        memberships=memberships,
+        selected_tenant_id=selected_tenant_id,
+    )
+
+
+def _build_user_principal_from_session(
+    request: Request,
+    db: Session,
+    *,
+    session_token: str,
+) -> UserPrincipal:
+    try:
+        payload = decode_session(session_token, secret=settings.session_secret_key)
+    except SessionTokenError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    user_id_raw = payload.get("sub")
+    tenant_id_raw = payload.get("tenant_id")
+    if not user_id_raw:
+        raise HTTPException(status_code=401, detail="Invalid session subject")
+
+    try:
+        user_id = uuid.UUID(str(user_id_raw))
+    except Exception as exc:
+        raise HTTPException(status_code=401, detail="Invalid session subject") from exc
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Unknown session user")
+
+    memberships = list_memberships(db, user.id)
+    selected_tenant_id = None
+    if tenant_id_raw:
+        try:
+            selected_tenant_id = uuid.UUID(str(tenant_id_raw))
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Invalid session tenant") from exc
+
+    if selected_tenant_id is not None:
+        match = next((m for m in memberships if m.tenant_id == selected_tenant_id), None)
+        if match is None:
+            raise HTTPException(status_code=403, detail="Tenant not accessible for user")
+
         tenant = _get_tenant(db, selected_tenant_id)
         _enforce_tenant_active(tenant, admin_scope="user")
         request.state.tenant_context = TenantContext(id=selected_tenant_id, admin_scope="user")
@@ -551,6 +607,7 @@ def get_principal(
     x_tenant_id: Optional[str] = Header(default=None, alias="X-Tenant-ID"),
     x_api_key: Optional[str] = Header(default=None, alias="X-Api-Key"),
     select_tenant: Optional[str] = Query(default=None, alias="select_tenant"),
+    baseliner_session: Optional[str] = Cookie(default=None, alias="baseliner_session"),
 ) -> AdminPrincipal | UserPrincipal | ServiceKeyPrincipal:
     bearer: str | None = None
     if authorization and authorization.lower().startswith("bearer "):
@@ -581,6 +638,9 @@ def get_principal(
             x_baseliner_tenant=tenant_header_value,
             select_tenant=select_tenant,
         )
+
+    if baseliner_session:
+        return _build_user_principal_from_session(request, db, session_token=baseliner_session)
 
     try:
         if x_admin_key == settings.baseliner_admin_key:
