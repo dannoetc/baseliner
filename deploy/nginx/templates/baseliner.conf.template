@@ -90,6 +90,15 @@ server {
         proxy_pass http://api:8000;
     }
 
+    location = /keycloak {
+        return 301 /keycloak/;
+    }
+
+    location ^~ /keycloak/ {
+        proxy_set_header X-Forwarded-Prefix /keycloak;
+        proxy_pass http://keycloak:8080;
+    }
+
     location / {
         proxy_pass http://ui:8080;
     }
@@ -119,6 +128,15 @@ server {
         root /var/www/certbot;
         default_type "text/plain";
         try_files $uri =404;
+    }
+
+    location = /keycloak {
+        return 301 /keycloak/;
+    }
+
+    location ^~ /keycloak/ {
+        proxy_set_header X-Forwarded-Prefix /keycloak;
+        proxy_pass http://keycloak:8080;
     }
 
     location / {
