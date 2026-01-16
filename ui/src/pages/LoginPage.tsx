@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, Group, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Button, Card, Divider, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import { apiBaseUrl } from '../lib/config'
 import { saveSession } from '../lib/auth'
 
