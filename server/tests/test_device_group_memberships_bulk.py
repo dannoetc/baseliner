@@ -8,7 +8,7 @@ from .test_device_groups_and_policy_targets import _create_device
 
 def _create_group_via_api(client, *, tenant_id=DEFAULT_TENANT_ID, name="bulk-group") -> uuid.UUID:
     resp = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups",
         json={"name": name, "description": None},
     )
     assert resp.status_code == 200
@@ -24,7 +24,7 @@ def test_membership_bulk_add_idempotent_and_rejects_cross_tenant(client, db):
     db.commit()
 
     resp = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(dev_same.id), str(dev_same.id), str(dev_other.id)]},
     )
     assert resp.status_code == 404
@@ -33,7 +33,7 @@ def test_membership_bulk_add_idempotent_and_rejects_cross_tenant(client, db):
     assert rows == []
 
     resp = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(dev_same.id), str(dev_same.id)]},
     )
     assert resp.status_code == 201
@@ -54,7 +54,7 @@ def test_remove_membership_only_deletes_specified(client, db):
     db.commit()
 
     resp = client.post(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
         json={"device_ids": [str(dev_keep.id), str(dev_remove.id)]},
     )
     assert resp.status_code == 201
@@ -62,11 +62,11 @@ def test_remove_membership_only_deletes_specified(client, db):
     assert len(created) == 2
 
     resp = client.delete(
-        f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships/{dev_remove.id}"
+        f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{dev_remove.id}"
     )
     assert resp.status_code == 204
 
-    resp = client.get(f"/api/v1/tenants/{tenant_id}/device-groups/{group_id}/memberships")
+    resp = client.get(f"/api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships")
     assert resp.status_code == 200
     memberships = resp.json()
     assert len(memberships) == 1

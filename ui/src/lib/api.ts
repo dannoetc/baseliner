@@ -350,7 +350,7 @@ export const api = {
   listDeviceGroups: (tenantId: string, params: Record<string, any> = {}) => {
     if (!tenantId) throw new Error('tenantId is required')
     return apiFetch<DeviceGroupsResponse>(
-      `/api/v1/tenants/${tenantId}/device-groups${buildQueryString(params)}`
+      `/api/v1/admin/tenants/${tenantId}/device-groups${buildQueryString(params)}`
     )
   },
 
@@ -358,7 +358,7 @@ export const api = {
     if (!tenantId) throw new Error('tenantId is required')
     if (!groupId) throw new Error('groupId is required')
     return apiFetch<DeviceGroupAssignmentsResponse>(
-      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`
+      `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/assignments`
     )
   },
 
@@ -366,7 +366,7 @@ export const api = {
     if (!tenantId) throw new Error('tenantId is required')
     if (!groupId) throw new Error('groupId is required')
     return apiFetch<GroupPolicyAssignment>(
-      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments`,
+      `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/assignments`,
       { method: 'POST', body: JSON.stringify(payload) }
     )
   },
@@ -376,7 +376,7 @@ export const api = {
     if (!groupId) throw new Error('groupId is required')
     if (!policyId) throw new Error('policyId is required')
     return apiFetch<any>(
-      `/api/v1/tenants/${tenantId}/device-groups/${groupId}/assignments/${policyId}`,
+      `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/assignments/${policyId}`,
       { method: 'DELETE' }
     )
   },

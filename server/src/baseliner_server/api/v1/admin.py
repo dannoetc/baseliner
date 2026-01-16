@@ -1356,7 +1356,7 @@ def _remove_device_group_membership(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups",
+    "/admin/tenants/{tenant_id}/device-groups",
     response_model=DeviceGroupListResponse,
 )
 def list_device_groups(
@@ -1386,7 +1386,7 @@ def list_device_groups(
 
 
 @router.post(
-    "/tenants/{tenant_id}/device-groups",
+    "/admin/tenants/{tenant_id}/device-groups",
     response_model=DeviceGroupOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1411,7 +1411,7 @@ def create_device_group(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
 )
 def get_device_group(
@@ -1426,7 +1426,7 @@ def get_device_group(
 
 
 @router.patch(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
 )
 def update_device_group(
@@ -1453,7 +1453,7 @@ def update_device_group(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1472,7 +1472,7 @@ def delete_device_group(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
     response_model=list[DeviceGroupMembershipOut],
 )
 def list_device_group_memberships(
@@ -1487,7 +1487,7 @@ def list_device_group_memberships(
 
 
 @router.post(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
     response_model=list[DeviceGroupMembershipOut],
     status_code=status.HTTP_201_CREATED,
 )
@@ -1518,7 +1518,7 @@ def add_device_group_memberships(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def remove_device_group_membership(
@@ -1539,7 +1539,7 @@ def remove_device_group_membership(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments",
     response_model=list[GroupPolicyAssignmentOut],
 )
 def list_device_group_policy_assignments(
@@ -1590,7 +1590,7 @@ def list_device_group_policy_assignments(
 
 
 @router.put(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
     response_model=GroupPolicyAssignmentOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1681,7 +1681,7 @@ def upsert_device_group_policy_assignment(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def remove_device_group_policy_assignment(
