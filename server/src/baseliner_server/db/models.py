@@ -170,8 +170,46 @@ class Tenant(Base):
     runs: Mapped[list["Run"]] = relationship(back_populates="tenant")
     run_items: Mapped[list["RunItem"]] = relationship(back_populates="tenant")
     log_events: Mapped[list["LogEvent"]] = relationship(back_populates="tenant")
+    oidc_settings: Mapped["TenantOIDCSettings | None"] = relationship(
+        back_populates="tenant", uselist=False
+    )
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
+
+
+class TenantOIDCSettings(Base):
+    __tablename__ = "tenant_oidc_settings"
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    issuer_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    client_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scopes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    email_claim: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    name_claim: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    groups_claim: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    allowed_domains: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    required_groups: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    role_mappings: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="oidc_settings")
+
+    __table_args__ = (Index("ix_tenant_oidc_settings_tenant_id", "tenant_id"),)
 
 
 class Device(Base):
