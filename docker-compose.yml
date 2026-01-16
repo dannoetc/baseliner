@@ -61,12 +61,16 @@ services:
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
-      KC_PROXY: edge
-      KC_HTTP_RELATIVE_PATH: /keycloak
-      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_CERTIFICATE_FILE: /etc/letsencrypt/live/${KEYCLOAK_DOMAIN}/fullchain.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /etc/letsencrypt/live/${KEYCLOAK_DOMAIN}/privkey.pem
     command: [ "start-dev" ]
     ports:
-      - "8081:8080"
+      - "4443:8443"
+    volumes:
+      - certbot-etc:/etc/letsencrypt:ro
 
 volumes:
   baseliner_pg:
+  certbot-etc:

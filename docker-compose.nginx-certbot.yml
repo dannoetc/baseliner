@@ -7,6 +7,7 @@ services:
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
+      KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       NGINX_LIMITS_ENABLED: ${NGINX_LIMITS_ENABLED:-false}
       NGINX_REALIP_ENABLED: ${NGINX_REALIP_ENABLED:-false}
       ENABLE_HSTS: ${ENABLE_HSTS:-false}
@@ -28,6 +29,7 @@ services:
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
+      KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       CERTBOT_EMAIL: ${CERTBOT_EMAIL}
     volumes:
       - certbot-www:/var/www/certbot
@@ -42,12 +44,16 @@ services:
 
       INITIAL_DOMAIN="${BASELINER_UI_DOMAIN}"
       ALT_DOMAIN="${BASELINER_DOMAIN}"
+      EXTRA_DOMAIN=""
+      if [ -n "${KEYCLOAK_DOMAIN:-}" ]; then
+        EXTRA_DOMAIN="-d ${KEYCLOAK_DOMAIN}"
+      fi
 
       # CERTBOT_EMAIL is only needed for initial issuance; renew doesn't need it.
       if [ ! -f "/etc/letsencrypt/live/${INITIAL_DOMAIN}/fullchain.pem" ]; then
         : "${CERTBOT_EMAIL:?Missing CERTBOT_EMAIL}"
-        echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for UI=${INITIAL_DOMAIN} (SAN: ${ALT_DOMAIN})"
-        if certbot certonly --webroot -w /var/www/certbot -d "${INITIAL_DOMAIN}" -d "${ALT_DOMAIN}" \
+        echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for UI=${INITIAL_DOMAIN} (SAN: ${ALT_DOMAIN} ${KEYCLOAK_DOMAIN:-})"
+        if certbot certonly --webroot -w /var/www/certbot -d "${INITIAL_DOMAIN}" -d "${ALT_DOMAIN}" ${EXTRA_DOMAIN} \
           --email "${CERTBOT_EMAIL}" --agree-tos --non-interactive --no-eff-email; then
           echo "[OK] Initial certificate obtained."
         else
