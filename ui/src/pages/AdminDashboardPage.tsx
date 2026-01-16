@@ -455,6 +455,7 @@ function TenantOidcPanel({ tenantId }: { tenantId: string }) {
     queryKey: ["admin", "tenantOidc", tenantId],
     queryFn: () => adminApi.getTenantOidcSettings(tenantId),
     staleTime: 10_000,
+    retry: false,
   });
 
   const [enabled, setEnabled] = useState(false);
@@ -470,43 +471,6 @@ function TenantOidcPanel({ tenantId }: { tenantId: string }) {
   const [roleMappings, setRoleMappings] = useState<RoleMappingRow[]>([]);
   const [testResult, setTestResult] = useState<adminApi.OidcDiscoveryResponse | null>(null);
   const [testError, setTestError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!settingsQ.data) return;
-    const s = settingsQ.data;
-    setEnabled(!!s.enabled);
-    setIssuerUrl(s.issuer_url ?? "");
-    setClientId(s.client_id ?? "");
-    setScopes(s.scopes || "openid profile email");
-    setEmailClaim(s.email_claim || "email");
-    setNameClaim(s.name_claim || "name");
-    setGroupsClaim(s.groups_claim || "groups");
-    setAllowedDomains((s.allowed_domains ?? []).join(", "));
-    setRequiredGroups((s.required_groups ?? []).join(", "));
-    const rows = Object.entries(s.role_mappings ?? {}).map(([group, role]) => ({
-      id: `${group}-${role}`,
-      group,
-      role,
-    }));
-    setRoleMappings(rows);
-  }, [settingsQ.data]);
-
-  if (settingsQ.isLoading) {
-    return (
-      <Group>
-        <Loader size="sm" />
-        <Text>Loading OIDC settings…</Text>
-      </Group>
-    );
-  }
-
-  if (settingsQ.isError) {
-    return (
-      <Alert title="Failed to load OIDC settings" color="red">
-        {adminApi.formatAdminError(settingsQ.error)}
-      </Alert>
-    );
-  }
 
   const saveM = useMutation({
     mutationFn: () =>
@@ -547,6 +511,49 @@ function TenantOidcPanel({ tenantId }: { tenantId: string }) {
       setTestResult(null);
     },
   });
+
+  useEffect(() => {
+    if (!settingsQ.data) return;
+    const s = settingsQ.data;
+    setEnabled(!!s.enabled);
+    setIssuerUrl(s.issuer_url ?? "");
+    setClientId(s.client_id ?? "");
+    setScopes(s.scopes || "openid profile email");
+    setEmailClaim(s.email_claim || "email");
+    setNameClaim(s.name_claim || "name");
+    setGroupsClaim(s.groups_claim || "groups");
+    setAllowedDomains((s.allowed_domains ?? []).join(", "));
+    setRequiredGroups((s.required_groups ?? []).join(", "));
+    const rows = Object.entries(s.role_mappings ?? {}).map(([group, role]) => ({
+      id: `${group}-${role}`,
+      group,
+      role,
+    }));
+    setRoleMappings(rows);
+  }, [settingsQ.data]);
+
+  if (settingsQ.isLoading) {
+    return (
+      <Group>
+        <Loader size="sm" />
+        <Text>Loading OIDC settings…</Text>
+      </Group>
+    );
+  }
+
+  if (settingsQ.isError) {
+    const err = settingsQ.error as { status?: number } | undefined;
+    const status = err?.status;
+    const message =
+      status === 404
+        ? "OIDC settings endpoint not available for this tenant."
+        : adminApi.formatAdminError(settingsQ.error);
+    return (
+      <Alert title="Failed to load OIDC settings" color="red">
+        {message}
+      </Alert>
+    );
+  }
 
   const redirectBase = (session?.apiBaseUrl || window.location.origin).replace(/\/$/, "");
   const redirectUri = `${redirectBase}/auth/callback`;
