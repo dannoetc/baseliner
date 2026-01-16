@@ -37,11 +37,18 @@ services:
       - certbot-var:/var/lib/letsencrypt
     entrypoint: ["/bin/sh", "-c"]
     command: |
-      set -eu
+      set -e
       set -x
 
-      : "${BASELINER_UI_DOMAIN:?Missing BASELINER_UI_DOMAIN}"
-      : "${BASELINER_DOMAIN:?Missing BASELINER_DOMAIN}"
+      if [ -z "${BASELINER_UI_DOMAIN:-}" ] || [ -z "${BASELINER_DOMAIN:-}" ]; then
+        echo "[ERROR] Missing BASELINER_UI_DOMAIN or BASELINER_DOMAIN in certbot container env."
+        echo "[DEBUG] BASELINER_UI_DOMAIN=${BASELINER_UI_DOMAIN:-<unset>}"
+        echo "[DEBUG] BASELINER_DOMAIN=${BASELINER_DOMAIN:-<unset>}"
+        echo "[DEBUG] KEYCLOAK_DOMAIN=${KEYCLOAK_DOMAIN:-<unset>}"
+        echo "[DEBUG] CERTBOT_EMAIL=${CERTBOT_EMAIL:-<unset>}"
+        sleep 1h
+        exit 1
+      fi
 
       INITIAL_DOMAIN="${BASELINER_UI_DOMAIN}"
       ALT_DOMAIN="${BASELINER_DOMAIN}"
