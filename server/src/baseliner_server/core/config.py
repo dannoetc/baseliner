@@ -21,7 +21,8 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed origins for browser-based admin UI.
     # Example: CORS_ALLOWED_ORIGINS=https://baselinerops.com
     cors_allowed_origins: str = (
-        "https://baselinerops.com,http://localhost:5173,http://localhost:3000"
+        "https://baselinerops.com,https://www.baselinerops.com,"
+        "http://localhost:5173,http://localhost:3000"
     )
     # If true, allows all origins (not recommended for production).
     cors_allow_all: bool = False
@@ -51,6 +52,14 @@ class Settings(BaseSettings):
     # Key for encrypting bulk enroll secrets (Fernet urlsafe base64, 32-byte key).
     # Generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
     bulk_secret_key: str | None = Field(default=None, alias="BASELINER_BULK_SECRET_KEY")
+    # Key for encrypting tenant OIDC client secrets (Fernet urlsafe base64, 32-byte key).
+    oidc_secret_key: str | None = Field(default=None, alias="OIDC_SECRET_KEY")
+    # Key for signing Baseliner user sessions (HMAC secret).
+    session_secret_key: str = Field(
+        default="insecure-test-session-secret", alias="BASELINER_SESSION_SECRET"
+    )
+    # Allow just-in-time tenant membership provisioning for OIDC users.
+    jit_membership_enabled: bool = False
 
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
@@ -66,6 +75,7 @@ class Settings(BaseSettings):
     # JWKS/discovery cache TTL (seconds).
     oidc_jwks_cache_seconds: int = 3600
     oidc_clock_skew_seconds: int = 60
+    oidc_session_ttl_seconds: int = 3600
 
 
 def _validate_settings(s: Settings) -> None:
