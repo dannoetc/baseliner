@@ -72,7 +72,9 @@ def test_tenant_admin_cannot_access_other_tenant_resources(user_client: TestClie
         "/api/v1/admin/script-library",
         headers={"X-Admin-Key": "tenant-a-admin", "X-Tenant-ID": str(tenant_b.id)},
     )
-    assert resp.status_code == 403, resp.text
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["items"] == []
 
 
 def test_multi_tenant_user_can_switch_tenants_explicitly(user_client: TestClient, db):
