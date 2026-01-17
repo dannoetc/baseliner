@@ -6,15 +6,20 @@ We default to **onedir** output for reliability (faster startup and avoids
 onefile temp-extract edge cases).
 """
 
+from pathlib import Path
+
+import certifi
 from PyInstaller.building.build_main import Analysis, PYZ, EXE, COLLECT
 
 block_cipher = None
+
+certifi_cacert = Path(certifi.where())
 
 a = Analysis(
     ["entrypoint.py"],
     pathex=["."],
     binaries=[],
-    datas=[],
+    datas=[(str(certifi_cacert), "certifi")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

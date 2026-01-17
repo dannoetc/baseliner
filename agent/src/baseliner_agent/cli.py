@@ -11,6 +11,7 @@ from typing import Any
 
 from .agent import enroll_device, heartbeat_once, run_once
 from .agent_health import build_health, write_health
+from .ca_bundle import ensure_ca_bundle
 from .config import default_config_path, load_config, merge_tags
 from .enroll_utils import derive_bulk_enroll_token
 from .state import AgentState, default_state_dir
@@ -26,6 +27,9 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg_path = Path(pre_args.config).expanduser() if pre_args.config else default_config_path()
     cfg = load_config(cfg_path)
+
+    exit_on_ca_failure = os.environ.get("BASELINER_CA_BUNDLE_EXIT_ON_FAILURE", "").strip()
+    ensure_ca_bundle(exit_on_failure=exit_on_ca_failure in {"1", "true", "TRUE", "yes", "YES"})
 
     # Apply winget config ASAP so agent run uses SYSTEM-safe winget path if configured.
     configure_winget(getattr(cfg, "winget_path", None))

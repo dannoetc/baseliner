@@ -21,6 +21,7 @@ from baseliner_server.api.deps import (
     _enforce_tenant_active,
     _get_tenant,
     generate_service_api_key_token,
+    get_admin_tenant_context,
     get_admin_key,
     get_db,
     get_principal,
@@ -2569,7 +2570,7 @@ def list_script_library_items(
     include_inactive: bool = False,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemsListResponse:
@@ -2605,7 +2606,7 @@ def list_script_library_items(
 )
 def get_script_library_item(
     item_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemResponse:
@@ -2632,7 +2633,7 @@ def get_script_library_item(
 )
 def create_script_library_item(
     payload: UpsertScriptLibraryItemRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
@@ -2674,7 +2675,7 @@ def create_script_library_item(
 def update_script_library_item(
     item_id: uuid.UUID,
     payload: UpsertScriptLibraryItemRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
@@ -2718,7 +2719,7 @@ def update_script_library_item(
 )
 def delete_script_library_item(
     item_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -2980,7 +2981,7 @@ def create_admin_key(
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     admin_key: AdminKey = Depends(get_admin_key),
-    tenant_ctx: TenantContext = Depends(get_tenant_context),
+    tenant_ctx: TenantContext = Depends(get_admin_tenant_context),
     db=Depends(get_db),
 ) -> IssueAdminKeyResponse:
     raw_scope = (payload.scope or "tenant_admin").strip().lower()
@@ -3546,7 +3547,7 @@ def enqueue_device_command(
 def assign_policy(
     request: Request,
     payload: AssignPolicyRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -3785,7 +3786,7 @@ def assign_policy_target(
     dependencies=[Depends(require_admin)],
 )
 def list_device_assignments(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceAssignmentsResponse:
@@ -3818,7 +3819,7 @@ def list_device_assignments(
 )
 def clear_device_assignments(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3857,7 +3858,7 @@ def clear_device_assignments(
 )
 def remove_device_assignment(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     policy_id: uuid.UUID = Path(..., description="Policy UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
@@ -3907,7 +3908,7 @@ def remove_device_assignment(
 def deactivate_device(
     request: Request,
     payload: DeviceLifecycleRequest | None = None,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3959,7 +3960,7 @@ def deactivate_device(
 )
 def reactivate_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4005,7 +4006,7 @@ def reactivate_device(
 )
 def delete_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     reason: str | None = Query(
         None, description="Optional deletion reason (stored for audit/debug)"
@@ -4089,7 +4090,7 @@ def delete_device(
 )
 def restore_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4141,7 +4142,7 @@ def restore_device(
 def rotate_device_token_admin(
     request: Request,
     payload: DeviceLifecycleRequest | None = None,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4192,7 +4193,7 @@ def rotate_device_token_admin(
 )
 def revoke_device_token(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4240,7 +4241,7 @@ def revoke_device_token(
     dependencies=[Depends(require_admin)],
 )
 def list_device_tokens(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -4296,7 +4297,7 @@ def list_device_tokens(
 )
 def revoke_device_token_entry(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     token_id: uuid.UUID = Path(..., description="Device auth token UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
@@ -4350,7 +4351,7 @@ def revoke_device_token_entry(
     dependencies=[Depends(require_admin)],
 )
 def debug_device_bundle(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceDebugResponse:
@@ -4588,7 +4589,7 @@ def debug_device_bundle(
     dependencies=[Depends(require_admin)],
 )
 def list_device_runs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(20, ge=1, le=200),
@@ -4699,7 +4700,7 @@ def list_device_runs(
     dependencies=[Depends(require_admin)],
 )
 def list_policies(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -4757,7 +4758,7 @@ def list_policies(
     dependencies=[Depends(require_admin)],
 )
 def get_policy(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     policy_id: uuid.UUID = Path(..., description="Policy UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> PolicyDetailResponse:
@@ -4784,7 +4785,7 @@ def get_policy(
 def upsert_policy(
     request: Request,
     payload: UpsertPolicyRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -4885,7 +4886,7 @@ def upsert_policy(
     dependencies=[Depends(require_admin)],
 )
 def list_logs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     run_id: uuid.UUID | None = Query(None),
     run_item_id: uuid.UUID | None = Query(None),
@@ -4981,7 +4982,7 @@ def list_logs(
     dependencies=[Depends(require_admin)],
 )
 def get_log_event(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     log_id: uuid.UUID = Path(...),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> LogEventOut:
@@ -5013,7 +5014,7 @@ def get_log_event(
     dependencies=[Depends(require_admin)],
 )
 def tail_log_events(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     run_id: uuid.UUID | None = Query(None),
     run_item_id: uuid.UUID | None = Query(None),
@@ -5095,7 +5096,7 @@ def tail_log_events(
     dependencies=[Depends(require_admin)],
 )
 def list_audit_events(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(100, ge=1, le=500),
     cursor: str | None = Query(None, description="Pagination cursor from a previous response"),
@@ -5192,7 +5193,7 @@ def list_audit_events(
     dependencies=[Depends(require_admin)],
 )
 def list_devices(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -5393,7 +5394,7 @@ def list_devices(
 
 @router.get("/admin/runs", response_model=RunsListResponse, dependencies=[Depends(require_admin)])
 def list_runs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     device_id: uuid.UUID | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
@@ -5452,7 +5453,7 @@ def list_runs(
     dependencies=[Depends(require_admin)],
 )
 def get_run_detail(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     run_id: uuid.UUID = Path(...),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RunDetailResponse:
@@ -5527,7 +5528,7 @@ def get_run_detail(
 )
 def compile_policy_for_device(
     device_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> dict[str, Any]:
     """
@@ -5557,7 +5558,7 @@ def _chunked(seq: list[Any], size: int) -> list[list[Any]]:
 def prune_runs(
     request: Request,
     payload: PruneRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),

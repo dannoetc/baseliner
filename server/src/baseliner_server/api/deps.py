@@ -580,6 +580,8 @@ def get_admin_key(
     else:
         effective_tenant_id = admin_key.tenant_id
         admin_scope = "tenant_admin"
+        if requested_tenant_id is not None and requested_tenant_id != effective_tenant_id:
+            raise HTTPException(status_code=403, detail="Tenant mismatch")
 
     tenant_mismatch = requested_tenant_id is not None and requested_tenant_id != effective_tenant_id
 
@@ -597,6 +599,18 @@ def get_admin_key(
 
 def require_admin(request: Request, admin_key: AdminKey = Depends(get_admin_key)) -> AdminPrincipal:
     return _build_admin_principal(request, admin_key)
+
+
+def get_admin_tenant_context(
+    request: Request, _admin_key: AdminKey = Depends(get_admin_key)
+) -> TenantContext:
+    """Resolve tenant context after admin key auth.
+
+    Ensures the tenant context uses the effective tenant from admin key validation,
+    even if other dependencies would otherwise read X-Tenant-ID first.
+    """
+
+    return get_tenant_context(request)
 
 
 def get_principal(
