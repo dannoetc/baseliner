@@ -31,7 +31,9 @@ services:
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
       BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY}
-      LOG_LEVEL: INFO
+      JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED}
+      PUBLIC_BASE_URL: ${BASE_URL}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
       # Server is a src-layout package (server/src/baseliner_server). Ensure it is importable
       # even before the image is rebuilt (and in case the editable install is removed).
       PYTHONPATH: /app/server/src
