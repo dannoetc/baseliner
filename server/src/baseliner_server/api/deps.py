@@ -580,6 +580,8 @@ def get_admin_key(
     else:
         effective_tenant_id = admin_key.tenant_id
         admin_scope = "tenant_admin"
+        if requested_tenant_id is not None and requested_tenant_id != effective_tenant_id:
+            raise HTTPException(status_code=403, detail="Tenant mismatch")
 
     tenant_mismatch = requested_tenant_id is not None and requested_tenant_id != effective_tenant_id
 
