@@ -580,8 +580,11 @@ def get_admin_key(
     else:
         effective_tenant_id = admin_key.tenant_id
         admin_scope = "tenant_admin"
-        if requested_tenant_id is not None and requested_tenant_id != effective_tenant_id:
-            raise HTTPException(status_code=403, detail="Tenant mismatch")
+        # NOTE: For tenant-scoped admin keys, the effective tenant is always the key's tenant.
+        # If a mismatched X-Tenant-ID is supplied, we *do not* reject the request; we ignore
+        # the requested tenant and surface the mismatch via request.state.tenant_mismatch
+        # (and /api/v1/admin/whoami). This prevents "tenant scope creep" while keeping the
+        # admin UX simple (clients can always send X-Tenant-ID without getting hard failures).
 
     normalized_requested = (
         uuid.UUID(str(requested_tenant_id)) if requested_tenant_id is not None else None
