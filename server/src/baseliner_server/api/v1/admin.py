@@ -5304,7 +5304,6 @@ def list_devices(
             .where(
                 and_(
                     DeviceGroupMembership.tenant_id == tenant.id,
-                    DeviceGroupMembership.status == "active",
                     DeviceGroupMembership.device_id.in_(device_ids),
                     DeviceGroup.is_active.is_(True),
                 )
