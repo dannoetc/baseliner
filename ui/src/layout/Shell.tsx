@@ -283,9 +283,11 @@ export default function Shell() {
     const name =
       whoami?.user?.display_name ||
       whoami?.user?.name ||
+      whoami?.user?.email ||
       whoami?.name ||
       whoami?.username ||
       whoami?.email ||
+      whoami?.admin_key?.note ||
       'Admin'
     const email = whoami?.user?.email || whoami?.email || ''
     const initials = name

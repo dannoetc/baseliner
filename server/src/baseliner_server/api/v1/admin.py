@@ -5772,6 +5772,7 @@ def whoami(
         mismatch = requested != effective
 
     tenant_name = None
+    tenant_uuid = None
     try:
         tenant_uuid = uuid.UUID(effective)
     except ValueError:
@@ -5780,6 +5781,10 @@ def whoami(
         tenant = db.get(Tenant, tenant_uuid)
         if tenant is not None:
             tenant_name = tenant.name
+    if tenant_name is None and admin_key.tenant_id:
+        fallback_tenant = db.get(Tenant, admin_key.tenant_id)
+        if fallback_tenant is not None:
+            tenant_name = fallback_tenant.name
 
     return WhoAmIResponse(
         tenant_id=effective,
