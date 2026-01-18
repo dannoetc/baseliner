@@ -550,6 +550,8 @@ def get_admin_key(
         else:
             raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
 
+    if raw_key is None:
+        raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
     key_hash = hash_admin_key(raw_key)
     requested_tenant_id = _try_parse_tenant_id(x_tenant_id)
 
