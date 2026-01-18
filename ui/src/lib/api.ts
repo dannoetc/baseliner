@@ -94,7 +94,10 @@ export async function authDiscover(
 }
 
 function isOidcSession(): boolean {
-  return loadSession()?.authMode === 'oidc'
+  const session = loadSession()
+  if (!session) return false
+  if (session.adminKey) return false
+  return session.authMode === 'oidc'
 }
 
 export async function fetchInstallerZip(path: string, payload: any = {}): Promise<Blob> {
