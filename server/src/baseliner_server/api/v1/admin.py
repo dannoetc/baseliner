@@ -5760,6 +5760,7 @@ def prune_runs(
 def whoami(
     request: Request,
     admin_key: AdminKey = Depends(get_admin_key),
+    db: Session = Depends(get_db),
 ) -> WhoAmIResponse:
     ctx = get_tenant_context(request)
     requested = getattr(request.state, "requested_tenant_id", None)
@@ -5770,11 +5771,27 @@ def whoami(
     if requested and not mismatch:
         mismatch = requested != effective
 
+    tenant_name = None
+    tenant_uuid = None
+    try:
+        tenant_uuid = uuid.UUID(effective)
+    except ValueError:
+        tenant_uuid = None
+    if tenant_uuid is not None:
+        tenant = db.get(Tenant, tenant_uuid)
+        if tenant is not None:
+            tenant_name = tenant.name
+    if tenant_name is None and admin_key.tenant_id:
+        fallback_tenant = db.get(Tenant, admin_key.tenant_id)
+        if fallback_tenant is not None:
+            tenant_name = fallback_tenant.name
+
     return WhoAmIResponse(
         tenant_id=effective,
         effective_tenant_id=effective,
         requested_tenant_id=requested,
         tenant_mismatch=mismatch,
+        tenant={"id": effective, "name": tenant_name},
         admin_key={
             "id": str(admin_key.id),
             "tenant_id": str(admin_key.tenant_id),
