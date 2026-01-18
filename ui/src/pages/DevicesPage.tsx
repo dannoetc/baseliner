@@ -47,6 +47,14 @@ export default function DevicesPage() {
     return 'unknown'
   }
 
+  const selectedInViewCount = filteredItems.reduce(
+    (acc, it) => acc + (selectedIds.includes(it.id) ? 1 : 0),
+    0
+  )
+
+  const allVisibleSelected = filteredItems.length > 0 && selectedInViewCount === filteredItems.length
+  const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
+
   return (
     <Stack gap="lg">
       {/* (A) PAGE HEADER */}
@@ -120,8 +128,8 @@ export default function DevicesPage() {
             <Table.Tr>
               <Table.Th style={{ width: 44 }}>
                 <Checkbox aria-label="Select all devices"
-                  checked={filteredItems.length > 0 && selectedIds.length < filteredItems.length}
-                  indeterminate={selectedIds.length > 0 && selectedIds.length < filteredItems.length}
+                  checked={allVisibleSelected}
+                  indeterminate={someVisibleSelected}
                   onChange={(e) => {
                     if (e.currentTarget.checked) {
                       setSelectedIds(filteredItems.map((d) => d.id))
