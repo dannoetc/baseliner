@@ -76,6 +76,11 @@ class AdminKeyResponse(BaseModel):
     admin_key: AdminKeySummary
 
 
+class TenantInfo(BaseModel):
+    id: str
+    name: str | None = None
+
+
 class WhoAmIResponse(BaseModel):
     """Identity/tenancy debugging endpoint.
 
@@ -86,4 +91,5 @@ class WhoAmIResponse(BaseModel):
     effective_tenant_id: str
     requested_tenant_id: str | None = None
     tenant_mismatch: bool = False
+    tenant: TenantInfo | None = None
     admin_key: AdminKeySummary

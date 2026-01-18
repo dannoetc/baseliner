@@ -68,3 +68,22 @@ class CurrentTenantResponse(BaseModel):
 
 class SetTenantRequest(BaseModel):
     tenant_id: uuid.UUID
+
+
+class DiscoverTenantSummary(BaseModel):
+    id: uuid.UUID
+    name: str | None = None
+
+
+class AuthDiscoverRequest(BaseModel):
+    identifier: str
+
+
+class AuthDiscoverResponse(BaseModel):
+    mode: Literal["oidc", "choose_tenant", "password_disabled"]
+    tenant: DiscoverTenantSummary | None = None
+    tenants: list[DiscoverTenantSummary] | None = None
+    issuer_url: str | None = None
+    client_id: str | None = None
+    login_url: str | None = None
+    error: str | None = None
