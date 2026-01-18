@@ -26,7 +26,7 @@ services:
         condition: service_healthy
     environment:
       # Inside compose network, Postgres is reachable at hostname "db".
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-baseliner}:${POSTGRES_PASSWORD:-baseliner}@db:5432/${POSTGRES_DB:-baseliner}}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://$${POSTGRES_USER:-baseliner}:$${POSTGRES_PASSWORD:-baseliner}@db:5432/$${POSTGRES_DB:-baseliner}}
       BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}

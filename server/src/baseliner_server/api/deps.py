@@ -581,15 +581,21 @@ def get_admin_key(
         effective_tenant_id = admin_key.tenant_id
         admin_scope = "tenant_admin"
 
-    tenant_mismatch = requested_tenant_id is not None and requested_tenant_id != effective_tenant_id
+    normalized_requested = (
+        uuid.UUID(str(requested_tenant_id)) if requested_tenant_id is not None else None
+    )
+    normalized_effective = uuid.UUID(str(effective_tenant_id))
+    tenant_mismatch = (
+        normalized_requested is not None and normalized_requested != normalized_effective
+    )
 
     tenant = _get_tenant(db, effective_tenant_id)
     _enforce_tenant_active(tenant=tenant, admin_scope=admin_scope)
 
     request.state.admin_key = admin_key
-    request.state.tenant_context = TenantContext(id=effective_tenant_id, admin_scope=admin_scope)
-    request.state.requested_tenant_id = str(requested_tenant_id) if requested_tenant_id else None
-    request.state.effective_tenant_id = str(effective_tenant_id)
+    request.state.tenant_context = TenantContext(id=normalized_effective, admin_scope=admin_scope)
+    request.state.requested_tenant_id = str(normalized_requested) if normalized_requested else None
+    request.state.effective_tenant_id = str(normalized_effective)
     request.state.tenant_mismatch = tenant_mismatch
 
     return admin_key
@@ -597,6 +603,18 @@ def get_admin_key(
 
 def require_admin(request: Request, admin_key: AdminKey = Depends(get_admin_key)) -> AdminPrincipal:
     return _build_admin_principal(request, admin_key)
+
+
+def get_admin_tenant_context(
+    request: Request, _admin_key: AdminKey = Depends(get_admin_key)
+) -> TenantContext:
+    """Resolve tenant context after admin key auth.
+
+    Ensures the tenant context uses the effective tenant from admin key validation,
+    even if other dependencies would otherwise read X-Tenant-ID first.
+    """
+
+    return get_tenant_context(request)
 
 
 def get_principal(
