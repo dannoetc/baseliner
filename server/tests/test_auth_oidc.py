@@ -324,6 +324,114 @@ def test_tenant_selection_required(monkeypatch, user_client, db):
     assert tenant_body["tenant"]["name"] == "extra"
 
 
+def test_auth_tenants_lists_memberships(monkeypatch, user_client, db):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+
+    token = make_token(issuer=issuer, audience=audience, subject="member-list")
+
+    # Provision user
+    resp = user_client.get(
+        "/api/v1/auth/whoami",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    user_id = uuid.UUID(resp.json()["user"]["user_id"])
+
+    other_tenant = Tenant(id=uuid.uuid4(), name="northwind")
+    db.add(other_tenant)
+    db.flush()
+
+    db.add_all(
+        [
+            TenantMembership(
+                user_id=user_id,
+                tenant_id=DEFAULT_TENANT_ID,
+                role=MembershipRole.member,
+            ),
+            TenantMembership(
+                user_id=user_id,
+                tenant_id=other_tenant.id,
+                role=MembershipRole.admin,
+            ),
+        ]
+    )
+    db.commit()
+
+    resp = user_client.get(
+        "/api/v1/auth/tenants",
+        headers={
+            "Authorization": f"Bearer {token}",
+            settings.oidc_tenant_header: str(DEFAULT_TENANT_ID),
+        },
+    )
+    assert resp.status_code == 200
+    memberships = resp.json()["memberships"]
+    tenant_ids = {m["tenant_id"] for m in memberships}
+    assert tenant_ids == {str(DEFAULT_TENANT_ID), str(other_tenant.id)}
+    assert {m["tenant_name"] for m in memberships} == {DEFAULT_TENANT_NAME, "northwind"}
+
+
+def test_auth_tenant_switch_updates_whoami(monkeypatch, user_client, db):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+
+    token = make_token(issuer=issuer, audience=audience, subject="member-switch")
+
+    # Provision user
+    resp = user_client.get(
+        "/api/v1/auth/whoami",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 200
+    user_id = uuid.UUID(resp.json()["user"]["user_id"])
+
+    other_tenant = Tenant(id=uuid.uuid4(), name="switch")
+    db.add(other_tenant)
+    db.flush()
+
+    db.add_all(
+        [
+            TenantMembership(
+                user_id=user_id,
+                tenant_id=DEFAULT_TENANT_ID,
+                role=MembershipRole.member,
+            ),
+            TenantMembership(
+                user_id=user_id,
+                tenant_id=other_tenant.id,
+                role=MembershipRole.admin,
+            ),
+        ]
+    )
+    db.commit()
+
+    resp = user_client.post(
+        "/api/v1/auth/tenant",
+        headers={
+            "Authorization": f"Bearer {token}",
+            settings.oidc_tenant_header: str(DEFAULT_TENANT_ID),
+        },
+        json={"tenant_id": str(other_tenant.id)},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["tenant"]["id"] == str(other_tenant.id)
+
+    resp2 = user_client.get("/api/v1/auth/whoami")
+    assert resp2.status_code == 200
+    assert resp2.json()["user"]["selected_tenant_id"] == str(other_tenant.id)
+
+
+def test_oidc_bearer_cannot_access_admin_tenants(monkeypatch, user_client):
+    issuer, audience, _ = configure_oidc(monkeypatch)
+
+    token = make_token(issuer=issuer, audience=audience, subject="admin-leak")
+
+    resp = user_client.get(
+        "/api/v1/admin/tenants",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resp.status_code == 401
+
+
 def test_jwks_rotation(monkeypatch, user_client):
     issuer, audience, _ = configure_oidc(monkeypatch)
 

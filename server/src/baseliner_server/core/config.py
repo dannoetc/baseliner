@@ -66,6 +66,8 @@ class Settings(BaseSettings):
     oidc_required_for_admin: bool = False
     # If OIDC is enabled, admin-key auth is disabled by default unless explicitly allowed.
     allow_admin_keys_with_oidc: bool = False
+    # Explicitly allow admin key fallback when no X-Admin-Key is provided.
+    allow_oidc_admin_key_fallback: bool = False
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None

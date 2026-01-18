@@ -543,8 +543,11 @@ def get_admin_key(
     if settings.oidc_required_for_admin:
         raise HTTPException(status_code=401, detail="Admin key auth disabled")
 
-    raw_key = x_admin_key or settings.baseliner_admin_key
-    if not raw_key:
+    if x_admin_key:
+        raw_key = x_admin_key
+    elif settings.allow_oidc_admin_key_fallback:
+        raw_key = settings.baseliner_admin_key
+    else:
         raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
 
     key_hash = hash_admin_key(raw_key)
