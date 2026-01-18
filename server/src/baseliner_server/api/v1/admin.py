@@ -5301,13 +5301,13 @@ def list_devices(
         grp_stmt = (
             select(DeviceGroupMembership.device_id, DeviceGroup.name)
             .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
-                .where(
-                    and_(
-                        DeviceGroupMembership.tenant_id == tenant.id,
-                        DeviceGroupMembership.device_id.in_(device_ids),
-                        DeviceGroup.is_active.is_(True),
-                    )
+            .where(
+                and_(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.device_id.in_(device_ids),
+                    DeviceGroup.is_active.is_(True),
                 )
+            )
             .order_by(DeviceGroupMembership.created_at.asc())
         )
         for device_id, group_name in db.execute(grp_stmt).all():
