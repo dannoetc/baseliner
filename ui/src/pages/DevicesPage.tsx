@@ -13,8 +13,8 @@ export default function DevicesPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([])
 
   const devicesQuery = useQuery({
-    queryKey: ['devices', { limit, offset, include_health: true }],
-    queryFn: () => api.listDevices({ limit, offset, include_health: true }),
+    queryKey: ['devices', { limit, offset, include_health: true, include_groups: true }],
+    queryFn: () => api.listDevices({ limit, offset, include_health: true, include_groups: true }),
   })
 
   const items = (devicesQuery.data?.items ?? []) as any[]
@@ -152,6 +152,10 @@ export default function DevicesPage() {
             {filteredItems.map((d) => {
               const checked = selectedIds.includes(d.id)
 
+              const groupText = Array.isArray(d.device_groupds) && d.device_groups.length > 0
+                ? d.device_groups.map((g: any) => g?.name).filter(Boolean).join(', ')
+                : '-'
+
               return (
                 <Table.Tr key={d.id}>
                   <Table.Td>
@@ -179,8 +183,9 @@ export default function DevicesPage() {
                     <Text c="gray.6" fz={12}>
                       device_key: {d.device_key}
                     </Text>
+
                     <Text c="gray.8" fz={12}>
-                      device_group: {d.device_group_name ?? d.group_name ?? d.device_group?.name ?? '-'}
+                      device_group: {groupText}
                     </Text>
                   </Table.Td>
 
