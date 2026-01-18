@@ -179,6 +179,17 @@ function normalizeSearchResults(data: any): SearchResult[] {
   return results
 }
 
+const UNNAMED_TENANT = 'Unnamed tenant'
+
+function normalizeTenantSummary(tenant: { id: string; name?: string | null }): TenantSummary {
+  const name = tenant.name?.trim() || UNNAMED_TENANT
+  return { id: tenant.id, name }
+}
+
+function normalizeTenants(items: Array<{ id: string; name?: string | null }>): TenantSummary[] {
+  return items.map((tenant) => normalizeTenantSummary(tenant))
+}
+
 function scoreSearchResult(result: SearchResult, query: string) {
   const label = result.label.toLowerCase()
   if (label === query) return 0
@@ -236,12 +247,14 @@ export default function Shell() {
         let items: TenantSummary[] = []
         if ('items' in data || 'tenants' in data) {
           // TypeScript now knows data has items/tenants
-          items = data?.items ?? data?.tenants ?? []
+          items = normalizeTenants(data?.items ?? data?.tenants ?? [])
         } else if ('memberships' in data && Array.isArray(data.memberships)) {
-          items = data.memberships.map((membership: any) => ({
-            id: membership.tenant_id,
-            name: membership.tenant_name || membership.tenant_id,
-          }))
+          items = normalizeTenants(
+            data.memberships.map((membership: any) => ({
+              id: membership.tenant_id,
+              name: membership.tenant_name,
+            }))
+          )
         }
         if (active) setTenants(items)
       } catch (err) {
@@ -257,6 +270,14 @@ export default function Shell() {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (isOidc || tenants.length > 0) return
+    const fallbackId =
+      whoami?.tenant?.id || whoami?.tenant_id || whoami?.effective_tenant_id || whoami?.admin?.effective_tenant_id
+    if (!fallbackId) return
+    setTenants([normalizeTenantSummary({ id: fallbackId, name: whoami?.tenant?.name })])
+  }, [isOidc, tenants.length, whoami])
 
   const userProfile = useMemo(() => {
     const name =
@@ -280,10 +301,11 @@ export default function Shell() {
   const selectedTenantId = isOidc
     ? whoami?.user?.selected_tenant_id || session?.tenantId
     : whoami?.tenant?.id || whoami?.tenant_id || session?.tenantId
-  const selectedTenantName =
-    whoami?.tenant?.name ||
-    tenants.find((tenant) => tenant.id === selectedTenantId)?.name ||
-    'Select tenant'
+  const selectedTenantName = selectedTenantId
+    ? whoami?.tenant?.name ||
+      tenants.find((tenant) => tenant.id === selectedTenantId)?.name ||
+      UNNAMED_TENANT
+    : 'Select tenant'
 
   useEffect(() => {
     const trimmed = searchQuery.trim()
