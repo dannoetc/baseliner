@@ -28,7 +28,15 @@ def assert_tenant_admin_or_owner(
         scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
         if scope == AdminScope.superadmin:
             return
-        if principal.admin_key.tenant_id != tenant_id:
+        effective_tenant_raw = getattr(principal, "effective_tenant_id", None)
+        if effective_tenant_raw:
+            try:
+                effective_tenant_id = uuid.UUID(str(effective_tenant_raw))
+            except Exception:
+                effective_tenant_id = principal.admin_key.tenant_id
+        else:
+            effective_tenant_id = principal.admin_key.tenant_id
+        if effective_tenant_id != tenant_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant mismatch")
         return
 
