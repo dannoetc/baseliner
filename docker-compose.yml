@@ -26,12 +26,14 @@ services:
         condition: service_healthy
     environment:
       # Inside compose network, Postgres is reachable at hostname "db".
-      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-baseliner}:${POSTGRES_PASSWORD:-baseliner}@db:5432/${POSTGRES_DB:-baseliner}}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://$${POSTGRES_USER:-baseliner}:$${POSTGRES_PASSWORD:-baseliner}@db:5432/$${POSTGRES_DB:-baseliner}}
       BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
       BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY}
-      LOG_LEVEL: INFO
+      JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED}
+      PUBLIC_BASE_URL: ${BASE_URL}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
       # Server is a src-layout package (server/src/baseliner_server). Ensure it is importable
       # even before the image is rebuilt (and in case the editable install is removed).
       PYTHONPATH: /app/server/src
@@ -52,6 +54,21 @@ services:
       UI_API_BASE_URL: ${UI_API_BASE_URL:-http://localhost:8000}
     ports:
       - "8080:8080"
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-24.0.5}
+    container_name: baseliner-keycloak
+    profiles:
+      - oidc
+    environment:
+      KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
+      KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
+      KC_PROXY: edge
+      KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
+      KC_HTTP_ENABLED: "true"
+    command: [ "start-dev" ]
+    ports: []
 
 volumes:
   baseliner_pg:

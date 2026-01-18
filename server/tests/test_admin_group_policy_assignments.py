@@ -17,7 +17,9 @@ def test_list_group_assignments_empty(client, db):
     group = _create_group(db, name="empty-list")
     db.commit()
 
-    resp = client.get(f"/api/v1/tenants/{DEFAULT_TENANT_ID}/device-groups/{group.id}/assignments")
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-groups/{group.id}/assignments"
+    )
     assert resp.status_code == 200
     assert resp.json() == []
 
@@ -28,7 +30,7 @@ def test_upsert_group_assignment_create_and_update(client, db):
     db.commit()
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 10, "mode": "audit"},
     )
     assert resp.status_code == 200
@@ -38,7 +40,7 @@ def test_upsert_group_assignment_create_and_update(client, db):
     first_updated = _parse_dt(body["updated_at"])
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 20, "mode": "enforce", "active": False},
     )
     assert resp.status_code == 200
@@ -63,13 +65,13 @@ def test_group_assignment_validation_errors(client, db):
     db.commit()
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": -1, "mode": "audit"},
     )
     assert resp.status_code == 400
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 1, "mode": "not-a-mode"},
     )
     assert resp.status_code == 400
@@ -77,7 +79,7 @@ def test_group_assignment_validation_errors(client, db):
     inactive_group = _create_group(db, name="inactive-group", is_active=False)
     db.commit()
     resp = client.put(
-        f"/api/v1/tenants/{inactive_group.tenant_id}/device-groups/{inactive_group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{inactive_group.tenant_id}/device-groups/{inactive_group.id}/assignments/{policy.id}",
         json={"priority": 1, "mode": "audit"},
     )
     assert resp.status_code == 409
@@ -91,29 +93,29 @@ def test_group_assignment_remove_and_include_inactive(client, db):
     db.commit()
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 5, "mode": "audit"},
     )
     assert resp.status_code == 200
 
     resp = client.delete(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}"
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}"
     )
     assert resp.status_code == 204
 
     resp = client.delete(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}"
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}"
     )
     assert resp.status_code == 204
 
     resp = client.get(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
     )
     assert resp.status_code == 200
     assert resp.json() == []
 
     resp = client.get(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
         params={"include_inactive": "true"},
     )
     assert resp.status_code == 200
@@ -130,7 +132,7 @@ def test_group_assignment_ordering_coalesce_and_id_desc(client, db):
 
     for policy in (policy_a, policy_b):
         resp = client.put(
-            f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+            f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
             json={"priority": 50, "mode": "audit"},
         )
         assert resp.status_code == 200
@@ -160,7 +162,7 @@ def test_group_assignment_ordering_coalesce_and_id_desc(client, db):
     db.expire_all()
 
     resp = client.get(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments",
     )
     assert resp.status_code == 200
     items = resp.json()
@@ -175,7 +177,7 @@ def test_group_assignment_active_omitted_preserves_state(client, db):
     db.commit()
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 7, "mode": "enforce", "active": False},
     )
     assert resp.status_code == 200
@@ -183,7 +185,7 @@ def test_group_assignment_active_omitted_preserves_state(client, db):
     assert body["active"] is False
 
     resp = client.put(
-        f"/api/v1/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
+        f"/api/v1/admin/tenants/{group.tenant_id}/device-groups/{group.id}/assignments/{policy.id}",
         json={"priority": 8, "mode": "audit"},
     )
     assert resp.status_code == 200
@@ -212,12 +214,12 @@ def test_group_assignment_cross_tenant_protection(client, db):
     db.commit()
 
     resp = client.get(
-        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/device-groups/{foreign_group.id}/assignments"
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-groups/{foreign_group.id}/assignments"
     )
     assert resp.status_code == 404
 
     resp = client.put(
-        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/device-groups/{local_group.id}/assignments/{foreign_policy.id}",
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-groups/{local_group.id}/assignments/{foreign_policy.id}",
         json={"priority": 1, "mode": "audit"},
     )
     assert resp.status_code == 404

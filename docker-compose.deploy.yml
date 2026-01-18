@@ -20,3 +20,5 @@ services:
     build: null
     volumes: []
     ports: !reset []
+  keycloak:
+    pull_policy: always

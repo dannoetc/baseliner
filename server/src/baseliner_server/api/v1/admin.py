@@ -22,6 +22,7 @@ from baseliner_server.api.deps import (
     _get_tenant,
     generate_service_api_key_token,
     get_admin_key,
+    get_admin_tenant_context,
     get_db,
     get_principal,
     get_scoped_session,
@@ -34,6 +35,7 @@ from baseliner_server.api.deps import (
 )
 from baseliner_server.core.config import settings
 from baseliner_server.core.crypto import encrypt_secret
+from baseliner_server.core.oidc_secrets import encrypt_secret as encrypt_oidc_secret
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -77,6 +79,7 @@ from baseliner_server.db.models import (
     SoftwareSourceType,
     Tenant,
     TenantMembership,
+    TenantOIDCSettings,
     User,
 )
 from baseliner_server.schemas.admin import (
@@ -139,6 +142,12 @@ from baseliner_server.schemas.membership_admin import (
     UpdateTenantMemberRoleRequest,
     UpsertTenantMemberRequest,
 )
+from baseliner_server.schemas.oidc_admin import (
+    OIDCDiscoveryResponse,
+    TenantOIDCSettingsResponse,
+    UpsertTenantOIDCSettingsRequest,
+    UpsertTenantOIDCSettingsResponse,
+)
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
@@ -191,6 +200,7 @@ from baseliner_server.services.identity import (
     find_user_by_email,
     find_user_by_identity,
 )
+from baseliner_server.services.oidc_discovery import OIDCDiscoveryError, discover_oidc
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
@@ -485,6 +495,53 @@ def _resolve_user_for_membership(
     raise HTTPException(status_code=400, detail="Invalid request")
 
 
+def _normalize_str_list(values: list[str] | None) -> list[str]:
+    if not values:
+        return []
+    return [v.strip() for v in values if v and v.strip()]
+
+
+def _oidc_settings_response(
+    tenant_id: uuid.UUID, row: TenantOIDCSettings | None
+) -> TenantOIDCSettingsResponse:
+    if row is None:
+        return TenantOIDCSettingsResponse(
+            tenant_id=str(tenant_id),
+            enabled=False,
+            issuer_url=None,
+            client_id=None,
+            scopes=None,
+            email_claim=None,
+            name_claim=None,
+            groups_claim=None,
+            allowed_domains=[],
+            required_groups=[],
+            role_mappings={},
+            has_client_secret=False,
+            created_at=None,
+            updated_at=None,
+            updated_by=None,
+        )
+
+    return TenantOIDCSettingsResponse(
+        tenant_id=str(row.tenant_id),
+        enabled=bool(row.enabled),
+        issuer_url=row.issuer_url,
+        client_id=row.client_id,
+        scopes=row.scopes,
+        email_claim=row.email_claim,
+        name_claim=row.name_claim,
+        groups_claim=row.groups_claim,
+        allowed_domains=list(row.allowed_domains or []),
+        required_groups=list(row.required_groups or []),
+        role_mappings=dict(row.role_mappings or {}),
+        has_client_secret=bool(row.client_secret_enc),
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        updated_by=row.updated_by,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Tenant lifecycle (superadmin-only)
 # ---------------------------------------------------------------------------
@@ -608,6 +665,126 @@ def update_tenant(
             created_at=tenant.created_at,
             is_active=tenant.is_active,
         )
+    )
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/oidc",
+    response_model=TenantOIDCSettingsResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
+)
+def get_tenant_oidc_settings(
+    tenant_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> TenantOIDCSettingsResponse:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+    row = db.get(TenantOIDCSettings, tenant_id)
+    return _oidc_settings_response(tenant_id, row)
+
+
+@router.put(
+    "/admin/tenants/{tenant_id}/oidc",
+    response_model=UpsertTenantOIDCSettingsResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
+)
+def upsert_tenant_oidc_settings(
+    tenant_id: uuid.UUID,
+    payload: UpsertTenantOIDCSettingsRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    admin_actor: str = Depends(require_admin_actor),
+) -> UpsertTenantOIDCSettingsResponse:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    row = db.get(TenantOIDCSettings, tenant_id)
+    creating = row is None
+    if row is None:
+        row = TenantOIDCSettings(tenant_id=tenant_id)
+
+    if payload.enabled is not None:
+        row.enabled = bool(payload.enabled)
+    if payload.issuer_url is not None:
+        row.issuer_url = payload.issuer_url.strip() or None
+    if payload.client_id is not None:
+        row.client_id = payload.client_id.strip() or None
+    if payload.scopes is not None:
+        row.scopes = payload.scopes.strip() or None
+    if payload.email_claim is not None:
+        row.email_claim = payload.email_claim.strip() or None
+    if payload.name_claim is not None:
+        row.name_claim = payload.name_claim.strip() or None
+    if payload.groups_claim is not None:
+        row.groups_claim = payload.groups_claim.strip() or None
+    if payload.allowed_domains is not None:
+        row.allowed_domains = _normalize_str_list(payload.allowed_domains)
+    if payload.required_groups is not None:
+        row.required_groups = _normalize_str_list(payload.required_groups)
+    if payload.role_mappings is not None:
+        row.role_mappings = {
+            str(k).strip(): str(v).strip()
+            for k, v in payload.role_mappings.items()
+            if str(k).strip() and str(v).strip()
+        }
+    if payload.client_secret is not None and payload.client_secret.strip():
+        row.client_secret_enc = encrypt_oidc_secret(payload.client_secret.strip())
+
+    row.updated_by = str(admin_actor)
+    db.add(row)
+    if creating:
+        db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant_id,
+        actor_id=str(admin_actor),
+        action="tenant.oidc.update",
+        target_type="tenant",
+        target_id=str(tenant_id),
+        data={"enabled": row.enabled, "issuer_url": row.issuer_url, "client_id": row.client_id},
+    )
+
+    db.commit()
+    db.refresh(row)
+    return UpsertTenantOIDCSettingsResponse(settings=_oidc_settings_response(tenant_id, row))
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/oidc/test",
+    response_model=OIDCDiscoveryResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.superadmin))],
+)
+def test_tenant_oidc_settings(
+    tenant_id: uuid.UUID,
+    payload: UpsertTenantOIDCSettingsRequest,
+    db: Session = Depends(get_db),
+) -> OIDCDiscoveryResponse:
+    tenant = db.get(Tenant, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Tenant not found")
+
+    issuer_url = payload.issuer_url or ""
+    if not issuer_url.strip():
+        row = db.get(TenantOIDCSettings, tenant_id)
+        issuer_url = row.issuer_url if row else ""
+    if not issuer_url or not issuer_url.strip():
+        raise HTTPException(status_code=400, detail="issuer_url is required for discovery")
+
+    try:
+        metadata = discover_oidc(issuer_url)
+    except OIDCDiscoveryError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return OIDCDiscoveryResponse(
+        authorization_endpoint=metadata.authorization_endpoint,
+        token_endpoint=metadata.token_endpoint,
+        jwks_uri=metadata.jwks_uri,
+        issuer=metadata.issuer,
+        supported_scopes=metadata.supported_scopes,
     )
 
 
@@ -1180,7 +1357,7 @@ def _remove_device_group_membership(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups",
+    "/admin/tenants/{tenant_id}/device-groups",
     response_model=DeviceGroupListResponse,
 )
 def list_device_groups(
@@ -1210,7 +1387,7 @@ def list_device_groups(
 
 
 @router.post(
-    "/tenants/{tenant_id}/device-groups",
+    "/admin/tenants/{tenant_id}/device-groups",
     response_model=DeviceGroupOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1235,7 +1412,7 @@ def create_device_group(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
 )
 def get_device_group(
@@ -1250,7 +1427,7 @@ def get_device_group(
 
 
 @router.patch(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
 )
 def update_device_group(
@@ -1277,7 +1454,7 @@ def update_device_group(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}",
     response_model=DeviceGroupOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1296,7 +1473,7 @@ def delete_device_group(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
     response_model=list[DeviceGroupMembershipOut],
 )
 def list_device_group_memberships(
@@ -1311,7 +1488,7 @@ def list_device_group_memberships(
 
 
 @router.post(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships",
     response_model=list[DeviceGroupMembershipOut],
     status_code=status.HTTP_201_CREATED,
 )
@@ -1342,7 +1519,7 @@ def add_device_group_memberships(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def remove_device_group_membership(
@@ -1363,7 +1540,7 @@ def remove_device_group_membership(
 
 
 @router.get(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments",
     response_model=list[GroupPolicyAssignmentOut],
 )
 def list_device_group_policy_assignments(
@@ -1414,7 +1591,7 @@ def list_device_group_policy_assignments(
 
 
 @router.put(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
     response_model=GroupPolicyAssignmentOut,
     status_code=status.HTTP_200_OK,
 )
@@ -1505,7 +1682,7 @@ def upsert_device_group_policy_assignment(
 
 
 @router.delete(
-    "/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
     status_code=status.HTTP_204_NO_CONTENT,
 )
 def remove_device_group_policy_assignment(
@@ -2393,7 +2570,7 @@ def list_script_library_items(
     include_inactive: bool = False,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemsListResponse:
@@ -2429,7 +2606,7 @@ def list_script_library_items(
 )
 def get_script_library_item(
     item_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemResponse:
@@ -2456,7 +2633,7 @@ def get_script_library_item(
 )
 def create_script_library_item(
     payload: UpsertScriptLibraryItemRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
@@ -2498,7 +2675,7 @@ def create_script_library_item(
 def update_script_library_item(
     item_id: uuid.UUID,
     payload: UpsertScriptLibraryItemRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
@@ -2542,7 +2719,7 @@ def update_script_library_item(
 )
 def delete_script_library_item(
     item_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -2804,7 +2981,7 @@ def create_admin_key(
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     admin_key: AdminKey = Depends(get_admin_key),
-    tenant_ctx: TenantContext = Depends(get_tenant_context),
+    tenant_ctx: TenantContext = Depends(get_admin_tenant_context),
     db=Depends(get_db),
 ) -> IssueAdminKeyResponse:
     raw_scope = (payload.scope or "tenant_admin").strip().lower()
@@ -3370,7 +3547,7 @@ def enqueue_device_command(
 def assign_policy(
     request: Request,
     payload: AssignPolicyRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -3609,7 +3786,7 @@ def assign_policy_target(
     dependencies=[Depends(require_admin)],
 )
 def list_device_assignments(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceAssignmentsResponse:
@@ -3642,7 +3819,7 @@ def list_device_assignments(
 )
 def clear_device_assignments(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3681,7 +3858,7 @@ def clear_device_assignments(
 )
 def remove_device_assignment(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     policy_id: uuid.UUID = Path(..., description="Policy UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
@@ -3731,7 +3908,7 @@ def remove_device_assignment(
 def deactivate_device(
     request: Request,
     payload: DeviceLifecycleRequest | None = None,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3783,7 +3960,7 @@ def deactivate_device(
 )
 def reactivate_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3829,7 +4006,7 @@ def reactivate_device(
 )
 def delete_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     reason: str | None = Query(
         None, description="Optional deletion reason (stored for audit/debug)"
@@ -3913,7 +4090,7 @@ def delete_device(
 )
 def restore_device(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -3965,7 +4142,7 @@ def restore_device(
 def rotate_device_token_admin(
     request: Request,
     payload: DeviceLifecycleRequest | None = None,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4016,7 +4193,7 @@ def rotate_device_token_admin(
 )
 def revoke_device_token(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -4064,7 +4241,7 @@ def revoke_device_token(
     dependencies=[Depends(require_admin)],
 )
 def list_device_tokens(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -4120,7 +4297,7 @@ def list_device_tokens(
 )
 def revoke_device_token_entry(
     request: Request,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     token_id: uuid.UUID = Path(..., description="Device auth token UUID"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
@@ -4174,7 +4351,7 @@ def revoke_device_token_entry(
     dependencies=[Depends(require_admin)],
 )
 def debug_device_bundle(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DeviceDebugResponse:
@@ -4412,7 +4589,7 @@ def debug_device_bundle(
     dependencies=[Depends(require_admin)],
 )
 def list_device_runs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(20, ge=1, le=200),
@@ -4523,7 +4700,7 @@ def list_device_runs(
     dependencies=[Depends(require_admin)],
 )
 def list_policies(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -4581,7 +4758,7 @@ def list_policies(
     dependencies=[Depends(require_admin)],
 )
 def get_policy(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     policy_id: uuid.UUID = Path(..., description="Policy UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> PolicyDetailResponse:
@@ -4608,7 +4785,7 @@ def get_policy(
 def upsert_policy(
     request: Request,
     payload: UpsertPolicyRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -4709,7 +4886,7 @@ def upsert_policy(
     dependencies=[Depends(require_admin)],
 )
 def list_logs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     run_id: uuid.UUID | None = Query(None),
     run_item_id: uuid.UUID | None = Query(None),
@@ -4805,7 +4982,7 @@ def list_logs(
     dependencies=[Depends(require_admin)],
 )
 def get_log_event(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     log_id: uuid.UUID = Path(...),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> LogEventOut:
@@ -4837,7 +5014,7 @@ def get_log_event(
     dependencies=[Depends(require_admin)],
 )
 def tail_log_events(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     run_id: uuid.UUID | None = Query(None),
     run_item_id: uuid.UUID | None = Query(None),
@@ -4919,7 +5096,7 @@ def tail_log_events(
     dependencies=[Depends(require_admin)],
 )
 def list_audit_events(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(100, ge=1, le=500),
     cursor: str | None = Query(None, description="Pagination cursor from a previous response"),
@@ -5016,7 +5193,7 @@ def list_audit_events(
     dependencies=[Depends(require_admin)],
 )
 def list_devices(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -5217,7 +5394,7 @@ def list_devices(
 
 @router.get("/admin/runs", response_model=RunsListResponse, dependencies=[Depends(require_admin)])
 def list_runs(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     device_id: uuid.UUID | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
@@ -5276,7 +5453,7 @@ def list_runs(
     dependencies=[Depends(require_admin)],
 )
 def get_run_detail(
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     run_id: uuid.UUID = Path(...),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RunDetailResponse:
@@ -5351,7 +5528,7 @@ def get_run_detail(
 )
 def compile_policy_for_device(
     device_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> dict[str, Any]:
     """
@@ -5381,7 +5558,7 @@ def _chunked(seq: list[Any], size: int) -> list[list[Any]]:
 def prune_runs(
     request: Request,
     payload: PruneRequest,
-    tenant: TenantContext = Depends(get_tenant_context),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.superadmin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),

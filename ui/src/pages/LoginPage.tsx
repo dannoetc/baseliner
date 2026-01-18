@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Button, Card, Group, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Button, Card, Divider, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import { apiBaseUrl } from '../lib/config'
 import { saveSession } from '../lib/auth'
 
@@ -21,6 +21,7 @@ const joinApiUrl = (baseUrl: string, path: string) => {
   })
   const [adminKey, setAdminKey] = useState<string>(() => localStorage.getItem('baseliner.adminKey') || '')
   const [tenantId, setTenantId] = useState<string>(() => localStorage.getItem('baseliner.tenantId') || '')
+  const [ssoTenantId, setSsoTenantId] = useState<string>(() => localStorage.getItem('baseliner.tenantId') || '')
   const [status, setStatus] = useState<string>('')
   const [busy, setBusy] = useState(false)
 
@@ -45,6 +46,20 @@ const joinApiUrl = (baseUrl: string, path: string) => {
     } finally {
       setBusy(false)
     }
+  }
+
+  function loginWithSso() {
+    const tid = ssoTenantId.trim()
+    if (!tid) {
+      setStatus('SSO login requires a tenant id.')
+      return
+    }
+    const apiUrl = baseUrl.replace(/\/$/, '')
+    saveSession({ apiBaseUrl: apiUrl, tenantId: tid, authMode: 'oidc' })
+    const loginUrl = new URL(joinApiUrl(apiUrl, '/auth/login'))
+    loginUrl.searchParams.set('tenant_id', tid)
+    loginUrl.searchParams.set('next', '/dashboard')
+    window.location.assign(loginUrl.toString())
   }
 
   return (
@@ -74,6 +89,20 @@ const joinApiUrl = (baseUrl: string, path: string) => {
 
           <Button color="olive" radius="md" disabled={busy || !baseUrl || !adminKey} onClick={verify}>
             {busy ? 'Checking…' : 'Login'}
+          </Button>
+
+          <Divider my="xs" label="Single sign-on" labelPosition="center" />
+
+          <TextInput
+            label="Tenant ID (SSO)"
+            value={ssoTenantId}
+            onChange={(e) => setSsoTenantId(e.currentTarget.value)}
+            placeholder="<uuid>"
+            description="Uses OIDC settings configured for the tenant."
+          />
+
+          <Button variant="light" radius="md" disabled={!baseUrl} onClick={loginWithSso}>
+            Sign in with SSO
           </Button>
 
           {status ? (
