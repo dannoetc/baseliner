@@ -1,20 +1,24 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from baseliner_server.api.deps import get_principal
 from baseliner_server.core.config import settings
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
+from baseliner_server.core.session import encode_session
 from baseliner_server.schemas.auth import (
     AdminPrincipalOut,
     CurrentTenantResponse,
     MembershipOut,
     SelectedTenant,
     ServiceKeyPrincipalOut,
+    SetTenantRequest,
     TenantMembershipsResponse,
     UserPrincipalOut,
     WhoAmIResponse,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+_SESSION_COOKIE = "baseliner_session"
 
 
 @router.get("/whoami", response_model=WhoAmIResponse)
@@ -65,6 +69,7 @@ def whoami(principal=Depends(get_principal)) -> WhoAmIResponse:
                 memberships=[
                     MembershipOut(
                         tenant_id=m.tenant_id,
+                        tenant_name=m.tenant_name,
                         role=getattr(m.role, "value", m.role),
                         created_at=m.created_at,
                     )
@@ -98,6 +103,7 @@ def list_tenants(principal=Depends(get_principal)) -> TenantMembershipsResponse:
         memberships=[
             MembershipOut(
                 tenant_id=m.tenant_id,
+                tenant_name=m.tenant_name,
                 role=getattr(m.role, "value", m.role),
                 created_at=m.created_at,
             )
@@ -136,5 +142,45 @@ def current_tenant(principal=Depends(get_principal)) -> CurrentTenantResponse:
             id=principal.selected_tenant_id,
             name=tenant_name,
             role=tenant_role or "",
+        )
+    )
+
+
+@router.post("/tenant", response_model=CurrentTenantResponse)
+def set_tenant(
+    payload: SetTenantRequest,
+    request: Request,
+    response: Response,
+    principal=Depends(get_principal),
+) -> CurrentTenantResponse:
+    if not isinstance(principal, UserPrincipal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User principal required")
+
+    membership = next((m for m in principal.memberships if m.tenant_id == payload.tenant_id), None)
+    if membership is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant not accessible")
+
+    session_token = encode_session(
+        {
+            "sub": str(principal.user_id),
+            "tenant_id": str(payload.tenant_id),
+        },
+        ttl_seconds=settings.oidc_session_ttl_seconds,
+        secret=settings.session_secret_key,
+    )
+    response.set_cookie(
+        _SESSION_COOKIE,
+        session_token,
+        httponly=True,
+        secure=request.url.scheme == "https",
+        samesite="lax",
+        max_age=settings.oidc_session_ttl_seconds,
+    )
+
+    return CurrentTenantResponse(
+        tenant=SelectedTenant(
+            id=payload.tenant_id,
+            name=membership.tenant_name,
+            role=getattr(membership.role, "value", membership.role),
         )
     )

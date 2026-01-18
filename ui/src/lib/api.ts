@@ -64,6 +64,10 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   return (await parseJsonSafe(resp)) as T
 }
 
+function isOidcSession(): boolean {
+  return loadSession()?.authMode === 'oidc'
+}
+
 export async function fetchInstallerZip(path: string, payload: any = {}): Promise<Blob> {
   const s = loadSession()
   if (!s) throw new Error('Not logged in')
@@ -325,10 +329,26 @@ export type PolicyAssignTargetRequest = {
 };
 
 export const api = {
-  whoami: () => apiFetch<any>('/api/v1/admin/whoami'),
-  listTenants: () => apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
-    '/api/v1/admin/tenants'
-  ),
+  authWhoami: () => apiFetch<any>('/api/v1/auth/whoami'),
+  authTenants: () =>
+    apiFetch<{ memberships?: { tenant_id: string; tenant_name?: string | null }[] }>(
+      '/api/v1/auth/tenants'
+    ),
+  setAuthTenant: (tenantId: string) =>
+    apiFetch<any>('/api/v1/auth/tenant', {
+      method: 'POST',
+      body: JSON.stringify({ tenant_id: tenantId }),
+    }),
+  whoami: () =>
+    isOidcSession() ? apiFetch<any>('/api/v1/auth/whoami') : apiFetch<any>('/api/v1/admin/whoami'),
+  listTenants: () =>
+    isOidcSession()
+      ? apiFetch<{ memberships?: { tenant_id: string; tenant_name?: string | null }[] }>(
+          '/api/v1/auth/tenants'
+        )
+      : apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
+          '/api/v1/admin/tenants'
+        ),
   listDevices: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },

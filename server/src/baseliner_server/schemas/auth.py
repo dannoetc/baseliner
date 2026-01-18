@@ -11,6 +11,7 @@ from baseliner_server.schemas.tenancy_admin import AdminKeySummary
 
 class MembershipOut(BaseModel):
     tenant_id: uuid.UUID
+    tenant_name: str | None = None
     role: str
     created_at: datetime
 
@@ -63,3 +64,7 @@ class TenantMembershipsResponse(BaseModel):
 
 class CurrentTenantResponse(BaseModel):
     tenant: SelectedTenant
+
+
+class SetTenantRequest(BaseModel):
+    tenant_id: uuid.UUID
