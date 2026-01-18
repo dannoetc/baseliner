@@ -583,15 +583,21 @@ def get_admin_key(
         if requested_tenant_id is not None and requested_tenant_id != effective_tenant_id:
             raise HTTPException(status_code=403, detail="Tenant mismatch")
 
-    tenant_mismatch = requested_tenant_id is not None and requested_tenant_id != effective_tenant_id
+    normalized_requested = (
+        uuid.UUID(str(requested_tenant_id)) if requested_tenant_id is not None else None
+    )
+    normalized_effective = uuid.UUID(str(effective_tenant_id))
+    tenant_mismatch = (
+        normalized_requested is not None and normalized_requested != normalized_effective
+    )
 
     tenant = _get_tenant(db, effective_tenant_id)
     _enforce_tenant_active(tenant=tenant, admin_scope=admin_scope)
 
     request.state.admin_key = admin_key
-    request.state.tenant_context = TenantContext(id=effective_tenant_id, admin_scope=admin_scope)
-    request.state.requested_tenant_id = str(requested_tenant_id) if requested_tenant_id else None
-    request.state.effective_tenant_id = str(effective_tenant_id)
+    request.state.tenant_context = TenantContext(id=normalized_effective, admin_scope=admin_scope)
+    request.state.requested_tenant_id = str(normalized_requested) if normalized_requested else None
+    request.state.effective_tenant_id = str(normalized_effective)
     request.state.tenant_mismatch = tenant_mismatch
 
     return admin_key
