@@ -234,9 +234,10 @@ export default function Shell() {
       try {
         const data = await api.listTenants()
         let items: TenantSummary[] = []
-        if (Array.isArray(data?.items) || Array.isArray(data?.tenants)) {
+        if ('items' in data || 'tenants' in data) {
+          // TypeScript now knows data has items/tenants
           items = data?.items ?? data?.tenants ?? []
-        } else if (Array.isArray(data?.memberships)) {
+        } else if ('memberships' in data && Array.isArray(data.memberships)) {
           items = data.memberships.map((membership: any) => ({
             id: membership.tenant_id,
             name: membership.tenant_name || membership.tenant_id,
