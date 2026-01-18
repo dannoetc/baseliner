@@ -3,7 +3,9 @@ import { IconChevronDown, IconPlus, IconSearch } from '@tabler/icons-react'
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
+import { loadSession } from '../lib/auth'
 import { Link } from 'react-router-dom'
+import { notifications } from '@mantine/notifications'
 export default function DevicesPage() {
   const [q, setQ] = useState('')
   const [offset, setOffset] = useState(0)
@@ -11,6 +13,9 @@ export default function DevicesPage() {
 
   // Holds the Ids of checked rows
   const [selectedIds, setSelectedIds] = useState<string[]>([])
+
+  const thCenter: React.CSSProperties = { textAlign: 'center' }
+  const tdCenter: React.CSSProperties = { textAlign: 'center', verticalAlign: 'middle' }
 
   const devicesQuery = useQuery({
     queryKey: ['devices', { limit, offset, include_health: true, include_groups: true }],
@@ -54,6 +59,23 @@ export default function DevicesPage() {
 
   const allVisibleSelected = filteredItems.length > 0 && selectedInViewCount === filteredItems.length
   const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
+  const tenantId = loadSession()?.tenantId ?? ''
+
+  const deviceGroupsQuery = useQuery({
+    queryKey: ['device-groups', tenantId],
+    queryFn: () => api.listDeviceGroups(tenantId, { limit: 200, offset: 0 }),
+    enabled: !!tenantId,
+  })
+
+  {/* supports either { items: [...] } or { device_groups: [...] } */ }
+  const deviceGroups =
+    (deviceGroupsQuery.data as any)?.items ??
+    (deviceGroupsQuery.data as any)?.device_groups ??
+    []
+
+  function setMoveOpen(arg0: boolean): void {
+    throw new Error('Function not implemented.')
+  }
 
   return (
     <Stack gap="lg">
@@ -83,11 +105,49 @@ export default function DevicesPage() {
             </Menu.Target>
 
             <Menu.Dropdown>
-              <Menu.Item disabled>Assign policy</Menu.Item>
-              <Menu.Item disabled>Move to group</Menu.Item>
-              <Menu.Item disabled>Revoke token</Menu.Item>
+              <Menu.Item
+                onClick={() => {
+                  notifications.show({
+                    title: 'Asign policy',
+                    message: 'Not wired yet (API/UI coming soon).',
+                  })
+                }}
+              >
+                Assign policy
+              </Menu.Item>
+
+              <Menu.Item
+                onClick={() => setMoveOpen(true)}
+                disabled={!tenantId || deviceGroups.length === 0}
+              >
+                Move to group
+              </Menu.Item>
+
+              <Menu.Item
+                onClick={() => {
+                  notifications.show({
+                    title: 'Revoke token',
+                    message: 'Not wired yet (API/UI coming soon).',
+                  })
+                }}
+              >
+                Revoke token
+              </Menu.Item>
+
               <Menu.Divider />
-              <Menu.Item disabled color="red">Delete devices</Menu.Item>
+
+              <Menu.Item
+                color="red"
+                onClick={() => {
+                  notifications.show({
+                    title: 'Delete devices',
+                    message: 'Server delete endpoint not available yet.',
+                    color: 'red',
+                  })
+                }}
+              >
+                Delete devices
+              </Menu.Item>
             </Menu.Dropdown>
           </Menu>
 
@@ -141,10 +201,10 @@ export default function DevicesPage() {
               </Table.Th>
 
               <Table.Th>Devices</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Last Seen</Table.Th>
-              <Table.Th>Last Run</Table.Th>
-              <Table.Th>Health</Table.Th>
+              <Table.Th style={thCenter}>Status</Table.Th>
+              <Table.Th style={thCenter}>Last Seen</Table.Th>
+              <Table.Th style={thCenter}>Last Run</Table.Th>
+              <Table.Th style={thCenter}>Health</Table.Th>
             </Table.Tr>
           </Table.Thead>
 
@@ -155,6 +215,23 @@ export default function DevicesPage() {
               const groupText = Array.isArray(d.device_groupds) && d.device_groups.length > 0
                 ? d.device_groups.map((g: any) => g?.name).filter(Boolean).join(', ')
                 : '-'
+
+              const thCenter: React.CSSProperties = { textAlign: 'center' }
+              const tdCenter: React.CSSProperties = { textAlign: 'center', verticalAlign: 'middle' }
+
+              const pillStyles = {
+                root: {
+                  paddingTop: rem(6),
+                  paddingBottom: rem(6),
+                  paddingLeft: rem(10),
+                  paddingRight: rem(10),
+                  borderRadius: rem(10),
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                },
+                label: { lineHeight: 1 },
+              } as const
 
               return (
                 <Table.Tr key={d.id}>
@@ -190,18 +267,24 @@ export default function DevicesPage() {
                   </Table.Td>
 
                   <Table.Td>
-                    <Badge color={d.status === 'active' ? 'olive' : 'gray'} variant="filled">
+                    <Badge styles={pillStyles} color={d.status === 'active' ? 'olive' : 'gray'} variant="filled">
                       {d.status ?? 'Unknown'}
                     </Badge>
                   </Table.Td>
 
-                  <Table.Td c="gray.7">
-                    {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '-'}
+                  <Table.Td style={tdCenter}>
+                    <Text c="gray.7" fz={13}>
+                      {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '-'}
+                    </Text>
                   </Table.Td>
 
-                  <Table.Td>
+                  <Table.Td style={tdCenter}>
                     {d.last_run?.status ? (
-                      <Badge color={d.last_run.status === 'succeeded' ? 'olive' : 'red'} variant="filled">
+                      <Badge
+                        styles={pillStyles}
+                        color={d.last_run.status === 'succeeded' ? 'olive' : 'red'}
+                        variant="filled"
+                      >
                         {d.last_run.status}
                       </Badge>
                     ) : (
@@ -209,8 +292,8 @@ export default function DevicesPage() {
                     )}
                   </Table.Td>
 
-                  <Table.Td>
-                    <Badge color={healthLabel(d.health) ? 'olive' : 'gray'} variant="filled">
+                  <Table.Td style={tdCenter}>
+                    <Badge styles={pillStyles} color={healthLabel(d.health) ? 'olive' : 'gray'} variant="filled">
                       {healthLabel(d.health)}
                     </Badge>
                   </Table.Td>
