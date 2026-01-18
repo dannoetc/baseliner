@@ -129,6 +129,7 @@ def oidc_login(
     request: Request,
     tenant_id: str = Query(...),
     next_url: str | None = Query(default=None, alias="next"),
+    login_hint: str | None = Query(default=None, alias="login_hint"),
     db: Session = Depends(get_db),
 ) -> RedirectResponse:
     try:
@@ -158,6 +159,8 @@ def oidc_login(
         "code_challenge": build_code_challenge(auth_state.code_verifier),
         "code_challenge_method": "S256",
     }
+    if login_hint:
+        redirect_params["login_hint"] = login_hint
 
     redirect_url = httpx.URL(discovery.authorization_endpoint).copy_merge_params(redirect_params)
     response = RedirectResponse(url=str(redirect_url))

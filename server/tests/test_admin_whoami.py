@@ -6,6 +6,9 @@ def test_admin_whoami_superadmin(client):
     assert r.status_code == 200, r.text
     data = r.json()
     assert data.get("tenant_id")
+    tenant = data.get("tenant") or {}
+    assert tenant.get("id") == data.get("tenant_id")
+    assert tenant.get("name")
     admin_key = data.get("admin_key") or {}
     # superadmin bootstrap key should report superadmin
     assert admin_key.get("scope") == "superadmin"
@@ -35,6 +38,9 @@ def test_admin_whoami_tenant_admin(client):
     assert data.get("effective_tenant_id") == tenant_id
     assert data.get("requested_tenant_id") is None
     assert data.get("tenant_mismatch") is False
+    tenant = data.get("tenant") or {}
+    assert tenant.get("id") == tenant_id
+    assert tenant.get("name") == "acme-whoami"
 
     ak = data.get("admin_key") or {}
     assert ak.get("tenant_id") == tenant_id
