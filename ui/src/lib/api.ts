@@ -1,4 +1,5 @@
 import { loadSession } from './auth'
+import { apiBaseUrl } from './config'
 
 export type ApiError = {
   status: number
@@ -26,6 +27,16 @@ export type RunSummary = {
 export type RunsListResponse = {
   items: RunSummary[]
   total?: number
+}
+
+export type AuthDiscoverResponse = {
+  mode: 'oidc' | 'choose_tenant' | 'password_disabled'
+  tenant?: { id: string; name?: string | null }
+  tenants?: { id: string; name?: string | null }[]
+  issuer_url?: string | null
+  client_id?: string | null
+  login_url?: string | null
+  error?: string | null
 }
 
 export const DEFAULT_DEVICE_LIMIT = 200
@@ -62,6 +73,24 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   }
 
   return (await parseJsonSafe(resp)) as T
+}
+
+export async function authDiscover(
+  identifier: string,
+  baseUrl: string = apiBaseUrl()
+): Promise<AuthDiscoverResponse> {
+  const trimmedBase = baseUrl.replace(/\/$/, '')
+  const resp = await fetch(`${trimmedBase}/api/v1/auth/discover`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ identifier }),
+  })
+  if (!resp.ok) {
+    const detail = await parseJsonSafe(resp)
+    const err: ApiError = { status: resp.status, detail }
+    throw err
+  }
+  return (await parseJsonSafe(resp)) as AuthDiscoverResponse
 }
 
 function isOidcSession(): boolean {
@@ -329,6 +358,7 @@ export type PolicyAssignTargetRequest = {
 };
 
 export const api = {
+  authDiscover: (identifier: string, baseUrl?: string) => authDiscover(identifier, baseUrl),
   authWhoami: () => apiFetch<any>('/api/v1/auth/whoami'),
   authTenants: () =>
     apiFetch<{ memberships?: { tenant_id: string; tenant_name?: string | null }[] }>(

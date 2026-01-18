@@ -1,12 +1,20 @@
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from urllib.parse import urlencode
 
-from baseliner_server.api.deps import get_principal
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from baseliner_server.api.deps import get_db, get_principal
 from baseliner_server.core.config import settings
 from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
 from baseliner_server.core.session import encode_session
+from baseliner_server.db.models import Tenant, TenantMembership, TenantOIDCSettings, User
 from baseliner_server.schemas.auth import (
     AdminPrincipalOut,
+    AuthDiscoverRequest,
+    AuthDiscoverResponse,
     CurrentTenantResponse,
+    DiscoverTenantSummary,
     MembershipOut,
     SelectedTenant,
     ServiceKeyPrincipalOut,
@@ -183,4 +191,72 @@ def set_tenant(
             name=membership.tenant_name,
             role=getattr(membership.role, "value", membership.role),
         )
+    )
+
+
+def _build_login_url(tenant_id: str, identifier: str) -> str:
+    return f"/auth/login?{urlencode({'tenant_id': tenant_id, 'login_hint': identifier})}"
+
+
+@router.post("/discover", response_model=AuthDiscoverResponse)
+def discover_auth(
+    payload: AuthDiscoverRequest,
+    db: Session = Depends(get_db),
+) -> AuthDiscoverResponse:
+    identifier = payload.identifier.strip()
+    if not identifier:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Identifier required")
+
+    identifier_lower = identifier.lower()
+    tenants_by_id: dict[str, tuple[Tenant, TenantOIDCSettings]] = {}
+
+    membership_stmt = (
+        select(Tenant, TenantOIDCSettings)
+        .join(TenantOIDCSettings, TenantOIDCSettings.tenant_id == Tenant.id)
+        .join(TenantMembership, TenantMembership.tenant_id == Tenant.id)
+        .join(User, User.id == TenantMembership.user_id)
+        .where(func.lower(User.email) == identifier_lower)
+        .where(Tenant.is_active.is_(True))
+        .where(TenantOIDCSettings.enabled.is_(True))
+    )
+    for tenant, settings_row in db.execute(membership_stmt).all():
+        tenants_by_id[str(tenant.id)] = (tenant, settings_row)
+
+    if "@" in identifier_lower:
+        domain = identifier_lower.split("@", 1)[1].strip()
+        if domain:
+            domain_stmt = (
+                select(Tenant, TenantOIDCSettings)
+                .join(TenantOIDCSettings, TenantOIDCSettings.tenant_id == Tenant.id)
+                .where(Tenant.is_active.is_(True))
+                .where(TenantOIDCSettings.enabled.is_(True))
+            )
+            for tenant, settings_row in db.execute(domain_stmt).all():
+                allowed_domains = [d.lower() for d in (settings_row.allowed_domains or [])]
+                if domain in allowed_domains:
+                    tenants_by_id.setdefault(str(tenant.id), (tenant, settings_row))
+
+    tenants = list(tenants_by_id.values())
+
+    if not tenants:
+        return AuthDiscoverResponse(
+            mode="password_disabled", error="SSO not configured for this user"
+        )
+
+    if len(tenants) > 1:
+        return AuthDiscoverResponse(
+            mode="choose_tenant",
+            tenants=[
+                DiscoverTenantSummary(id=tenant.id, name=tenant.name) for tenant, _ in tenants
+            ],
+        )
+
+    tenant, settings_row = tenants[0]
+    login_url = _build_login_url(str(tenant.id), identifier)
+    return AuthDiscoverResponse(
+        mode="oidc",
+        tenant=DiscoverTenantSummary(id=tenant.id, name=tenant.name),
+        issuer_url=settings_row.issuer_url,
+        client_id=settings_row.client_id,
+        login_url=login_url,
     )
