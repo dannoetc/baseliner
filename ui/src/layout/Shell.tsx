@@ -203,6 +203,8 @@ export default function Shell() {
   const NAV_W = 260;
   const NAV_W_COMPACT = 76;
   const NAV_W_MOBILE = 220;
+  const session = loadSession()
+  const isOidc = session?.authMode === 'oidc'
 
   const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
   const [navCompact, setNavCompact] = useLocalStorage({
@@ -231,7 +233,15 @@ export default function Shell() {
     const loadTenants = async () => {
       try {
         const data = await api.listTenants()
-        const items = data?.items ?? data?.tenants ?? []
+        let items: TenantSummary[] = []
+        if (Array.isArray(data?.items) || Array.isArray(data?.tenants)) {
+          items = data?.items ?? data?.tenants ?? []
+        } else if (Array.isArray(data?.memberships)) {
+          items = data.memberships.map((membership: any) => ({
+            id: membership.tenant_id,
+            name: membership.tenant_name || membership.tenant_id,
+          }))
+        }
         if (active) setTenants(items)
       } catch (err) {
         console.error('Failed to load tenants', err)
@@ -249,6 +259,7 @@ export default function Shell() {
 
   const userProfile = useMemo(() => {
     const name =
+      whoami?.user?.display_name ||
       whoami?.user?.name ||
       whoami?.name ||
       whoami?.username ||
@@ -265,7 +276,9 @@ export default function Shell() {
     return { name, email, initials: initials || 'A' }
   }, [whoami])
 
-  const selectedTenantId = whoami?.tenant?.id || whoami?.tenant_id || loadSession()?.tenantId
+  const selectedTenantId = isOidc
+    ? whoami?.user?.selected_tenant_id || session?.tenantId
+    : whoami?.tenant?.id || whoami?.tenant_id || session?.tenantId
   const selectedTenantName =
     whoami?.tenant?.name ||
     tenants.find((tenant) => tenant.id === selectedTenantId)?.name ||
@@ -381,10 +394,18 @@ export default function Shell() {
       clearTimeout(timeout)
     }
   }, [searchQuery])
-  const handleTenantSelect = (tenantId: string) => {
-    const session = loadSession()
-    if (!session) return
-    saveSession({ ...session, tenantId })
+  const handleTenantSelect = async (tenantId: string) => {
+    const activeSession = loadSession()
+    if (!activeSession) return
+    if (activeSession.authMode === 'oidc') {
+      try {
+        await api.setAuthTenant(tenantId)
+      } catch (err) {
+        console.error('Failed to set tenant', err)
+        return
+      }
+    }
+    saveSession({ ...activeSession, tenantId })
     window.location.reload()
   }
 
