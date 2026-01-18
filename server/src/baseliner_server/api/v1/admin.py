@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
+from pydantic import Field
 from sqlalchemy import Text, and_, case, cast, desc, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
@@ -206,6 +207,18 @@ from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     validate_policy_script_library_refs,
 )
+
+
+class DeviceSummaryWithGroup(DeviceSummary):
+    """DeviceSummary plus device group info for the Devices list page."""
+
+    device_group_name: str | None = None
+    device_group_names: list[str] = Field(default_factory=list)
+
+
+class DevicesListResponseWithGroup(DevicesListResponse):
+    items: list[DeviceSummaryWithGroup]
+
 
 router = APIRouter(tags=["admin"])
 
@@ -5189,7 +5202,7 @@ def list_audit_events(
 
 @router.get(
     "/admin/devices",
-    response_model=DevicesListResponse,
+    response_model=DevicesListResponseWithGroup,
     dependencies=[Depends(require_admin)],
 )
 def list_devices(
@@ -5257,7 +5270,7 @@ def list_devices(
             func.row_number()
             .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
             .label("apply_rn"),
-        ).where(Run.tenant_id == tenant.id)
+        ).where(and_(Run.tenant_id == tenant.id, Run.kind == "apply"))
     ).subquery()
 
     stmt = select(Device, runs_any_ranked, runs_apply_ranked).where(Device.tenant_id == tenant.id)
@@ -5281,6 +5294,26 @@ def list_devices(
 
     rows = db.execute(stmt).all()
 
+    # Map device_id -> list of active device group names (oldest first)
+    device_ids = [row[0].id for row in rows]
+    device_groups_by_device_id: dict[uuid.UUID, list[str]] = {}
+    if device_ids:
+        grp_stmt = (
+            select(DeviceGroupMembership.device_id, DeviceGroup.name)
+            .join(DeviceGroup, DeviceGroup.id == DeviceGroupMembership.group_id)
+            .where(
+                and_(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.status == "active",
+                    DeviceGroupMembership.device_id.in_(device_ids),
+                    DeviceGroup.is_active.is_(True),
+                )
+            )
+            .order_by(DeviceGroupMembership.created_at.asc())
+        )
+        for device_id, group_name in db.execute(grp_stmt).all():
+            device_groups_by_device_id.setdefault(device_id, []).append(group_name)
+
     # NOTE: sqlite/postgres datetime handling can yield a mix of naive + tz-aware
     # datetimes depending on driver + column configuration. Always normalize to
     # UTC-aware datetimes before subtracting, otherwise Python raises:
@@ -5297,9 +5330,10 @@ def list_devices(
             t = t.astimezone(timezone.utc)
         return int((now - t).total_seconds())
 
-    items_out: list[DeviceSummary] = []
+    items_out: list[DeviceSummaryWithGroup] = []
     for row in rows:
         d: Device = row[0]
+        group_names = device_groups_by_device_id.get(d.id, [])
         m = row._mapping  # labeled columns from runs_ranked live here
 
         any_run_id = m.get("run_id")
@@ -5368,7 +5402,7 @@ def list_devices(
             )
 
         items_out.append(
-            DeviceSummary(
+            DeviceSummaryWithGroup(
                 id=str(d.id),
                 device_key=d.device_key,
                 tenant_id=str(d.tenant_id) if d.tenant_id is not None else None,
@@ -5384,12 +5418,14 @@ def list_devices(
                 enrolled_at=d.enrolled_at,
                 last_seen_at=d.last_seen_at,
                 tags=d.tags or {},
+                device_group_name=(group_names[0] if group_names else None),
+                device_group_names=group_names,
                 last_run=last_run_obj,
                 health=health_obj,
             )
         )
 
-    return DevicesListResponse(items=items_out, limit=limit, offset=offset)
+    return DevicesListResponseWithGroup(items=items_out, limit=limit, offset=offset)
 
 
 @router.get("/admin/runs", response_model=RunsListResponse, dependencies=[Depends(require_admin)])

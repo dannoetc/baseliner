@@ -45,6 +45,11 @@ class DeviceHealth(ORMModel):
     reason: str | None = None
 
 
+class DeviceGroupRef(BaseModel):
+    id: str
+    name: str
+
+
 class DeviceSummary(ORMModel):
     id: str
     device_key: str
@@ -68,6 +73,7 @@ class DeviceSummary(ORMModel):
 
     last_run: RunSummaryLite | None = None
     health: DeviceHealth | None = None
+    device_groups: list[DeviceGroupRef] = Field(default_factory=list)
 
 
 # Backwards-compatible alias used by some earlier branches/tooling.

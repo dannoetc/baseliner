@@ -9,8 +9,8 @@ from baseliner_server.schemas.auth import (
     CurrentTenantResponse,
     MembershipOut,
     SelectedTenant,
-    SetTenantRequest,
     ServiceKeyPrincipalOut,
+    SetTenantRequest,
     TenantMembershipsResponse,
     UserPrincipalOut,
     WhoAmIResponse,
@@ -156,9 +156,7 @@ def set_tenant(
     if not isinstance(principal, UserPrincipal):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User principal required")
 
-    membership = next(
-        (m for m in principal.memberships if m.tenant_id == payload.tenant_id), None
-    )
+    membership = next((m for m in principal.memberships if m.tenant_id == payload.tenant_id), None)
     if membership is None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tenant not accessible")
 
