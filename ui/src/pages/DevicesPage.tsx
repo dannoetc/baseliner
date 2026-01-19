@@ -24,7 +24,13 @@ export default function DevicesPage() {
 
   const items = (devicesQuery.data?.items ?? []) as any[]
   const total = (devicesQuery.data?.total ?? items.length) as number
-  console.log('first device', items[0])
+  const tenantId = loadSession()?.tenantId ?? ''
+
+  const deviceGroupsQuery = useQuery({
+    queryKey: ['device-groups', tenantId],
+    queryFn: () => api.listDeviceGroups(tenantId, { limit: 200, offset: 0 }),
+    enabled: !!tenantId,
+  })
 
   // UI-only search until server supports q=
   const filteredItems = useMemo(() => {
@@ -59,14 +65,6 @@ export default function DevicesPage() {
 
   const allVisibleSelected = filteredItems.length > 0 && selectedInViewCount === filteredItems.length
   const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
-  const tenantId = loadSession()?.tenantId ?? ''
-
-  const deviceGroupsQuery = useQuery({
-    queryKey: ['device-groups', tenantId],
-    queryFn: () => api.listDeviceGroups(tenantId, { limit: 200, offset: 0 }),
-    enabled: !!tenantId,
-  })
-
   {/* supports either { items: [...] } or { device_groups: [...] } */ }
   const deviceGroups =
     (deviceGroupsQuery.data as any)?.items ??
