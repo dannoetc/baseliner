@@ -1,15 +1,21 @@
-import { apiFetch } from "./api";
+import { ApiError, apiFetch } from "./api";
+import type { DeviceListResponse, PolicyListResponse } from "./adminTypes";
 
 export type AdminScope = "tenant_admin" | "superadmin" | string;
 
 export interface AdminWhoAmI {
-  user_id: string;
-  email: string;
   tenant_id: string;
-  scope: AdminScope;
-  created_at?: string | null;
-  revoked_at?: string | null;
-  note?: string | null;
+  effective_tenant_id: string;
+  requested_tenant_id?: string | null;
+  tenant_mismatch?: boolean;
+  admin_key: {
+    id: string;
+    tenant_id: string;
+    scope: AdminScope;
+    created_at: string;
+    revoked_at?: string | null;
+    note?: string | null;
+  };
 }
 
 export interface TenantSummary {
@@ -49,8 +55,10 @@ export interface AdminKeySummary {
   id: string;
   note?: string | null;
   prefix: string;
-  scopes: string[];
+  scope?: string | null;
+  scopes?: string[];
   created_at: string;
+  created_by?: string | null;
   revoked_at?: string | null;
   expires_at?: string | null;
   last_used_at?: string | null;
@@ -66,6 +74,8 @@ export interface IssueAdminKeyResponse {
   note?: string | null;
   scope: string;
   key: string; // plaintext - show once
+  admin_key?: string;
+  token?: string;
   created_at: string;
   expires_at?: string | null;
 }
@@ -77,6 +87,7 @@ export interface ServiceKeySummary {
   prefix: string;
   scopes: string[];
   created_at: string;
+  created_by?: string | null;
   revoked_at?: string | null;
   expires_at?: string | null;
   last_used_at?: string | null;
@@ -105,6 +116,12 @@ export interface EnrollTokenSummary {
   expires_at?: string | null;
   revoked_at?: string | null;
   status: EnrollTokenStatus;
+  kind?: "single" | "bulk" | string;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  allowed_prefix?: string | null;
+  allowed_tags?: string[] | null;
+  device_group_id?: string | null;
 }
 
 export interface EnrollTokenListResponse {
@@ -118,6 +135,14 @@ export interface CreateEnrollTokenResponse {
   token: string; // plaintext - show once
   created_at: string;
   expires_at?: string | null;
+  kind?: "single" | "bulk" | string;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  allowed_prefix?: string | null;
+  allowed_tags?: string[] | null;
+  device_group_id?: string | null;
+  bulk_secret?: string | null;
+  bulk_token_instructions?: string | null;
 }
 
 export interface PruneResponse {
@@ -138,9 +163,34 @@ export interface AuditEvent {
   context?: Record<string, any> | null;
 }
 
+type RawAuditEvent = {
+  id: string;
+  ts: string;
+  actor_type?: string | null;
+  actor_id?: string | null;
+  action: string;
+  target_type?: string | null;
+  target_id?: string | null;
+  request_method?: string | null;
+  request_path?: string | null;
+  correlation_id?: string | null;
+  remote_addr?: string | null;
+  data?: Record<string, any> | null;
+};
+
 export interface AuditListResponse {
   items: AuditEvent[];
   next_cursor?: string | null;
+}
+
+function buildQueryString(params: Record<string, unknown> = {}): string {
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === null || value === "") continue;
+    qs.set(key, String(value));
+  }
+  const query = qs.toString();
+  return query ? `?${query}` : "";
 }
 
 function withTenant(init: RequestInit | undefined, tenantId?: string): RequestInit | undefined {
@@ -148,6 +198,26 @@ function withTenant(init: RequestInit | undefined, tenantId?: string): RequestIn
   const headers = new Headers((init?.headers as HeadersInit) ?? {});
   headers.set("X-Tenant-ID", tenantId);
   return { ...(init ?? {}), headers };
+}
+
+export function formatAdminError(err: unknown): string {
+  if (err && typeof err === "object" && "status" in err) {
+    const apiErr = err as ApiError;
+    const detail = apiErr.detail;
+    if (detail === null || detail === undefined || detail === "") {
+      return `HTTP ${apiErr.status}`;
+    }
+    if (typeof detail === "string") {
+      return `HTTP ${apiErr.status}: ${detail}`;
+    }
+    try {
+      return `HTTP ${apiErr.status}: ${JSON.stringify(detail)}`;
+    } catch {
+      return `HTTP ${apiErr.status}: ${String(detail)}`;
+    }
+  }
+  if (err instanceof Error) return err.message;
+  return "Unknown error";
 }
 
 export async function adminWhoami(): Promise<AdminWhoAmI> {
@@ -197,17 +267,28 @@ export async function removeTenantMember(tenantId: string, membershipId: string)
 
 export async function listAdminKeys(tenantId: string): Promise<AdminKeySummary[]> {
   const res = (await apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys?limit=200&offset=0`)) as AdminKeyListResponse;
-  return res.items ?? [];
+  return (res.items ?? []).map((item) => {
+    const scopes = Array.isArray(item.scopes)
+      ? item.scopes
+      : item.scope
+      ? [item.scope]
+      : [];
+    return { ...item, scopes };
+  });
 }
 
 export async function issueAdminKey(
   tenantId: string,
   payload: { scope: "tenant_admin" | "superadmin"; note?: string }
 ): Promise<IssueAdminKeyResponse> {
-  return apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys`, {
+  const res = (await apiFetch(`/api/v1/admin/tenants/${tenantId}/admin-keys`, {
     method: "POST",
     body: JSON.stringify(payload),
-  });
+  })) as IssueAdminKeyResponse;
+  return {
+    ...res,
+    key: res.key ?? res.admin_key ?? res.token ?? "",
+  };
 }
 
 export async function revokeAdminKey(tenantId: string, keyId: string): Promise<void> {
@@ -241,7 +322,16 @@ export async function listEnrollTokens(tenantId: string, status: "active" | "all
 
 export async function createEnrollToken(
   tenantId: string,
-  payload: { ttl_seconds?: number; expires_in_seconds?: number; note?: string }
+  payload: {
+    kind?: "single" | "bulk";
+    max_uses?: number;
+    allowed_prefix?: string | null;
+    allowed_tags?: string[] | null;
+    device_group_id?: string | null;
+    ttl_seconds?: number;
+    expires_in_seconds?: number;
+    note?: string;
+  }
 ): Promise<CreateEnrollTokenResponse> {
   return apiFetch(`/api/v1/admin/enroll-tokens`, withTenant({
     method: "POST",
@@ -265,5 +355,83 @@ export async function pruneTenant(
 
 export async function listAudit(tenantId: string, cursor?: string | null): Promise<AuditListResponse> {
   const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-  return apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId));
+  const res = (await apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId))) as {
+    items?: RawAuditEvent[];
+    next_cursor?: string | null;
+  };
+  return {
+    items: (res.items ?? []).map(normalizeAuditEvent),
+    next_cursor: res.next_cursor ?? null,
+  };
 }
+
+function normalizeAuditEvent(event: RawAuditEvent): AuditEvent {
+  const actorParts = [event.actor_type, event.actor_id].filter(Boolean);
+  return {
+    id: event.id,
+    created_at: event.ts,
+    actor: actorParts.length > 0 ? actorParts.join(":") : "unknown",
+    action: event.action,
+    subject: event.target_id ?? null,
+    context: {
+      ...(event.data ?? {}),
+      actor_type: event.actor_type ?? null,
+      actor_id: event.actor_id ?? null,
+      target_type: event.target_type ?? null,
+      target_id: event.target_id ?? null,
+      request_method: event.request_method ?? null,
+      request_path: event.request_path ?? null,
+      correlation_id: event.correlation_id ?? null,
+      remote_addr: event.remote_addr ?? null,
+    },
+  };
+}
+
+const listAuditEvents = async (
+  tenantId: string | null | undefined,
+  params: {
+    limit?: number;
+    cursor?: string | null;
+    action?: string | null;
+    target_type?: string | null;
+    target_id?: string | null;
+    actor?: string | null;
+    from?: string | null;
+    to?: string | null;
+    q?: string | null;
+  } = {}
+): Promise<AuditListResponse> => {
+  const qs = buildQueryString({
+    limit: params.limit,
+    cursor: params.cursor,
+    action: params.action,
+    target_type: params.target_type,
+    target_id: params.target_id,
+    actor_id: params.actor,
+    start_ts: params.from,
+    end_ts: params.to,
+    q: params.q,
+  });
+  const res = (await apiFetch(`/api/v1/admin/audit${qs}`, withTenant(undefined, tenantId ?? undefined))) as {
+    items?: RawAuditEvent[];
+    next_cursor?: string | null;
+  };
+  return {
+    items: (res.items ?? []).map(normalizeAuditEvent),
+    next_cursor: res.next_cursor ?? null,
+  };
+};
+
+const listDevices = async (params: Record<string, unknown> = {}): Promise<DeviceListResponse> => {
+  return apiFetch(`/api/v1/admin/devices${buildQueryString(params)}`);
+};
+
+const listPolicies = async (params: Record<string, unknown> = {}): Promise<PolicyListResponse> => {
+  return apiFetch(`/api/v1/admin/policies${buildQueryString(params)}`);
+};
+
+const deactivateDevice = async (deviceId: string): Promise<void> => {
+  await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
+};
+
+export { listAuditEvents, listDevices, listPolicies, deactivateDevice };
