@@ -12,7 +12,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import Text, and_, case, cast, desc, func, or_, select
+from sqlalchemy import Text, and_, asc, case, cast, desc, func, nullslast, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -5210,6 +5210,10 @@ def list_devices(
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, description="Search hostname or device key."),
+    device_group_id: uuid.UUID | None = Query(None),
+    status: str | None = Query(None, description="active | deleted | all"),
+    sort: str | None = Query(None, description="last_seen_desc | last_seen_asc | hostname_asc"),
     include_health: bool = Query(
         False,
         description=(
@@ -5274,8 +5278,44 @@ def list_devices(
     ).subquery()
 
     stmt = select(Device, runs_any_ranked, runs_apply_ranked).where(Device.tenant_id == tenant.id)
-    if not include_deleted:
+    if status:
+        normalized_status = status.strip().lower()
+        if normalized_status == "deleted":
+            stmt = stmt.where(Device.status == DeviceStatus.deleted)
+        elif normalized_status == "active":
+            stmt = stmt.where(Device.status != DeviceStatus.deleted)
+    elif not include_deleted:
         stmt = stmt.where(Device.status != DeviceStatus.deleted)
+
+    if q:
+        needle = f"%{q.strip()}%"
+        if needle != "%%":
+            stmt = stmt.where(or_(Device.hostname.ilike(needle), Device.device_key.ilike(needle)))
+
+    if device_group_id:
+        stmt = stmt.where(
+            select(DeviceGroupMembership.device_id)
+            .where(
+                and_(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.group_id == device_group_id,
+                    DeviceGroupMembership.device_id == Device.id,
+                )
+            )
+            .exists()
+        )
+
+    sort_key = (sort or "last_seen_desc").strip().lower()
+    if sort_key == "last_seen_asc":
+        order_by = [nullslast(asc(Device.last_seen_at)), desc(Device.enrolled_at)]
+    elif sort_key == "hostname_asc":
+        order_by = [
+            nullslast(asc(Device.hostname)),
+            desc(Device.last_seen_at),
+            desc(Device.enrolled_at),
+        ]
+    else:
+        order_by = [nullslast(desc(Device.last_seen_at)), desc(Device.enrolled_at)]
 
     stmt = (
         stmt.outerjoin(
@@ -5287,7 +5327,7 @@ def list_devices(
             (runs_apply_ranked.c.apply_device_id == Device.id)
             & (runs_apply_ranked.c.apply_rn == 1),
         )
-        .order_by(desc(Device.last_seen_at), desc(Device.enrolled_at))
+        .order_by(*order_by)
         .offset(offset)
         .limit(limit)
     )
