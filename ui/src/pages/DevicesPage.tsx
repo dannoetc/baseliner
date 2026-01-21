@@ -352,7 +352,9 @@ export default function DevicesPage() {
                   label="Max uses"
                   min={1}
                   value={bundleMaxUses}
-                  onChange={setBundleMaxUses}
+                  onChange={(value) =>
+                    setBundleMaxUses(typeof value === 'number' ? value : '')
+                  }
                 />
               ) : null}
               <Group justify="flex-end">
@@ -374,7 +376,14 @@ export default function DevicesPage() {
                 onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
               />
               {tokenKind === 'bulk' ? (
-                <NumberInput label="Max uses" min={1} value={tokenMaxUses} onChange={setTokenMaxUses} />
+                <NumberInput
+                  label="Max uses"
+                  min={1}
+                  value={tokenMaxUses}
+                  onChange={(value) =>
+                    setTokenMaxUses(typeof value === 'number' ? value : '')
+                  }
+                />
               ) : null}
               <Select
                 label="Device group (optional)"
