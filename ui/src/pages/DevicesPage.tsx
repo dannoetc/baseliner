@@ -405,6 +405,9 @@ export default function DevicesPage() {
                   <Stack gap="xs">
                     <Text fw={600}>New token (show once)</Text>
                     <Text size="sm">Token: {createdToken.token}</Text>
+                    {createdToken.kind === 'bulk' && createdToken.token_id ? (
+                      <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
+                    ) : null}
                     {createdToken.bulk_secret ? (
                       <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text>
                     ) : null}
