@@ -116,6 +116,12 @@ export interface EnrollTokenSummary {
   expires_at?: string | null;
   revoked_at?: string | null;
   status: EnrollTokenStatus;
+  kind?: "single" | "bulk" | string;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  allowed_prefix?: string | null;
+  allowed_tags?: string[] | null;
+  device_group_id?: string | null;
 }
 
 export interface EnrollTokenListResponse {
@@ -129,6 +135,14 @@ export interface CreateEnrollTokenResponse {
   token: string; // plaintext - show once
   created_at: string;
   expires_at?: string | null;
+  kind?: "single" | "bulk" | string;
+  max_uses?: number | null;
+  uses_count?: number | null;
+  allowed_prefix?: string | null;
+  allowed_tags?: string[] | null;
+  device_group_id?: string | null;
+  bulk_secret?: string | null;
+  bulk_token_instructions?: string | null;
 }
 
 export interface PruneResponse {
@@ -373,7 +387,16 @@ export async function listEnrollTokens(tenantId: string, status: "active" | "all
 
 export async function createEnrollToken(
   tenantId: string,
-  payload: { ttl_seconds?: number; expires_in_seconds?: number; note?: string }
+  payload: {
+    kind?: "single" | "bulk";
+    max_uses?: number;
+    allowed_prefix?: string | null;
+    allowed_tags?: string[] | null;
+    device_group_id?: string | null;
+    ttl_seconds?: number;
+    expires_in_seconds?: number;
+    note?: string;
+  }
 ): Promise<CreateEnrollTokenResponse> {
   return apiFetch(`/api/v1/admin/enroll-tokens`, withTenant({
     method: "POST",
