@@ -385,6 +385,22 @@ export const api = {
   listDevices: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },
+  revokeDeviceToken: (deviceId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    return apiFetch<any>(`/api/v1/admin/devices/${deviceId}/revoke-token`, { method: 'POST' })
+  },
+  deleteDevice: (deviceId: string) => {
+    if (!deviceId) throw new Error('deviceId is required')
+    return apiFetch<any>(`/api/v1/admin/devices/${deviceId}`, { method: 'DELETE' })
+  },
+  addDeviceGroupMembers: (tenantId: string, groupId: string, payload: { device_ids: string[] }) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<any>(
+      `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/memberships`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    )
+  },
   listRuns: (params: Record<string, any> = {}) =>
     apiFetch<RunsListResponse>(`/api/v1/admin/runs${buildQueryString(params)}`),
   searchAdmin: (q: string) =>
