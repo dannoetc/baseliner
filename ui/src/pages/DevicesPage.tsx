@@ -88,6 +88,11 @@ export default function DevicesPage() {
     setOffset(0)
   }, [q, deviceGroupId, statusFilter, sortKey])
 
+  useEffect(() => {
+    const visibleIds = new Set(items.map((item) => item.id))
+    setSelectedIds((prev) => prev.filter((id) => visibleIds.has(id)))
+  }, [items])
+
   if (devicesQuery.isLoading) {
     return <Text>Loading devices...</Text>
   }
@@ -126,11 +131,6 @@ export default function DevicesPage() {
     value: String(policy.id),
     label: String(policy.name ?? policy.id),
   }))
-
-  useEffect(() => {
-    const visibleIds = new Set(items.map((item) => item.id))
-    setSelectedIds((prev) => prev.filter((id) => visibleIds.has(id)))
-  }, [items])
 
   const healthStatus = (h: any) => {
     const raw = healthLabel(h).toLowerCase()
