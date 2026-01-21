@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import io
 import json
 import secrets
@@ -12,7 +13,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import Text, and_, case, cast, desc, func, or_, select
+from sqlalchemy import Text, and_, asc, case, cast, desc, func, nullslast, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -3088,6 +3089,34 @@ def create_agent_installer(
     tenant = _get_tenant(db.db, tenant_id)
     _enforce_tenant_active(tenant, admin_scope=scope.value)
 
+    token_kind = (payload.enroll_token_kind or "single").lower()
+    bulk_secret: str | None = None
+    bulk_secret_encrypted: str | None = None
+    if token_kind == "bulk":
+        if not payload.device_key:
+            raise HTTPException(
+                status_code=400, detail="device_key is required for bulk installer bundles"
+            )
+        if payload.max_uses is None or payload.max_uses < 1:
+            raise HTTPException(status_code=400, detail="max_uses must be set for bulk tokens")
+        bulk_secret = secrets.token_urlsafe(32)
+        try:
+            bulk_secret_encrypted = encrypt_secret(bulk_secret)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
+            ) from exc
+
+    if payload.device_group_id is not None:
+        group = db.scalar(
+            select(DeviceGroup).where(
+                DeviceGroup.id == payload.device_group_id, DeviceGroup.tenant_id == tenant_id
+            )
+        )
+        if group is None:
+            raise HTTPException(status_code=404, detail="Device group not found")
+
     raw = secrets.token_urlsafe(24)
     tok = EnrollToken(
         tenant_id=tenant_id,
@@ -3097,6 +3126,13 @@ def create_agent_installer(
         used_at=None,
         revoked_at=None,
         issued_by_admin_key_id=getattr(admin_key, "id", None),
+        kind=token_kind,
+        max_uses=payload.max_uses,
+        uses_count=0,
+        allowed_prefix=payload.allowed_prefix,
+        allowed_tags=payload.allowed_tags,
+        device_group_id=payload.device_group_id,
+        bulk_secret_encrypted=bulk_secret_encrypted,
     )
     db.add(tok)
     db.flush()
@@ -3112,13 +3148,23 @@ def create_agent_installer(
         data={
             "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
             "tenant_id": str(tenant.id),
+            "kind": token_kind,
+            "bulk_secret_generated": bool(bulk_secret),
         },
     )
     db.commit()
 
     server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    enroll_token_value = raw
+    if token_kind == "bulk" and bulk_secret:
+        signature = hmac.new(
+            bulk_secret.encode("utf-8"),
+            payload.device_key.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        enroll_token_value = f"{tok.id}.{signature}"
     agent_toml = _render_agent_toml(
-        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=raw
+        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=enroll_token_value
     )
     installer_script = _load_installer_script()
     wrapper_script = _render_install_wrapper()
@@ -5210,6 +5256,10 @@ def list_devices(
     db: TenantScopedSession = Depends(get_scoped_session),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    q: str | None = Query(None, description="Search hostname or device key."),
+    device_group_id: uuid.UUID | None = Query(None),
+    status: str | None = Query(None, description="active | deleted | all"),
+    sort: str | None = Query(None, description="last_seen_desc | last_seen_asc | hostname_asc"),
     include_health: bool = Query(
         False,
         description=(
@@ -5274,8 +5324,44 @@ def list_devices(
     ).subquery()
 
     stmt = select(Device, runs_any_ranked, runs_apply_ranked).where(Device.tenant_id == tenant.id)
-    if not include_deleted:
+    if status:
+        normalized_status = status.strip().lower()
+        if normalized_status == "deleted":
+            stmt = stmt.where(Device.status == DeviceStatus.deleted)
+        elif normalized_status == "active":
+            stmt = stmt.where(Device.status != DeviceStatus.deleted)
+    elif not include_deleted:
         stmt = stmt.where(Device.status != DeviceStatus.deleted)
+
+    if q:
+        needle = f"%{q.strip()}%"
+        if needle != "%%":
+            stmt = stmt.where(or_(Device.hostname.ilike(needle), Device.device_key.ilike(needle)))
+
+    if device_group_id:
+        stmt = stmt.where(
+            select(DeviceGroupMembership.device_id)
+            .where(
+                and_(
+                    DeviceGroupMembership.tenant_id == tenant.id,
+                    DeviceGroupMembership.group_id == device_group_id,
+                    DeviceGroupMembership.device_id == Device.id,
+                )
+            )
+            .exists()
+        )
+
+    sort_key = (sort or "last_seen_desc").strip().lower()
+    if sort_key == "last_seen_asc":
+        order_by = [nullslast(asc(Device.last_seen_at)), desc(Device.enrolled_at)]
+    elif sort_key == "hostname_asc":
+        order_by = [
+            nullslast(asc(Device.hostname)),
+            desc(Device.last_seen_at),
+            desc(Device.enrolled_at),
+        ]
+    else:
+        order_by = [nullslast(desc(Device.last_seen_at)), desc(Device.enrolled_at)]
 
     stmt = (
         stmt.outerjoin(
@@ -5287,7 +5373,7 @@ def list_devices(
             (runs_apply_ranked.c.apply_device_id == Device.id)
             & (runs_apply_ranked.c.apply_rn == 1),
         )
-        .order_by(desc(Device.last_seen_at), desc(Device.enrolled_at))
+        .order_by(*order_by)
         .offset(offset)
         .limit(limit)
     )
