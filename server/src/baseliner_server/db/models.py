@@ -120,6 +120,11 @@ class MembershipRole(str, enum.Enum):
     member = "member"
 
 
+class DeviceGroupMembershipMode(str, enum.Enum):
+    static = "static"
+    dynamic = "dynamic"
+
+
 class SoftwareLibraryScope(str, enum.Enum):
     global_ = "global"
     tenant = "tenant"
@@ -235,6 +240,7 @@ class Device(Base):
     agent_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     tags: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    device_attributes: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
 
     enrolled_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -276,6 +282,7 @@ class Device(Base):
         Index("ix_devices_last_seen_at", "last_seen_at"),
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
+        Index("ix_devices_device_attributes", "device_attributes", postgresql_using="gin"),
     )
 
 
@@ -293,6 +300,19 @@ class DeviceGroup(Base):
 
     name: Mapped[str] = mapped_column(String(120), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    membership_mode: Mapped[DeviceGroupMembershipMode] = mapped_column(
+        Enum(DeviceGroupMembershipMode),
+        nullable=False,
+        default=DeviceGroupMembershipMode.static,
+        server_default=DeviceGroupMembershipMode.static.value,
+    )
+    expression_ast: Mapped[dict | None] = mapped_column(JSON_COL, nullable=True)
+    expression_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    last_evaluated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    owner: Mapped[str | None] = mapped_column(Text, nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     is_active: Mapped[bool] = mapped_column(
         "active",
         Boolean,
@@ -313,6 +333,9 @@ class DeviceGroup(Base):
         back_populates="group", cascade="all, delete-orphan"
     )
     assignments: Mapped[list["PolicyAssignment"]] = relationship(back_populates="group")
+    field_index: Mapped[list["DeviceGroupFieldIndex"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
 
     __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),)
 
@@ -343,6 +366,10 @@ class DeviceGroupMembership(Base):
         nullable=False,
         index=True,
     )
+    matched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[dict | None] = mapped_column(JSON_COL, nullable=True)
+    group_expression_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -354,7 +381,33 @@ class DeviceGroupMembership(Base):
 
     __table_args__ = (
         UniqueConstraint("group_id", "device_id", name="uq_device_group_memberships_group_device"),
+        Index("ix_device_group_memberships_group_matched", "group_id", "matched"),
     )
+
+
+class DeviceGroupFieldIndex(Base):
+    __tablename__ = "device_group_field_index"
+
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("device_groups.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    field_path: Mapped[str] = mapped_column(Text, primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    group: Mapped["DeviceGroup"] = relationship(back_populates="field_index")
+
+    __table_args__ = (Index("ix_device_group_field_index_field_path", "field_path"),)
 
 
 class DeviceCommand(Base):
