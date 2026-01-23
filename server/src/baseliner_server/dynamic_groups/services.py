@@ -138,13 +138,13 @@ def _compile_candidate_clause(rule: Rule, dialect: str) -> tuple[sa.ClauseElemen
             return None, False
         return sa.and_(*clauses), full
     if isinstance(rule, OrRule):
-        clauses: list[sa.ClauseElement] = []
+        or_clauses: list[sa.ClauseElement] = []
         for child in rule.clauses:
             child_clause, child_full = _compile_candidate_clause(child, dialect)
             if child_clause is None or not child_full:
                 return None, False
-            clauses.append(child_clause)
-        return sa.or_(*clauses), True
+            or_clauses.append(child_clause)
+        return sa.or_(*or_clauses), True
     if isinstance(rule, NotRule):
         clause, full = _compile_candidate_clause(rule.clause, dialect)
         if clause is None or not full:
