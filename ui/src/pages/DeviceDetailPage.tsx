@@ -22,6 +22,14 @@ type DeviceLastRunItem = {
   outcome?: string
 }
 
+function coerceStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String)
+  if (typeof value === 'string')
+    return value.split(',').map((s) => s.trim()).filter(Boolean)
+  if (value && typeof value === 'object') return Object.keys(value as Record<string, unknown>)
+  return []
+}
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
 
@@ -40,6 +48,7 @@ export default function DeviceDetailPage() {
   // Compute data + derived values BEFORE any early returns (keeps hooks order stable)
   const data = q.data
   const device = data?.device
+  const tags = coerceStringArray((device as any)?.tags)
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const healthUnavailable = health === null
@@ -278,10 +287,10 @@ export default function DeviceDetailPage() {
                     <Accordion.Control>Assigned Tags</Accordion.Control>
                     <Accordion.Panel>
                       <Group gap="xs">
-                        {(device?.tags ?? []).length === 0 ? (
+                        {tags.length === 0 ? (
                           <Text c="dimmed" fz={13}>No tags</Text>
                         ) : (
-                          (device?.tags ?? []).map((t: string) => (
+                          tags.map((t) => (
                             <Badge key={t} styles={pillStyles} variant="light">
                               {t}
                             </Badge>
