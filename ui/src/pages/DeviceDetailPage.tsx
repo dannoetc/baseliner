@@ -53,6 +53,7 @@ export default function DeviceDetailPage() {
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const healthUnavailable = health === null
   const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
+  const assignments = ((data as any)?.assignments ?? []) as DeviceAssignment[]
 
   function normalizeStatus(raw?: string) {
     const s = String(raw ?? '').toLowerCase()
@@ -398,8 +399,72 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
-          <Text c="dimmed">Next: show policy assignment + effective policy details here.</Text>
+          <Stack gap="lg">
+            {/* Effective Policy */}
+            <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Group justify="space-between" mb="sm">
+                <Text fw={800}>Effective Policy</Text>
+                <Badge styles={pillStyles} variant="filled" color="gray">
+                  {data?.effective_policy?.mode ?? '—'}
+                </Badge>
+              </Group>
+
+              <Text fz={13}>
+                <b>Name:</b> {data?.effective_policy?.policy?.name ?? '(unknown)'}
+              </Text>
+              <Text fz={13} c="dimmed">
+                This is the final policy after resolving assignments + priority.
+              </Text>
+            </Card>
+
+            {/* Assignments */}
+            <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Group justify="space-between" mb="sm">
+                <Text fw={800}>Assignments</Text>
+                <Text c="dimmed" fz={12}>
+                  {assignments.length} total
+                </Text>
+              </Group>
+
+              <Table verticalSpacing="sm" highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Policy</Table.Th>
+                    <Table.Th>Mode</Table.Th>
+                    <Table.Th>Priority</Table.Th>
+                    <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+
+                <Table.Tbody>
+                  {assignments.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text c="dimmed" fz={13}>No assignments</Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : (
+                    assignments.map((a) => (
+                      <Table.Tr key={a.assignment_id}>
+                        <Table.Td>
+                          <Text fw={700}>{a.policy_name}</Text>
+                        </Table.Td>
+                        <Table.Td>{a.mode}</Table.Td>
+                        <Table.Td>{a.priority}</Table.Td>
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
+                            {a.is_active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+            </Card>
+          </Stack>
         </Tabs.Panel>
+
 
         <Tabs.Panel value="tasks" pt="md">
           <Text c="dimmed">Next: show queued tasks / commands here.</Text>
