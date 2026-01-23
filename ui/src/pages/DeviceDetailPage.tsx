@@ -1,9 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
-import { Group, Stack, Tabs, Text } from '@mantine/core'
+import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box } from '@mantine/core'
+import { rem } from '@mantine/core'
+
+type DeviceAssignment = {
+  assignment_id: string
+  policy_name: string
+  mode: string
+  priority: number
+  is_active: boolean
+}
+
+type DeviceLastRunItem = {
+  policy_name?: string
+  policy?: { name?: string }
+  status?: string
+  result?: string
+  outcome?: string
+}
 
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
@@ -11,7 +28,7 @@ export default function DeviceDetailPage() {
   const q = useQuery({
     queryKey: ['deviceDebug', deviceId],
     enabled: !!deviceId,
-    queryFn: () => api.deviceDebug(deviceId!)
+    queryFn: () => api.deviceDebug(deviceId!),
   })
 
   useEffect(() => {
@@ -20,12 +37,72 @@ export default function DeviceDetailPage() {
     }
   }, [q.data?.detail])
 
+  // Compute data + derived values BEFORE any early returns (keeps hooks order stable)
+  const data = q.data
+  const device = data?.device
+  const health = device?.health ?? null
+  const title = device?.hostname ?? device?.device_key ?? 'Device'
+  const healthUnavailable = health === null
+  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
+
+  function normalizeStatus(raw?: string) {
+    const s = String(raw ?? '').toLowerCase()
+    if (['ok', 'pass', 'passed', 'success'].includes(s)) return 'PASSED'
+    if (['warn', 'warning'].includes(s)) return 'WARNING'
+    if (['fail', 'failed', 'error'].includes(s)) return 'FAILED'
+    return 'UNKNOWN'
+  }
+
+  function statusColor(status: string) {
+    if (status === 'PASSED') return 'olive'
+    if (status === 'WARNING') return 'yellow'
+    if (status === 'FAILED') return 'red'
+    return 'gray'
+  }
+
+  const policyRows = useMemo(() => {
+    const map = new Map<string, DeviceLastRunItem[]>()
+
+    for (const item of lastRunItems) {
+      const policyName = item.policy_name ?? item.policy?.name ?? 'Unknown Policy'
+      const arr = map.get(policyName) ?? []
+      arr.push(item)
+      map.set(policyName, arr)
+    }
+
+    return Array.from(map.entries()).map(([policyName, items]) => {
+      const normalized = items.map((i) => normalizeStatus(i.status ?? i.result ?? i.outcome))
+
+      let overall = 'PASSED'
+      if (normalized.includes('FAILED')) overall = 'FAILED'
+      else if (normalized.includes('WARNING')) overall = 'WARNING'
+      else if (normalized.includes('UNKNOWN')) overall = 'UNKNOWN'
+
+      return {
+        policyName,
+        status: overall,
+        checks: items.length,
+      }
+    })
+  }, [lastRunItems])
+
+  const pillStyles = {
+    root: {
+      paddingTop: rem(6),
+      paddingBottom: rem(6),
+      paddingLeft: rem(10),
+      paddingRight: rem(10),
+      borderRadius: rem(10),
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    label: { lineHeight: 1 },
+  } as const
+
+  // Now it’s safe to early return (all hooks have already run)
   if (q.isLoading) return <div>Loading…</div>
   if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
-
-  const data = q.data
-  const healthUnavailable = data?.health === null
-  const title = data?.title
 
   return (
     <Stack gap="lg">
@@ -43,7 +120,6 @@ export default function DeviceDetailPage() {
         <Text c="dimmed">⋯</Text>
       </Group>
 
-      {/* Tabs skeleton */}
       <Tabs defaultValue="overview">
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
@@ -54,7 +130,178 @@ export default function DeviceDetailPage() {
         </Tabs.List>
 
         <Tabs.Panel value="overview" pt="md">
-          <Text c="dimmed">Next: build the two-column layout + summary card here.</Text>
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
+            {/* LEFT COLUMN */}
+            <Stack gap="lg">
+              {/* Summary card */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" align="flex-start">
+                  <Box>
+                    <Text fw={800} fz={22} lh={1.2}>
+                      {title}
+                    </Text>
+                    <Text c="gray.6" fz={12}>
+                      device_key: {device?.device_key ?? '-'}
+                    </Text>
+                  </Box>
+
+                  <Group gap="xs">
+                    <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
+                      {health ? (health.offline ? 'Offline' : 'Online') : 'Unknown'}
+                    </Badge>
+
+                    <Badge
+                      styles={pillStyles}
+                      color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
+                      variant="filled"
+                    >
+                      {health?.status ?? 'Unknown'}
+                    </Badge>
+                  </Group>
+                </Group>
+
+                <Divider my="sm" />
+
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      OS
+                    </Text>
+                    <Text fz={13}>
+                      {device?.os ?? '-'} {device?.os_version ?? '-'}
+                    </Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Agent Version
+                    </Text>
+                    <Text fz={13}>{device?.agent_version ?? '-'}</Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Last Seen
+                    </Text>
+                    <Text fz={13}>
+                      {device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
+                    </Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Last Run
+                    </Text>
+                    <Text fz={13}>{data?.last_run?.status ?? '-'}</Text>
+                  </Box>
+                </SimpleGrid>
+              </Card>
+
+              {/* Policy Results */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Policy Results</Text>
+                  <Text c="dimmed" fz={12}>
+                    (from last run items)
+                  </Text>
+                </Group>
+
+                <Table verticalSpacing="sm" highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Policy Name</Table.Th>
+                      <Table.Th>Checks</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+
+                  <Table.Tbody>
+                    {policyRows.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={3}>
+                          <Text c="dimmed" fz={13}>
+                            No last run items yet. (Run the agent once and this will populate.)
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ) : (
+                      policyRows.map((r) => (
+                        <Table.Tr key={r.policyName}>
+                          <Table.Td>
+                            <Text fw={700}>{r.policyName}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text c="dimmed" fz={12}>
+                              {r.checks}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Badge styles={pillStyles} color={statusColor(r.status)} variant="filled">
+                              {r.status}
+                            </Badge>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </Card>
+            </Stack>
+
+            {/* RIGHT COLUMN */}
+            <Stack gap="lg">
+              {/* Health Status */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Health Status</Text>
+                  <Badge styles={pillStyles} color={health?.status === 'ok' ? 'olive' : 'yellow'} variant="filled">
+                    {health?.status ?? 'Unknown'}
+                  </Badge>
+                </Group>
+
+                <Text c="dimmed" fz={13}>
+                  (Chart comes later — first we show the key numbers)
+                </Text>
+
+                <Divider my="sm" />
+
+                <Stack gap={6}>
+                  <Text fz={13}>
+                    <b>Reasons:</b> {health?.reason ?? '-'}
+                  </Text>
+                  <Text fz={13}>
+                    <b>Stale:</b> {health?.stale ? 'Yes' : 'No'}
+                  </Text>
+                  <Text fz={13}>
+                    <b>Last run items changed:</b> {data?.last_run?.items_changed ?? '-'}
+                  </Text>
+                </Stack>
+              </Card>
+
+              {/* Recent Activity */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Recent Activity</Text>
+                  <Text c="dimmed" fz={12}>
+                    Later: “View all”
+                  </Text>
+                </Group>
+
+                <Stack gap={8}>
+                  <Text fz={13}>
+                    • Last run: <b>{data?.last_run?.status ?? '-'}</b>
+                  </Text>
+                  <Text fz={13}>
+                    • Last seen:{' '}
+                    <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
+                  </Text>
+                  <Text fz={13}>
+                    • Effective policy: <b>{data?.effective_policy?.policy?.name ?? '(unknown)'}</b>
+                  </Text>
+                </Stack>
+              </Card>
+            </Stack>
+          </SimpleGrid>
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
@@ -73,7 +320,8 @@ export default function DeviceDetailPage() {
           <Text fw={800} fz={20}>
             Device Debug (Raw)
           </Text>
-          <Text c="dimmed" mb="sm">This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>
+          <Text c="dimmed" mb="sm">
+            This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>
           </Text>
 
           {healthUnavailable ? (
@@ -87,7 +335,8 @@ export default function DeviceDetailPage() {
                 marginBottom: '16px',
               }}
             >
-              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has performed a heartbeat or run. On the device, run:{' '}
+              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has
+              performed a heartbeat or run. On the device, run:{' '}
               <code> baseliner-agent health show --state-dir &lt;state-dir&gt;</code> and{' '}
               <code> baseliner-agent run-once --server &lt;server&gt</code>
             </div>
@@ -104,7 +353,8 @@ export default function DeviceDetailPage() {
 
           <h3>Last run</h3>
           <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run, null, 2)}</pre>
-          <h3> Last run items</h3>
+
+          <h3>Last run items</h3>
           <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run_items, null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>

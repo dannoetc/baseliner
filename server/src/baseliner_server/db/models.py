@@ -167,6 +167,7 @@ class Tenant(Base):
 
     devices: Mapped[list["Device"]] = relationship(back_populates="tenant")
     device_groups: Mapped[list["DeviceGroup"]] = relationship(back_populates="tenant")
+    dynamic_groups: Mapped[list["DynamicGroup"]] = relationship(back_populates="tenant")
     auth_tokens: Mapped[list["DeviceAuthToken"]] = relationship(back_populates="tenant")
     enroll_tokens: Mapped[list["EnrollToken"]] = relationship(back_populates="tenant")
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="tenant")
