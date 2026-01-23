@@ -88,6 +88,11 @@ class CreateAgentInstallerRequest(BaseModel):
 
     device_key: str | None = None
     tags: list[str] | None = None
+    enroll_token_kind: Literal["single", "bulk"] = "single"
+    max_uses: int | None = None
+    allowed_prefix: str | None = None
+    allowed_tags: list[str] | None = None
+    device_group_id: uuid.UUID | None = None
 
 
 class CreateAgentInstallerResponse(BaseModel):

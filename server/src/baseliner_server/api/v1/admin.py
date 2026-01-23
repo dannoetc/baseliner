@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import io
 import json
 import secrets
@@ -3088,6 +3089,34 @@ def create_agent_installer(
     tenant = _get_tenant(db.db, tenant_id)
     _enforce_tenant_active(tenant, admin_scope=scope.value)
 
+    token_kind = (payload.enroll_token_kind or "single").lower()
+    bulk_secret: str | None = None
+    bulk_secret_encrypted: str | None = None
+    if token_kind == "bulk":
+        if not payload.device_key:
+            raise HTTPException(
+                status_code=400, detail="device_key is required for bulk installer bundles"
+            )
+        if payload.max_uses is None or payload.max_uses < 1:
+            raise HTTPException(status_code=400, detail="max_uses must be set for bulk tokens")
+        bulk_secret = secrets.token_urlsafe(32)
+        try:
+            bulk_secret_encrypted = encrypt_secret(bulk_secret)
+        except RuntimeError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
+            ) from exc
+
+    if payload.device_group_id is not None:
+        group = db.scalar(
+            select(DeviceGroup).where(
+                DeviceGroup.id == payload.device_group_id, DeviceGroup.tenant_id == tenant_id
+            )
+        )
+        if group is None:
+            raise HTTPException(status_code=404, detail="Device group not found")
+
     raw = secrets.token_urlsafe(24)
     tok = EnrollToken(
         tenant_id=tenant_id,
@@ -3097,6 +3126,13 @@ def create_agent_installer(
         used_at=None,
         revoked_at=None,
         issued_by_admin_key_id=getattr(admin_key, "id", None),
+        kind=token_kind,
+        max_uses=payload.max_uses,
+        uses_count=0,
+        allowed_prefix=payload.allowed_prefix,
+        allowed_tags=payload.allowed_tags,
+        device_group_id=payload.device_group_id,
+        bulk_secret_encrypted=bulk_secret_encrypted,
     )
     db.add(tok)
     db.flush()
@@ -3112,13 +3148,23 @@ def create_agent_installer(
         data={
             "expires_at": tok.expires_at.isoformat() if tok.expires_at else None,
             "tenant_id": str(tenant.id),
+            "kind": token_kind,
+            "bulk_secret_generated": bool(bulk_secret),
         },
     )
     db.commit()
 
     server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    enroll_token_value = raw
+    if token_kind == "bulk" and bulk_secret:
+        signature = hmac.new(
+            bulk_secret.encode("utf-8"),
+            payload.device_key.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        enroll_token_value = f"{tok.id}.{signature}"
     agent_toml = _render_agent_toml(
-        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=raw
+        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=enroll_token_value
     )
     installer_script = _load_installer_script()
     wrapper_script = _render_install_wrapper()

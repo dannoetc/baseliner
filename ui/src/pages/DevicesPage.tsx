@@ -7,6 +7,7 @@ import {
   Group,
   Menu,
   Modal,
+  NumberInput,
   Select,
   SimpleGrid,
   Stack,
@@ -20,6 +21,7 @@ import { useDebouncedValue } from '@mantine/hooks'
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
+import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
 import { Link } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
@@ -33,8 +35,19 @@ export default function DevicesPage() {
   const [sortKey, setSortKey] = useState<string>('last_seen_desc')
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false)
   const [moveGroupOpen, setMoveGroupOpen] = useState(false)
+  const [addDeviceOpen, setAddDeviceOpen] = useState(false)
   const [policyId, setPolicyId] = useState<string | null>(null)
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null)
+  const [bundleTokenKind, setBundleTokenKind] = useState<'single' | 'bulk'>('single')
+  const [bundleMaxUses, setBundleMaxUses] = useState<number | ''>('')
+  const [bundleDeviceKey, setBundleDeviceKey] = useState('')
+  const [tokenKind, setTokenKind] = useState<'single' | 'bulk'>('single')
+  const [tokenMaxUses, setTokenMaxUses] = useState<number | ''>('')
+  const [tokenNote, setTokenNote] = useState('')
+  const [tokenGroupId, setTokenGroupId] = useState<string | null>(null)
+  const [createdToken, setCreatedToken] = useState<adminApi.CreateEnrollTokenResponse | null>(
+    null
+  )
   const qc = useQueryClient()
 
   // Holds the Ids of checked rows
@@ -92,6 +105,12 @@ export default function DevicesPage() {
     const visibleIds = new Set(items.map((item) => item.id))
     setSelectedIds((prev) => prev.filter((id) => visibleIds.has(id)))
   }, [items])
+
+  useEffect(() => {
+    if (!addDeviceOpen) {
+      setCreatedToken(null)
+    }
+  }, [addDeviceOpen])
 
   if (devicesQuery.isLoading) {
     return <Text>Loading devices...</Text>
@@ -191,6 +210,79 @@ export default function DevicesPage() {
     setMoveGroupOpen(false)
   }
 
+  const handleDownloadBundle = async () => {
+    if (!tenantId) {
+      notifications.show({ title: 'Tenant required', message: 'Select a tenant first.' })
+      return
+    }
+    if (bundleTokenKind === 'bulk') {
+      if (!bundleDeviceKey.trim()) {
+        notifications.show({
+          title: 'Device key required',
+          message: 'Bulk bundles require a device key.',
+        })
+        return
+      }
+      if (!bundleMaxUses || Number(bundleMaxUses) < 1) {
+        notifications.show({
+          title: 'Max uses required',
+          message: 'Bulk bundles require a max uses value.',
+        })
+        return
+      }
+    }
+    try {
+      const blob = await api.generateAgentInstaller(tenantId, {
+        enroll_token_kind: bundleTokenKind,
+        max_uses: bundleTokenKind === 'bulk' ? Number(bundleMaxUses) : undefined,
+        device_key: bundleDeviceKey.trim() || undefined,
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'baseliner-agent.zip'
+      link.click()
+      URL.revokeObjectURL(url)
+      notifications.show({ title: 'Bundle ready', message: 'Installer bundle downloaded.' })
+    } catch (err: any) {
+      notifications.show({
+        title: 'Bundle failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    }
+  }
+
+  const handleCreateEnrollToken = async () => {
+    if (!tenantId) {
+      notifications.show({ title: 'Tenant required', message: 'Select a tenant first.' })
+      return
+    }
+    if (tokenKind === 'bulk' && (!tokenMaxUses || Number(tokenMaxUses) < 1)) {
+      notifications.show({
+        title: 'Max uses required',
+        message: 'Bulk tokens require a max uses value.',
+      })
+      return
+    }
+    try {
+      const resp = await adminApi.createEnrollToken(tenantId, {
+        kind: tokenKind,
+        max_uses: tokenKind === 'bulk' ? Number(tokenMaxUses) : undefined,
+        note: tokenNote.trim() || undefined,
+        device_group_id: tokenGroupId ?? undefined,
+      })
+      setCreatedToken(resp)
+      notifications.show({ title: 'Enroll token created', message: 'Token generated.' })
+    } catch (err: any) {
+      notifications.show({
+        title: 'Token failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    }
+  }
+
   return (
     <Stack gap="lg">
       <Modal opened={assignPolicyOpen} onClose={() => setAssignPolicyOpen(false)} title="Assign policy" centered>
@@ -232,6 +324,101 @@ export default function DevicesPage() {
               Move
             </Button>
           </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={addDeviceOpen} onClose={() => setAddDeviceOpen(false)} title="Add device" size="lg" centered>
+        <Stack>
+          <Card withBorder radius="md">
+            <Stack>
+              <Text fw={600}>Generate installer bundle</Text>
+              <Select
+                label="Enroll token type"
+                data={[
+                  { value: 'single', label: 'Single use' },
+                  { value: 'bulk', label: 'Bulk (multi-use)' },
+                ]}
+                value={bundleTokenKind}
+                onChange={(value) => setBundleTokenKind((value as 'single' | 'bulk') ?? 'single')}
+              />
+              <TextInput
+                label="Device key"
+                placeholder="Optional for single tokens"
+                value={bundleDeviceKey}
+                onChange={(e) => setBundleDeviceKey(e.currentTarget.value)}
+              />
+              {bundleTokenKind === 'bulk' ? (
+                <NumberInput
+                  label="Max uses"
+                  min={1}
+                  value={bundleMaxUses}
+                  onChange={(value) =>
+                    setBundleMaxUses(typeof value === 'number' ? value : '')
+                  }
+                />
+              ) : null}
+              <Group justify="flex-end">
+                <Button onClick={handleDownloadBundle}>Download bundle</Button>
+              </Group>
+            </Stack>
+          </Card>
+
+          <Card withBorder radius="md">
+            <Stack>
+              <Text fw={600}>Create enrollment token</Text>
+              <Select
+                label="Token type"
+                data={[
+                  { value: 'single', label: 'Single use' },
+                  { value: 'bulk', label: 'Bulk (multi-use)' },
+                ]}
+                value={tokenKind}
+                onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
+              />
+              {tokenKind === 'bulk' ? (
+                <NumberInput
+                  label="Max uses"
+                  min={1}
+                  value={tokenMaxUses}
+                  onChange={(value) =>
+                    setTokenMaxUses(typeof value === 'number' ? value : '')
+                  }
+                />
+              ) : null}
+              <Select
+                label="Device group (optional)"
+                data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
+                value={tokenGroupId}
+                onChange={setTokenGroupId}
+                clearable
+              />
+              <TextInput
+                label="Note (optional)"
+                value={tokenNote}
+                onChange={(e) => setTokenNote(e.currentTarget.value)}
+              />
+              <Group justify="flex-end">
+                <Button onClick={handleCreateEnrollToken}>Create token</Button>
+              </Group>
+              {createdToken ? (
+                <Card withBorder radius="md" bg="gray.0">
+                  <Stack gap="xs">
+                    <Text fw={600}>New token (show once)</Text>
+                    <Text size="sm">Token: {createdToken.token}</Text>
+                    {createdToken.kind === 'bulk' && createdToken.token_id ? (
+                      <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
+                    ) : null}
+                    {createdToken.bulk_secret ? (
+                      <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text>
+                    ) : null}
+                    {createdToken.bulk_token_instructions ? (
+                      <Text size="sm">{createdToken.bulk_token_instructions}</Text>
+                    ) : null}
+                  </Stack>
+                </Card>
+              ) : null}
+            </Stack>
+          </Card>
         </Stack>
       </Modal>
       {/* (A) PAGE HEADER */}
@@ -300,7 +487,7 @@ export default function DevicesPage() {
             </Menu.Dropdown>
           </Menu>
 
-          <Button leftSection={<IconPlus size={16} />} radius="md" color="olive">
+          <Button leftSection={<IconPlus size={16} />} radius="md" color="olive" onClick={() => setAddDeviceOpen(true)}>
             Add device
           </Button>
         </Group>
