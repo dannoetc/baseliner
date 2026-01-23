@@ -64,8 +64,16 @@ const LOGICAL_RULE_TYPES = [
 ]
 
 function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
-    const isLogical = value.rule === 'and' || value.rule === 'or' || value.rule === 'not'
-    const isComparison = value.rule === 'comparison'
+    // Defensive guard: ensure we always operate on a valid rule
+    const defaultRule: ComparisonRule = {
+        rule: 'comparison',
+        operator: 'eq',
+        field: 'device.hostname',
+        value: '',
+    }
+    const current: Rule = (value ?? defaultRule) as Rule
+    const isLogical = current.rule === 'and' || current.rule === 'or' || current.rule === 'not'
+    const isComparison = current.rule === 'comparison'
 
     const handleChangeRuleType = useCallback(
         (ruleType: string | null) => {
@@ -108,30 +116,32 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
     const handleComparisonChange = useCallback(
         (updates: Partial<ComparisonRule>) => {
             if (!isComparison) return
-            onChange({ ...(value as ComparisonRule), ...updates })
+            onChange({ ...(current as ComparisonRule), ...updates })
         },
-        [value, onChange, isComparison]
+        [current, onChange, isComparison]
     )
 
     const handleAddClause = useCallback(() => {
-        if (value.rule === 'and' || value.rule === 'or') {
+        if (current.rule === 'and' || current.rule === 'or') {
             const newClause: ComparisonRule = {
                 rule: 'comparison',
                 operator: 'eq',
                 field: 'device.hostname',
                 value: '',
             }
+            const logical = current as AndRule | OrRule
             onChange({
-                ...value,
-                clauses: [...value.clauses, newClause],
+                ...logical,
+                clauses: [...logical.clauses, newClause],
             })
         }
-    }, [value, onChange])
+    }, [current, onChange])
 
     const handleRemoveClause = useCallback(
         (index: number) => {
-            if (value.rule === 'and' || value.rule === 'or') {
-                const newClauses = value.clauses.filter((_, i) => i !== index)
+            if (current.rule === 'and' || current.rule === 'or') {
+                const logical = current as AndRule | OrRule
+                const newClauses = logical.clauses.filter((_, i) => i !== index)
                 if (newClauses.length === 0) {
                     // Convert to a simple comparison if no clauses left
                     onChange({
@@ -142,46 +152,48 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
                     } as ComparisonRule)
                 } else {
                     onChange({
-                        ...value,
+                        ...logical,
                         clauses: newClauses,
                     })
                 }
             }
         },
-        [value, onChange]
+        [current, onChange]
     )
 
     const handleUpdateClause = useCallback(
         (index: number, clause: Rule) => {
-            if (value.rule === 'and' || value.rule === 'or') {
-                const newClauses = [...value.clauses]
+            if (current.rule === 'and' || current.rule === 'or') {
+                const logical = current as AndRule | OrRule
+                const newClauses = [...logical.clauses]
                 newClauses[index] = clause
                 onChange({
-                    ...value,
+                    ...logical,
                     clauses: newClauses,
                 })
             }
         },
-        [value, onChange]
+        [current, onChange]
     )
 
     const handleUpdateNotClause = useCallback(
         (clause: Rule) => {
-            if (value.rule === 'not') {
+            if (current.rule === 'not') {
+                const logical = current as NotRule
                 onChange({
-                    ...value,
+                    ...logical,
                     clause,
                 })
             }
         },
-        [value, onChange]
+        [current, onChange]
     )
 
     const bgColor = depth % 2 === 0 ? 'gray.0' : 'gray.1'
     const indent = depth * 16
 
     if (isComparison) {
-        const comp = value as ComparisonRule
+        const comp = current as ComparisonRule
         const [fieldValue, setFieldValue] = useState(
             FIELD_OPTIONS.find((o) => o.value === comp.field) ? comp.field : 'custom'
         )
@@ -283,18 +295,18 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
         )
     }
 
-    if (value.rule === 'and' || value.rule === 'or') {
-        const logical = value as AndRule | OrRule
+    if (current.rule === 'and' || current.rule === 'or') {
+        const logical = current as AndRule | OrRule
         return (
             <Paper p="sm" bg={bgColor} style={{ marginLeft: indent }}>
                 <Stack gap="xs">
                     <Group gap="xs" justify="space-between">
                         <Group gap="xs">
-                            <Badge size="sm" color={value.rule === 'and' ? 'green' : 'orange'}>
-                                {value.rule.toUpperCase()}
+                            <Badge size="sm" color={current.rule === 'and' ? 'green' : 'orange'}>
+                                {current.rule.toUpperCase()}
                             </Badge>
                             <Text size="xs" c="dimmed">
-                                All conditions must {value.rule === 'and' ? 'match' : 'match (any)'}
+                                All conditions must {current.rule === 'and' ? 'match' : 'match (any)'}
                             </Text>
                         </Group>
                         <Group gap="xs">
@@ -304,7 +316,7 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
                             <Select
                                 size="xs"
                                 placeholder="Change to..."
-                                data={LOGICAL_RULE_TYPES.filter((t) => t.value !== value.rule)}
+                                data={LOGICAL_RULE_TYPES.filter((t) => t.value !== current.rule)}
                                 value={null}
                                 onChange={handleChangeRuleType}
                                 style={{ minWidth: 100 }}
@@ -336,8 +348,8 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
         )
     }
 
-    if (value.rule === 'not') {
-        const notRule = value as NotRule
+    if (current.rule === 'not') {
+        const notRule = current as NotRule
         return (
             <Paper p="sm" bg={bgColor} style={{ marginLeft: indent }}>
                 <Stack gap="xs">

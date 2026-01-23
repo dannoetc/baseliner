@@ -62,6 +62,32 @@ export default function DynamicGroupEditor({ opened, onClose, groupId, onSaved }
         enabled: isEdit && !!groupId,
     })
 
+    // Normalize any incoming rule AST to ensure it's valid for the builder
+    const sanitizeRule = (input: any): Rule => {
+        if (!input || typeof input !== 'object' || typeof input.rule !== 'string') {
+            return DEFAULT_RULE
+        }
+        const rtype = input.rule as Rule['rule']
+        if (rtype === 'comparison') {
+            return {
+                rule: 'comparison',
+                operator: input.operator ?? 'eq',
+                field: input.field ?? 'device.hostname',
+                value: input.value ?? '',
+            }
+        }
+        if (rtype === 'and' || rtype === 'or') {
+            const rawClauses = Array.isArray(input.clauses) ? input.clauses : []
+            const clauses = rawClauses.length > 0 ? rawClauses.map(sanitizeRule) : [DEFAULT_RULE]
+            return { rule: rtype, clauses }
+        }
+        if (rtype === 'not') {
+            const clause = sanitizeRule(input.clause)
+            return { rule: 'not', clause }
+        }
+        return DEFAULT_RULE
+    }
+
     useEffect(() => {
         if (groupQuery.data) {
             setName(groupQuery.data.name)
@@ -69,7 +95,7 @@ export default function DynamicGroupEditor({ opened, onClose, groupId, onSaved }
             setPriority(groupQuery.data.priority)
             setActive(groupQuery.data.is_active ?? groupQuery.data.active ?? true)
             setOwner(groupQuery.data.owner || '')
-            setExpressionAst(groupQuery.data.expression_ast as Rule)
+            setExpressionAst(sanitizeRule(groupQuery.data.expression_ast))
         }
     }, [groupQuery.data])
 
