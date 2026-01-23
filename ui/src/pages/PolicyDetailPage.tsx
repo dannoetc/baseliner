@@ -32,6 +32,7 @@ import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
+import DynamicGroupsPanel from '../components/dynamicGroups/DynamicGroupsPanel'
 import { displayResourceType, resourceTypeOptions } from '../lib/resourceDisplay'
 
 function pretty(obj: any) {
@@ -1619,6 +1620,8 @@ tag:..."
                       )}
                     </Stack>
                   </Paper>
+
+                  <DynamicGroupsPanel policyId={policyId} />
                 </>
               )}
             </Stack>
