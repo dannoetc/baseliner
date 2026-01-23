@@ -2,6 +2,16 @@ import { apiFetch } from './api'
 
 // ===========================
 // Type Definitions
+import { loadSession } from './auth'
+
+// Helper to get tenant ID from session
+function getTenantId(): string {
+    const session = loadSession()
+    if (!session?.tenantId) {
+        throw new Error('No tenant ID in session')
+    }
+    return session.tenantId
+}
 // ===========================
 
 export type RuleOperator =
@@ -151,28 +161,47 @@ export const dynamicGroupsApi = {
     /**
      * List all dynamic groups
      */
-    listGroups: async (params?: { limit?: number; offset?: number }): Promise<GroupsListResponse> => {
+    listGroups: async (params?: { limit?: number; offset?: number; membership_mode?: string }): Promise<GroupsListResponse> => {
+        const tenantId = getTenantId()
         const qs = new URLSearchParams()
+        qs.set('membership_mode', 'dynamic')
         if (params?.limit !== undefined) qs.set('limit', String(params.limit))
         if (params?.offset !== undefined) qs.set('offset', String(params.offset))
         const query = qs.toString() ? `?${qs.toString()}` : ''
-        return apiFetch<GroupsListResponse>(`/api/v1/groups${query}`)
+        const response = await apiFetch<{ items: DynamicGroupSummary[]; total?: number }>(
+            `/api/v1/admin/tenants/${tenantId}/device-groups${query}`
+        )
+        return {
+            groups: response.items || [],
+            total: response.total || response.items?.length || 0,
+        }
     },
 
     /**
      * Get a dynamic group by ID
      */
     getGroup: async (groupId: string): Promise<DynamicGroupSummary> => {
-        return apiFetch<DynamicGroupSummary>(`/api/v1/groups/${groupId}`)
+        const tenantId = getTenantId()
+        return apiFetch<DynamicGroupSummary>(`/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}`)
     },
 
     /**
      * Create a new dynamic group
      */
     createGroup: async (payload: CreateDynamicGroupRequest): Promise<DynamicGroupSummary> => {
-        return apiFetch<DynamicGroupSummary>('/api/v1/groups', {
+        const tenantId = getTenantId()
+        const body = {
+            name: payload.name,
+            description: payload.description,
+            membership_mode: 'dynamic',
+            expression_ast: payload.expression_ast,
+            owner: payload.owner,
+            priority: payload.priority,
+            active: payload.active,
+        }
+        return apiFetch<DynamicGroupSummary>(`/api/v1/admin/tenants/${tenantId}/device-groups`, {
             method: 'POST',
-            body: JSON.stringify(payload),
+            body: JSON.stringify(body),
         })
     },
 
@@ -180,7 +209,8 @@ export const dynamicGroupsApi = {
      * Update an existing dynamic group
      */
     updateGroup: async (groupId: string, payload: UpdateDynamicGroupRequest): Promise<DynamicGroupSummary> => {
-        return apiFetch<DynamicGroupSummary>(`/api/v1/groups/${groupId}`, {
+        const tenantId = getTenantId()
+        return apiFetch<DynamicGroupSummary>(`/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}`, {
             method: 'PATCH',
             body: JSON.stringify(payload),
         })
@@ -190,7 +220,8 @@ export const dynamicGroupsApi = {
      * Delete a dynamic group
      */
     deleteGroup: async (groupId: string): Promise<void> => {
-        return apiFetch<void>(`/api/v1/groups/${groupId}`, {
+        const tenantId = getTenantId()
+        return apiFetch<void>(`/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}`, {
             method: 'DELETE',
         })
     },
@@ -199,7 +230,8 @@ export const dynamicGroupsApi = {
      * Preview which devices would match the given expression
      */
     previewGroup: async (payload: PreviewGroupRequest): Promise<PreviewGroupResponse> => {
-        return apiFetch<PreviewGroupResponse>('/api/v1/groups/preview', {
+        const tenantId = getTenantId()
+        return apiFetch<PreviewGroupResponse>(`/api/v1/admin/tenants/${tenantId}/device-groups/preview`, {
             method: 'POST',
             body: JSON.stringify(payload),
         })
@@ -209,7 +241,8 @@ export const dynamicGroupsApi = {
      * Recompute membership for a dynamic group
      */
     recomputeGroup: async (groupId: string): Promise<{ recomputed: number }> => {
-        return apiFetch<{ recomputed: number }>(`/api/v1/groups/${groupId}/recompute`, {
+        const tenantId = getTenantId()
+        return apiFetch<{ recomputed: number }>(`/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/recompute`, {
             method: 'POST',
         })
     },
@@ -221,17 +254,23 @@ export const dynamicGroupsApi = {
         groupId: string,
         params?: { limit?: number; offset?: number }
     ): Promise<MembershipsListResponse> => {
+        const tenantId = getTenantId()
         const qs = new URLSearchParams()
         if (params?.limit !== undefined) qs.set('limit', String(params.limit))
         if (params?.offset !== undefined) qs.set('offset', String(params.offset))
         const query = qs.toString() ? `?${qs.toString()}` : ''
-        return apiFetch<MembershipsListResponse>(`/api/v1/groups/${groupId}/memberships${query}`)
+        return apiFetch<MembershipsListResponse>(
+            `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/memberships${query}`
+        )
     },
 
     /**
      * Explain why a device is in a group (or why not)
      */
     explainMembership: async (groupId: string, deviceId: string): Promise<ExplainMembershipResponse> => {
-        return apiFetch<ExplainMembershipResponse>(`/api/v1/groups/${groupId}/devices/${deviceId}/why`)
+        const tenantId = getTenantId()
+        return apiFetch<ExplainMembershipResponse>(
+            `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/memberships/${deviceId}/why`
+        )
     },
 }
