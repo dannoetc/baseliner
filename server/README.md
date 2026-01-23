@@ -96,7 +96,8 @@ pytest
 ## Dynamic device groups
 
 Dynamic device groups evaluate a JSON AST rule against device attributes and maintain membership
-with explainable match traces. Endpoints live under `/api/v1/groups` and require admin auth.
+with explainable match traces. Endpoints live under `/api/v1/admin/tenants/{tenant_id}/device-groups`
+and require admin auth.
 
 ### Sample rule AST
 ```json
@@ -111,14 +112,14 @@ with explainable match traces. Endpoints live under `/api/v1/groups` and require
 ```
 
 ### Key endpoints
-- `POST /api/v1/groups` — create a dynamic group.
-- `GET /api/v1/groups/{id}` — fetch group metadata.
-- `PUT /api/v1/groups/{id}` — update group and optionally recompute membership.
-- `POST /api/v1/groups/{id}/recompute` — full batch recompute.
-- `GET /api/v1/groups/{id}/devices` — list membership rows.
-- `GET /api/v1/groups/{id}/devices/{device_id}/why` — explainability trace.
-- `POST /api/v1/groups/preview` — preview count + sample device IDs.
-- `POST /api/v1/groups/devices/{device_id}/events` — simulate incremental update.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups` — create a group (set `membership_mode` to `dynamic`).
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}` — fetch group metadata.
+- `PATCH /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}` — update group metadata or expression.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/recompute` — full batch recompute.
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships` — list membership rows.
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}/why` — explainability trace.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/preview` — preview count + sample device IDs.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/devices/{device_id}/events` — simulate incremental update.
 
 ### Quick demo seed data
 ```bash

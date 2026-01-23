@@ -3,18 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import (
-    Device,
-    DynamicGroup,
-    DynamicGroupMembership,
-)
+from baseliner_server.db.models import Device, DeviceGroup, DeviceGroupMembership
 from baseliner_server.dynamic_groups.compiler import compile_where_clause, extract_field_paths
 from baseliner_server.dynamic_groups.evaluator import evaluate_rule
-from baseliner_server.dynamic_groups.models import Rule
 from baseliner_server.dynamic_groups.services import (
     evaluate_device_event,
     refresh_group_field_index,
 )
+from baseliner_server.schemas.device_group_rules import Rule
 from pydantic import TypeAdapter
 from sqlalchemy import select
 
@@ -77,9 +73,10 @@ def test_incremental_evaluation_updates_membership(db):
     db.flush()
 
     rule = RULE_ADAPTER.validate_python({"op": "=", "field": "os.name", "value": "windows"})
-    group = DynamicGroup(
+    group = DeviceGroup(
         tenant_id=DEFAULT_TENANT_ID,
         name="Windows devices",
+        membership_mode="dynamic",
         expression_ast=rule.model_dump(mode="json"),
     )
     db.add(group)
@@ -91,9 +88,9 @@ def test_incremental_evaluation_updates_membership(db):
     updated = evaluate_device_event(db, str(DEFAULT_TENANT_ID), str(device.id), ["os.name"])
     assert updated
     membership = db.scalar(
-        select(DynamicGroupMembership).where(
-            DynamicGroupMembership.group_id == group.id,
-            DynamicGroupMembership.device_id == device.id,
+        select(DeviceGroupMembership).where(
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.device_id == device.id,
         )
     )
     assert membership is not None

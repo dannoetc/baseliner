@@ -4,7 +4,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from .models import (
+from baseliner_server.schemas.device_group_rules import (
     AndRule,
     ComparisonRule,
     ExistsRule,
@@ -17,6 +17,7 @@ from .models import (
     StringRule,
     TemporalRule,
 )
+
 from .utils import DurationParseError, SemverParseError, parse_duration, parse_semver
 
 

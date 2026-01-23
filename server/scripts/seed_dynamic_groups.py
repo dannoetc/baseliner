@@ -3,10 +3,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
-from baseliner_server.db.models import Device, DynamicGroup
+from baseliner_server.db.models import Device, DeviceGroup
 from baseliner_server.db.session import SessionLocal
-from baseliner_server.dynamic_groups.models import Rule
 from baseliner_server.dynamic_groups.services import refresh_group_field_index
+from baseliner_server.schemas.device_group_rules import Rule
 from pydantic import TypeAdapter
 
 RULE_ADAPTER = TypeAdapter(Rule)
@@ -38,7 +38,7 @@ def main() -> None:
             session.flush()
 
         group = session.scalar(
-            session.query(DynamicGroup).filter(DynamicGroup.name == "Windows laptops").limit(1)
+            session.query(DeviceGroup).filter(DeviceGroup.name == "Windows laptops").limit(1)
         )
         if group is None:
             rule = RULE_ADAPTER.validate_python(
@@ -50,13 +50,13 @@ def main() -> None:
                     ],
                 }
             )
-            group = DynamicGroup(
+            group = DeviceGroup(
                 tenant_id=DEFAULT_TENANT_ID,
                 name="Windows laptops",
                 description="Demo dynamic group",
+                membership_mode="dynamic",
                 expression_ast=rule.model_dump(mode="json"),
                 owner="seed",
-                priority=0,
             )
             session.add(group)
             session.flush()

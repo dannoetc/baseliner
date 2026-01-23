@@ -10,15 +10,16 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import (
     Device,
+    DeviceGroup,
+    DeviceGroupFieldIndex,
+    DeviceGroupMembership,
+    DeviceGroupMembershipMode,
     DeviceStatus,
-    DynamicGroup,
-    DynamicGroupFieldIndex,
-    DynamicGroupMembership,
 )
+from baseliner_server.schemas.device_group_rules import Rule
 
 from .compiler import compile_rule_to_sql, extract_field_paths, flatten_fields
 from .evaluator import evaluate_rule
-from .models import Rule
 
 RULE_ADAPTER = TypeAdapter(Rule)
 
@@ -46,19 +47,21 @@ def _device_payload(device: Device) -> dict[str, Any]:
     return base
 
 
-def _parse_rule(group: DynamicGroup) -> Rule:
+def _parse_rule(group: DeviceGroup) -> Rule:
+    if group.expression_ast is None:
+        raise ValueError("Device group does not define an expression_ast")
     return RULE_ADAPTER.validate_python(group.expression_ast)
 
 
-def refresh_group_field_index(db: Session, group: DynamicGroup, rule: Rule) -> list[str]:
+def refresh_group_field_index(db: Session, group: DeviceGroup, rule: Rule) -> list[str]:
     field_paths = flatten_fields(extract_field_paths(rule))
-    db.query(DynamicGroupFieldIndex).filter(
-        DynamicGroupFieldIndex.group_id == group.id,
-        DynamicGroupFieldIndex.tenant_id == group.tenant_id,
+    db.query(DeviceGroupFieldIndex).filter(
+        DeviceGroupFieldIndex.group_id == group.id,
+        DeviceGroupFieldIndex.tenant_id == group.tenant_id,
     ).delete()
     for path in field_paths:
         db.add(
-            DynamicGroupFieldIndex(
+            DeviceGroupFieldIndex(
                 tenant_id=group.tenant_id,
                 group_id=group.id,
                 field_path=path,
@@ -69,21 +72,21 @@ def refresh_group_field_index(db: Session, group: DynamicGroup, rule: Rule) -> l
 
 def _upsert_membership(
     db: Session,
-    group: DynamicGroup,
+    group: DeviceGroup,
     device: Device,
     matched: bool,
     reason: dict[str, Any],
-) -> DynamicGroupMembership:
+) -> DeviceGroupMembership:
     membership = db.scalar(
-        select(DynamicGroupMembership).where(
-            DynamicGroupMembership.group_id == group.id,
-            DynamicGroupMembership.device_id == device.id,
-            DynamicGroupMembership.tenant_id == group.tenant_id,
+        select(DeviceGroupMembership).where(
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.device_id == device.id,
+            DeviceGroupMembership.tenant_id == group.tenant_id,
         )
     )
     matched_at = datetime.now(timezone.utc) if matched else None
     if membership is None:
-        membership = DynamicGroupMembership(
+        membership = DeviceGroupMembership(
             tenant_id=group.tenant_id,
             group_id=group.id,
             device_id=device.id,
@@ -91,12 +94,14 @@ def _upsert_membership(
     membership.matched = matched
     membership.matched_at = matched_at
     membership.reason = reason
-    membership.version = group.version
+    membership.group_expression_version = group.expression_version
     db.add(membership)
     return membership
 
 
-def recompute_group(db: Session, group: DynamicGroup) -> int:
+def recompute_group(db: Session, group: DeviceGroup) -> int:
+    if group.membership_mode != DeviceGroupMembershipMode.dynamic:
+        raise ValueError("Group is not dynamic")
     rule = _parse_rule(group)
     devices = db.scalars(
         select(Device).where(
@@ -110,11 +115,13 @@ def recompute_group(db: Session, group: DynamicGroup) -> int:
         _upsert_membership(db, group, device, matched, reason)
         if matched:
             count += 1
+    group.last_evaluated_at = datetime.now(timezone.utc)
+    db.add(group)
     db.commit()
     return count
 
 
-def recompute_group_sql(db: Session, group: DynamicGroup) -> list[str]:
+def recompute_group_sql(db: Session, group: DeviceGroup) -> list[str]:
     rule = _parse_rule(group)
     clause = compile_rule_to_sql(rule)
     device_ids = [
@@ -128,7 +135,7 @@ def recompute_group_sql(db: Session, group: DynamicGroup) -> list[str]:
 
 def evaluate_device_event(
     db: Session, tenant_id: str, device_id: str, changed_fields: list[str]
-) -> list[DynamicGroupMembership]:
+) -> list[DeviceGroupMembership]:
     device = db.get(Device, device_id)
     if device is None or str(device.tenant_id) != str(tenant_id):
         return []
@@ -136,26 +143,29 @@ def evaluate_device_event(
     if not changed_fields:
         return []
     group_ids = db.scalars(
-        select(DynamicGroupFieldIndex.group_id).where(
-            DynamicGroupFieldIndex.tenant_id == tenant_id,
-            DynamicGroupFieldIndex.field_path.in_(changed_fields),
+        select(DeviceGroupFieldIndex.group_id).where(
+            DeviceGroupFieldIndex.tenant_id == tenant_id,
+            DeviceGroupFieldIndex.field_path.in_(changed_fields),
         )
     ).all()
     if not group_ids:
         return []
     groups = db.scalars(
-        select(DynamicGroup).where(
-            DynamicGroup.tenant_id == tenant_id,
-            DynamicGroup.id.in_(group_ids),
-            DynamicGroup.is_active.is_(True),
+        select(DeviceGroup).where(
+            DeviceGroup.tenant_id == tenant_id,
+            DeviceGroup.id.in_(group_ids),
+            DeviceGroup.is_active.is_(True),
+            DeviceGroup.membership_mode == DeviceGroupMembershipMode.dynamic,
         )
     ).all()
     payload = _device_payload(device)
-    updated: list[DynamicGroupMembership] = []
+    updated: list[DeviceGroupMembership] = []
     for group in groups:
         rule = _parse_rule(group)
         matched, reason = evaluate_rule(rule, payload)
         updated.append(_upsert_membership(db, group, device, matched, reason))
+        group.last_evaluated_at = datetime.now(timezone.utc)
+        db.add(group)
     db.commit()
     return updated
 

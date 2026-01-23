@@ -63,7 +63,9 @@ from baseliner_server.db.models import (
     DeviceCommandStatus,
     DeviceCommandType,
     DeviceGroup,
+    DeviceGroupFieldIndex,
     DeviceGroupMembership,
+    DeviceGroupMembershipMode,
     DeviceStatus,
     EnrollToken,
     LogEvent,
@@ -84,6 +86,12 @@ from baseliner_server.db.models import (
     TenantOIDCSettings,
     User,
 )
+from baseliner_server.dynamic_groups.services import (
+    evaluate_device_event,
+    preview_group,
+    recompute_group,
+    refresh_group_field_index,
+)
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
     AssignPolicyResponse,
@@ -98,9 +106,12 @@ from baseliner_server.schemas.admin import (
     DeviceDebugResponse,
     DeviceGroupAddMembers,
     DeviceGroupCreateRequest,
+    DeviceGroupDeviceEventRequest,
     DeviceGroupListResponse,
     DeviceGroupMembershipOut,
     DeviceGroupOut,
+    DeviceGroupPreviewRequest,
+    DeviceGroupPreviewResponse,
     DeviceGroupUpdateRequest,
     DeviceLifecycleRequest,
     DeviceTokensListResponse,
@@ -311,6 +322,7 @@ def _ordered_device_assignments(
         .where(
             DeviceGroupMembership.device_id == device_id,
             DeviceGroupMembership.tenant_id == tenant_id,
+            DeviceGroupMembership.matched.is_(True),
             DeviceGroup.tenant_id == tenant_id,
             DeviceGroup.is_active.is_(True),
         )
@@ -1277,6 +1289,10 @@ def _list_device_group_memberships(
             device_id=m.device_id,
             device_key=device_key_map.get(m.device_id, ""),
             created_at=m.created_at,
+            matched=m.matched,
+            matched_at=m.matched_at,
+            reason=m.reason,
+            group_expression_version=m.group_expression_version,
         )
         for m in memberships
     ]
@@ -1288,6 +1304,11 @@ def _add_device_group_memberships(
     group: DeviceGroup,
     device_ids: list[uuid.UUID],
 ) -> list[DeviceGroupMembership]:
+    if group.membership_mode == DeviceGroupMembershipMode.dynamic:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Dynamic device groups cannot be manually managed",
+        )
     # De-dupe while preserving input order (if present)
     seen: set[uuid.UUID] = set()
     unique_device_ids: list[uuid.UUID] = []
@@ -1335,6 +1356,9 @@ def _add_device_group_memberships(
             tenant_id=tenant.id,
             group_id=group.id,
             device_id=device_map[device_id].id,
+            matched=True,
+            matched_at=utcnow(),
+            group_expression_version=group.expression_version,
         )
         db.add(membership)
         created.append(membership)
@@ -1417,9 +1441,20 @@ def create_device_group(
         tenant_id=tenant.id,
         name=payload.name,
         description=payload.description,
+        membership_mode=DeviceGroupMembershipMode(payload.membership_mode),
+        expression_ast=(
+            payload.expression_ast.model_dump(mode="json")
+            if payload.expression_ast is not None
+            else None
+        ),
+        owner=payload.owner,
+        priority=payload.priority,
         active=bool(payload.active),
     )
     db.add(group)
+    db.flush()
+    if group.membership_mode == DeviceGroupMembershipMode.dynamic and payload.expression_ast:
+        refresh_group_field_index(db, group, payload.expression_ast)
     db.commit()
     db.refresh(group)
     return DeviceGroupOut.model_validate(group, from_attributes=True)
@@ -1458,8 +1493,25 @@ def update_device_group(
         group.name = payload.name
     if payload.description is not None:
         group.description = payload.description
+    if payload.owner is not None:
+        group.owner = payload.owner
+    if payload.priority is not None:
+        group.priority = payload.priority
+    if payload.membership_mode is not None:
+        group.membership_mode = DeviceGroupMembershipMode(payload.membership_mode)
     if payload.active is not None:
         group.active = bool(payload.active)
+    if payload.expression_ast is not None:
+        group.expression_ast = payload.expression_ast.model_dump(mode="json")
+        group.expression_version += 1
+        if group.membership_mode == DeviceGroupMembershipMode.dynamic:
+            refresh_group_field_index(db, group, payload.expression_ast)
+    elif payload.membership_mode == "static":
+        group.expression_ast = None
+        db.query(DeviceGroupFieldIndex).filter(
+            DeviceGroupFieldIndex.group_id == group.id,
+            DeviceGroupFieldIndex.tenant_id == group.tenant_id,
+        ).delete()
 
     db.add(group)
     db.commit()
@@ -1527,6 +1579,10 @@ def add_device_group_memberships(
             device_id=m.device_id,
             device_key=device_key_map.get(m.device_id, ""),
             created_at=m.created_at,
+            matched=m.matched,
+            matched_at=m.matched_at,
+            reason=m.reason,
+            group_expression_version=m.group_expression_version,
         )
         for m in created
     ]
@@ -1546,6 +1602,113 @@ def remove_device_group_membership(
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
     return _remove_device_group_membership(db, tenant, group, device_id)
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/device-groups/preview",
+    response_model=DeviceGroupPreviewResponse,
+)
+def preview_device_group(
+    tenant_id: uuid.UUID,
+    payload: DeviceGroupPreviewRequest,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupPreviewResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    data = preview_group(db, str(tenant.id), payload.expression_ast, payload.limit)
+    return DeviceGroupPreviewResponse(**data)
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/recompute",
+    response_model=dict[str, int],
+)
+def recompute_dynamic_group(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> dict[str, int]:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    if group.membership_mode != DeviceGroupMembershipMode.dynamic:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Group is not dynamic",
+        )
+    matched = recompute_group(db, group)
+    return {"matched": matched}
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}/why",
+    response_model=DeviceGroupMembershipOut,
+)
+def device_group_membership_why(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    device_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupMembershipOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    membership = db.scalar(
+        select(DeviceGroupMembership).where(
+            DeviceGroupMembership.tenant_id == tenant.id,
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.device_id == device_id,
+        )
+    )
+    if membership is None:
+        raise HTTPException(status_code=404, detail="Membership not found")
+    device_key = db.scalar(
+        select(Device.device_key).where(
+            Device.id == membership.device_id,
+            Device.tenant_id == tenant.id,
+        )
+    )
+    return DeviceGroupMembershipOut(
+        group_id=membership.group_id,
+        device_id=membership.device_id,
+        device_key=device_key,
+        created_at=membership.created_at,
+        matched=membership.matched,
+        matched_at=membership.matched_at,
+        reason=membership.reason,
+        group_expression_version=membership.group_expression_version,
+    )
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/device-groups/devices/{device_id}/events",
+    response_model=list[DeviceGroupMembershipOut],
+)
+def device_group_device_event(
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    payload: DeviceGroupDeviceEventRequest,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> list[DeviceGroupMembershipOut]:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    updated = evaluate_device_event(db, str(tenant.id), str(device_id), payload.changed_fields)
+    if not updated:
+        return []
+    device_key_map = _device_group_membership_device_keys(db, updated)
+    return [
+        DeviceGroupMembershipOut(
+            group_id=m.group_id,
+            device_id=m.device_id,
+            device_key=device_key_map.get(m.device_id, ""),
+            created_at=m.created_at,
+            matched=m.matched,
+            matched_at=m.matched_at,
+            reason=m.reason,
+            group_expression_version=m.group_expression_version,
+        )
+        for m in updated
+    ]
 
 
 # ---------------------------------------------------------------------------
@@ -5346,6 +5509,7 @@ def list_devices(
                     DeviceGroupMembership.tenant_id == tenant.id,
                     DeviceGroupMembership.group_id == device_group_id,
                     DeviceGroupMembership.device_id == Device.id,
+                    DeviceGroupMembership.matched.is_(True),
                 )
             )
             .exists()
@@ -5391,6 +5555,7 @@ def list_devices(
                 and_(
                     DeviceGroupMembership.tenant_id == tenant.id,
                     DeviceGroupMembership.device_id.in_(device_ids),
+                    DeviceGroupMembership.matched.is_(True),
                     DeviceGroup.is_active.is_(True),
                 )
             )
