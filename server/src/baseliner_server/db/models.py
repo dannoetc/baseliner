@@ -169,6 +169,7 @@ class Tenant(Base):
 
     devices: Mapped[list["Device"]] = relationship(back_populates="tenant")
     device_groups: Mapped[list["DeviceGroup"]] = relationship(back_populates="tenant")
+    dynamic_groups: Mapped[list["DynamicGroup"]] = relationship(back_populates="tenant")
     auth_tokens: Mapped[list["DeviceAuthToken"]] = relationship(back_populates="tenant")
     enroll_tokens: Mapped[list["EnrollToken"]] = relationship(back_populates="tenant")
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="tenant")
@@ -410,6 +411,121 @@ class DeviceGroupFieldIndex(Base):
     group: Mapped["DeviceGroup"] = relationship(back_populates="field_index")
 
     __table_args__ = (Index("ix_device_group_field_index_field_path", "field_path"),)
+
+
+class DynamicGroup(Base):
+    __tablename__ = "dynamic_groups"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    expression_ast: Mapped[dict] = mapped_column(JSON_COL, nullable=False)
+    owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    is_active: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=sa.text("true"),
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="dynamic_groups")
+    memberships: Mapped[list["DynamicGroupMembership"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+    field_index: Mapped[list["DynamicGroupFieldIndex"]] = relationship(
+        back_populates="group", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_dynamic_groups_tenant_name"),)
+
+
+class DynamicGroupMembership(Base):
+    __tablename__ = "dynamic_group_memberships"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("dynamic_groups.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("devices.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    matched: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    matched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reason: Mapped[dict | None] = mapped_column(JSON_COL, nullable=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship()
+    group: Mapped["DynamicGroup"] = relationship(back_populates="memberships")
+    device: Mapped["Device"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("group_id", "device_id", name="uq_dynamic_group_memberships_group_device"),
+        Index("ix_dynamic_group_memberships_group_matched", "group_id", "matched"),
+    )
+
+
+class DynamicGroupFieldIndex(Base):
+    __tablename__ = "dynamic_group_field_index"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    group_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("dynamic_groups.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    field_path: Mapped[str] = mapped_column(Text, nullable=False)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    group: Mapped["DynamicGroup"] = relationship(back_populates="field_index")
+
+    __table_args__ = (Index("ix_dynamic_group_field_index_field_path", "field_path"),)
 
 
 class DeviceCommand(Base):
