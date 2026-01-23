@@ -1,3 +1,1 @@
-"""Dynamic device group evaluation and APIs."""
-
-from .models import Rule  # noqa: F401
+"""Dynamic device group evaluation utilities."""

@@ -62,6 +62,46 @@ Tenant-scoped group management lives under `/api/v1/admin/tenants/{tenant_id}`:
 - `POST /api/v1/admin/tenants/{tenant_id}/device-groups`
 - `POST /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships`
 
+### Dynamic device groups
+
+Dynamic device groups build on the device group model by setting `membership_mode="dynamic"` and
+providing a rule expression AST. Membership rows are preserved and the `matched` flag indicates
+current membership; the list endpoint returns only matched members by default. Set
+`include_unmatched=true` to include non-matching rows.
+
+Endpoints:
+
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups` — create a dynamic group
+  (`membership_mode="dynamic"`, `expression_ast=<rule>`).
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}`
+- `PATCH /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}` — update metadata or rule.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/preview` — preview count + sample devices.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/recompute` — batch recompute.
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships`
+  (`include_unmatched=true` to include unmatched rows).
+- `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/memberships/{device_id}/why` —
+  compute an on-demand explainability trace for a device.
+- `POST /api/v1/admin/tenants/{tenant_id}/device-groups/devices/{device_id}/events` — evaluate
+  dynamic group rules for a device event.
+
+Rule AST overview:
+
+- Boolean composition: `{ "op": "and" | "or", "clauses": [<rule>, ...] }` and
+  `{ "op": "not", "clause": <rule> }`
+- Comparisons: `{ "op": "=", "!=", "<", "<=", ">", ">=", "field": "<path>", "value": <scalar> }`
+- String ops: `{ "op": "contains" | "starts_with" | "ends_with", "field": "<path>", "value": "<str>" }`
+- Sets: `{ "op": "in" | "not_in", "field": "<path>", "value": [<scalar>, ...] }`
+- Exists: `{ "op": "exists" | "not_exists", "field": "<path>" }`
+- Regex: `{ "op": "regex", "field": "<path>", "value": "<pattern>" }`
+- Temporal: `{ "op": "within_last" | "older_than", "field": "<path>", "value": "<duration>" }`
+- Semver: `{ "op": "semver_lt" | "semver_lte" | "semver_gt" | "semver_gte", "field": "<path>", "value": "<version>" }`
+
+Explainability strategy:
+
+- Batch recompute stores `matched` / `matched_at` but does **not** store full `reason` trees by
+  default for performance.
+- The `why` endpoint computes explainability on demand and persists the latest `reason`.
+
 Device command queueing:
 
 - `POST /api/v1/admin/tenants/{tenant_id}/devices/{device_id}/commands`

@@ -9,8 +9,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.sql.elements import ClauseElement
 
 from baseliner_server.db.models import Device
-
-from .models import (
+from baseliner_server.schemas.device_group_rules import (
     AndRule,
     ComparisonRule,
     ExistsRule,
@@ -23,6 +22,7 @@ from .models import (
     StringRule,
     TemporalRule,
 )
+
 from .utils import parse_duration, parse_semver
 
 FIELD_COLUMN_MAP: dict[str, ClauseElement] = {

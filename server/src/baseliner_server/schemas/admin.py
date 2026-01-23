@@ -24,6 +24,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
+from baseliner_server.schemas.device_group_rules import Rule
+
 # ---------------------------------------------------------------------------
 # Core admin request/response models (defined here)
 # ---------------------------------------------------------------------------
@@ -204,13 +206,33 @@ class UpsertGroupPolicyAssignmentRequest(BaseModel):
 class DeviceGroupCreateRequest(BaseModel):
     name: Annotated[str, Field(min_length=1, max_length=200)]
     description: Annotated[str | None, Field(max_length=2000)] = None
+    membership_mode: Literal["static", "dynamic"] = "static"
+    expression_ast: Rule | None = None
+    owner: Annotated[str | None, Field(max_length=2000)] = None
+    priority: int = 100
     active: bool = True
+
+    @model_validator(mode="after")
+    def validate_expression(self) -> "DeviceGroupCreateRequest":
+        if self.membership_mode == "dynamic" and self.expression_ast is None:
+            raise ValueError("expression_ast is required for dynamic device groups")
+        return self
 
 
 class DeviceGroupUpdateRequest(BaseModel):
     name: Annotated[str | None, Field(min_length=1, max_length=200)] = None
     description: Annotated[str | None, Field(max_length=2000)] = None
+    membership_mode: Literal["static", "dynamic"] | None = None
+    expression_ast: Rule | None = None
+    owner: Annotated[str | None, Field(max_length=2000)] = None
+    priority: int | None = None
     active: bool | None = None
+
+    @model_validator(mode="after")
+    def validate_expression(self) -> "DeviceGroupUpdateRequest":
+        if self.membership_mode == "dynamic" and self.expression_ast is None:
+            raise ValueError("expression_ast is required for dynamic device groups")
+        return self
 
 
 class DeviceGroupOut(BaseModel):
@@ -218,6 +240,12 @@ class DeviceGroupOut(BaseModel):
     tenant_id: uuid.UUID
     name: str
     description: str | None = None
+    membership_mode: Literal["static", "dynamic"]
+    expression_ast: dict[str, Any] | None = None
+    expression_version: int
+    last_evaluated_at: datetime | None = None
+    owner: str | None = None
+    priority: int
     created_at: datetime
     updated_at: datetime
 
@@ -235,6 +263,24 @@ class DeviceGroupMembershipOut(BaseModel):
     device_id: uuid.UUID
     device_key: str | None = None
     created_at: datetime
+    matched: bool = True
+    matched_at: datetime | None = None
+    reason: dict[str, Any] | None = None
+    group_expression_version: int | None = None
+
+
+class DeviceGroupPreviewRequest(BaseModel):
+    expression_ast: Rule
+    limit: int = 10
+
+
+class DeviceGroupPreviewResponse(BaseModel):
+    count: int
+    device_ids: list[str]
+
+
+class DeviceGroupDeviceEventRequest(BaseModel):
+    changed_fields: list[str] = Field(default_factory=list)
 
 
 class PolicyTargetsResponse(BaseModel):
@@ -405,6 +451,9 @@ __all__ = [
     "DeviceGroupListResponse",
     "DeviceGroupAddMembers",
     "DeviceGroupMembershipOut",
+    "DeviceGroupPreviewRequest",
+    "DeviceGroupPreviewResponse",
+    "DeviceGroupDeviceEventRequest",
     "PolicyTargetsResponse",
     "PolicyGroupTargetsRequest",
     "PolicyAssignTargetRequest",
