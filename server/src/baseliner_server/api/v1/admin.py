@@ -86,8 +86,10 @@ from baseliner_server.db.models import (
     TenantOIDCSettings,
     User,
 )
+from baseliner_server.dynamic_groups.evaluator import EvaluationError
 from baseliner_server.dynamic_groups.services import (
     evaluate_device_event,
+    explain_membership,
     preview_group,
     recompute_group,
     refresh_group_field_index,
@@ -1246,18 +1248,15 @@ def _get_policy_or_404(db: Session, tenant: Tenant, policy_id: uuid.UUID) -> Pol
 
 
 def _device_group_memberships(
-    db: Session, tenant: Tenant, group: DeviceGroup
+    db: Session, tenant: Tenant, group: DeviceGroup, include_unmatched: bool = False
 ) -> list[DeviceGroupMembership]:
-    return (
-        db.execute(
-            select(DeviceGroupMembership).where(
-                DeviceGroupMembership.tenant_id == tenant.id,
-                DeviceGroupMembership.group_id == group.id,
-            )
-        )
-        .scalars()
-        .all()
-    )
+    conditions = [
+        DeviceGroupMembership.tenant_id == tenant.id,
+        DeviceGroupMembership.group_id == group.id,
+    ]
+    if not include_unmatched:
+        conditions.append(DeviceGroupMembership.matched.is_(True))
+    return db.execute(select(DeviceGroupMembership).where(*conditions)).scalars().all()
 
 
 def _device_group_membership_device_keys(
@@ -1279,9 +1278,9 @@ def _device_group_membership_device_keys(
 
 
 def _list_device_group_memberships(
-    db: Session, tenant: Tenant, group: DeviceGroup
+    db: Session, tenant: Tenant, group: DeviceGroup, include_unmatched: bool = False
 ) -> list[DeviceGroupMembershipOut]:
-    memberships = _device_group_memberships(db, tenant, group)
+    memberships = _device_group_memberships(db, tenant, group, include_unmatched=include_unmatched)
     device_key_map = _device_group_membership_device_keys(db, memberships)
     return [
         DeviceGroupMembershipOut(
@@ -1373,6 +1372,11 @@ def _add_device_group_memberships(
 def _remove_device_group_membership(
     db: Session, tenant: Tenant, group: DeviceGroup, device_id: uuid.UUID
 ) -> None:
+    if group.membership_mode == DeviceGroupMembershipMode.dynamic:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Dynamic device groups cannot be manually managed",
+        )
     membership = (
         db.execute(
             select(DeviceGroupMembership)
@@ -1545,12 +1549,13 @@ def delete_device_group(
 def list_device_group_memberships(
     tenant_id: uuid.UUID,
     group_id: uuid.UUID,
+    include_unmatched: bool = Query(False),
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> list[DeviceGroupMembershipOut]:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
-    return _list_device_group_memberships(db, tenant, group)
+    return _list_device_group_memberships(db, tenant, group, include_unmatched=include_unmatched)
 
 
 @router.post(
@@ -1662,12 +1667,19 @@ def device_group_membership_why(
     )
     if membership is None:
         raise HTTPException(status_code=404, detail="Membership not found")
-    device_key = db.scalar(
-        select(Device.device_key).where(
-            Device.id == membership.device_id,
-            Device.tenant_id == tenant.id,
-        )
+    device = db.scalar(
+        select(Device).where(Device.id == membership.device_id, Device.tenant_id == tenant.id)
     )
+    if device is None:
+        raise HTTPException(status_code=404, detail="Device not found")
+    device_key = device.device_key
+
+    if group.membership_mode == DeviceGroupMembershipMode.dynamic:
+        try:
+            membership = explain_membership(db, group, device)
+        except EvaluationError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        db.commit()
     return DeviceGroupMembershipOut(
         group_id=membership.group_id,
         device_id=membership.device_id,
