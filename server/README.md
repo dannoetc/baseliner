@@ -93,6 +93,43 @@ API can enforce tenant-safe RBAC.
 pytest
 ```
 
+## Dynamic device groups
+
+Dynamic device groups evaluate a JSON AST rule against device attributes and maintain membership
+with explainable match traces. Endpoints live under `/api/v1/groups` and require admin auth.
+
+### Sample rule AST
+```json
+{
+  "op": "and",
+  "clauses": [
+    { "op": "=", "field": "os.name", "value": "windows" },
+    { "op": "semver_gte", "field": "os.version", "value": "11.0.0" },
+    { "op": "contains", "field": "tags", "value": "prod" }
+  ]
+}
+```
+
+### Key endpoints
+- `POST /api/v1/groups` — create a dynamic group.
+- `GET /api/v1/groups/{id}` — fetch group metadata.
+- `PUT /api/v1/groups/{id}` — update group and optionally recompute membership.
+- `POST /api/v1/groups/{id}/recompute` — full batch recompute.
+- `GET /api/v1/groups/{id}/devices` — list membership rows.
+- `GET /api/v1/groups/{id}/devices/{device_id}/why` — explainability trace.
+- `POST /api/v1/groups/preview` — preview count + sample device IDs.
+- `POST /api/v1/groups/devices/{device_id}/events` — simulate incremental update.
+
+### Quick demo seed data
+```bash
+python server/scripts/seed_dynamic_groups.py
+```
+
+### Rule field mapping
+The engine maps common fields (e.g., `os.name`, `os.version`, `device.hostname`) directly to
+device columns and falls back to `device_attributes` JSON for custom fields. Unknown fields
+are treated as missing/`null`, so comparisons are false unless you use `exists`/`not_exists`.
+
 ## Request hardening (Issue #23)
 
 The server includes basic, configurable protections:
