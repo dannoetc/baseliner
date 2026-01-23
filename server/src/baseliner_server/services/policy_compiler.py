@@ -112,6 +112,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             .where(
                 DeviceGroupMembership.device_id == device_id,
                 DeviceGroupMembership.tenant_id == tenant_id,
+                DeviceGroupMembership.matched.is_(True),
                 DeviceGroup.tenant_id == tenant_id,
                 DeviceGroup.is_active.is_(True),
             )

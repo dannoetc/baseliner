@@ -254,6 +254,8 @@ def enroll(
                     tenant_id=tenant_id,
                     group_id=enroll_token.device_group_id,
                     device_id=device.id,
+                    matched=True,
+                    matched_at=now,
                 )
             )
 
@@ -301,6 +303,8 @@ def enroll(
                         tenant_id=tenant_id,
                         group_id=enroll_token.device_group_id,
                         device_id=device.id,
+                        matched=True,
+                        matched_at=now,
                     )
                 )
 
