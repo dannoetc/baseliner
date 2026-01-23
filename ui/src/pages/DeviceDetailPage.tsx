@@ -3,7 +3,7 @@ import { useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
-import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box } from '@mantine/core'
+import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box, Accordion } from '@mantine/core'
 import { rem } from '@mantine/core'
 
 type DeviceAssignment = {
@@ -246,6 +246,52 @@ export default function DeviceDetailPage() {
                   </Table.Tbody>
                 </Table>
               </Card>
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Accordion variant="separated" radius="md">
+                  <Accordion.Item value="hardware">
+                    <Accordion.Control>Hardware</Accordion.Control>
+                    <Accordion.Panel>
+                      <Stack gap={6}>
+                        <Text fz={13}><b>OS:</b> {device?.os ?? '-'} {device?.os_version ?? ''}</Text>
+                        <Text fz={13}><b>Arch</b> {device?.arch ?? '-'}</Text>
+                        <Text fz={13}><b>CPU:</b> {device?.cpu ?? '-'}</Text>
+                        <Text fz={13}><b>Memory:</b> {device?.memory_mb ? `${device.memory_mb} MB` : '-'}</Text>
+                      </Stack>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+
+                  <Accordion.Item value="policies-applied">
+                    <Accordion.Control>Policies Applied</Accordion.Control>
+                    <Accordion.Panel>
+                      <Stack gap={6}>
+                        <Text fz={13}>
+                          <b>Effective policy:</b> {data?.effective_policy?.policy?.name ?? '(unknown)'}
+                        </Text>
+                        <Text fz={13} c="dimmed">
+                          (Next step: show full effective policy details here.)
+                        </Text>
+                      </Stack>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+
+                  <Accordion.Item value="tags">
+                    <Accordion.Control>Assigned Tags</Accordion.Control>
+                    <Accordion.Panel>
+                      <Group gap="xs">
+                        {(device?.tags ?? []).length === 0 ? (
+                          <Text c="dimmed" fz={13}>No tags</Text>
+                        ) : (
+                          (device?.tags ?? []).map((t: string) => (
+                            <Badge key={t} styles={pillStyles} variant="light">
+                              {t}
+                            </Badge>
+                          ))
+                        )}
+                      </Group>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+                </Accordion>
+              </Card>
             </Stack>
 
             {/* RIGHT COLUMN */}
@@ -299,6 +345,44 @@ export default function DeviceDetailPage() {
                     • Effective policy: <b>{data?.effective_policy?.policy?.name ?? '(unknown)'}</b>
                   </Text>
                 </Stack>
+              </Card>
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Accordion variant="separated" radius="md">
+                  <Accordion.Item value="module">
+                    <Accordion.Control>Module</Accordion.Control>
+                    <Accordion.Panel>
+                      <Text fz={13} c="dimmed">
+                        Placeholder for module info (next step: we'll pull this from debug data if available).
+                      </Text>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+
+                  <Accordion.Item value="logo">
+                    <Accordion.Control>Logo</Accordion.Control>
+                    <Accordion.Panel>
+                      <Text fz={13} c="dimmed">
+                        Placeholder for a logo / org badge.
+                      </Text>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+
+                  <Accordion.Item value="agent-info">
+                    <Accordion.Control>Agent Info</Accordion.Control>
+                    <Accordion.Panel>
+                      <Stack gap={6}>
+                        <Text fz={13}>
+                          <b>Agent Version:</b> {device?.agent_version ?? '-'}
+                        </Text>
+                        <Text fz={13}>
+                          <b>Last Seen:</b> {device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
+                        </Text>
+                        <Text fz={13}>
+                          <b>Health Status:</b> {health?.status ?? '-'}
+                        </Text>
+                      </Stack>
+                    </Accordion.Panel>
+                  </Accordion.Item>
+                </Accordion>
               </Card>
             </Stack>
           </SimpleGrid>
