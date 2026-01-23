@@ -1,10 +1,26 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
 import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box } from '@mantine/core'
 import { rem } from '@mantine/core'
+
+type DeviceAssignment = {
+  assignment_id: string
+  policy_name: string
+  mode: string
+  priority: number
+  is_active: boolean
+}
+
+type DeviceLastRunItem = {
+  policy_name?: string
+  policy?: { name?: string }
+  status?: string
+  result?: string
+  outcome?: string
+}
 
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
@@ -30,6 +46,35 @@ export default function DeviceDetailPage() {
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const healthUnavailable = health === null
+  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
+
+  const policyRows = useMemo(() => {
+    const map = new Map<string, DeviceLastRunItem[]>()
+
+    for (const item of lastRunItems) {
+      const policyName = item.policy_name ?? item.policy?.name ?? 'Unknown Policy'
+      const arr = map.get(policyName) ?? []
+      arr.push(item)
+      map.set(policyName, arr)
+    }
+
+    return Array.from(map.entries()).map(([policyName, items]) => {
+      const normalized = items.map((i) =>
+        normalizeStatus(i.status ?? i.result ?? i.outcome)
+      )
+
+      let overall = 'PASSED'
+      if (normalized.includes('FAILED')) overall = 'FAILED'
+      else if (normalized.includes('WARNING')) overall = 'WARNING'
+      else if (normalized.includes('UNKNOWN')) overall = 'UNKNOWN'
+
+      return {
+        policyName,
+        status: overall,
+        checks: items.length,
+      }
+    })
+  }, [lastRunItems])
 
   const pillStyles = {
     root: {
@@ -45,12 +90,19 @@ export default function DeviceDetailPage() {
     label: { lineHeight: 1 },
   } as const
 
-  type DeviceAssignment = {
-    assignment_id: string
-    policy_name: string
-    mode: string
-    priority: number
-    is_active: boolean
+  function normalizeStatus(raw?: string) {
+    const s = String(raw ?? '').toLowerCase()
+    if (['ok', 'pass', 'passed', 'success'].includes(s)) return 'PASSED'
+    if (['warn', 'warning'].includes(s)) return 'WARNING'
+    if (['fail', 'failed', 'error'].includes(s)) return 'FAILED'
+    return 'UNKNOWN'
+  }
+
+  function statusColor(status: string) {
+    if (status === 'PASSED') return 'olive'
+    if (status === 'WARNING') return 'yellow'
+    if (status === 'FAILED') return 'red'
+    return 'gray'
   }
 
   return (
@@ -152,36 +204,49 @@ export default function DeviceDetailPage() {
               {/* Policies Applied (simple first pass) */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Policies Applied</Text>
+                  <Text fw={800}>Policy Results</Text>
                   <Text c="dimmed" fz={12}>
-                    (from assignments)
+                    (from last run items)
                   </Text>
                 </Group>
 
                 <Table verticalSpacing="sm" highlightOnHover>
                   <Table.Thead>
                     <Table.Tr>
-                      <Table.Th>Policy</Table.Th>
-                      <Table.Th>Mode</Table.Th>
-                      <Table.Th>Priority</Table.Th>
-                      <Table.Th>Active</Table.Th>
+                      <Table.Th>Policy Name</Table.Th>
+                      <Table.Th>Checks</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
+
                   <Table.Tbody>
-                    {assignments.map((a) => (
-                      <Table.Tr key={a.assignment_id}>
-                        <Table.Td>
-                          <Text fw={700}>{a.policy_name}</Text>
-                        </Table.Td>
-                        <Table.Td>{a.mode}</Table.Td>
-                        <Table.Td>{a.priority}</Table.Td>
-                        <Table.Td>
-                          <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
-                            {a.is_active ? 'Active' : 'Inactive'}
-                          </Badge>
+                    {policyRows.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={3}>
+                          <Text c="dimmed" fz={13}>
+                            No last run items yet. (Run the agent once and this will populate.)
+                          </Text>
                         </Table.Td>
                       </Table.Tr>
-                    ))}
+                    ) : (
+                      policyRows.map((r) => (
+                        <Table.Tr key={r.policyName}>
+                          <Table.Td>
+                            <Text fw={700}>{r.policyName}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text c="dimmed" fz={12}>
+                              {r.checks}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Badge styles={pillStyles} color={statusColor(r.status)} variant="filled">
+                              {r.status}
+                            </Badge>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))
+                    )}
                   </Table.Tbody>
                 </Table>
               </Card>
