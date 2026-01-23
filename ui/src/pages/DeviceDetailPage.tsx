@@ -3,7 +3,8 @@ import { useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
-import { Group, Stack, Tabs, Text } from '@mantine/core'
+import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box } from '@mantine/core'
+import { rem } from '@mantine/core'
 
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
@@ -24,8 +25,33 @@ export default function DeviceDetailPage() {
   if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
   const data = q.data
-  const healthUnavailable = data?.health === null
-  const title = data?.title
+  const assignments = (data?.assignments ?? []) as DeviceAssignment[]
+  const device = data?.device
+  const health = device?.health ?? null
+  const title = device?.hostname ?? device?.device_key ?? 'Device'
+  const healthUnavailable = health === null
+
+  const pillStyles = {
+    root: {
+      paddingTop: rem(6),
+      paddingBottom: rem(6),
+      paddingLeft: rem(10),
+      paddingRight: rem(10),
+      borderRadius: rem(10),
+      display: 'inline-flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    label: { lineHeight: 1 },
+  } as const
+
+  type DeviceAssignment = {
+    assignment_id: string
+    policy_name: string
+    mode: string
+    priority: number
+    is_active: boolean
+  }
 
   return (
     <Stack gap="lg">
@@ -54,7 +80,167 @@ export default function DeviceDetailPage() {
         </Tabs.List>
 
         <Tabs.Panel value="overview" pt="md">
-          <Text c="dimmed">Next: build the two-column layout + summary card here.</Text>
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
+            {/* Left column */}
+            <Stack gap="lg">
+              {/* Summary card */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" align="flex-start">
+                  <Box>
+                    <Text fw={800} fz={22} lh={1.2}>
+                      {title}
+                    </Text>
+                    <Text c="gray.6" fz={12}>
+                      device_key: {device?.device_key ?? '-'}
+                    </Text>
+                  </Box>
+                  <Group gap="xs">
+                    {/* Online/offline pill (based on health.offline) */}
+                    <Badge
+                      styles={pillStyles}
+                      color={health?.offline ? 'gray' : 'olive'}
+                      variant="filled"
+                    >
+                      {health ? (health.offline ? 'Offline' : 'Online') : 'Unknown'}
+                    </Badge>
+
+                    {/* Health pill (based on health.status) */}
+                    <Badge
+                      styles={pillStyles}
+                      color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
+                      variant="filled"
+                    >
+                      {health?.status ?? 'Unknown'}
+                    </Badge>
+                  </Group>
+                </Group>
+
+                <Divider my="sm" />
+
+                {/* Small “facts row” like in the mock */}
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">OS</Text>
+                    <Text fz={13}>
+                      {device?.os ?? '-'} {device?.os_version ?? '-'}
+                    </Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">Agent Version</Text>
+                    <Text fz={13}>
+                      {device?.agent_version ?? '-'}
+                    </Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">Last Seen</Text>
+                    <Text fz={13}>
+                      {device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
+                    </Text>
+                  </Box>
+
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">Last Run</Text>
+                    <Text fz={13}>
+                      {data?.last_run?.status ?? '-'}
+                    </Text>
+                  </Box>
+                </SimpleGrid>
+              </Card>
+
+              {/* Policies Applied (simple first pass) */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Policies Applied</Text>
+                  <Text c="dimmed" fz={12}>
+                    (from assignments)
+                  </Text>
+                </Group>
+
+                <Table verticalSpacing="sm" highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Policy</Table.Th>
+                      <Table.Th>Mode</Table.Th>
+                      <Table.Th>Priority</Table.Th>
+                      <Table.Th>Active</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {assignments.map((a) => (
+                      <Table.Tr key={a.assignment_id}>
+                        <Table.Td>
+                          <Text fw={700}>{a.policy_name}</Text>
+                        </Table.Td>
+                        <Table.Td>{a.mode}</Table.Td>
+                        <Table.Td>{a.priority}</Table.Td>
+                        <Table.Td>
+                          <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
+                            {a.is_active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Card>
+            </Stack>
+
+            {/* RIGHT COLUMN */}
+            <Stack gap="lg">
+              {/* HEALTH STATUS */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Health Status</Text>
+                  <Badge styles={pillStyles}
+                    color={health?.status === 'ok' ? 'olive' : 'yellow'}
+                    variant="filled"
+                  >
+                    {health?.status ?? 'Unknown'}
+                  </Badge>
+                </Group>
+
+                <Text c="dimmed" fz={13}>
+                  (Chart comes later — first we show the key numbers)
+                </Text>
+
+                <Divider my="sm" />
+
+                <Stack gap={6}>
+                  <Text fz={13}>
+                    <b>Reasons:</b> {health?.reason ?? '-'}
+                  </Text>
+                  <Text fz={13}>
+                    <b>Stale:</b> {health?.stale ? 'Yes' : 'No'}
+                  </Text>
+                  <Text fz={13}>
+                    <b>Last run items changed:</b> {data?.last_run?.items_changed ?? '-'}
+                  </Text>
+                </Stack>
+              </Card>
+
+              {/* Recent Activity (placeholder list for now) */}
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Recent Activity</Text>
+                  <Text c="dimmed" fz={12}>Later: “View all”</Text>
+                </Group>
+
+                <Stack gap={8}>
+                  <Text fz={13}>
+                    • Last run: <b>{data?.last_run?.status ?? '-'}</b>
+                  </Text>
+                  <Text fz={13}>
+                    • Last seen: <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
+                  </Text>
+                  <Text fz={13}>
+                    • Effective policy: <b>{data?.effective_policy?.policy?.name ?? '(unknown)'}</b>
+                  </Text>
+                </Stack>
+              </Card>
+            </Stack>
+          </SimpleGrid>
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
