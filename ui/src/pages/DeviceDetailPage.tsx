@@ -28,7 +28,7 @@ export default function DeviceDetailPage() {
   const q = useQuery({
     queryKey: ['deviceDebug', deviceId],
     enabled: !!deviceId,
-    queryFn: () => api.deviceDebug(deviceId!)
+    queryFn: () => api.deviceDebug(deviceId!),
   })
 
   useEffect(() => {
@@ -37,16 +37,28 @@ export default function DeviceDetailPage() {
     }
   }, [q.data?.detail])
 
-  if (q.isLoading) return <div>Loading…</div>
-  if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
-
+  // Compute data + derived values BEFORE any early returns (keeps hooks order stable)
   const data = q.data
-  const assignments = (data?.assignments ?? []) as DeviceAssignment[]
   const device = data?.device
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const healthUnavailable = health === null
   const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
+
+  function normalizeStatus(raw?: string) {
+    const s = String(raw ?? '').toLowerCase()
+    if (['ok', 'pass', 'passed', 'success'].includes(s)) return 'PASSED'
+    if (['warn', 'warning'].includes(s)) return 'WARNING'
+    if (['fail', 'failed', 'error'].includes(s)) return 'FAILED'
+    return 'UNKNOWN'
+  }
+
+  function statusColor(status: string) {
+    if (status === 'PASSED') return 'olive'
+    if (status === 'WARNING') return 'yellow'
+    if (status === 'FAILED') return 'red'
+    return 'gray'
+  }
 
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
@@ -59,9 +71,7 @@ export default function DeviceDetailPage() {
     }
 
     return Array.from(map.entries()).map(([policyName, items]) => {
-      const normalized = items.map((i) =>
-        normalizeStatus(i.status ?? i.result ?? i.outcome)
-      )
+      const normalized = items.map((i) => normalizeStatus(i.status ?? i.result ?? i.outcome))
 
       let overall = 'PASSED'
       if (normalized.includes('FAILED')) overall = 'FAILED'
@@ -90,20 +100,9 @@ export default function DeviceDetailPage() {
     label: { lineHeight: 1 },
   } as const
 
-  function normalizeStatus(raw?: string) {
-    const s = String(raw ?? '').toLowerCase()
-    if (['ok', 'pass', 'passed', 'success'].includes(s)) return 'PASSED'
-    if (['warn', 'warning'].includes(s)) return 'WARNING'
-    if (['fail', 'failed', 'error'].includes(s)) return 'FAILED'
-    return 'UNKNOWN'
-  }
-
-  function statusColor(status: string) {
-    if (status === 'PASSED') return 'olive'
-    if (status === 'WARNING') return 'yellow'
-    if (status === 'FAILED') return 'red'
-    return 'gray'
-  }
+  // Now it’s safe to early return (all hooks have already run)
+  if (q.isLoading) return <div>Loading…</div>
+  if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
   return (
     <Stack gap="lg">
@@ -121,7 +120,6 @@ export default function DeviceDetailPage() {
         <Text c="dimmed">⋯</Text>
       </Group>
 
-      {/* Tabs skeleton */}
       <Tabs defaultValue="overview">
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
@@ -133,7 +131,7 @@ export default function DeviceDetailPage() {
 
         <Tabs.Panel value="overview" pt="md">
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-            {/* Left column */}
+            {/* LEFT COLUMN */}
             <Stack gap="lg">
               {/* Summary card */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
@@ -146,17 +144,12 @@ export default function DeviceDetailPage() {
                       device_key: {device?.device_key ?? '-'}
                     </Text>
                   </Box>
+
                   <Group gap="xs">
-                    {/* Online/offline pill (based on health.offline) */}
-                    <Badge
-                      styles={pillStyles}
-                      color={health?.offline ? 'gray' : 'olive'}
-                      variant="filled"
-                    >
+                    <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
                       {health ? (health.offline ? 'Offline' : 'Online') : 'Unknown'}
                     </Badge>
 
-                    {/* Health pill (based on health.status) */}
                     <Badge
                       styles={pillStyles}
                       color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
@@ -169,39 +162,42 @@ export default function DeviceDetailPage() {
 
                 <Divider my="sm" />
 
-                {/* Small “facts row” like in the mock */}
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
                   <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">OS</Text>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      OS
+                    </Text>
                     <Text fz={13}>
                       {device?.os ?? '-'} {device?.os_version ?? '-'}
                     </Text>
                   </Box>
 
                   <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">Agent Version</Text>
-                    <Text fz={13}>
-                      {device?.agent_version ?? '-'}
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Agent Version
                     </Text>
+                    <Text fz={13}>{device?.agent_version ?? '-'}</Text>
                   </Box>
 
                   <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">Last Seen</Text>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Last Seen
+                    </Text>
                     <Text fz={13}>
                       {device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
                     </Text>
                   </Box>
 
                   <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">Last Run</Text>
-                    <Text fz={13}>
-                      {data?.last_run?.status ?? '-'}
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Last Run
                     </Text>
+                    <Text fz={13}>{data?.last_run?.status ?? '-'}</Text>
                   </Box>
                 </SimpleGrid>
               </Card>
 
-              {/* Policies Applied (simple first pass) */}
+              {/* Policy Results */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Policy Results</Text>
@@ -254,14 +250,11 @@ export default function DeviceDetailPage() {
 
             {/* RIGHT COLUMN */}
             <Stack gap="lg">
-              {/* HEALTH STATUS */}
+              {/* Health Status */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Health Status</Text>
-                  <Badge styles={pillStyles}
-                    color={health?.status === 'ok' ? 'olive' : 'yellow'}
-                    variant="filled"
-                  >
+                  <Badge styles={pillStyles} color={health?.status === 'ok' ? 'olive' : 'yellow'} variant="filled">
                     {health?.status ?? 'Unknown'}
                   </Badge>
                 </Group>
@@ -285,11 +278,13 @@ export default function DeviceDetailPage() {
                 </Stack>
               </Card>
 
-              {/* Recent Activity (placeholder list for now) */}
+              {/* Recent Activity */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Recent Activity</Text>
-                  <Text c="dimmed" fz={12}>Later: “View all”</Text>
+                  <Text c="dimmed" fz={12}>
+                    Later: “View all”
+                  </Text>
                 </Group>
 
                 <Stack gap={8}>
@@ -297,7 +292,8 @@ export default function DeviceDetailPage() {
                     • Last run: <b>{data?.last_run?.status ?? '-'}</b>
                   </Text>
                   <Text fz={13}>
-                    • Last seen: <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
+                    • Last seen:{' '}
+                    <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
                   </Text>
                   <Text fz={13}>
                     • Effective policy: <b>{data?.effective_policy?.policy?.name ?? '(unknown)'}</b>
@@ -324,7 +320,8 @@ export default function DeviceDetailPage() {
           <Text fw={800} fz={20}>
             Device Debug (Raw)
           </Text>
-          <Text c="dimmed" mb="sm">This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>
+          <Text c="dimmed" mb="sm">
+            This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>
           </Text>
 
           {healthUnavailable ? (
@@ -338,7 +335,8 @@ export default function DeviceDetailPage() {
                 marginBottom: '16px',
               }}
             >
-              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has performed a heartbeat or run. On the device, run:{' '}
+              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has
+              performed a heartbeat or run. On the device, run:{' '}
               <code> baseliner-agent health show --state-dir &lt;state-dir&gt;</code> and{' '}
               <code> baseliner-agent run-once --server &lt;server&gt</code>
             </div>
@@ -355,7 +353,8 @@ export default function DeviceDetailPage() {
 
           <h3>Last run</h3>
           <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run, null, 2)}</pre>
-          <h3> Last run items</h3>
+
+          <h3>Last run items</h3>
           <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run_items, null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>
