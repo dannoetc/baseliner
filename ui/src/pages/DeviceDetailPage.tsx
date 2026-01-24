@@ -69,6 +69,12 @@ export default function DeviceDetailPage() {
   const healthUnavailable = health === null
 
   const lastRunItems = ((data as any)?.last_run_items ?? []) as DeviceLastRunItem[]
+  const effectivePolicyName =
+    data?.effective_policy?.policy_name ??
+    data?.effective_policy?.policy?.name ??
+    data?.effective_policy?.sources?.[0]?.policy_name ??
+    '(unknown)'
+
 
   // Assignments might be [] or { items: [] } or under another key — normalize
   const assignmentsRaw =
@@ -79,12 +85,6 @@ export default function DeviceDetailPage() {
   const assignments: DeviceAssignment[] = Array.isArray(assignmentsRaw)
     ? (assignmentsRaw as DeviceAssignment[])
     : ((assignmentsRaw?.items ?? []) as DeviceAssignment[])
-
-  const effectivePolicyName =
-    (data as any)?.effective_policy?.policy?.name ??
-    (data as any)?.effective_policy?.policy_name ??
-    (data as any)?.effective_policy?.name ??
-    '(unknown)'
 
   function normalizeStatus(raw?: string) {
     const s = String(raw ?? '').toLowerCase()
