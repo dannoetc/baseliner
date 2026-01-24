@@ -159,8 +159,8 @@ def process_device_commands_once(
             params = payload.get("params") if isinstance(payload, dict) else {}
             params = params if isinstance(params, dict) else {}
 
-            body = _fetch_script_library_body(client, script_id.strip(), corr)
-            res = _run_library_script(body, params)
+            script_body = _fetch_script_library_body(client, script_id.strip(), corr)
+            res = _run_library_script(script_body, params)
 
             status = "succeeded" if int(res.get("exit_code") or 0) == 0 else "failed"
             output = json.dumps(
