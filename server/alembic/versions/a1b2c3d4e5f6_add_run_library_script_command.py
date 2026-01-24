@@ -5,6 +5,7 @@ Revises: 9a3b1c4d5e6f
 Create Date: 2026-01-24
 
 """
+
 from __future__ import annotations
 
 from typing import Sequence, Union
