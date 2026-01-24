@@ -432,6 +432,11 @@ def _submit_report_impl(
     summary.setdefault("itemsTotal", summary["items_total"])
     summary.setdefault("failed", summary["items_failed"])
 
+    # Update device agent_version if it has changed
+    if payload.agent_version and payload.agent_version != device.agent_version:
+        device.agent_version = payload.agent_version
+        db.add(device)
+
     run = Run(
         tenant_id=device.tenant_id,
         device_id=device.id,
