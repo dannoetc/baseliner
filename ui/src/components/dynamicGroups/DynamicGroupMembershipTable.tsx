@@ -59,9 +59,9 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
             <Table highlightOnHover>
                 <Table.Thead>
                     <Table.Tr>
-                        <Table.Th>Hostname</Table.Th>
-                        <Table.Th>Device Key</Table.Th>
-                        <Table.Th>OS</Table.Th>
+                        <Table.Th>Device ID</Table.Th>
+                        <Table.Th>Group ID</Table.Th>
+                        <Table.Th>Version</Table.Th>
                         <Table.Th>Status</Table.Th>
                         <Table.Th>Matched At</Table.Th>
                         <Table.Th>Actions</Table.Th>
@@ -69,21 +69,17 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
                 </Table.Thead>
                 <Table.Tbody>
                     {data.memberships.map((membership) => (
-                        <Table.Tr key={membership.id || membership.device_id}>
-                            <Table.Td>{membership.device?.hostname || membership.device_id || '-'}</Table.Td>
+                        <Table.Tr key={membership.device_id}>
+                            <Table.Td>{membership.device_id || '-'}</Table.Td>
                             <Table.Td>
                                 <Text size="xs" c="dimmed">
-                                    {membership.device?.device_key || '-'}
+                                    {membership.group_id || '-'}
                                 </Text>
                             </Table.Td>
                             <Table.Td>
-                                {membership.device?.os ? (
-                                    <>
-                                        {membership.device.os} {membership.device.os_version || ''}
-                                    </>
-                                ) : (
-                                    '-'
-                                )}
+                                <Text size="xs" c="dimmed">
+                                    {membership.version || '-'}
+                                </Text>
                             </Table.Td>
                             <Table.Td>
                                 <Badge size="sm" color={membership.matched ? 'green' : 'gray'}>
