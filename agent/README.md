@@ -35,6 +35,12 @@ Environment variable overrides:
 - `BASELINER_STATE_DIR`
 - `BASELINER_TAGS`
 - `BASELINER_WINGET_PATH`
+- `BASELINER_WINGET_DIAGNOSTICS_VERBOSE`
+- `BASELINER_WINGET_BOOTSTRAP_MODE` (never|admin_approve|always)
+- `BASELINER_WINGET_BOOTSTRAP_URL`
+- `BASELINER_WINGET_BOOTSTRAP_SHA256`
+- `BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH`
+- `BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE`
 
 Tags can be supplied via `BASELINER_TAGS` using comma-separated values such as `role=workstation,team=it`.
 
@@ -77,3 +83,8 @@ Default path: `%ProgramData%\Baseliner\`
 ## Notes
 - DPAPI encryption uses the *current Windows user context*. For a service later,
   run the agent consistently under the same account (e.g., LocalSystem) or switch to machine DPAPI.
+- Winget diagnostics now capture resolution attempts and can be made verbose via
+  `BASELINER_WINGET_DIAGNOSTICS_VERBOSE=1` for larger stdout/stderr tails.
+- When winget is missing, the agent can surface a bootstrap plan for installing
+  DesktopAppInstaller. By default (`admin_approve`), it reports the plan but will not
+  install until explicitly approved via configuration.

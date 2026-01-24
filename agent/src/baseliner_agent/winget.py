@@ -6,9 +6,12 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+import time
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
+
+from baseliner_agent.reporting import truncate
 
 
 @dataclass
@@ -19,6 +22,7 @@ class WingetResult:
 
 
 _WINGET_PATH: str | None = None
+_WINGET_DIAGNOSTICS_VERBOSE: bool | None = None
 
 _DEFAULT_MSSTORE_REGION = "US"
 
@@ -47,6 +51,25 @@ def configure_winget(path: str | None) -> None:
     global _WINGET_PATH
     path = (path or "").strip()
     _WINGET_PATH = path or None
+
+
+def configure_winget_diagnostics(verbose: bool | None) -> None:
+    global _WINGET_DIAGNOSTICS_VERBOSE
+    if verbose is None:
+        _WINGET_DIAGNOSTICS_VERBOSE = None
+        return
+    _WINGET_DIAGNOSTICS_VERBOSE = bool(verbose)
+
+
+def _diag_verbose() -> bool:
+    if _WINGET_DIAGNOSTICS_VERBOSE is not None:
+        return _WINGET_DIAGNOSTICS_VERBOSE
+    raw = (os.environ.get("BASELINER_WINGET_DIAGNOSTICS_VERBOSE") or "").strip().lower()
+    if raw in {"1", "true", "yes", "y", "on"}:
+        return True
+    if raw in {"0", "false", "no", "n", "off"}:
+        return False
+    return False
 
 
 def _is_system_context() -> bool:
@@ -111,28 +134,183 @@ def _resolve_winget_via_appx_powershell() -> Optional[str]:
     return None
 
 
-def resolve_winget() -> str:
-    if _WINGET_PATH:
-        p = Path(_WINGET_PATH)
-        if _is_system_context() and _looks_like_user_windowsapps_alias(p):
-            pass
+@dataclass
+class WingetResolutionAttempt:
+    candidate_path: str
+    source: str
+    exists: bool
+    skipped_reason: str | None = None
+    exec_test_ran: bool = False
+    exec_test_exit_code: int | None = None
+    exec_test_stdout: str | None = None
+    exec_test_stderr: str | None = None
+    timing_ms: int | None = None
+
+
+@dataclass
+class WingetResolutionDiagnostics:
+    resolved_path: str | None
+    attempts: list[WingetResolutionAttempt]
+    final_error: str | None
+    system_context: bool
+    configured_path: str | None
+    scan_details: dict[str, Any] | None = None
+    verbose: bool = False
+
+
+def _truncate_diag(text: str | None, *, verbose: bool) -> str:
+    if text is None:
+        return ""
+    max_len = 2000 if verbose else 600
+    return truncate(text, max_len=max_len)
+
+
+def _run_exec_test(path: str, *, timeout_s: int, verbose: bool) -> WingetResolutionAttempt:
+    start = time.monotonic()
+    exit_code: int | None = None
+    stdout = ""
+    stderr = ""
+    try:
+        cp = subprocess.run(
+            [path, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            shell=False,
+        )
+        exit_code = int(cp.returncode)
+        stdout = _clean_output(cp.stdout or "")
+        stderr = _clean_output(cp.stderr or "")
+    except subprocess.TimeoutExpired:
+        exit_code = _WINGET_TIMEOUT_EXIT
+        stderr = f"timeout after {timeout_s}s"
+    except FileNotFoundError as e:
+        exit_code = 127
+        stderr = str(e)
+    except OSError as e:
+        exit_code = 1
+        stderr = f"oserror running winget (winerror={getattr(e, 'winerror', None)}): {e}"
+    elapsed = int((time.monotonic() - start) * 1000)
+    return WingetResolutionAttempt(
+        candidate_path=path,
+        source="exec_test",
+        exists=True,
+        exec_test_ran=True,
+        exec_test_exit_code=exit_code,
+        exec_test_stdout=_truncate_diag(stdout, verbose=verbose),
+        exec_test_stderr=_truncate_diag(stderr, verbose=verbose),
+        timing_ms=elapsed,
+    )
+
+
+def resolve_winget_with_diagnostics() -> WingetResolutionDiagnostics:
+    attempts: list[WingetResolutionAttempt] = []
+    scan_details: dict[str, Any] | None = None
+    verbose = _diag_verbose()
+    configured_path = _WINGET_PATH
+    system_context = _is_system_context()
+
+    def _add_attempt(attempt: WingetResolutionAttempt) -> None:
+        attempts.append(attempt)
+
+    def _maybe_resolve(path: str, source: str) -> Optional[str]:
+        exists = Path(path).exists()
+        attempt = WingetResolutionAttempt(
+            candidate_path=str(path),
+            source=source,
+            exists=exists,
+        )
+        if exists:
+            test = _run_exec_test(path, timeout_s=5, verbose=verbose)
+            attempt.exec_test_ran = True
+            attempt.exec_test_exit_code = test.exec_test_exit_code
+            attempt.exec_test_stdout = test.exec_test_stdout
+            attempt.exec_test_stderr = test.exec_test_stderr
+            attempt.timing_ms = test.timing_ms
+            _add_attempt(attempt)
+            if test.exec_test_exit_code == 0:
+                return path
         else:
-            if p.exists():
-                return str(p)
-            raise RuntimeError(f"Configured winget_path does not exist: {_WINGET_PATH}")
+            attempt.skipped_reason = "path_missing"
+            _add_attempt(attempt)
+        return None
+
+    if configured_path:
+        cfg_path = Path(configured_path)
+        if system_context and _looks_like_user_windowsapps_alias(cfg_path):
+            _add_attempt(
+                WingetResolutionAttempt(
+                    candidate_path=str(cfg_path),
+                    source="configured_path",
+                    exists=cfg_path.exists(),
+                    skipped_reason=("per-user WindowsApps alias is invalid under SYSTEM"),
+                )
+            )
+        else:
+            resolved = _maybe_resolve(str(cfg_path), "configured_path")
+            if resolved:
+                return WingetResolutionDiagnostics(
+                    resolved_path=resolved,
+                    attempts=attempts,
+                    final_error=None,
+                    system_context=system_context,
+                    configured_path=configured_path,
+                    scan_details=scan_details,
+                    verbose=verbose,
+                )
 
     found = shutil.which("winget")
     if found:
-        return found
-
-    candidates: list[Path] = []
+        resolved = _maybe_resolve(found, "which")
+        if resolved:
+            return WingetResolutionDiagnostics(
+                resolved_path=resolved,
+                attempts=attempts,
+                final_error=None,
+                system_context=system_context,
+                configured_path=configured_path,
+                scan_details=scan_details,
+                verbose=verbose,
+            )
+    else:
+        _add_attempt(
+            WingetResolutionAttempt(
+                candidate_path="winget",
+                source="which",
+                exists=False,
+                skipped_reason="not_in_path",
+            )
+        )
 
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
-        candidates.append(Path(local_appdata) / "Microsoft" / "WindowsApps" / "winget.exe")
+        alias_path = Path(local_appdata) / "Microsoft" / "WindowsApps" / "winget.exe"
+        if system_context and _looks_like_user_windowsapps_alias(alias_path):
+            _add_attempt(
+                WingetResolutionAttempt(
+                    candidate_path=str(alias_path),
+                    source="localappdata_alias",
+                    exists=alias_path.exists(),
+                    skipped_reason=("per-user WindowsApps alias is invalid under SYSTEM"),
+                )
+            )
+        else:
+            resolved = _maybe_resolve(str(alias_path), "localappdata_alias")
+            if resolved:
+                return WingetResolutionDiagnostics(
+                    resolved_path=resolved,
+                    attempts=attempts,
+                    final_error=None,
+                    system_context=system_context,
+                    configured_path=configured_path,
+                    scan_details=scan_details,
+                    verbose=verbose,
+                )
 
     program_files = os.environ.get("ProgramFiles") or r"C:\Program Files"
     windowsapps = Path(program_files) / "WindowsApps"
+    windowsapps_matches: list[Path] = []
+    windowsapps_error: str | None = None
     try:
         if windowsapps.exists():
             patterns = [
@@ -141,25 +319,204 @@ def resolve_winget() -> str:
                 "Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe/winget.exe",
             ]
             for pat in patterns:
-                candidates.extend(windowsapps.glob(pat))
-    except Exception:
-        pass
+                windowsapps_matches.extend(windowsapps.glob(pat))
+            if verbose:
+                scan_details = {
+                    "windowsapps_root": str(windowsapps),
+                    "patterns": patterns,
+                    "matches": [str(p) for p in windowsapps_matches],
+                }
+            else:
+                scan_details = {
+                    "windowsapps_root": str(windowsapps),
+                    "match_count": len(windowsapps_matches),
+                }
+    except Exception as e:
+        windowsapps_error = str(e)
+        scan_details = {
+            "windowsapps_root": str(windowsapps),
+            "error": truncate(str(e), max_len=500),
+        }
 
-    candidates = [p for p in candidates if p and p.exists()]
+    if windowsapps_matches:
+        windowsapps_matches = [p for p in windowsapps_matches if p.exists()]
+        windowsapps_matches.sort(key=_candidate_version_from_path, reverse=True)
+        for candidate in windowsapps_matches:
+            resolved = _maybe_resolve(str(candidate), "windowsapps_glob")
+            if resolved:
+                return WingetResolutionDiagnostics(
+                    resolved_path=resolved,
+                    attempts=attempts,
+                    final_error=None,
+                    system_context=system_context,
+                    configured_path=configured_path,
+                    scan_details=scan_details,
+                    verbose=verbose,
+                )
+    else:
+        _add_attempt(
+            WingetResolutionAttempt(
+                candidate_path=str(windowsapps),
+                source="windowsapps_glob",
+                exists=windowsapps.exists(),
+                skipped_reason=windowsapps_error or "no_matching_packages",
+            )
+        )
 
-    if candidates:
-        candidates.sort(key=_candidate_version_from_path, reverse=True)
-        return str(candidates[0])
+    ps_path: str | None = None
+    ps_stdout = ""
+    ps_stderr = ""
+    ps_exit = None
+    ps_start = time.monotonic()
+    try:
+        cmd = [
+            "powershell.exe",
+            "-NoProfile",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            (
+                "$p = Get-AppxPackage -AllUsers Microsoft.DesktopAppInstaller "
+                "| Sort-Object Version -Descending | Select-Object -First 1; "
+                "if ($p -and $p.InstallLocation) { "
+                "  $w = Join-Path $p.InstallLocation 'winget.exe'; "
+                "  if (Test-Path $w) { Write-Output $w } "
+                "}"
+            ),
+        ]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=30, shell=False)
+        ps_exit = int(p.returncode)
+        ps_stdout = (p.stdout or "").strip()
+        ps_stderr = (p.stderr or "").strip()
+        if ps_stdout and Path(ps_stdout).exists():
+            ps_path = ps_stdout
+    except Exception as e:
+        ps_exit = 1
+        ps_stderr = str(e)
 
-    ps = _resolve_winget_via_appx_powershell()
-    if ps:
-        return ps
+    ps_elapsed = int((time.monotonic() - ps_start) * 1000)
+    if ps_path:
+        attempt = WingetResolutionAttempt(
+            candidate_path=ps_path,
+            source="appx_powershell_probe",
+            exists=True,
+            exec_test_ran=True,
+            exec_test_exit_code=ps_exit,
+            exec_test_stdout=_truncate_diag(ps_stdout, verbose=verbose),
+            exec_test_stderr=_truncate_diag(ps_stderr, verbose=verbose),
+            timing_ms=ps_elapsed,
+        )
+        attempts.append(attempt)
+        resolved = _maybe_resolve(ps_path, "appx_powershell_probe")
+        if resolved:
+            return WingetResolutionDiagnostics(
+                resolved_path=resolved,
+                attempts=attempts,
+                final_error=None,
+                system_context=system_context,
+                configured_path=configured_path,
+                scan_details=scan_details,
+                verbose=verbose,
+            )
+    else:
+        attempts.append(
+            WingetResolutionAttempt(
+                candidate_path=ps_stdout or "",
+                source="appx_powershell_probe",
+                exists=False,
+                skipped_reason="no_appx_package_found",
+                exec_test_ran=True,
+                exec_test_exit_code=ps_exit,
+                exec_test_stdout=_truncate_diag(ps_stdout, verbose=verbose),
+                exec_test_stderr=_truncate_diag(ps_stderr, verbose=verbose),
+                timing_ms=ps_elapsed,
+            )
+        )
 
-    raise RuntimeError(
+    final_error = _build_winget_resolution_error(attempts, system_context)
+    return WingetResolutionDiagnostics(
+        resolved_path=None,
+        attempts=attempts,
+        final_error=final_error,
+        system_context=system_context,
+        configured_path=configured_path,
+        scan_details=scan_details,
+        verbose=verbose,
+    )
+
+
+def _build_winget_resolution_error(
+    attempts: list[WingetResolutionAttempt], system_context: bool
+) -> str:
+    for attempt in attempts:
+        if attempt.source == "configured_path" and attempt.skipped_reason == "path_missing":
+            return "Configured winget_path does not exist"
+        if (
+            attempt.source == "configured_path"
+            and attempt.skipped_reason
+            and "WindowsApps alias" in attempt.skipped_reason
+        ):
+            return "Configured winget_path points to a per-user WindowsApps alias (invalid under SYSTEM)"
+
+    for attempt in attempts:
+        if attempt.source == "windowsapps_glob" and attempt.skipped_reason:
+            if (
+                "denied" in attempt.skipped_reason.lower()
+                or "access" in attempt.skipped_reason.lower()
+            ):
+                return "Permission denied to WindowsApps; run as admin or adjust ACLs"
+
+    if system_context:
+        return (
+            "DesktopAppInstaller missing or not provisioned for SYSTEM; "
+            "install/provision Microsoft.DesktopAppInstaller and configure winget_path"
+        )
+    return "winget.exe not found in PATH or WindowsApps"
+
+
+def winget_resolution_summary(diag: WingetResolutionDiagnostics) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for attempt in diag.attempts:
+        out.append(
+            {
+                "source": attempt.source,
+                "candidate_path": attempt.candidate_path,
+                "exists": attempt.exists,
+                "skipped_reason": attempt.skipped_reason,
+                "exec_test_exit_code": attempt.exec_test_exit_code,
+            }
+        )
+    return out
+
+
+def winget_resolution_actionable_message(diag: WingetResolutionDiagnostics) -> str:
+    if diag.final_error:
+        return diag.final_error
+    return "winget resolution failed"
+
+
+def winget_resolution_to_dict(diag: WingetResolutionDiagnostics) -> dict[str, Any]:
+    return {
+        "resolved_path": diag.resolved_path,
+        "final_error": diag.final_error,
+        "system_context": diag.system_context,
+        "configured_path": diag.configured_path,
+        "verbose": diag.verbose,
+        "attempts": [asdict(a) for a in diag.attempts],
+        "scan_details": diag.scan_details,
+    }
+
+
+def resolve_winget() -> str:
+    diag = resolve_winget_with_diagnostics()
+    if diag.resolved_path:
+        return diag.resolved_path
+    msg = diag.final_error or (
         "winget.exe not found/usable in this context. "
         "If running as SYSTEM, ensure DesktopAppInstaller (winget) is installed/provisioned "
         "and set winget_path to the real package winget.exe (not the per-user WindowsApps alias)."
     )
+    raise RuntimeError(msg)
 
 
 # ----------------------------
@@ -335,7 +692,11 @@ def _taskkill_tree_best_effort(pid: int) -> None:
 
 def _run(args: list[str], timeout_s: int = _DEFAULT_REMEDIATE_TIMEOUT_S) -> WingetResult:
     if args and args[0].lower() == "winget":
-        args = [resolve_winget(), *args[1:]]
+        diag = resolve_winget_with_diagnostics()
+        if not diag.resolved_path:
+            err = diag.final_error or "winget.exe not found"
+            return WingetResult(exit_code=1, stdout="", stderr=err)
+        args = [diag.resolved_path, *args[1:]]
 
     _ensure_winget_settings_best_effort()
 
