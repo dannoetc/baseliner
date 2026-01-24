@@ -474,25 +474,53 @@ def _build_winget_resolution_error(
     return "winget.exe not found in PATH or WindowsApps"
 
 
-def winget_resolution_summary(diag: WingetResolutionDiagnostics) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for attempt in diag.attempts:
-        out.append(
-            {
-                "source": attempt.source,
-                "candidate_path": attempt.candidate_path,
-                "exists": attempt.exists,
-                "skipped_reason": attempt.skipped_reason,
-                "exec_test_exit_code": attempt.exec_test_exit_code,
-            }
-        )
-    return out
+def winget_resolution_summary(diag: WingetResolutionDiagnostics) -> str:
+    """
+    Returns a one-line summary of winget resolution diagnostics.
+    Format: "winget resolution: system_context=True; configured_path=/path; attempts=5"
+    """
+    parts = [
+        f"system_context={diag.system_context}",
+        f"configured_path={diag.configured_path or '(none)'}",
+        f"attempts={len(diag.attempts)}",
+        f"resolved={diag.resolved_path is not None}",
+    ]
+    return f"winget resolution: {'; '.join(parts)}"
 
 
 def winget_resolution_actionable_message(diag: WingetResolutionDiagnostics) -> str:
+    """
+    Produces a concise, actionable error message for winget resolution failure.
+    Handles special cases:
+    - Configured path missing: explicitly names the path and says it doesn't exist.
+    - Per-user WindowsApps alias under SYSTEM: suggests alternatives.
+    - Generic failures: includes attempt summary and final_error if available.
+    """
+    # Case 1: Configured path exists but is per-user WindowsApps under SYSTEM
+    for attempt in diag.attempts:
+        if attempt.source == "configured_path":
+            if (
+                attempt.skipped_reason
+                and "WindowsApps alias" in attempt.skipped_reason
+                and diag.system_context
+            ):
+                path = attempt.candidate_path
+                return (
+                    f"Configured winget_path '{path}' is a per-user WindowsApps alias, "
+                    f"which is invalid under SYSTEM context. "
+                    f"Point winget_path to real install in Program Files\\WindowsApps "
+                    f"or provision DesktopAppInstaller."
+                )
+            # Case 2: Configured path missing
+            if attempt.skipped_reason == "path_missing":
+                path = attempt.candidate_path
+                return f"Configured winget_path '{path}' does not exist."
+
+    # Case 3: Generic fallback using final_error
     if diag.final_error:
         return diag.final_error
-    return "winget resolution failed"
+
+    return "winget resolution failed (no details available)"
 
 
 def winget_resolution_to_dict(diag: WingetResolutionDiagnostics) -> dict[str, Any]:
@@ -508,14 +536,20 @@ def winget_resolution_to_dict(diag: WingetResolutionDiagnostics) -> dict[str, An
 
 
 def resolve_winget() -> str:
+    """
+    Backward-compatible wrapper around resolve_winget_with_diagnostics().
+    Returns the resolved winget.exe path if found, raises RuntimeError otherwise.
+    Error messages are concise and actionable, suitable for agent logs.
+    """
     diag = resolve_winget_with_diagnostics()
     if diag.resolved_path:
         return diag.resolved_path
-    msg = diag.final_error or (
-        "winget.exe not found/usable in this context. "
-        "If running as SYSTEM, ensure DesktopAppInstaller (winget) is installed/provisioned "
-        "and set winget_path to the real package winget.exe (not the per-user WindowsApps alias)."
-    )
+
+    # Build error message: actionable message + final_error details
+    msg = winget_resolution_actionable_message(diag)
+    if diag.final_error and diag.final_error not in msg:
+        msg = f"{msg} ({diag.final_error})"
+
     raise RuntimeError(msg)
 
 
