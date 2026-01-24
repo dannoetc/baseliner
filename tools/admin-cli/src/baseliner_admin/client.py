@@ -145,6 +145,63 @@ class BaselinerAdminClient:
             f"/api/v1/admin/devices/{device_id}/assignments/{policy_id}",
         )
 
+    def device_commands_list(
+        self,
+        *,
+        tenant_id: str | None = None,
+        device_id: str,
+        status: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        params: dict[str, Any] = {"limit": int(limit), "offset": int(offset)}
+        if status:
+            params["status"] = status
+        return self.request(
+            "GET",
+            f"/api/v1/admin/tenants/{tenant}/devices/{device_id}/commands",
+            params=params,
+        )
+
+    def device_command_enqueue(
+        self,
+        *,
+        tenant_id: str | None = None,
+        device_id: str,
+        payload: Mapping[str, Any],
+    ) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request(
+            "POST",
+            f"/api/v1/admin/tenants/{tenant}/devices/{device_id}/commands",
+            json_body=dict(payload),
+        )
+
+    def device_command_cancel(self, *, tenant_id: str | None = None, command_id: str) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request(
+            "POST",
+            f"/api/v1/admin/tenants/{tenant}/device-commands/{command_id}/cancel",
+            json_body={},
+        )
+
+    def device_command_retry(self, *, tenant_id: str | None = None, command_id: str) -> Any:
+        tenant = tenant_id or self.cfg.tenant_id
+        if not tenant:
+            raise ValueError("tenant_id is required")
+        return self.request(
+            "POST",
+            f"/api/v1/admin/tenants/{tenant}/device-commands/{command_id}/retry",
+            json_body={},
+        )
+
     def assignment_set(
         self,
         *,

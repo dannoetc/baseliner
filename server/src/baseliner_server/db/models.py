@@ -145,6 +145,7 @@ class SoftwareSourceType(str, enum.Enum):
 class DeviceCommandType(str, enum.Enum):
     trigger_run = "trigger_run"
     one_off = "one_off"
+    run_library_script = "run_library_script"
 
 
 class DeviceCommandStatus(str, enum.Enum):

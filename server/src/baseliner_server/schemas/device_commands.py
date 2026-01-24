@@ -36,3 +36,12 @@ class DeviceCommandRecord(BaseModel):
     leased_by_device_id: uuid.UUID | None = None
 
     completed_at: datetime | None = None
+    output: str | None = None
+    error: str | None = None
+
+
+class DeviceCommandListResponse(BaseModel):
+    items: list[DeviceCommandRecord]
+    limit: int
+    offset: int
+    total: int

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -30,6 +31,7 @@ device_groups_app = typer.Typer(add_completion=False, help="Device group adminis
 device_group_memberships_app = typer.Typer(
     add_completion=False, help="Device group membership management"
 )
+device_commands_app = typer.Typer(add_completion=False, help="Device command queue")
 policies_app = typer.Typer(add_completion=False, help="Policy administration")
 assignments_app = typer.Typer(add_completion=False, help="Policy assignment management")
 admin_keys_app = typer.Typer(add_completion=False, help="Admin key management")
@@ -39,6 +41,7 @@ app.add_typer(devices_app, name="devices")
 app.add_typer(runs_app, name="runs")
 app.add_typer(device_groups_app, name="device-groups")
 device_groups_app.add_typer(device_group_memberships_app, name="memberships")
+devices_app.add_typer(device_commands_app, name="commands")
 app.add_typer(policies_app, name="policies")
 app.add_typer(assignments_app, name="assignments")
 app.add_typer(admin_keys_app, name="admin-keys")
@@ -743,6 +746,109 @@ def devices_revoke_token(
         print(c.pretty_json(payload))
         return
     _console().print_json(data=payload)
+
+
+@device_commands_app.command("list")
+def device_commands_list(
+    ctx: typer.Context,
+    device_ref: str = typer.Argument(..., help="Device UUID or partial hostname/device_key"),
+    status: str | None = typer.Option(None, "--status", help="Filter by status"),
+    limit: int = typer.Option(20, "--limit"),
+    offset: int = typer.Option(0, "--offset"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    console = _console()
+    c = _client(ctx)
+    try:
+        device_id = _resolve_device_id(client=c, console=console, device_ref=device_ref)
+        payload = c.device_commands_list(
+            tenant_id=tenant_id, device_id=device_id, status=status, limit=limit, offset=offset
+        )
+    except ApiError as err:
+        _handle_api_error(err)
+        return
+
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    console.print_json(data=payload)
+
+
+@device_commands_app.command("enqueue")
+def device_commands_enqueue(
+    ctx: typer.Context,
+    device_ref: str = typer.Argument(..., help="Device UUID or partial hostname/device_key"),
+    cmd_type: str = typer.Option(
+        "trigger_run",
+        "--type",
+        help="Command type: trigger_run | collect_diagnostics | run_library_script",
+    ),
+    script_id: str | None = typer.Option(None, "--script-id", help="Script ID for run_library_script"),
+    params_json: str | None = typer.Option(None, "--params-json", help="JSON object for run_library_script params"),
+) -> None:
+    tenant_id = _require_tenant(ctx)
+    console = _console()
+    c = _client(ctx)
+    device_id = _resolve_device_id(client=c, console=console, device_ref=device_ref)
+
+    payload: dict[str, Any]
+    if cmd_type == "collect_diagnostics":
+        payload = {"type": "one_off", "payload": {"op": "collect_diagnostics"}}
+    elif cmd_type == "run_library_script":
+        if not script_id:
+            raise typer.BadParameter("--script-id is required for run_library_script")
+        params: Any = {}
+        if params_json:
+            try:
+                params = json.loads(params_json)
+            except Exception as exc:  # pragma: no cover - user input parsing
+                raise typer.BadParameter(f"Invalid params JSON: {exc}")
+        payload = {"type": "run_library_script", "payload": {"script_id": script_id, "params": params or {}}}
+    else:
+        payload = {"type": "trigger_run", "payload": {}}
+
+    try:
+        resp = c.device_command_enqueue(tenant_id=tenant_id, device_id=device_id, payload=payload)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
+
+    if ctx.obj.get("json"):
+        print(c.pretty_json(resp))
+        return
+    console.print_json(data=resp)
+
+
+@device_commands_app.command("cancel")
+def device_commands_cancel(ctx: typer.Context, command_id: str = typer.Argument(...)) -> None:
+    tenant_id = _require_tenant(ctx)
+    console = _console()
+    c = _client(ctx)
+    try:
+        payload = c.device_command_cancel(tenant_id=tenant_id, command_id=command_id)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    console.print_json(data=payload)
+
+
+@device_commands_app.command("retry")
+def device_commands_retry(ctx: typer.Context, command_id: str = typer.Argument(...)) -> None:
+    tenant_id = _require_tenant(ctx)
+    console = _console()
+    c = _client(ctx)
+    try:
+        payload = c.device_command_retry(tenant_id=tenant_id, command_id=command_id)
+    except ApiError as err:
+        _handle_api_error(err)
+        return
+    if ctx.obj.get("json"):
+        print(c.pretty_json(payload))
+        return
+    console.print_json(data=payload)
 
 
 @runs_app.command("list")

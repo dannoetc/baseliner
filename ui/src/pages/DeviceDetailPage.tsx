@@ -1,7 +1,16 @@
-import { useQuery } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
+import { loadSession } from '../lib/auth'
+import {
+  listDeviceCommands,
+  getDeviceCommand,
+  enqueueDeviceCommand,
+  cancelDeviceCommand,
+  retryDeviceCommand,
+  DeviceCommandRecord,
+} from '../lib/adminApi'
 
 import {
   Group,
@@ -15,6 +24,7 @@ import {
   Table,
   Box,
   Accordion,
+  Button,
 } from '@mantine/core'
 import { rem } from '@mantine/core'
 
@@ -48,6 +58,57 @@ export default function DeviceDetailPage() {
     queryKey: ['deviceDebug', deviceId],
     enabled: !!deviceId,
     queryFn: () => api.deviceDebug(deviceId!),
+  })
+
+  const session = loadSession()
+  const tenantId = session?.tenantId
+
+  const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null)
+
+  const commandsQuery = useQuery({
+    queryKey: ['deviceCommands', tenantId, deviceId],
+    enabled: !!tenantId && !!deviceId,
+    queryFn: () => listDeviceCommands(tenantId!, deviceId!, { limit: 20 }),
+    refetchInterval: 10000,
+  })
+
+  useEffect(() => {
+    if (!selectedCommandId && commandsQuery.data?.items?.length) {
+      setSelectedCommandId(commandsQuery.data.items[0].id)
+    }
+  }, [commandsQuery.data, selectedCommandId])
+
+  const commandDetailQuery = useQuery({
+    queryKey: ['deviceCommandDetail', tenantId, selectedCommandId],
+    enabled: !!tenantId && !!selectedCommandId,
+    queryFn: () => getDeviceCommand(tenantId!, selectedCommandId!),
+    refetchInterval: 10000,
+  })
+
+  const enqueueTriggerRun = useMutation({
+    mutationFn: () => enqueueDeviceCommand(tenantId!, deviceId!, { type: 'trigger_run', payload: { reason: 'ui' } }),
+    onSuccess: () => commandsQuery.refetch(),
+  })
+
+  const enqueueDiagnostics = useMutation({
+    mutationFn: () => enqueueDeviceCommand(tenantId!, deviceId!, { type: 'one_off', payload: { op: 'collect_diagnostics' } }),
+    onSuccess: () => commandsQuery.refetch(),
+  })
+
+  const cancelCommand = useMutation({
+    mutationFn: (commandId: string) => cancelDeviceCommand(tenantId!, commandId),
+    onSuccess: () => {
+      commandsQuery.refetch()
+      commandDetailQuery.refetch()
+    },
+  })
+
+  const retryCommand = useMutation({
+    mutationFn: (commandId: string) => retryDeviceCommand(tenantId!, commandId),
+    onSuccess: (data: DeviceCommandRecord) => {
+      setSelectedCommandId(data?.id ?? null)
+      commandsQuery.refetch()
+    },
   })
 
   // If backend wraps in { detail: ... }, normalize here
@@ -101,6 +162,16 @@ export default function DeviceDetailPage() {
     return 'gray'
   }
 
+  function commandStatusColor(status: string) {
+    const s = String(status || '').toLowerCase()
+    if (s === 'succeeded') return 'olive'
+    if (s === 'pending') return 'yellow'
+    if (s === 'leased') return 'blue'
+    if (s === 'failed') return 'red'
+    if (s === 'canceled' || s === 'expired') return 'gray'
+    return 'gray'
+  }
+
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
 
@@ -126,6 +197,12 @@ export default function DeviceDetailPage() {
       }
     })
   }, [lastRunItems])
+
+  const commandList = commandsQuery.data?.items ?? []
+  const selectedFromList = commandList.find((c) => c.id === selectedCommandId) ?? null
+  const selectedCommand = (commandDetailQuery.data as DeviceCommandRecord | null) ?? selectedFromList ?? null
+  const canCancel = !!selectedCommand && ['pending', 'leased'].includes((selectedCommand.status || '').toLowerCase())
+  const canRetry = !!selectedCommand && ['failed', 'expired', 'canceled'].includes((selectedCommand.status || '').toLowerCase())
 
   const pillStyles = {
     root: {
@@ -510,7 +587,144 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="tasks" pt="md">
-          <Text c="dimmed">Next: show queued tasks / commands here.</Text>
+          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+            <Group justify="space-between" mb="sm">
+              <Text fw={800}>Commands</Text>
+              <Group gap="xs">
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!tenantId}
+                  loading={enqueueTriggerRun.isPending}
+                  onClick={() => enqueueTriggerRun.mutate()}
+                >
+                  Enqueue Trigger Run
+                </Button>
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!tenantId}
+                  loading={enqueueDiagnostics.isPending}
+                  onClick={() => enqueueDiagnostics.mutate()}
+                >
+                  Collect Diagnostics
+                </Button>
+              </Group>
+            </Group>
+
+            {commandsQuery.isError ? (
+              <Text c="red" fz={13} mb="sm">
+                Failed to load commands
+              </Text>
+            ) : null}
+
+            {commandsQuery.isLoading ? (
+              <Text c="dimmed" fz={13}>
+                Loading commands…
+              </Text>
+            ) : commandList.length === 0 ? (
+              <Text c="dimmed" fz={13}>
+                No commands yet.
+              </Text>
+            ) : (
+              <Table verticalSpacing="xs" highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Type</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Created</Table.Th>
+                    <Table.Th>Expires</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {commandList.map((cmd) => (
+                    <Table.Tr
+                      key={cmd.id}
+                      onClick={() => setSelectedCommandId(cmd.id)}
+                      style={{ cursor: 'pointer', backgroundColor: cmd.id === selectedCommandId ? '#f6f6f6' : undefined }}
+                    >
+                      <Table.Td>
+                        <Text fw={700}>{cmd.type}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge styles={pillStyles} color={commandStatusColor(cmd.status)} variant="filled">
+                          {cmd.status}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text fz={12}>{cmd.created_at ? new Date(cmd.created_at).toLocaleString() : '—'}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text fz={12}>{cmd.expires_at ? new Date(cmd.expires_at).toLocaleString() : '—'}</Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            )}
+
+            {selectedCommand ? (
+              <Card withBorder radius="md" shadow="xs" mt="md">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={700}>Command Detail</Text>
+                  <Group gap="xs">
+                    <Badge styles={pillStyles} color={commandStatusColor(selectedCommand.status)} variant="filled">
+                      {selectedCommand.status}
+                    </Badge>
+                    {canCancel ? (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        loading={cancelCommand.isPending}
+                        onClick={() => selectedCommandId && cancelCommand.mutate(selectedCommandId)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : null}
+                    {canRetry ? (
+                      <Button
+                        size="xs"
+                        variant="light"
+                        loading={retryCommand.isPending}
+                        onClick={() => selectedCommandId && retryCommand.mutate(selectedCommandId)}
+                      >
+                        Retry
+                      </Button>
+                    ) : null}
+                  </Group>
+                </Group>
+
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" mb="sm">
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Created
+                    </Text>
+                    <Text fz={13}>{selectedCommand.created_at ? new Date(selectedCommand.created_at).toLocaleString() : '—'}</Text>
+                  </Box>
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Expires
+                    </Text>
+                    <Text fz={13}>{selectedCommand.expires_at ? new Date(selectedCommand.expires_at).toLocaleString() : '—'}</Text>
+                  </Box>
+                </SimpleGrid>
+
+                <Text fw={600} mb="xs">
+                  Output
+                </Text>
+                <Card withBorder padding="sm" radius="sm" mb="sm" bg="white">
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
+                </Card>
+
+                <Text fw={600} mb="xs">
+                  Error
+                </Text>
+                <Card withBorder padding="sm" radius="sm" bg="white">
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.error || '(none)'}</pre>
+                </Card>
+              </Card>
+            ) : null}
+          </Card>
         </Tabs.Panel>
 
         <Tabs.Panel value="history" pt="md">

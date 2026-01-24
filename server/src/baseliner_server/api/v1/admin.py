@@ -143,6 +143,7 @@ from baseliner_server.schemas.admin_list import (
 )
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
 from baseliner_server.schemas.device_commands import (
+    DeviceCommandListResponse,
     DeviceCommandRecord,
     EnqueueDeviceCommandRequest,
 )
@@ -3696,6 +3697,63 @@ def rotate_enroll_token_secret(
 # ---------------------------------------------------------------------------
 
 
+_API_OUTPUT_MAX_BYTES = 4096
+
+
+def _truncate_text(value: str | None, *, limit_bytes: int | None = None) -> str | None:
+    if value is None or not limit_bytes:
+        return value
+    raw = value.encode("utf-8", errors="replace")
+    if len(raw) <= limit_bytes:
+        return value
+    return raw[:limit_bytes].decode("utf-8", errors="ignore")
+
+
+def _command_to_record(
+    row: DeviceCommand,
+    *,
+    include_output: bool = True,
+    truncate_bytes: int | None = None,
+) -> DeviceCommandRecord:
+    output = row.output if include_output else None
+    error = row.error if include_output else None
+    output = _truncate_text(output, limit_bytes=truncate_bytes)
+    error = _truncate_text(error, limit_bytes=truncate_bytes)
+
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=row.payload or {},
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
+        output=output,
+        error=error,
+    )
+
+
+def _validate_command_payload(cmd_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+    payload = payload or {}
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload must be an object")
+
+    if cmd_type == DeviceCommandType.run_library_script.value:
+        script_id = payload.get("script_id")
+        if not isinstance(script_id, str) or not script_id.strip():
+            raise HTTPException(status_code=400, detail="script_id is required for run_library_script")
+        params = payload.get("params")
+        if params is not None and not isinstance(params, dict):
+            raise HTTPException(status_code=400, detail="params must be an object when provided")
+
+    return payload
+
+
 @router.post(
     "/admin/tenants/{tenant_id}/devices/{device_id}/commands",
     response_model=DeviceCommandRecord,
@@ -3720,6 +3778,8 @@ def enqueue_device_command(
     if cmd_type not in {t.value for t in DeviceCommandType}:
         raise HTTPException(status_code=400, detail="Invalid command type")
 
+    payload_dict = _validate_command_payload(cmd_type, payload.payload or {})
+
     expires_at: datetime | None = None
     if payload.ttl_seconds:
         expires_at = utcnow() + timedelta(seconds=int(payload.ttl_seconds))
@@ -3728,7 +3788,7 @@ def enqueue_device_command(
         tenant_id=tenant.id,
         device_id=device.id,
         type=DeviceCommandType(cmd_type),
-        payload=payload.payload or {},
+        payload=payload_dict,
         status=DeviceCommandStatus.pending,
         created_at=utcnow(),
         expires_at=expires_at,
@@ -3749,25 +3809,194 @@ def enqueue_device_command(
             "device_id": str(device.id),
             "type": cmd_type,
             "expires_at": expires_at.isoformat() if expires_at else None,
+            "script_id": payload_dict.get("script_id") if cmd_type == "run_library_script" else None,
         },
     )
 
     db.commit()
 
-    return DeviceCommandRecord(
-        id=row.id,
-        tenant_id=row.tenant_id,
-        device_id=row.device_id,
-        type=row.type.value,
-        payload=row.payload or {},
-        status=row.status.value,
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-        leased_at=row.leased_at,
-        lease_expires_at=row.lease_expires_at,
-        leased_by_device_id=row.leased_by_device_id,
-        completed_at=row.completed_at,
+    return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/devices/{device_id}/commands",
+    response_model=DeviceCommandListResponse,
+)
+def list_device_commands(
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    status: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandListResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "devices:read")
+
+    device = db.get(Device, device_id)
+    if not device or device.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    status_norm = (status or "").strip().lower() or None
+    if status_norm and status_norm not in {s.value for s in DeviceCommandStatus}:
+        raise HTTPException(status_code=400, detail="Invalid status filter")
+
+    base = select(DeviceCommand).where(
+        DeviceCommand.tenant_id == tenant.id, DeviceCommand.device_id == device.id
     )
+    if status_norm:
+        base = base.where(DeviceCommand.status == DeviceCommandStatus(status_norm))
+
+    total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
+
+    rows = list(
+        db.scalars(
+            base.order_by(desc(DeviceCommand.created_at)).offset(offset).limit(limit)
+        ).all()
+    )
+
+    items = [_command_to_record(r, include_output=False) for r in rows]
+    return DeviceCommandListResponse(items=items, limit=limit, offset=offset, total=int(total))
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/device-commands/{command_id}",
+    response_model=DeviceCommandRecord,
+)
+def get_device_command_detail(
+    tenant_id: uuid.UUID,
+    command_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandRecord:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "devices:read")
+
+    row = db.get(DeviceCommand, command_id)
+    if not row or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Command not found")
+
+    return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/device-commands/{command_id}/cancel",
+    response_model=DeviceCommandRecord,
+)
+def cancel_device_command(
+    request: Request,
+    tenant_id: uuid.UUID,
+    command_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandRecord:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    actor_type, actor_id = _audit_actor(principal)
+    require_scope(principal, "devices:write")
+
+    row = db.get(DeviceCommand, command_id)
+    if not row or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Command not found")
+
+    prev_status = row.status
+    now = utcnow()
+    changed = False
+    if row.status in {DeviceCommandStatus.pending, DeviceCommandStatus.leased}:
+        was_leased = row.status == DeviceCommandStatus.leased
+        row.status = DeviceCommandStatus.canceled
+        row.completed_at = row.completed_at or now
+        if was_leased:
+            row.lease_expires_at = now
+        if not row.error:
+            row.error = "Canceled by admin"
+        changed = True
+
+    db.add(row)
+
+    if changed:
+        emit_admin_audit(
+            db,
+            request,
+            tenant_id=tenant.id,
+            actor_id=actor_id,
+            actor_type=actor_type,
+            action="device_command.canceled",
+            target_type="device_command",
+            target_id=str(row.id),
+            data={
+                "device_id": str(row.device_id),
+                "previous_status": prev_status.value,
+            },
+        )
+
+    db.commit()
+
+    return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
+
+
+@router.post(
+    "/admin/tenants/{tenant_id}/device-commands/{command_id}/retry",
+    response_model=DeviceCommandRecord,
+)
+def retry_device_command(
+    request: Request,
+    tenant_id: uuid.UUID,
+    command_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandRecord:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    actor_type, actor_id = _audit_actor(principal)
+    require_scope(principal, "devices:write")
+
+    original = db.get(DeviceCommand, command_id)
+    if not original or original.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Command not found")
+
+    if original.status not in {DeviceCommandStatus.failed, DeviceCommandStatus.expired}:
+        raise HTTPException(status_code=409, detail="Command not retryable")
+
+    ttl_seconds: int | None = None
+    if original.expires_at and original.created_at:
+        delta = original.expires_at - original.created_at
+        ttl_seconds = int(delta.total_seconds()) if delta.total_seconds() > 0 else None
+
+    expires_at: datetime | None = None
+    if ttl_seconds:
+        expires_at = utcnow() + timedelta(seconds=ttl_seconds)
+
+    new_row = DeviceCommand(
+        tenant_id=original.tenant_id,
+        device_id=original.device_id,
+        type=original.type,
+        payload=dict(original.payload or {}),
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow(),
+        expires_at=expires_at,
+    )
+    db.add(new_row)
+    db.flush()
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor_id,
+        actor_type=actor_type,
+        action="device_command.retried",
+        target_type="device_command",
+        target_id=str(original.id),
+        data={
+            "device_id": str(original.device_id),
+            "new_command_id": str(new_row.id),
+            "type": original.type.value,
+        },
+    )
+
+    db.commit()
+
+    return _command_to_record(new_row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
 
 
 @router.post(

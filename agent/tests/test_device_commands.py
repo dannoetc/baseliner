@@ -141,3 +141,109 @@ def test_process_device_commands_one_off_collect_diagnostics(monkeypatch, tmp_pa
     out = json.loads(body["output"])
     assert out["device_id"] == "d1"
     assert out["device_key"] == "k1"
+
+
+def test_process_device_commands_run_library_script_success(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "33333333-3333-3333-3333-333333333333"
+    script_id = "script-123"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "run_library_script",
+                    "payload": {"script_id": script_id, "params": {"foo": "bar"}},
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("GET", f"/api/v1/device/script-library/{script_id}/body"): ApiResponse(
+                data={"body": "Write-Output 'ok'"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "succeeded"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    class _Res:
+        def __init__(self):
+            self.exit_code = 0
+            self.stdout = "ok"
+            self.stderr = ""
+            self.engine = "pwsh"
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.run_ps", lambda script, timeout_s=300: _Res()
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "succeeded"
+    out = json.loads(body["output"])
+    assert out["script_id"] == script_id
+    assert out["exit_code"] == 0
+
+
+def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "44444444-4444-4444-4444-444444444444"
+    script_id = "missing"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "run_library_script",
+                    "payload": {"script_id": script_id},
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("GET", f"/api/v1/device/script-library/{script_id}/body"): ApiResponse(
+                data=None, status=404, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"}, status=200, headers={}, request_id=None
+            ),
+        },
+        calls=[],
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "failed"
+    assert "not found" in body.get("error", "")

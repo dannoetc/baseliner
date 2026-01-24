@@ -223,6 +223,30 @@ export interface AuditListResponse {
   next_cursor?: string | null;
 }
 
+export interface DeviceCommandRecord {
+  id: string;
+  tenant_id: string;
+  device_id: string;
+  type: string;
+  payload: Record<string, any>;
+  status: string;
+  created_at: string;
+  expires_at?: string | null;
+  leased_at?: string | null;
+  lease_expires_at?: string | null;
+  leased_by_device_id?: string | null;
+  completed_at?: string | null;
+  output?: string | null;
+  error?: string | null;
+}
+
+export interface DeviceCommandListResponse {
+  items: DeviceCommandRecord[];
+  limit: number;
+  offset: number;
+  total: number;
+}
+
 function buildQueryString(params: Record<string, unknown> = {}): string {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -498,5 +522,73 @@ const listPolicies = async (params: Record<string, unknown> = {}): Promise<Polic
 const deactivateDevice = async (deviceId: string): Promise<void> => {
   await apiFetch(`/api/v1/admin/devices/${deviceId}/deactivate`, { method: "POST" });
 };
+
+export async function listDeviceCommands(
+  tenantId: string,
+  deviceId: string,
+  params: { status?: string; limit?: number; offset?: number } = {}
+): Promise<DeviceCommandListResponse> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!deviceId) throw new Error("deviceId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/devices/${deviceId}/commands${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function getDeviceCommand(
+  tenantId: string,
+  commandId: string
+): Promise<DeviceCommandRecord> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!commandId) throw new Error("commandId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function enqueueDeviceCommand(
+  tenantId: string,
+  deviceId: string,
+  payload: { type: string; payload?: Record<string, any>; ttl_seconds?: number }
+): Promise<DeviceCommandRecord> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!deviceId) throw new Error("deviceId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/devices/${deviceId}/commands`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  );
+}
+
+export async function cancelDeviceCommand(
+  tenantId: string,
+  commandId: string
+): Promise<DeviceCommandRecord> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!commandId) throw new Error("commandId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}/cancel`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function retryDeviceCommand(
+  tenantId: string,
+  commandId: string
+): Promise<DeviceCommandRecord> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!commandId) throw new Error("commandId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}/retry`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
 
 export { listAuditEvents, listDevices, listPolicies, deactivateDevice };

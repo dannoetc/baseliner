@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from baseliner_server.api.deps import hash_admin_key, hash_token
 from baseliner_server.core.config import settings
@@ -10,6 +10,8 @@ from baseliner_server.db.models import (
     AdminKey,
     AdminScope,
     Device,
+    DeviceCommandType,
+    DeviceCommandStatus,
     DeviceCommand,
     Tenant,
 )
@@ -37,6 +39,142 @@ def _create_device(db, *, token: str, tenant_id: uuid.UUID = DEFAULT_TENANT_ID) 
     db.commit()
     db.refresh(row)
     return row
+
+
+def test_list_device_commands(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok")
+    other_device = _create_device(db, token="tok2")
+
+    older = _utcnow() - timedelta(minutes=5)
+    newer = _utcnow()
+
+    cmd1 = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        status=DeviceCommandStatus.pending,
+        created_at=older,
+    )
+    cmd2 = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={},
+        status=DeviceCommandStatus.failed,
+        created_at=newer,
+    )
+    cmd_other = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=other_device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        status=DeviceCommandStatus.pending,
+        created_at=newer,
+    )
+    db.add_all([cmd1, cmd2, cmd_other])
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["total"] == 2
+    assert [item["id"] for item in data["items"]] == [str(cmd2.id), str(cmd1.id)]
+
+    resp_failed = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands?status=failed",
+        headers=admin_headers,
+    )
+    assert resp_failed.status_code == 200, resp_failed.text
+    items = resp_failed.json().get("items") or []
+    assert len(items) == 1 and items[0]["id"] == str(cmd2.id)
+
+
+def test_cancel_device_command_pending_and_leased(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok")
+
+    pending_cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        status=DeviceCommandStatus.pending,
+        created_at=_utcnow(),
+    )
+    leased_cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        status=DeviceCommandStatus.leased,
+        leased_at=_utcnow(),
+        lease_expires_at=_utcnow() + timedelta(minutes=10),
+        created_at=_utcnow(),
+    )
+    db.add_all([pending_cmd, leased_cmd])
+    db.commit()
+
+    resp_pending = client.post(
+        f"/api/v1/admin/tenants/{device.tenant_id}/device-commands/{pending_cmd.id}/cancel",
+        headers=admin_headers,
+        json={},
+    )
+    assert resp_pending.status_code == 200, resp_pending.text
+    assert resp_pending.json()["status"] == DeviceCommandStatus.canceled.value
+
+    resp_leased = client.post(
+        f"/api/v1/admin/tenants/{device.tenant_id}/device-commands/{leased_cmd.id}/cancel",
+        headers=admin_headers,
+        json={},
+    )
+    assert resp_leased.status_code == 200, resp_leased.text
+    assert resp_leased.json()["status"] == DeviceCommandStatus.canceled.value
+
+    # idempotent second cancel
+    resp_again = client.post(
+        f"/api/v1/admin/tenants/{device.tenant_id}/device-commands/{leased_cmd.id}/cancel",
+        headers=admin_headers,
+        json={},
+    )
+    assert resp_again.status_code == 200
+
+
+def test_retry_failed_device_command(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok")
+    created_at = _utcnow() - timedelta(minutes=1)
+    expires_at = created_at + timedelta(minutes=5)
+
+    failed_cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"op": "collect_diagnostics"},
+        status=DeviceCommandStatus.failed,
+        created_at=created_at,
+        expires_at=expires_at,
+    )
+    db.add(failed_cmd)
+    db.commit()
+
+    resp = client.post(
+        f"/api/v1/admin/tenants/{device.tenant_id}/device-commands/{failed_cmd.id}/retry",
+        headers=admin_headers,
+        json={},
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["status"] == DeviceCommandStatus.pending.value
+    assert data["type"] == "one_off"
+    assert data["device_id"] == str(device.id)
+    assert data.get("expires_at") is not None
+
+    # original remains unchanged
+    db.expire_all()
+    original = db.get(DeviceCommand, failed_cmd.id)
+    assert original.status == DeviceCommandStatus.failed
 
 
 def test_enqueue_fetch_lease_complete_happy_path(client: TestClient, db):
