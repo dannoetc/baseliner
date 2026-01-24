@@ -9,7 +9,11 @@ from sqlalchemy import select
 
 from baseliner_server.api.deps import get_scoped_session, require_admin
 from baseliner_server.core.tenancy import TenantScopedSession
-from baseliner_server.db.models import DynamicGroup, DynamicGroupMembership
+from baseliner_server.db.models import (
+    DeviceGroup,
+    DeviceGroupMembership,
+    DeviceGroupMembershipMode,
+)
 
 from .compiler import extract_field_paths, flatten_fields
 from .models import Rule
@@ -86,15 +90,19 @@ class DeviceEventRequest(BaseModel):
     changed_fields: list[str] = Field(default_factory=list)
 
 
-def _get_group_or_404(db: TenantScopedSession, group_id: str) -> DynamicGroup:
-    group = db.db.get(DynamicGroup, group_id)
-    if group is None or str(group.tenant_id) != str(db.tenant.id):
+def _get_group_or_404(db: TenantScopedSession, group_id: str) -> DeviceGroup:
+    group = db.db.get(DeviceGroup, group_id)
+    if (
+        group is None
+        or str(group.tenant_id) != str(db.tenant.id)
+        or group.membership_mode != DeviceGroupMembershipMode.dynamic
+    ):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Dynamic group not found")
     return group
 
 
-def _group_to_out(group: DynamicGroup) -> DynamicGroupOut:
-    rule = RULE_ADAPTER.validate_python(group.expression_ast)
+def _group_to_out(group: DeviceGroup) -> DynamicGroupOut:
+    rule = RULE_ADAPTER.validate_python(group.expression_ast or {})
     field_paths = flatten_fields(extract_field_paths(rule))
     return DynamicGroupOut(
         id=str(group.id),
@@ -104,7 +112,7 @@ def _group_to_out(group: DynamicGroup) -> DynamicGroupOut:
         owner=group.owner,
         priority=group.priority,
         active=group.is_active,
-        version=group.version,
+        version=group.expression_version,
         created_at=group.created_at,
         updated_at=group.updated_at,
         field_paths=field_paths,
@@ -117,7 +125,7 @@ def create_group(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> DynamicGroupOut:
     rule_dict = payload.expression_ast.model_dump(mode="json")
-    group = DynamicGroup(
+    group = DeviceGroup(
         tenant_id=db.tenant.id,
         name=payload.name,
         description=payload.description,
@@ -125,6 +133,7 @@ def create_group(
         owner=payload.owner,
         priority=payload.priority,
         is_active=payload.active,
+        membership_mode=DeviceGroupMembershipMode.dynamic,
     )
     db.db.add(group)
     db.db.flush()
@@ -164,7 +173,7 @@ def update_group(
     if payload.expression_ast is not None:
         group.expression_ast = payload.expression_ast.model_dump(mode="json")
         refresh_group_field_index(db.db, group, payload.expression_ast)
-        group.version += 1
+        group.expression_version += 1
     db.db.add(group)
     db.db.commit()
     db.db.refresh(group)
@@ -192,10 +201,10 @@ def list_memberships(
 ) -> MembershipListResponse:
     group = _get_group_or_404(db, group_id)
     stmt = (
-        select(DynamicGroupMembership)
+        select(DeviceGroupMembership)
         .where(
-            DynamicGroupMembership.group_id == group.id,
-            DynamicGroupMembership.tenant_id == group.tenant_id,
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.tenant_id == group.tenant_id,
         )
         .limit(limit)
         .offset(offset)
@@ -208,7 +217,7 @@ def list_memberships(
             matched=m.matched,
             matched_at=m.matched_at,
             reason=m.reason,
-            version=m.version,
+            version=m.group_expression_version or 0,
         )
         for m in memberships
     ]
@@ -223,10 +232,10 @@ def membership_why(
 ) -> MembershipOut:
     group = _get_group_or_404(db, group_id)
     membership = db.db.scalar(
-        select(DynamicGroupMembership).where(
-            DynamicGroupMembership.group_id == group.id,
-            DynamicGroupMembership.device_id == device_id,
-            DynamicGroupMembership.tenant_id == group.tenant_id,
+        select(DeviceGroupMembership).where(
+            DeviceGroupMembership.group_id == group.id,
+            DeviceGroupMembership.device_id == device_id,
+            DeviceGroupMembership.tenant_id == group.tenant_id,
         )
     )
     if membership is None:
@@ -237,7 +246,7 @@ def membership_why(
         matched=membership.matched,
         matched_at=membership.matched_at,
         reason=membership.reason,
-        version=membership.version,
+        version=membership.group_expression_version or 0,
     )
 
 
@@ -264,7 +273,7 @@ def device_event(
             matched=m.matched,
             matched_at=m.matched_at,
             reason=m.reason,
-            version=m.version,
+            version=m.group_expression_version or 0,
         )
         for m in updated
     ]
