@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import {
     Box,
     Button,
@@ -74,6 +74,21 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
     const current: Rule = (value ?? defaultRule) as Rule
     const isLogical = current.rule === 'and' || current.rule === 'or' || current.rule === 'not'
     const isComparison = current.rule === 'comparison'
+    const comparisonField = isComparison ? (current as ComparisonRule).field : defaultRule.field
+
+    const [fieldValue, setFieldValue] = useState(
+        FIELD_OPTIONS.find((o) => o.value === comparisonField) ? comparisonField : 'custom'
+    )
+    const [customField, setCustomField] = useState(
+        FIELD_OPTIONS.find((o) => o.value === comparisonField) ? '' : comparisonField
+    )
+
+    useEffect(() => {
+        if (!isComparison) return
+        const isKnown = FIELD_OPTIONS.some((o) => o.value === comparisonField)
+        setFieldValue(isKnown ? comparisonField : 'custom')
+        setCustomField(isKnown ? '' : comparisonField)
+    }, [comparisonField, isComparison])
 
     const handleChangeRuleType = useCallback(
         (ruleType: string | null) => {
@@ -194,12 +209,6 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
 
     if (isComparison) {
         const comp = current as ComparisonRule
-        const [fieldValue, setFieldValue] = useState(
-            FIELD_OPTIONS.find((o) => o.value === comp.field) ? comp.field : 'custom'
-        )
-        const [customField, setCustomField] = useState(
-            FIELD_OPTIONS.find((o) => o.value === comp.field) ? '' : comp.field
-        )
 
         const handleFieldChange = (newField: string | null) => {
             if (!newField) return
