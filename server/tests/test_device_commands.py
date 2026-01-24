@@ -10,9 +10,9 @@ from baseliner_server.db.models import (
     AdminKey,
     AdminScope,
     Device,
-    DeviceCommandType,
-    DeviceCommandStatus,
     DeviceCommand,
+    DeviceCommandStatus,
+    DeviceCommandType,
     Tenant,
 )
 from fastapi.testclient import TestClient

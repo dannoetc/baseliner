@@ -783,8 +783,12 @@ def device_commands_enqueue(
         "--type",
         help="Command type: trigger_run | collect_diagnostics | run_library_script",
     ),
-    script_id: str | None = typer.Option(None, "--script-id", help="Script ID for run_library_script"),
-    params_json: str | None = typer.Option(None, "--params-json", help="JSON object for run_library_script params"),
+    script_id: str | None = typer.Option(
+        None, "--script-id", help="Script ID for run_library_script"
+    ),
+    params_json: str | None = typer.Option(
+        None, "--params-json", help="JSON object for run_library_script params"
+    ),
 ) -> None:
     tenant_id = _require_tenant(ctx)
     console = _console()
@@ -803,7 +807,10 @@ def device_commands_enqueue(
                 params = json.loads(params_json)
             except Exception as exc:  # pragma: no cover - user input parsing
                 raise typer.BadParameter(f"Invalid params JSON: {exc}")
-        payload = {"type": "run_library_script", "payload": {"script_id": script_id, "params": params or {}}}
+        payload = {
+            "type": "run_library_script",
+            "payload": {"script_id": script_id, "params": params or {}},
+        }
     else:
         payload = {"type": "trigger_run", "payload": {}}
 

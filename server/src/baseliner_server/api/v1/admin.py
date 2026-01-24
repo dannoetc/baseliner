@@ -3746,7 +3746,9 @@ def _validate_command_payload(cmd_type: str, payload: dict[str, Any]) -> dict[st
     if cmd_type == DeviceCommandType.run_library_script.value:
         script_id = payload.get("script_id")
         if not isinstance(script_id, str) or not script_id.strip():
-            raise HTTPException(status_code=400, detail="script_id is required for run_library_script")
+            raise HTTPException(
+                status_code=400, detail="script_id is required for run_library_script"
+            )
         params = payload.get("params")
         if params is not None and not isinstance(params, dict):
             raise HTTPException(status_code=400, detail="params must be an object when provided")
@@ -3809,7 +3811,9 @@ def enqueue_device_command(
             "device_id": str(device.id),
             "type": cmd_type,
             "expires_at": expires_at.isoformat() if expires_at else None,
-            "script_id": payload_dict.get("script_id") if cmd_type == "run_library_script" else None,
+            "script_id": payload_dict.get("script_id")
+            if cmd_type == "run_library_script"
+            else None,
         },
     )
 
@@ -3851,9 +3855,7 @@ def list_device_commands(
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
     rows = list(
-        db.scalars(
-            base.order_by(desc(DeviceCommand.created_at)).offset(offset).limit(limit)
-        ).all()
+        db.scalars(base.order_by(desc(DeviceCommand.created_at)).offset(offset).limit(limit)).all()
     )
 
     items = [_command_to_record(r, include_output=False) for r in rows]
