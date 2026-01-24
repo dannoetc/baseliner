@@ -189,7 +189,7 @@ export default function DynamicGroupEditor({ opened, onClose, groupId, onSaved }
         onSuccess: (data, gid) => {
             notifications.show({
                 title: 'Recompute complete',
-                message: `Recomputed ${data.recomputed} memberships`,
+                message: `Recomputed ${data.matched} memberships`,
                 color: 'blue',
             })
             qc.invalidateQueries({ queryKey: ['dynamic-group', gid] })

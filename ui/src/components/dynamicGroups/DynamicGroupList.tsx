@@ -41,7 +41,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
         onSuccess: (data, groupId) => {
             notifications.show({
                 title: 'Recompute complete',
-                message: `Recomputed ${data.recomputed} memberships`,
+                message: `Recomputed ${data.matched} memberships`,
                 color: 'blue',
             })
             qc.invalidateQueries({ queryKey: ['dynamic-group-memberships', groupId] })

@@ -52,7 +52,7 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
         )
     }
 
-    const totalPages = Math.ceil(data.total / limit)
+    const totalPages = data.total ? Math.ceil(data.total / limit) : (data.memberships.length >= limit ? page + 1 : page)
 
     return (
         <>
@@ -69,8 +69,8 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
                 </Table.Thead>
                 <Table.Tbody>
                     {data.memberships.map((membership) => (
-                        <Table.Tr key={membership.id}>
-                            <Table.Td>{membership.device?.hostname || '-'}</Table.Td>
+                        <Table.Tr key={membership.id || membership.device_id}>
+                            <Table.Td>{membership.device?.hostname || membership.device_id || '-'}</Table.Td>
                             <Table.Td>
                                 <Text size="xs" c="dimmed">
                                     {membership.device?.device_key || '-'}
