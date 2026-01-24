@@ -85,7 +85,7 @@ class AgentState:
     # New code should prefer last_applied_policy_hash / last_reported_policy_hash.
     last_policy_hash: str | None = None
 
-    agent_version: str = "0.2.3"
+    agent_version: str = "0.2.4"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":
