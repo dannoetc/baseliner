@@ -12,7 +12,7 @@ export default function DynamicGroupsPanel({ policyId }: DynamicGroupsPanelProps
     return (
         <Paper p="md" withBorder>
             <Stack gap="md">
-                <Title order={4}>Dynamic Groups</Title>
+                <Title order={4}>Groups</Title>
 
                 <Tabs value={activeTab} onChange={setActiveTab}>
                     <Tabs.List>

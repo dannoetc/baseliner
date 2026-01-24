@@ -73,6 +73,7 @@ export type DynamicGroupSummary = {
     priority: number
     is_active?: boolean
     active?: boolean
+    membership_mode?: 'static' | 'dynamic'
     version: number
     created_at: string
     updated_at: string
@@ -159,12 +160,15 @@ export type GroupsListResponse = {
 
 export const dynamicGroupsApi = {
     /**
-     * List all dynamic groups
+     * List all groups (both static and dynamic)
      */
     listGroups: async (params?: { limit?: number; offset?: number; membership_mode?: string }): Promise<GroupsListResponse> => {
         const tenantId = getTenantId()
         const qs = new URLSearchParams()
-        qs.set('membership_mode', 'dynamic')
+        // Only filter by membership_mode if explicitly provided
+        if (params?.membership_mode) {
+            qs.set('membership_mode', params.membership_mode)
+        }
         if (params?.limit !== undefined) qs.set('limit', String(params.limit))
         if (params?.offset !== undefined) qs.set('offset', String(params.offset))
         const query = qs.toString() ? `?${qs.toString()}` : ''

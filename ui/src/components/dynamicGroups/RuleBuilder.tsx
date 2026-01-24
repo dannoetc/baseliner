@@ -297,6 +297,7 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
 
     if (current.rule === 'and' || current.rule === 'or') {
         const logical = current as AndRule | OrRule
+        const clauses = Array.isArray(logical.clauses) ? logical.clauses : []
         return (
             <Paper p="sm" bg={bgColor} style={{ marginLeft: indent }}>
                 <Stack gap="xs">
@@ -324,7 +325,7 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
                         </Group>
                     </Group>
                     <Stack gap="xs">
-                        {logical.clauses.map((clause, index) => (
+                        {clauses.map((clause, index) => (
                             <Box key={index} style={{ position: 'relative' }}>
                                 <Group gap="xs" align="flex-start" wrap="nowrap">
                                     <Box style={{ flex: 1 }}>

@@ -161,7 +161,7 @@ export default function DynamicGroupEditor({ opened, onClose, groupId, onSaved }
         onSuccess: (data) => {
             notifications.show({
                 title: isEdit ? 'Group updated' : 'Group created',
-                message: `Dynamic group "${data.name}" ${isEdit ? 'updated' : 'created'} successfully`,
+                message: `Group "${data.name}" ${isEdit ? 'updated' : 'created'} successfully`,
                 color: 'green',
                 icon: <IconCheck size={16} />,
             })
@@ -225,13 +225,13 @@ export default function DynamicGroupEditor({ opened, onClose, groupId, onSaved }
         <Modal
             opened={opened}
             onClose={onClose}
-            title={isEdit ? 'Edit Dynamic Group' : 'Create Dynamic Group'}
+            title={isEdit ? 'Edit Group' : 'Create Group'}
             size="xl"
         >
             <Stack gap="md">
                 <TextInput
                     label="Name"
-                    placeholder="My Dynamic Group"
+                    placeholder="My Group"
                     required
                     value={name}
                     onChange={(e) => setName(e.currentTarget.value)}

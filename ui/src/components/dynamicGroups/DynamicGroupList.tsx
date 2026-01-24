@@ -60,7 +60,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
         onSuccess: () => {
             notifications.show({
                 title: 'Group deleted',
-                message: 'Dynamic group deleted successfully',
+                message: 'Group deleted successfully',
                 color: 'green',
             })
             qc.invalidateQueries({ queryKey: ['dynamic-groups'] })
@@ -110,7 +110,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                 {(groupsQuery.error as any)?.detail?.detail ||
                     (groupsQuery.error as any)?.detail ||
                     (groupsQuery.error as any)?.message ||
-                    'Failed to load dynamic groups'}
+                    'Failed to load groups'}
             </Alert>
         )
     }
@@ -122,16 +122,16 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
             <Stack gap="md">
                 <Group justify="space-between">
                     <Text size="sm" c="dimmed">
-                        {groups.length} dynamic group{groups.length === 1 ? '' : 's'}
+                        {groups.length} group{groups.length === 1 ? '' : 's'}
                     </Text>
                     <Button size="xs" onClick={handleCreate}>
-                        Create Dynamic Group
+                        Create Group
                     </Button>
                 </Group>
 
                 {groups.length === 0 ? (
-                    <Alert color="gray" title="No dynamic groups">
-                        No dynamic groups have been created yet.
+                    <Alert color="gray" title="No groups">
+                        No groups have been created yet.
                     </Alert>
                 ) : (
                     <Table highlightOnHover>
@@ -139,6 +139,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                             <Table.Tr>
                                 <Table.Th>Name</Table.Th>
                                 <Table.Th>Description</Table.Th>
+                                <Table.Th>Type</Table.Th>
                                 <Table.Th>Priority</Table.Th>
                                 <Table.Th>Status</Table.Th>
                                 <Table.Th>Actions</Table.Th>
@@ -154,6 +155,11 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                                         <Text size="sm" c="dimmed" lineClamp={1}>
                                             {group.description || '-'}
                                         </Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        <Badge size="sm" color={group.membership_mode === 'dynamic' ? 'blue' : 'gray'}>
+                                            {group.membership_mode === 'dynamic' ? 'Dynamic' : 'Static'}
+                                        </Badge>
                                     </Table.Td>
                                     <Table.Td>{group.priority}</Table.Td>
                                     <Table.Td>
@@ -231,7 +237,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                 size="sm"
             >
                 <Stack gap="md">
-                    <Text>Are you sure you want to delete this dynamic group? This action cannot be undone.</Text>
+                    <Text>Are you sure you want to delete this group? This action cannot be undone.</Text>
                     <Group justify="flex-end" gap="xs">
                         <Button variant="subtle" onClick={() => setDeleteConfirmId(null)}>
                             Cancel

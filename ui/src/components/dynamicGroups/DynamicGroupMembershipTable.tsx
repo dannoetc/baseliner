@@ -44,7 +44,7 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
     }
 
     const data = membershipsQuery.data
-    if (!data || data.memberships.length === 0) {
+    if (!data || !data.memberships || data.memberships.length === 0) {
         return (
             <Alert color="gray" title="No memberships">
                 No devices are currently members of this group.
