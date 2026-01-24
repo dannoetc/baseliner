@@ -16,6 +16,14 @@ from baseliner_agent.winget import (
     parse_version_from_list_output,
     uninstall_package,
     upgrade_package,
+    winget_resolution_actionable_message,
+    winget_resolution_summary,
+    winget_resolution_to_dict,
+)
+from baseliner_agent.winget_bootstrap import (
+    execute_winget_bootstrap,
+    needs_winget_bootstrap,
+    plan_winget_bootstrap,
 )
 
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
@@ -309,6 +317,22 @@ class WingetPackageHandler:
         if detect.exit_code != 0 and (detect.stderr or "").strip():
             err_text = detect.stderr.strip()
             err_type = "timeout" if detect.exit_code == 124 else "winget_unavailable"
+            resolution = None
+            resolution_summary = None
+            actionable = None
+            bootstrap_info: dict[str, Any] | None = None
+            if err_type == "winget_unavailable":
+                needed, diag = needs_winget_bootstrap()
+                resolution = winget_resolution_to_dict(diag)
+                resolution_summary = winget_resolution_summary(diag)
+                actionable = winget_resolution_actionable_message(diag)
+                plan = plan_winget_bootstrap()
+                bootstrap_info = execute_winget_bootstrap(
+                    plan=plan,
+                    allow_execute=(mode != "audit"),
+                )
+                evidence["winget_resolution"] = resolution
+                evidence["winget_bootstrap"] = bootstrap_info
             error = {
                 "type": err_type,
                 "message": "winget detect timed out"
@@ -317,6 +341,10 @@ class WingetPackageHandler:
                 "detail": truncate(err_text),
                 "exit_code": detect.exit_code,
             }
+            if err_type == "winget_unavailable" and bootstrap_info:
+                error["type"] = "winget_missing_bootstrap_available" if bootstrap_info else err_type
+                if actionable:
+                    error["message"] = actionable
             ended_at = utcnow_iso()
             item = {
                 "resource_type": self.resource_type,
@@ -347,6 +375,8 @@ class WingetPackageHandler:
                         "stderr": truncate(err_text),
                         "exit_code": detect.exit_code,
                         "timeout_seconds": detect_timeout_s,
+                        "winget_resolution_summary": resolution_summary,
+                        "winget_resolution_actionable": actionable,
                     },
                     "run_item_ordinal": ordinal,
                 }

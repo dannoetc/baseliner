@@ -31,6 +31,12 @@ class AgentConfig:
     tags: dict[str, Any] = field(default_factory=dict)
     state_dir: str | None = None
     winget_path: str | None = None
+    winget_diagnostics_verbose: bool = False
+    winget_bootstrap_mode: str = "admin_approve"
+    winget_bootstrap_url: str | None = None
+    winget_bootstrap_sha256: str | None = None
+    winget_bootstrap_local_path: str | None = None
+    winget_bootstrap_allow_insecure: bool = False
 
 
 def default_config_path() -> Path:
@@ -51,6 +57,19 @@ def _parse_tags_str(s: str) -> dict[str, Any]:
             k, v = p.split("=", 1)
             out[k.strip()] = v.strip()
     return out
+
+
+def _parse_bool(v: Any) -> bool | None:
+    if isinstance(v, bool):
+        return v
+    if v is None:
+        return None
+    s = str(v).strip().lower()
+    if s in {"1", "true", "yes", "y", "on"}:
+        return True
+    if s in {"0", "false", "no", "n", "off"}:
+        return False
+    return None
 
 
 def _read_toml(path: Path) -> dict[str, Any]:
@@ -115,6 +134,18 @@ def load_config(
         cfg.state_dir = raw["state_dir"]
     if isinstance(raw.get("winget_path"), str):
         cfg.winget_path = raw["winget_path"]
+    if _parse_bool(raw.get("winget_diagnostics_verbose")) is True:
+        cfg.winget_diagnostics_verbose = True
+    if isinstance(raw.get("winget_bootstrap_mode"), str):
+        cfg.winget_bootstrap_mode = raw["winget_bootstrap_mode"]
+    if isinstance(raw.get("winget_bootstrap_url"), str):
+        cfg.winget_bootstrap_url = raw["winget_bootstrap_url"]
+    if isinstance(raw.get("winget_bootstrap_sha256"), str):
+        cfg.winget_bootstrap_sha256 = raw["winget_bootstrap_sha256"]
+    if isinstance(raw.get("winget_bootstrap_local_path"), str):
+        cfg.winget_bootstrap_local_path = raw["winget_bootstrap_local_path"]
+    if _parse_bool(raw.get("winget_bootstrap_allow_insecure")) is True:
+        cfg.winget_bootstrap_allow_insecure = True
 
     tags_val = raw.get("tags")
     if isinstance(tags_val, dict):
@@ -177,6 +208,22 @@ def load_config(
 
     if env.get("BASELINER_WINGET_PATH"):
         cfg.winget_path = env["BASELINER_WINGET_PATH"].strip() or cfg.winget_path
+    if env.get("BASELINER_WINGET_DIAGNOSTICS_VERBOSE"):
+        parsed = _parse_bool(env.get("BASELINER_WINGET_DIAGNOSTICS_VERBOSE"))
+        if parsed is not None:
+            cfg.winget_diagnostics_verbose = parsed
+    if env.get("BASELINER_WINGET_BOOTSTRAP_MODE"):
+        cfg.winget_bootstrap_mode = env["BASELINER_WINGET_BOOTSTRAP_MODE"].strip()
+    if env.get("BASELINER_WINGET_BOOTSTRAP_URL"):
+        cfg.winget_bootstrap_url = env["BASELINER_WINGET_BOOTSTRAP_URL"].strip()
+    if env.get("BASELINER_WINGET_BOOTSTRAP_SHA256"):
+        cfg.winget_bootstrap_sha256 = env["BASELINER_WINGET_BOOTSTRAP_SHA256"].strip()
+    if env.get("BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH"):
+        cfg.winget_bootstrap_local_path = env["BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH"].strip()
+    if env.get("BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE"):
+        parsed = _parse_bool(env.get("BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE"))
+        if parsed is not None:
+            cfg.winget_bootstrap_allow_insecure = parsed
 
     return cfg
 

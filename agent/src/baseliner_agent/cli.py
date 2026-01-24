@@ -16,7 +16,8 @@ from .config import default_config_path, load_config, merge_tags
 from .enroll_utils import derive_bulk_enroll_token
 from .state import AgentState, default_state_dir
 from .support_bundle import create_support_bundle, default_bundle_path
-from .winget import configure_winget
+from .winget import configure_winget, configure_winget_diagnostics
+from .winget_bootstrap import WingetBootstrapConfig, configure_winget_bootstrap
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +34,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # Apply winget config ASAP so agent run uses SYSTEM-safe winget path if configured.
     configure_winget(getattr(cfg, "winget_path", None))
+    configure_winget_diagnostics(getattr(cfg, "winget_diagnostics_verbose", False))
+    configure_winget_bootstrap(
+        WingetBootstrapConfig(
+            mode=getattr(cfg, "winget_bootstrap_mode", "admin_approve"),
+            url=getattr(cfg, "winget_bootstrap_url", None),
+            sha256=getattr(cfg, "winget_bootstrap_sha256", None),
+            local_path=getattr(cfg, "winget_bootstrap_local_path", None),
+            allow_insecure=bool(getattr(cfg, "winget_bootstrap_allow_insecure", False)),
+        )
+    )
 
     parser = argparse.ArgumentParser(
         prog="baseliner-agent", description="Baseliner Windows agent (MVP)"
@@ -196,6 +207,7 @@ def main(argv: list[str] | None = None) -> int:
             if not cfg2.state_dir:
                 cfg2.state_dir = str(default_state_dir())
             configure_winget(getattr(cfg2, "winget_path", None))
+            configure_winget_diagnostics(getattr(cfg2, "winget_diagnostics_verbose", False))
             print(json.dumps(_redact_config_for_print(cfg2), indent=2, sort_keys=True))
             return 0
 
@@ -271,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
             cfg2 = load_config(Path(args.config).expanduser())
             if not cfg2.state_dir:
                 cfg2.state_dir = str(default_state_dir())
+            configure_winget_diagnostics(getattr(cfg2, "winget_diagnostics_verbose", False))
 
             out_path = args.out.strip() or ""
             out = Path(out_path).expanduser() if out_path else default_bundle_path(state_dir)
@@ -459,6 +472,12 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "tags": cfg.tags or {},
         "state_dir": cfg.state_dir,
         "winget_path": getattr(cfg, "winget_path", None),
+        "winget_diagnostics_verbose": getattr(cfg, "winget_diagnostics_verbose", False),
+        "winget_bootstrap_mode": getattr(cfg, "winget_bootstrap_mode", "admin_approve"),
+        "winget_bootstrap_url": getattr(cfg, "winget_bootstrap_url", None),
+        "winget_bootstrap_sha256": getattr(cfg, "winget_bootstrap_sha256", None),
+        "winget_bootstrap_local_path": getattr(cfg, "winget_bootstrap_local_path", None),
+        "winget_bootstrap_allow_insecure": getattr(cfg, "winget_bootstrap_allow_insecure", False),
     }
 
 
