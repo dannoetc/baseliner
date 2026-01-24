@@ -3,7 +3,19 @@ import { useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { api } from '../lib/api'
 
-import { Group, Stack, Tabs, Text, Badge, Card, Divider, SimpleGrid, Table, Box, Accordion } from '@mantine/core'
+import {
+  Group,
+  Stack,
+  Tabs,
+  Text,
+  Badge,
+  Card,
+  Divider,
+  SimpleGrid,
+  Table,
+  Box,
+  Accordion,
+} from '@mantine/core'
 import { rem } from '@mantine/core'
 
 type DeviceAssignment = {
@@ -24,8 +36,7 @@ type DeviceLastRunItem = {
 
 function coerceStringArray(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String)
-  if (typeof value === 'string')
-    return value.split(',').map((s) => s.trim()).filter(Boolean)
+  if (typeof value === 'string') return value.split(',').map((s) => s.trim()).filter(Boolean)
   if (value && typeof value === 'object') return Object.keys(value as Record<string, unknown>)
   return []
 }
@@ -39,21 +50,41 @@ export default function DeviceDetailPage() {
     queryFn: () => api.deviceDebug(deviceId!),
   })
 
-  useEffect(() => {
-    if (q.data?.detail !== undefined) {
-      console.debug('Device debug detail', q.data.detail)
-    }
-  }, [q.data?.detail])
+  // If backend wraps in { detail: ... }, normalize here
+  const data: any = (q.data as any)?.detail ?? q.data
 
-  // Compute data + derived values BEFORE any early returns (keeps hooks order stable)
-  const data = q.data
+  useEffect(() => {
+    if ((q.data as any)?.detail !== undefined) {
+      console.debug('Device debug detail', (q.data as any).detail)
+    } else if (q.data !== undefined) {
+      console.debug('Device debug', q.data)
+    }
+  }, [q.data])
+
+  // Derived values (safe even during loading)
   const device = data?.device
   const tags = coerceStringArray((device as any)?.tags)
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const healthUnavailable = health === null
-  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
-  const assignments = ((data as any)?.assignments ?? []) as DeviceAssignment[]
+
+  const lastRunItems = ((data as any)?.last_run_items ?? []) as DeviceLastRunItem[]
+
+  // Assignments might be [] or { items: [] } or under another key — normalize
+  const assignmentsRaw =
+    (data as any)?.assignments ??
+    (data as any)?.policy_assignments ??
+    (data as any)?.device_assignments ??
+    []
+  const assignments: DeviceAssignment[] = Array.isArray(assignmentsRaw)
+    ? (assignmentsRaw as DeviceAssignment[])
+    : ((assignmentsRaw?.items ?? []) as DeviceAssignment[])
+
+  const effectivePolicyName =
+    (data as any)?.effective_policy?.policy?.name ??
+    (data as any)?.effective_policy?.policy_name ??
+    (data as any)?.effective_policy?.name ??
+    '(unknown)'
 
   function normalizeStatus(raw?: string) {
     const s = String(raw ?? '').toLowerCase()
@@ -110,7 +141,7 @@ export default function DeviceDetailPage() {
     label: { lineHeight: 1 },
   } as const
 
-  // Now it’s safe to early return (all hooks have already run)
+  // Safe early returns
   if (q.isLoading) return <div>Loading…</div>
   if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
@@ -193,9 +224,7 @@ export default function DeviceDetailPage() {
                     <Text c="gray.6" fz={11} tt="uppercase">
                       Last Seen
                     </Text>
-                    <Text fz={13}>
-                      {device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}
-                    </Text>
+                    <Text fz={13}>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</Text>
                   </Box>
 
                   <Box>
@@ -256,16 +285,26 @@ export default function DeviceDetailPage() {
                   </Table.Tbody>
                 </Table>
               </Card>
+
+              {/* Left accordions */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Accordion variant="separated" radius="md">
                   <Accordion.Item value="hardware">
                     <Accordion.Control>Hardware</Accordion.Control>
                     <Accordion.Panel>
                       <Stack gap={6}>
-                        <Text fz={13}><b>OS:</b> {device?.os ?? '-'} {device?.os_version ?? ''}</Text>
-                        <Text fz={13}><b>Arch</b> {device?.arch ?? '-'}</Text>
-                        <Text fz={13}><b>CPU:</b> {device?.cpu ?? '-'}</Text>
-                        <Text fz={13}><b>Memory:</b> {device?.memory_mb ? `${device.memory_mb} MB` : '-'}</Text>
+                        <Text fz={13}>
+                          <b>OS:</b> {device?.os ?? '-'} {device?.os_version ?? ''}
+                        </Text>
+                        <Text fz={13}>
+                          <b>Arch:</b> {(device as any)?.arch ?? '-'}
+                        </Text>
+                        <Text fz={13}>
+                          <b>CPU:</b> {(device as any)?.cpu ?? '-'}
+                        </Text>
+                        <Text fz={13}>
+                          <b>Memory:</b> {(device as any)?.memory_mb ? `${(device as any).memory_mb} MB` : '-'}
+                        </Text>
                       </Stack>
                     </Accordion.Panel>
                   </Accordion.Item>
@@ -275,7 +314,7 @@ export default function DeviceDetailPage() {
                     <Accordion.Panel>
                       <Stack gap={6}>
                         <Text fz={13}>
-                          <b>Effective policy:</b> {data?.effective_policy?.policy?.name ?? '(unknown)'}
+                          <b>Effective policy:</b> {effectivePolicyName}
                         </Text>
                         <Text fz={13} c="dimmed">
                           (Next step: show full effective policy details here.)
@@ -289,7 +328,9 @@ export default function DeviceDetailPage() {
                     <Accordion.Panel>
                       <Group gap="xs">
                         {tags.length === 0 ? (
-                          <Text c="dimmed" fz={13}>No tags</Text>
+                          <Text c="dimmed" fz={13}>
+                            No tags
+                          </Text>
                         ) : (
                           tags.map((t) => (
                             <Badge key={t} styles={pillStyles} variant="light">
@@ -348,14 +389,15 @@ export default function DeviceDetailPage() {
                     • Last run: <b>{data?.last_run?.status ?? '-'}</b>
                   </Text>
                   <Text fz={13}>
-                    • Last seen:{' '}
-                    <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
+                    • Last seen: <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
                   </Text>
                   <Text fz={13}>
-                    • Effective policy: <b>{data?.effective_policy?.policy?.name ?? '(unknown)'}</b>
+                    • Effective policy: <b>{effectivePolicyName}</b>
                   </Text>
                 </Stack>
               </Card>
+
+              {/* Right accordions */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Accordion variant="separated" radius="md">
                   <Accordion.Item value="module">
@@ -410,7 +452,7 @@ export default function DeviceDetailPage() {
               </Group>
 
               <Text fz={13}>
-                <b>Name:</b> {data?.effective_policy?.policy?.name ?? '(unknown)'}
+                <b>Name:</b> {effectivePolicyName}
               </Text>
               <Text fz={13} c="dimmed">
                 This is the final policy after resolving assignments + priority.
@@ -440,7 +482,9 @@ export default function DeviceDetailPage() {
                   {assignments.length === 0 ? (
                     <Table.Tr>
                       <Table.Td colSpan={4}>
-                        <Text c="dimmed" fz={13}>No assignments</Text>
+                        <Text c="dimmed" fz={13}>
+                          No assignments
+                        </Text>
                       </Table.Td>
                     </Table.Tr>
                   ) : (
@@ -464,7 +508,6 @@ export default function DeviceDetailPage() {
             </Card>
           </Stack>
         </Tabs.Panel>
-
 
         <Tabs.Panel value="tasks" pt="md">
           <Text c="dimmed">Next: show queued tasks / commands here.</Text>
@@ -501,19 +544,19 @@ export default function DeviceDetailPage() {
           ) : null}
 
           <h3>Summary</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.device, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.device, null, 2)}</pre>
 
           <h3>Assignments</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.assignments, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.assignments, null, 2)}</pre>
 
           <h3>Effective policy</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.effective_policy, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.effective_policy, null, 2)}</pre>
 
           <h3>Last run</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.last_run, null, 2)}</pre>
 
           <h3>Last run items</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run_items, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.last_run_items, null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>
     </Stack>
