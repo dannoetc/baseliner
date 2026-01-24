@@ -25,6 +25,12 @@ _JSON_TYPE = sa.JSON().with_variant(postgresql.JSONB(), "postgresql")
 def upgrade() -> None:
     bind = op.get_bind()
     is_postgres = bind.dialect.name == "postgresql"
+    if is_postgres:
+        sa.Enum(
+            "static",
+            "dynamic",
+            name="devicegroupmembershipmode",
+        ).create(bind, checkfirst=True)
     op.add_column(
         "device_groups",
         sa.Column(
