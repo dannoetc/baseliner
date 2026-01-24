@@ -33,7 +33,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
 
     const groupsQuery = useQuery({
         queryKey: ['dynamic-groups'],
-        queryFn: () => dynamicGroupsApi.listGroups({ limit: 100 }),
+        queryFn: () => dynamicGroupsApi.listGroups({ limit: 100, membership_mode: 'dynamic' }),
     })
 
     const recomputeMutation = useMutation({

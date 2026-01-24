@@ -1404,20 +1404,16 @@ def _remove_device_group_membership(
 )
 def list_device_groups(
     tenant_id: uuid.UUID,
+    membership_mode: str | None = Query(None),
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupListResponse:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
 
-    groups = (
-        db.execute(
-            select(DeviceGroup)
-            .where(DeviceGroup.tenant_id == tenant.id)
-            .order_by(DeviceGroup.name.asc())
-        )
-        .scalars()
-        .all()
-    )
+    stmt = select(DeviceGroup).where(DeviceGroup.tenant_id == tenant.id)
+    if membership_mode in {"static", "dynamic"}:
+        stmt = stmt.where(DeviceGroup.membership_mode == DeviceGroupMembershipMode(membership_mode))
+    groups = db.execute(stmt.order_by(DeviceGroup.name.asc())).scalars().all()
     return DeviceGroupListResponse.model_validate(
         {
             "items": [
