@@ -28,11 +28,11 @@ dpapi_stub.unprotect_bytes = lambda b: b  # type: ignore[attr-defined]
 sys.modules.setdefault("baseliner_agent.security.dpapi", dpapi_stub)
 
 from baseliner_agent.winget import (  # noqa: E402
+    WingetResolutionAttempt,
+    WingetResolutionDiagnostics,
     resolve_winget,
     winget_resolution_actionable_message,
     winget_resolution_summary,
-    WingetResolutionAttempt,
-    WingetResolutionDiagnostics,
 )
 
 
