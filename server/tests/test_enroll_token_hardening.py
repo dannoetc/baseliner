@@ -396,6 +396,7 @@ def test_bulk_secret_rotation(db_engine):
         settings.bulk_secret_key = previous_key
         app.dependency_overrides.clear()
 
+
 def test_enroll_auto_enqueues_preflight_on_first_enrollment(client: TestClient, db):
     """Test that preflight_summary command is auto-enqueued on first enrollment."""
     from baseliner_server.db.models import DeviceCommand, DeviceCommandStatus, DeviceCommandType
@@ -433,10 +434,14 @@ def test_enroll_auto_enqueues_preflight_on_first_enrollment(client: TestClient, 
 
     # Verify preflight command was enqueued
     db.refresh(db.query(Device).filter_by(id=device_id).one())
-    cmds = db.query(DeviceCommand).filter_by(
-        device_id=device_id,
-        type=DeviceCommandType.one_off,
-    ).all()
+    cmds = (
+        db.query(DeviceCommand)
+        .filter_by(
+            device_id=device_id,
+            type=DeviceCommandType.one_off,
+        )
+        .all()
+    )
     assert len(cmds) == 1, f"Expected 1 preflight command, got {len(cmds)}"
     cmd = cmds[0]
     assert cmd.type == DeviceCommandType.one_off
@@ -495,10 +500,14 @@ def test_enroll_no_duplicate_preflight_on_re_enrollment(client: TestClient, db):
         device_id = uuid.UUID(enroll_resp1.json()["device_id"])
 
         # Verify 1 preflight command was enqueued
-        cmds = db.query(DeviceCommand).filter_by(
-            device_id=device_id,
-            type=DeviceCommandType.one_off,
-        ).all()
+        cmds = (
+            db.query(DeviceCommand)
+            .filter_by(
+                device_id=device_id,
+                type=DeviceCommandType.one_off,
+            )
+            .all()
+        )
         assert len(cmds) == 1
 
         # Re-enroll the same device
@@ -507,10 +516,14 @@ def test_enroll_no_duplicate_preflight_on_re_enrollment(client: TestClient, db):
         assert uuid.UUID(enroll_resp2.json()["device_id"]) == device_id
 
         # Verify still only 1 preflight command (no duplicate)
-        cmds_after_re_enroll = db.query(DeviceCommand).filter_by(
-            device_id=device_id,
-            type=DeviceCommandType.one_off,
-        ).all()
+        cmds_after_re_enroll = (
+            db.query(DeviceCommand)
+            .filter_by(
+                device_id=device_id,
+                type=DeviceCommandType.one_off,
+            )
+            .all()
+        )
         assert len(cmds_after_re_enroll) == 1, (
             f"Expected 1 preflight command after re-enrollment, got {len(cmds_after_re_enroll)}"
         )
