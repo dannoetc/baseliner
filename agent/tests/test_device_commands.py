@@ -248,6 +248,7 @@ def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_p
     assert body["status"] == "failed"
     assert "not found" in body.get("error", "")
 
+
 def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path):
     (tmp_path / "state.json").write_text(
         json.dumps(
@@ -395,7 +396,9 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
         system_context=False,
         configured_path=None,
         verbose=False,
-        attempts=[WingetResolutionAttempt(candidate_path="C:\\winget.exe", source="test", exists=True)],
+        attempts=[
+            WingetResolutionAttempt(candidate_path="C:\\winget.exe", source="test", exists=True)
+        ],
         scan_details=None,
     )
 
@@ -405,18 +408,28 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
         "total_found": 2000,
         "returned": 2000,
         "truncated": False,
-        "items": [{"name": f"App{i}", "version": "1.0.0", "publisher": f"Pub{i}"} for i in range(2000)],
+        "items": [
+            {"name": f"App{i}", "version": "1.0.0", "publisher": f"Pub{i}"} for i in range(2000)
+        ],
     }
 
-    monkeypatch.setattr("baseliner_agent.device_commands.resolve_winget_with_diagnostics", lambda: fake_diag)
-    monkeypatch.setattr("baseliner_agent.device_commands.needs_winget_bootstrap", lambda diag: (False, diag))
-    monkeypatch.setattr("baseliner_agent.device_commands.get_installed_software", lambda max_items: huge_software)
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.resolve_winget_with_diagnostics", lambda: fake_diag
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.needs_winget_bootstrap", lambda diag: (False, diag)
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.get_installed_software", lambda max_items: huge_software
+    )
     monkeypatch.setattr(
         "baseliner_agent.device_commands.get_network_info",
         lambda max_items: {"adapters": [], "ip_addresses": [], "dns_servers": [], "errors": []},
     )
 
-    processed = process_device_commands_once(server="http://example", state_dir=str(tmp_path), client=client)
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
     assert processed is True
 
     complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]

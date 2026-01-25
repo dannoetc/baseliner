@@ -60,6 +60,7 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
     Serialize payload to JSON while ensuring output stays under limit.
     Progressively shrinks large collections to maintain valid JSON.
     """
+
     def _try_dump() -> tuple[str, int]:
         s = json.dumps(payload, sort_keys=True)
         return s, len(s.encode("utf-8", errors="replace"))
@@ -114,15 +115,18 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
                     return s
 
     # Final fallback: return minimal error payload
-    return json.dumps({
-        "error": "preflight_summary too large",
-        "note": "truncated to fit size limit",
-        "collected_at": payload.get("collected_at"),
-        "diagnostics": {
-            "device_id": payload.get("diagnostics", {}).get("device_id"),
-            "agent_version": payload.get("diagnostics", {}).get("agent_version"),
+    return json.dumps(
+        {
+            "error": "preflight_summary too large",
+            "note": "truncated to fit size limit",
+            "collected_at": payload.get("collected_at"),
+            "diagnostics": {
+                "device_id": payload.get("diagnostics", {}).get("device_id"),
+                "agent_version": payload.get("diagnostics", {}).get("agent_version"),
+            },
         },
-    }, sort_keys=True)
+        sort_keys=True,
+    )
 
 
 def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
