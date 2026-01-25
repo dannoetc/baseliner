@@ -234,6 +234,19 @@ export default function DeviceDetailPage() {
   const canCancel = !!selectedCommand && ['pending', 'leased'].includes((selectedCommand.status || '').toLowerCase())
   const canRetry = !!selectedCommand && ['failed', 'expired', 'canceled'].includes((selectedCommand.status || '').toLowerCase())
 
+  // Find the latest preflight command (from list), then fetch its detail so we have output
+  const latestPreflightFromList = commandList.find(
+    (cmd) => cmd.type === 'one_off' && (cmd.payload as any)?.op === 'preflight_summary'
+  )
+  const latestPreflightId = latestPreflightFromList?.id
+
+  const latestPreflightDetailQuery = useQuery({
+    queryKey: ['latestPreflightDetail', tenantId, latestPreflightId],
+    enabled: !!tenantId && !!latestPreflightId,
+    queryFn: () => getDeviceCommand(tenantId!, latestPreflightId!),
+    refetchInterval: 10000,
+  })
+
   const pillStyles = {
     root: {
       paddingTop: rem(6),
@@ -633,10 +646,8 @@ export default function DeviceDetailPage() {
             </Group>
 
             {(() => {
-              // Find the latest preflight_summary command
-              const latestPreflight = commandList.find(
-                (cmd) => cmd.type === 'one_off' && (cmd.payload as any)?.op === 'preflight_summary'
-              )
+              // Use the fetched detail (with output) when available; fall back to list item metadata
+              const latestPreflight = latestPreflightDetailQuery.data || latestPreflightFromList
 
               if (!latestPreflight) {
                 return (
