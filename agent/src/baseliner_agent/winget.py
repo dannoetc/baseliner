@@ -496,6 +496,9 @@ def winget_resolution_actionable_message(diag: WingetResolutionDiagnostics) -> s
     - Per-user WindowsApps alias under SYSTEM: suggests alternatives.
     - Generic failures: includes attempt summary and final_error if available.
     """
+    if diag.resolved_path:
+        return ""
+
     # Case 1: Configured path exists but is per-user WindowsApps under SYSTEM
     for attempt in diag.attempts:
         if attempt.source == "configured_path":

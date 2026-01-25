@@ -148,10 +148,11 @@ def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
     # Winget status
     winget_diag = resolve_winget_with_diagnostics()
     needs_bootstrap, _ = needs_winget_bootstrap(winget_diag)
+    actionable_message = winget_resolution_actionable_message(winget_diag) or None
     winget_info = {
         "available": winget_diag.resolved_path is not None,
         "needs_bootstrap": needs_bootstrap,
-        "actionable_message": winget_resolution_actionable_message(winget_diag),
+        "actionable_message": actionable_message,
         "resolution": winget_resolution_to_dict(winget_diag),
     }
 

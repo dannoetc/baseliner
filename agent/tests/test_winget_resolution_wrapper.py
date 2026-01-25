@@ -197,6 +197,18 @@ class TestWingetResolutionSummary:
 class TestWingetResolutionActionableMessage:
     """Test winget_resolution_actionable_message() helper."""
 
+    def test_message_empty_when_resolved(self):
+        """When resolved_path exists, actionable message should be empty."""
+        diag = WingetResolutionDiagnostics(
+            resolved_path="C:\\Program Files\\WindowsApps\\winget.exe",
+            attempts=[],
+            final_error=None,
+            system_context=False,
+            configured_path=None,
+        )
+        msg = winget_resolution_actionable_message(diag)
+        assert msg == ""
+
     def test_message_for_missing_configured_path(self):
         """Message clearly states configured path is missing."""
         attempt = WingetResolutionAttempt(
