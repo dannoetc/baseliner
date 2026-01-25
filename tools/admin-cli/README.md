@@ -42,6 +42,15 @@ baseliner-admin policies show baseliner-windows-core
 baseliner-admin policies show 00000000-0000-0000-0000-000000000000
 baseliner-admin policies upsert ./policies/baseliner-windows-core.json
 
+# Device commands
+baseliner-admin devices commands list <device-ref>
+baseliner-admin devices commands enqueue <device-ref> --type trigger_run
+baseliner-admin devices commands enqueue <device-ref> --type collect_diagnostics
+baseliner-admin devices commands enqueue <device-ref> --type preflight_summary
+baseliner-admin devices commands enqueue <device-ref> --type run_library_script --script-id <script-id> --params-json '{}'
+baseliner-admin devices commands cancel <command-id>
+baseliner-admin devices commands retry <command-id>
+
 # Experimental TUI (prompt-driven)
 baseliner-admin tui
 

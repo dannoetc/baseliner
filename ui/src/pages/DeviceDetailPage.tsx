@@ -13,6 +13,7 @@ import {
   DeviceCommandRecord,
 } from '../lib/adminApi'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
+import PreflightReportViewer from '../components/library/PreflightReportViewer'
 import { notifications } from '@mantine/notifications'
 
 import {
@@ -97,6 +98,14 @@ export default function DeviceDetailPage() {
   const enqueueDiagnostics = useMutation({
     mutationFn: () => enqueueDeviceCommand(tenantId!, deviceId!, { type: 'one_off', payload: { op: 'collect_diagnostics' } }),
     onSuccess: () => commandsQuery.refetch(),
+  })
+
+  const enqueuePreflight = useMutation({
+    mutationFn: () => enqueueDeviceCommand(tenantId!, deviceId!, { type: 'one_off', payload: { op: 'preflight_summary' } }),
+    onSuccess: (data: DeviceCommandRecord) => {
+      setSelectedCommandId(data?.id ?? null)
+      commandsQuery.refetch()
+    },
   })
 
   const cancelCommand = useMutation({
@@ -634,6 +643,15 @@ export default function DeviceDetailPage() {
                   size="xs"
                   variant="light"
                   disabled={!tenantId}
+                  loading={enqueuePreflight.isPending}
+                  onClick={() => enqueuePreflight.mutate()}
+                >
+                  Preflight Summary
+                </Button>
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!tenantId}
                   onClick={() => setRunScriptOpen(true)}
                 >
                   Run Library Script
@@ -742,7 +760,19 @@ export default function DeviceDetailPage() {
                   Output
                 </Text>
                 <Card withBorder padding="sm" radius="sm" mb="sm" bg="white">
-                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
+                  {selectedCommand.type === 'one_off' &&
+                  (selectedCommand.payload as any)?.op === 'preflight_summary' ? (
+                    (() => {
+                      try {
+                        const data = JSON.parse(selectedCommand.output || '{}')
+                        return <PreflightReportViewer data={data} rawJson={selectedCommand.output || '{}'} />
+                      } catch {
+                        return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
+                      }
+                    })()
+                  ) : (
+                    <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
+                  )}
                 </Card>
 
                 <Text fw={600} mb="xs">

@@ -781,7 +781,7 @@ def device_commands_enqueue(
     cmd_type: str = typer.Option(
         "trigger_run",
         "--type",
-        help="Command type: trigger_run | collect_diagnostics | run_library_script",
+        help="Command type: trigger_run | collect_diagnostics | preflight_summary | run_library_script",
     ),
     script_id: str | None = typer.Option(
         None, "--script-id", help="Script ID for run_library_script"
@@ -798,6 +798,8 @@ def device_commands_enqueue(
     payload: dict[str, Any]
     if cmd_type == "collect_diagnostics":
         payload = {"type": "one_off", "payload": {"op": "collect_diagnostics"}}
+    elif cmd_type == "preflight_summary":
+        payload = {"type": "one_off", "payload": {"op": "preflight_summary"}}
     elif cmd_type == "run_library_script":
         if not script_id:
             raise typer.BadParameter("--script-id is required for run_library_script")
