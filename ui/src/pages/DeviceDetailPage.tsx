@@ -658,16 +658,23 @@ export default function DeviceDetailPage() {
                   </Group>
 
                   {latestPreflight.status === 'succeeded' ? (
-                    <Card withBorder padding="sm" radius="sm" bg="white">
-                      {(() => {
-                        try {
-                          const data = JSON.parse(latestPreflight.output || '{}')
-                          return <PreflightReportViewer data={data} rawJson={latestPreflight.output || '{}'} />
-                        } catch {
-                          return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{latestPreflight.output || '(none)'}</pre>
-                        }
-                      })()}
-                    </Card>
+                    latestPreflight.output ? (
+                      <Card withBorder padding="sm" radius="sm" bg="white">
+                        {(() => {
+                          try {
+                            const data = JSON.parse(latestPreflight.output || '{}')
+                            return <PreflightReportViewer data={data} rawJson={latestPreflight.output || '{}'} />
+                          } catch (e) {
+                            console.error('Failed to parse preflight output:', e)
+                            return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{latestPreflight.output || '(none)'}</pre>
+                          }
+                        })()}
+                      </Card>
+                    ) : (
+                      <Text c="dimmed" fz={13}>
+                        Preflight command succeeded but no output data is available yet.
+                      </Text>
+                    )
                   ) : latestPreflight.status === 'failed' && latestPreflight.error ? (
                     <>
                       <Text fw={600} mb="xs" c="red">

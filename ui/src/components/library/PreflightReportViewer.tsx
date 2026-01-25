@@ -87,9 +87,15 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
         })
     }
 
-    const winget = data.winget || {}
-    const software = data.installed_software || {}
-    const network = data.network || {}
+    // Handle case where data might be nested under a "data" key or have been wrapped
+    const normalizedData: PreflightData = (data as any)?.data ?? data ?? {}
+    
+    // Debug log
+    console.debug('PreflightReportViewer data:', { raw: data, normalized: normalizedData })
+    
+    const winget = normalizedData.winget || {}
+    const software = normalizedData.installed_software || {}
+    const network = normalizedData.network || {}
 
     const filteredSoftware = (software.items || []).filter((item) => {
         if (!softwareSearch.trim()) return true
@@ -104,11 +110,33 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
     return (
         <Stack gap="md">
             {/* Metadata */}
-            {data.collected_at && (
+            {normalizedData.collected_at && (
                 <Text fz={12} c="dimmed">
-                    Collected: {new Date(data.collected_at).toLocaleString()}
+                    Collected: {new Date(normalizedData.collected_at).toLocaleString()}
                 </Text>
             )}
+
+            {/* Quick Summary */}
+            <Group gap="md" wrap="wrap">
+                {software.total_found !== undefined && (
+                    <Box>
+                        <Text fz={11} c="dimmed" tt="uppercase">Software Found</Text>
+                        <Text fw={700} fz={16}>{software.total_found}</Text>
+                    </Box>
+                )}
+                {network.adapters && (
+                    <Box>
+                        <Text fz={11} c="dimmed" tt="uppercase">Network Adapters</Text>
+                        <Text fw={700} fz={16}>{network.adapters.length}</Text>
+                    </Box>
+                )}
+                {winget.available !== undefined && (
+                    <Box>
+                        <Text fz={11} c="dimmed" tt="uppercase">Winget</Text>
+                        <Text fw={700} fz={16}>{winget.available ? '✓ Available' : '✗ Unavailable'}</Text>
+                    </Box>
+                )}
+            </Group>
 
             <Accordion variant="separated" radius="md">
                 {/* Winget Section */}
@@ -140,16 +168,32 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                                     <Text fz={13}>{winget.actionable_message}</Text>
                                 </Card>
                             )}
-                            <Group gap="xs">
-                                <Button
-                                    size="xs"
-                                    variant="light"
-                                    leftSection={<IconClipboard size={14} />}
-                                    onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
-                                >
-                                    Copy JSON
-                                </Button>
-                            </Group>
+                            {Object.keys(winget).length === 0 ? (
+                                <>
+                                    <Text c="dimmed" fz={13}>
+                                        No winget data available
+                                    </Text>
+                                    <Button
+                                        size="xs"
+                                        variant="light"
+                                        leftSection={<IconClipboard size={14} />}
+                                        onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
+                                    >
+                                        View Full Report JSON
+                                    </Button>
+                                </>
+                            ) : (
+                                <Group gap="xs">
+                                    <Button
+                                        size="xs"
+                                        variant="light"
+                                        leftSection={<IconClipboard size={14} />}
+                                        onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
+                                    >
+                                        Copy JSON
+                                    </Button>
+                                </Group>
+                            )}
                         </Stack>
                     </Accordion.Panel>
                 </Accordion.Item>
@@ -232,6 +276,11 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                                         </Text>
                                     )}
                                 </>
+                            )}
+                            {(!software.items || software.items.length === 0) && Object.keys(software).length === 0 && (
+                                <Text c="dimmed" fz={13}>
+                                    No software data available
+                                </Text>
                             )}
                         </Stack>
                     </Accordion.Panel>
@@ -396,12 +445,18 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                                     </Card>
                                 </Box>
                             )}
+
+                            {(!network.adapters || network.adapters.length === 0) && (!network.ip_addresses || network.ip_addresses.length === 0) && (!network.dns_servers || network.dns_servers.length === 0) && !network.raw_ipconfig && Object.keys(network).length === 0 && (
+                                <Text c="dimmed" fz={13}>
+                                    No network data available
+                                </Text>
+                            )}
                         </Stack>
                     </Accordion.Panel>
                 </Accordion.Item>
 
                 {/* Diagnostics Section */}
-                {data.diagnostics && (
+                {normalizedData.diagnostics && (
                     <Accordion.Item value="diagnostics">
                         <Accordion.Control>
                             <Text fw={600}>Agent Diagnostics</Text>
@@ -409,7 +464,7 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                         <Accordion.Panel>
                             <Card withBorder padding="sm" radius="sm" bg="gray.0">
                                 <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>
-                                    {JSON.stringify(data.diagnostics, null, 2)}
+                                    {JSON.stringify(normalizedData.diagnostics, null, 2)}
                                 </pre>
                             </Card>
                         </Accordion.Panel>
