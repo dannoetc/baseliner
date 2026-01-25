@@ -16,6 +16,9 @@ from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, TenantContext, Tena
 from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
+    DeviceCommand,
+    DeviceCommandStatus,
+    DeviceCommandType,
     DeviceGroup,
     DeviceGroupMembership,
     DeviceStatus,
@@ -269,6 +272,31 @@ def enroll(
                 last_used_at=now,
             )
         )
+
+        # Auto-enqueue preflight_summary command on first enrollment
+        try:
+            preflight_cmd = DeviceCommand(
+                tenant_id=tenant_id,
+                device_id=device.id,
+                type=DeviceCommandType.one_off,
+                payload={"op": "preflight_summary"},
+                status=DeviceCommandStatus.pending,
+                created_at=now,
+                expires_at=None,
+            )
+            scoped_db.add(preflight_cmd)
+            logger.info(
+                "Auto-enqueued preflight_summary command for device %s (id: %s)",
+                device.device_key,
+                device.id,
+            )
+        except Exception as e:
+            logger.error(
+                "Failed to auto-enqueue preflight_summary for device %s: %s",
+                device.device_key,
+                e,
+            )
+            # Best-effort: don't fail enrollment if preflight enqueue fails
 
     else:
         # Update metadata + rotate token.

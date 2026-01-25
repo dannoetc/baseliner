@@ -617,6 +617,79 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="tasks" pt="md">
+          {/* PREFLIGHT SUMMARY SECTION */}
+          <Card withBorder radius="md" shadow="sm" bg="gray.0" mb="lg">
+            <Group justify="space-between" align="flex-start" mb="sm">
+              <Text fw={800}>Preflight Summary</Text>
+              <Button
+                size="xs"
+                variant="light"
+                disabled={!tenantId}
+                loading={enqueuePreflight.isPending}
+                onClick={() => enqueuePreflight.mutate()}
+              >
+                Run Preflight Now
+              </Button>
+            </Group>
+
+            {(() => {
+              // Find the latest preflight_summary command
+              const latestPreflight = commandList.find(
+                (cmd) => cmd.type === 'one_off' && (cmd.payload as any)?.op === 'preflight_summary'
+              )
+
+              if (!latestPreflight) {
+                return (
+                  <Text c="dimmed" fz={13}>
+                    No preflight summary available yet. Click "Run Preflight Now" to collect one.
+                  </Text>
+                )
+              }
+
+              return (
+                <>
+                  <Group gap="sm" mb="sm">
+                    <Badge styles={pillStyles} color={commandStatusColor(latestPreflight.status)} variant="filled">
+                      {latestPreflight.status}
+                    </Badge>
+                    <Text fz={12} c="dimmed">
+                      {latestPreflight.created_at ? new Date(latestPreflight.created_at).toLocaleString() : '—'}
+                    </Text>
+                  </Group>
+
+                  {latestPreflight.status === 'succeeded' ? (
+                    <Card withBorder padding="sm" radius="sm" bg="white">
+                      {(() => {
+                        try {
+                          const data = JSON.parse(latestPreflight.output || '{}')
+                          return <PreflightReportViewer data={data} rawJson={latestPreflight.output || '{}'} />
+                        } catch {
+                          return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{latestPreflight.output || '(none)'}</pre>
+                        }
+                      })()}
+                    </Card>
+                  ) : latestPreflight.status === 'failed' && latestPreflight.error ? (
+                    <>
+                      <Text fw={600} mb="xs" c="red">
+                        Error
+                      </Text>
+                      <Card withBorder padding="sm" radius="sm" bg="white">
+                        <pre style={{ whiteSpace: 'pre-wrap', margin: 0, color: '#d73937' }}>
+                          {latestPreflight.error}
+                        </pre>
+                      </Card>
+                    </>
+                  ) : (
+                    <Text c="dimmed" fz={13}>
+                      Preflight command is {latestPreflight.status}…
+                    </Text>
+                  )}
+                </>
+              )
+            })()}
+          </Card>
+
+          {/* COMMANDS SECTION (existing) */}
           <Card withBorder radius="md" shadow="sm" bg="gray.0">
             <Group justify="space-between" mb="sm">
               <Text fw={800}>Commands</Text>

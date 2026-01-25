@@ -10,7 +10,7 @@ from baseliner_server.api.ops import get_readiness_session
 from baseliner_server.core.config import settings
 from baseliner_server.core.crypto import decrypt_secret
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
-from baseliner_server.db.models import AdminKey, AdminScope, EnrollToken, Tenant
+from baseliner_server.db.models import AdminKey, AdminScope, Device, EnrollToken, Tenant
 from baseliner_server.main import app
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -395,3 +395,124 @@ def test_bulk_secret_rotation(db_engine):
     finally:
         settings.bulk_secret_key = previous_key
         app.dependency_overrides.clear()
+
+def test_enroll_auto_enqueues_preflight_on_first_enrollment(client: TestClient, db):
+    """Test that preflight_summary command is auto-enqueued on first enrollment."""
+    from baseliner_server.db.models import DeviceCommand, DeviceCommandStatus, DeviceCommandType
+
+    ensure_default_tenant(db)
+
+    # Create an enroll token
+    payload = {
+        "note": "test token",
+    }
+    resp = client.post(
+        "/api/v1/admin/enroll-tokens",
+        headers={},
+        json=payload,
+    )
+    assert resp.status_code == 200, resp.text
+    token_resp = resp.json()
+    enroll_token = token_resp["token"]
+
+    # Enroll a new device
+    device_key = f"device-{uuid.uuid4().hex[:8]}"
+    enroll_payload = {
+        "enroll_token": enroll_token,
+        "device_key": device_key,
+        "hostname": "test-host",
+        "os": "windows",
+        "os_version": "10",
+        "arch": "x64",
+        "agent_version": "1.0.0",
+        "tags": {"env": "test"},
+    }
+    enroll_resp = client.post("/api/v1/enroll", json=enroll_payload)
+    assert enroll_resp.status_code == 200, enroll_resp.text
+    device_id = uuid.UUID(enroll_resp.json()["device_id"])
+
+    # Verify preflight command was enqueued
+    db.refresh(db.query(Device).filter_by(id=device_id).one())
+    cmds = db.query(DeviceCommand).filter_by(
+        device_id=device_id,
+        type=DeviceCommandType.one_off,
+    ).all()
+    assert len(cmds) == 1, f"Expected 1 preflight command, got {len(cmds)}"
+    cmd = cmds[0]
+    assert cmd.type == DeviceCommandType.one_off
+    assert cmd.payload == {"op": "preflight_summary"}
+    assert cmd.status == DeviceCommandStatus.pending
+    assert cmd.expires_at is None
+
+
+def test_enroll_no_duplicate_preflight_on_re_enrollment(client: TestClient, db):
+    """Test that preflight_summary is NOT enqueued on re-enrollment."""
+    from baseliner_server.db.models import DeviceCommand, DeviceCommandStatus, DeviceCommandType
+
+    ensure_default_tenant(db)
+
+    # Set bulk secret key for this test
+    previous_key = settings.bulk_secret_key
+    settings.bulk_secret_key = Fernet.generate_key().decode("utf-8")
+
+    try:
+        # Create an enroll token (bulk so we can re-use it)
+        payload = {
+            "kind": "bulk",
+            "max_uses": 10,
+            "note": "test bulk token",
+        }
+        resp = client.post(
+            "/api/v1/admin/enroll-tokens",
+            headers={},
+            json=payload,
+        )
+        assert resp.status_code == 200, resp.text
+        token_resp = resp.json()
+        enroll_token_raw = token_resp["token"]
+        bulk_secret = token_resp["bulk_secret"]
+
+        device_key = f"device-{uuid.uuid4().hex[:8]}"
+
+        # First enrollment
+        signature = hmac.new(
+            bulk_secret.encode("utf-8"), device_key.encode("utf-8"), hashlib.sha256
+        ).hexdigest()
+        token_derived = f"{token_resp['token_id']}.{signature}"
+
+        enroll_payload = {
+            "enroll_token": token_derived,
+            "device_key": device_key,
+            "hostname": "test-host",
+            "os": "windows",
+            "os_version": "10",
+            "arch": "x64",
+            "agent_version": "1.0.0",
+            "tags": {},
+        }
+        enroll_resp1 = client.post("/api/v1/enroll", json=enroll_payload)
+        assert enroll_resp1.status_code == 200, enroll_resp1.text
+        device_id = uuid.UUID(enroll_resp1.json()["device_id"])
+
+        # Verify 1 preflight command was enqueued
+        cmds = db.query(DeviceCommand).filter_by(
+            device_id=device_id,
+            type=DeviceCommandType.one_off,
+        ).all()
+        assert len(cmds) == 1
+
+        # Re-enroll the same device
+        enroll_resp2 = client.post("/api/v1/enroll", json=enroll_payload)
+        assert enroll_resp2.status_code == 200, enroll_resp2.text
+        assert uuid.UUID(enroll_resp2.json()["device_id"]) == device_id
+
+        # Verify still only 1 preflight command (no duplicate)
+        cmds_after_re_enroll = db.query(DeviceCommand).filter_by(
+            device_id=device_id,
+            type=DeviceCommandType.one_off,
+        ).all()
+        assert len(cmds_after_re_enroll) == 1, (
+            f"Expected 1 preflight command after re-enrollment, got {len(cmds_after_re_enroll)}"
+        )
+    finally:
+        settings.bulk_secret_key = previous_key
