@@ -59,6 +59,7 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
     """
     Serialize payload to JSON while ensuring output stays under limit.
     Progressively shrinks large collections to maintain valid JSON.
+    Prioritizes: diagnostics > winget > network > installed_software
     """
 
     def _try_dump() -> tuple[str, int]:
@@ -69,19 +70,26 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
     if size <= limit_bytes:
         return s
 
-    # Strategy 1: Reduce installed_software.items
+    # Strategy 1: Aggressively reduce installed_software.items (largest section)
     if "installed_software" in payload and isinstance(payload["installed_software"], dict):
         sw = payload["installed_software"]
         if "items" in sw and isinstance(sw["items"], list) and len(sw["items"]) > 0:
-            for target in [100, 50, 20, 5, 0]:
+            for target in [50, 20, 10, 5, 2, 0]:
                 sw["items"] = sw["items"][:target]
                 sw["truncated"] = True
                 sw["returned"] = len(sw["items"])
                 s, size = _try_dump()
                 if size <= limit_bytes:
                     return s
+    
+    # Strategy 2: Drop entire installed_software section if still too big
+    if "installed_software" in payload:
+        payload.pop("installed_software", None)
+        s, size = _try_dump()
+        if size <= limit_bytes:
+            return s
 
-    # Strategy 2: Reduce winget.resolution.attempts
+    # Strategy 3: Reduce winget.resolution.attempts
     if "winget" in payload and isinstance(payload["winget"], dict):
         wg = payload["winget"]
         if "resolution" in wg and isinstance(wg["resolution"], dict):
@@ -98,7 +106,7 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
                 if size <= limit_bytes:
                     return s
 
-    # Strategy 3: Drop raw_ipconfig from network
+    # Strategy 4: Drop raw_ipconfig from network
     if "network" in payload and isinstance(payload["network"], dict):
         net = payload["network"]
         if "raw_ipconfig" in net:
