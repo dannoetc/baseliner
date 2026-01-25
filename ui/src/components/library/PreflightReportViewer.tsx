@@ -89,10 +89,10 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
 
     // Handle case where data might be nested under a "data" key or have been wrapped
     const normalizedData: PreflightData = (data as any)?.data ?? data ?? {}
-    
+
     // Debug log
     console.debug('PreflightReportViewer data:', { raw: data, normalized: normalizedData })
-    
+
     const winget = normalizedData.winget || {}
     const software = normalizedData.installed_software || {}
     const network = normalizedData.network || {}
