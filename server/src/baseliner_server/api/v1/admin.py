@@ -3697,7 +3697,10 @@ def rotate_enroll_token_secret(
 # ---------------------------------------------------------------------------
 
 
-_API_OUTPUT_MAX_BYTES = 4096
+# Allow larger command outputs so rich payloads (e.g., preflight summary) are not
+# truncated at the API layer. The agent already keeps outputs under 64KB, so
+# mirror that limit here to preserve full content for the UI/CLI.
+_API_OUTPUT_MAX_BYTES = 64 * 1024
 
 
 def _truncate_text(value: str | None, *, limit_bytes: int | None = None) -> str | None:
