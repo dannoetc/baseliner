@@ -761,7 +761,7 @@ export default function DeviceDetailPage() {
                 </Text>
                 <Card withBorder padding="sm" radius="sm" mb="sm" bg="white">
                   {selectedCommand.type === 'one_off' &&
-                  (selectedCommand.payload as any)?.op === 'preflight_summary' ? (
+                    (selectedCommand.payload as any)?.op === 'preflight_summary' ? (
                     (() => {
                       try {
                         const data = JSON.parse(selectedCommand.output || '{}')
