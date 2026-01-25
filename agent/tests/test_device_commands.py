@@ -286,7 +286,7 @@ def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path
     )
 
     # Mock winget resolution
-    from baseliner_agent.winget import WingetResolutionDiagnostics, WingetResolutionAttempt
+    from baseliner_agent.winget import WingetResolutionAttempt, WingetResolutionDiagnostics
 
     fake_diag = WingetResolutionDiagnostics(
         resolved_path="C:\\winget.exe",
@@ -388,7 +388,7 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
         calls=[],
     )
 
-    from baseliner_agent.winget import WingetResolutionDiagnostics, WingetResolutionAttempt
+    from baseliner_agent.winget import WingetResolutionAttempt, WingetResolutionDiagnostics
 
     fake_diag = WingetResolutionDiagnostics(
         resolved_path="C:\\winget.exe",
