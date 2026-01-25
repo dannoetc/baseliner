@@ -105,6 +105,16 @@ Explainability strategy:
 Device command queueing:
 
 - `POST /api/v1/admin/tenants/{tenant_id}/devices/{device_id}/commands`
+- `GET /api/v1/admin/tenants/{tenant_id}/devices/{device_id}/commands` — list commands (optional `status`, `limit`, `offset`; newest first)
+- `GET /api/v1/admin/tenants/{tenant_id}/device-commands/{command_id}` — get command detail (includes output/error, truncated safely)
+- `POST /api/v1/admin/tenants/{tenant_id}/device-commands/{command_id}/cancel` — idempotent cancel (pending/leased → canceled)
+- `POST /api/v1/admin/tenants/{tenant_id}/device-commands/{command_id}/retry` — retry failed/expired/canceled by enqueueing a new pending command
+
+Supported command types:
+
+- `trigger_run`
+- `one_off` (e.g., `{ "op": "collect_diagnostics" }`)
+- `run_library_script` — payload shape `{ "script_id": "<string>", "params": { ...optional... } }`
 
 ### Policies + assignments
 
