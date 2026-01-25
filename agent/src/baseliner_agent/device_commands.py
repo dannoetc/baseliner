@@ -5,9 +5,17 @@ import uuid
 from typing import Any, Callable
 
 from .http_client import ApiClient
+from .network_inventory import get_network_info
 from .powershell import run_ps
 from .reporting import utcnow_iso
+from .software_inventory import get_installed_software
 from .state import AgentState
+from .winget import (
+    resolve_winget_with_diagnostics,
+    winget_resolution_actionable_message,
+    winget_resolution_to_dict,
+)
+from .winget_bootstrap import needs_winget_bootstrap
 
 # Keep in sync with server-side max_output_bytes/defaults.
 _MAX_TEXT_BYTES = 64 * 1024
@@ -44,6 +52,109 @@ def _collect_diagnostics(state: AgentState) -> dict[str, Any]:
         "heartbeat_interval_seconds": state.heartbeat_interval_seconds,
         "next_apply_due_at": state.next_apply_due_at,
         "next_heartbeat_due_at": state.next_heartbeat_due_at,
+    }
+
+
+def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT_BYTES) -> str:
+    """
+    Serialize payload to JSON while ensuring output stays under limit.
+    Progressively shrinks large collections to maintain valid JSON.
+    """
+    def _try_dump() -> tuple[str, int]:
+        s = json.dumps(payload, sort_keys=True)
+        return s, len(s.encode("utf-8", errors="replace"))
+
+    s, size = _try_dump()
+    if size <= limit_bytes:
+        return s
+
+    # Strategy 1: Reduce installed_software.items
+    if "installed_software" in payload and isinstance(payload["installed_software"], dict):
+        sw = payload["installed_software"]
+        if "items" in sw and isinstance(sw["items"], list) and len(sw["items"]) > 0:
+            for target in [100, 50, 20, 5, 0]:
+                sw["items"] = sw["items"][:target]
+                sw["truncated"] = True
+                sw["returned"] = len(sw["items"])
+                s, size = _try_dump()
+                if size <= limit_bytes:
+                    return s
+
+    # Strategy 2: Reduce winget.resolution.attempts
+    if "winget" in payload and isinstance(payload["winget"], dict):
+        wg = payload["winget"]
+        if "resolution" in wg and isinstance(wg["resolution"], dict):
+            res = wg["resolution"]
+            if "attempts" in res and isinstance(res["attempts"], list) and len(res["attempts"]) > 1:
+                res["attempts"] = res["attempts"][:1]
+                s, size = _try_dump()
+                if size <= limit_bytes:
+                    return s
+            # Remove scan_details if still too big
+            if "scan_details" in res:
+                res.pop("scan_details", None)
+                s, size = _try_dump()
+                if size <= limit_bytes:
+                    return s
+
+    # Strategy 3: Drop raw_ipconfig from network
+    if "network" in payload and isinstance(payload["network"], dict):
+        net = payload["network"]
+        if "raw_ipconfig" in net:
+            net.pop("raw_ipconfig", None)
+            s, size = _try_dump()
+            if size <= limit_bytes:
+                return s
+        # Reduce adapters/ips/dns
+        for key in ["adapters", "ip_addresses", "dns_servers"]:
+            if key in net and isinstance(net[key], list) and len(net[key]) > 5:
+                net[key] = net[key][:5]
+                s, size = _try_dump()
+                if size <= limit_bytes:
+                    return s
+
+    # Final fallback: return minimal error payload
+    return json.dumps({
+        "error": "preflight_summary too large",
+        "note": "truncated to fit size limit",
+        "collected_at": payload.get("collected_at"),
+        "diagnostics": {
+            "device_id": payload.get("diagnostics", {}).get("device_id"),
+            "agent_version": payload.get("diagnostics", {}).get("agent_version"),
+        },
+    }, sort_keys=True)
+
+
+def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
+    """
+    Collect a comprehensive preflight snapshot for MSP onboarding.
+    Includes diagnostics, winget status, installed software, and network info.
+    """
+    collected_at = utcnow_iso()
+    diagnostics = _collect_diagnostics(state)
+
+    # Winget status
+    winget_diag = resolve_winget_with_diagnostics()
+    needs_bootstrap, _ = needs_winget_bootstrap(winget_diag)
+    winget_info = {
+        "available": winget_diag.resolved_path is not None,
+        "needs_bootstrap": needs_bootstrap,
+        "actionable_message": winget_resolution_actionable_message(winget_diag),
+        "resolution": winget_resolution_to_dict(winget_diag),
+    }
+
+    # Installed software inventory
+    installed_software = get_installed_software(max_items=200)
+
+    # Network inventory
+    network = get_network_info(max_items=50)
+
+    return {
+        "collected_at": collected_at,
+        "diagnostics": diagnostics,
+        "winget": winget_info,
+        "installed_software": installed_software,
+        "network": network,
     }
 
 
@@ -149,6 +260,9 @@ def process_device_commands_once(
             if op == "collect_diagnostics":
                 diag = _collect_diagnostics(state)
                 output = json.dumps(diag, sort_keys=True)
+            elif op == "preflight_summary":
+                preflight = _collect_preflight_summary(state)
+                output = _dump_json_under_limit(preflight)
             else:
                 raise RuntimeError(f"Unsupported one_off op: {op!r}")
         elif ctype == "run_library_script":

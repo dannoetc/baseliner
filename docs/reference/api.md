@@ -112,8 +112,10 @@ Device command queueing:
 
 Supported command types:
 
-- `trigger_run`
-- `one_off` (e.g., `{ "op": "collect_diagnostics" }`)
+- `trigger_run` — triggers an immediate agent run (policy evaluation)
+- `one_off` — one-off operations:
+  - `{ "op": "collect_diagnostics" }` — collect agent state snapshot
+  - `{ "op": "preflight_summary" }` — comprehensive MSP onboarding snapshot (includes diagnostics, winget status, installed software inventory, network info)
 - `run_library_script` — payload shape `{ "script_id": "<string>", "params": { ...optional... } }`
 
 ### Policies + assignments
