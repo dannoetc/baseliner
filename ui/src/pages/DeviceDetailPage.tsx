@@ -9,8 +9,11 @@ import {
   enqueueDeviceCommand,
   cancelDeviceCommand,
   retryDeviceCommand,
+  enqueueRunLibraryScript,
   DeviceCommandRecord,
 } from '../lib/adminApi'
+import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
+import { notifications } from '@mantine/notifications'
 
 import {
   Group,
@@ -64,6 +67,7 @@ export default function DeviceDetailPage() {
   const tenantId = session?.tenantId
 
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null)
+  const [runScriptOpen, setRunScriptOpen] = useState(false)
 
   const commandsQuery = useQuery({
     queryKey: ['deviceCommands', tenantId, deviceId],
@@ -110,6 +114,23 @@ export default function DeviceDetailPage() {
       commandsQuery.refetch()
     },
   })
+
+  const handleRunScript = async (scriptId: string, params: Record<string, any>) => {
+    if (!tenantId || !deviceId) return
+    try {
+      await enqueueRunLibraryScript(tenantId, [deviceId], scriptId, params)
+      setRunScriptOpen(false)
+      commandsQuery.refetch()
+      notifications.show({ title: 'Success', message: 'Script queued for device.' })
+    } catch (err: any) {
+      notifications.show({
+        title: 'Failed to enqueue script',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+      throw err
+    }
+  }
 
   // If backend wraps in { detail: ... }, normalize here
   const data: any = (q.data as any)?.detail ?? q.data
@@ -609,6 +630,14 @@ export default function DeviceDetailPage() {
                 >
                   Collect Diagnostics
                 </Button>
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!tenantId}
+                  onClick={() => setRunScriptOpen(true)}
+                >
+                  Run Library Script
+                </Button>
               </Group>
             </Group>
 
@@ -773,6 +802,13 @@ export default function DeviceDetailPage() {
           <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.last_run_items, null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>
+
+      <RunLibraryScriptModal
+        opened={runScriptOpen}
+        onClose={() => setRunScriptOpen(false)}
+        onSubmit={handleRunScript}
+        deviceCount={1}
+      />
     </Stack>
   )
 }

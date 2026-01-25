@@ -360,8 +360,8 @@ export async function listAdminKeys(tenantId: string): Promise<AdminKeySummary[]
     const scopes = Array.isArray(item.scopes)
       ? item.scopes
       : item.scope
-      ? [item.scope]
-      : [];
+        ? [item.scope]
+        : [];
     return { ...item, scopes };
   });
 }
@@ -588,6 +588,29 @@ export async function retryDeviceCommand(
   return apiFetch(
     `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}/retry`,
     withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function enqueueRunLibraryScript(
+  tenantId: string,
+  deviceIds: string[],
+  scriptId: string,
+  params?: Record<string, any>
+): Promise<DeviceCommandRecord[]> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!deviceIds.length) throw new Error("deviceIds required");
+  if (!scriptId) throw new Error("scriptId is required");
+
+  return Promise.all(
+    deviceIds.map((deviceId) =>
+      enqueueDeviceCommand(tenantId, deviceId, {
+        type: "run_library_script",
+        payload: {
+          script_id: scriptId,
+          params: params ?? {},
+        },
+      })
+    )
   );
 }
 

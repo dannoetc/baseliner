@@ -25,6 +25,7 @@ import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
 import { Link } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
+import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
 export default function DevicesPage() {
   const [q, setQ] = useState('')
   const [debouncedQ] = useDebouncedValue(q, 300)
@@ -36,6 +37,7 @@ export default function DevicesPage() {
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false)
   const [moveGroupOpen, setMoveGroupOpen] = useState(false)
   const [addDeviceOpen, setAddDeviceOpen] = useState(false)
+  const [runScriptOpen, setRunScriptOpen] = useState(false)
   const [policyId, setPolicyId] = useState<string | null>(null)
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null)
   const [bundleTokenKind, setBundleTokenKind] = useState<'single' | 'bulk'>('single')
@@ -283,6 +285,18 @@ export default function DevicesPage() {
     }
   }
 
+  const handleRunScript = async (scriptId: string, params: Record<string, any>) => {
+    if (!tenantId) {
+      notifications.show({ title: 'Tenant required', message: 'Select a tenant first.' })
+      return
+    }
+    await runBulkAction(
+      () => adminApi.enqueueRunLibraryScript(tenantId, selectedIds, scriptId, params),
+      `Script queued for ${selectedIds.length} device(s).`
+    )
+    setRunScriptOpen(false)
+  }
+
   return (
     <Stack gap="lg">
       <Modal opened={assignPolicyOpen} onClose={() => setAssignPolicyOpen(false)} title="Assign policy" centered>
@@ -421,6 +435,14 @@ export default function DevicesPage() {
           </Card>
         </Stack>
       </Modal>
+
+      <RunLibraryScriptModal
+        opened={runScriptOpen}
+        onClose={() => setRunScriptOpen(false)}
+        onSubmit={handleRunScript}
+        deviceCount={selectedIds.length}
+      />
+
       {/* (A) PAGE HEADER */}
       <Group justify="space-between" align="flex-end" wrap="nowrap">
         <Box>
@@ -457,6 +479,10 @@ export default function DevicesPage() {
 
               <Menu.Item onClick={() => setMoveGroupOpen(true)} disabled={!tenantId || deviceGroups.length === 0}>
                 Move to group
+              </Menu.Item>
+
+              <Menu.Item onClick={() => setRunScriptOpen(true)}>
+                Run library script
               </Menu.Item>
 
               <Menu.Item
