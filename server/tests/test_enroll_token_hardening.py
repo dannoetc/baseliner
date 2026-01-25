@@ -452,7 +452,7 @@ def test_enroll_auto_enqueues_preflight_on_first_enrollment(client: TestClient, 
 
 def test_enroll_no_duplicate_preflight_on_re_enrollment(client: TestClient, db):
     """Test that preflight_summary is NOT enqueued on re-enrollment."""
-    from baseliner_server.db.models import DeviceCommand, DeviceCommandStatus, DeviceCommandType
+    from baseliner_server.db.models import DeviceCommand, DeviceCommandType
 
     ensure_default_tenant(db)
 
@@ -474,7 +474,6 @@ def test_enroll_no_duplicate_preflight_on_re_enrollment(client: TestClient, db):
         )
         assert resp.status_code == 200, resp.text
         token_resp = resp.json()
-        enroll_token_raw = token_resp["token"]
         bulk_secret = token_resp["bulk_secret"]
 
         device_key = f"device-{uuid.uuid4().hex[:8]}"
