@@ -55,6 +55,41 @@ function coerceStringArray(value: unknown): string[] {
   return []
 }
 
+export function parseCommandOutput(rawOutput: unknown) {
+  if (rawOutput === null || rawOutput === undefined) {
+    return { parsed: null as any, rawJson: '' }
+  }
+
+  if (typeof rawOutput === 'string') {
+    const text = rawOutput.trim()
+    if (!text) return { parsed: null as any, rawJson: '' }
+    try {
+      const firstParse = JSON.parse(text)
+      if (typeof firstParse === 'string') {
+        try {
+          const secondParse = JSON.parse(firstParse)
+          return { parsed: secondParse, rawJson: firstParse }
+        } catch {
+          return { parsed: firstParse, rawJson: text }
+        }
+      }
+      return { parsed: firstParse, rawJson: text }
+    } catch {
+      return { parsed: null as any, rawJson: text }
+    }
+  }
+
+  if (typeof rawOutput === 'object') {
+    try {
+      return { parsed: rawOutput, rawJson: JSON.stringify(rawOutput) }
+    } catch {
+      return { parsed: rawOutput, rawJson: String(rawOutput) }
+    }
+  }
+
+  return { parsed: null as any, rawJson: String(rawOutput) }
+}
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
 
@@ -648,6 +683,10 @@ export default function DeviceDetailPage() {
             {(() => {
               // Use the fetched detail (with output) when available; fall back to list item metadata
               const latestPreflight = latestPreflightDetailQuery.data || latestPreflightFromList
+              const latestPreflightStatus = String(latestPreflight?.status || '').toLowerCase()
+              const { parsed: preflightParsed, rawJson: preflightRawJson } = parseCommandOutput(
+                latestPreflight?.output
+              )
 
               if (!latestPreflight) {
                 return (
@@ -668,25 +707,21 @@ export default function DeviceDetailPage() {
                     </Text>
                   </Group>
 
-                  {latestPreflight.status === 'succeeded' ? (
-                    latestPreflight.output ? (
+                  {latestPreflightStatus === 'succeeded' ? (
+                    preflightParsed || preflightRawJson ? (
                       <Card withBorder padding="sm" radius="sm" bg="white">
-                        {(() => {
-                          try {
-                            const data = JSON.parse(latestPreflight.output || '{}')
-                            return <PreflightReportViewer data={data} rawJson={latestPreflight.output || '{}'} />
-                          } catch (e) {
-                            console.error('Failed to parse preflight output:', e)
-                            return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{latestPreflight.output || '(none)'}</pre>
-                          }
-                        })()}
+                        {preflightParsed ? (
+                          <PreflightReportViewer data={preflightParsed} rawJson={preflightRawJson || '{}'} />
+                        ) : (
+                          <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{preflightRawJson || '(none)'}</pre>
+                        )}
                       </Card>
                     ) : (
                       <Text c="dimmed" fz={13}>
                         Preflight command succeeded but no output data is available yet.
                       </Text>
                     )
-                  ) : latestPreflight.status === 'failed' && latestPreflight.error ? (
+                  ) : latestPreflightStatus === 'failed' && latestPreflight.error ? (
                     <>
                       <Text fw={600} mb="xs" c="red">
                         Error
@@ -851,20 +886,19 @@ export default function DeviceDetailPage() {
                   Output
                 </Text>
                 <Card withBorder padding="sm" radius="sm" mb="sm" bg="white">
-                  {selectedCommand.type === 'one_off' &&
-                    (selectedCommand.payload as any)?.op === 'preflight_summary' ? (
-                    (() => {
-                      try {
-                        const data = JSON.parse(selectedCommand.output || '{}')
-                        return <PreflightReportViewer data={data} rawJson={selectedCommand.output || '{}'} />
-                      } catch {
-                        return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
-                      }
-                    })()
-                  ) : (
-                    <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
-                  )}
-                </Card>
+              {selectedCommand.type === 'one_off' &&
+                  (selectedCommand.payload as any)?.op === 'preflight_summary' ? (
+                  (() => {
+                    const { parsed, rawJson } = parseCommandOutput(selectedCommand.output)
+                    if (parsed) {
+                      return <PreflightReportViewer data={parsed} rawJson={rawJson || '{}'} />
+                    }
+                    return <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{rawJson || '(none)'}</pre>
+                  })()
+                ) : (
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0 }}>{selectedCommand.output || '(none)'}</pre>
+                )}
+              </Card>
 
                 <Text fw={600} mb="xs">
                   Error
