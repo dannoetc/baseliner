@@ -81,7 +81,7 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
                 s, size = _try_dump()
                 if size <= limit_bytes:
                     return s
-    
+
     # Strategy 2: Drop entire installed_software section if still too big
     if "installed_software" in payload:
         payload.pop("installed_software", None)
