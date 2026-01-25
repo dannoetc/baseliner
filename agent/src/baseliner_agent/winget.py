@@ -567,17 +567,30 @@ _MSSTORE_GEO_ERROR_RE = re.compile(
     r"msstore.*requires.*2-letter geographic region", re.IGNORECASE | re.DOTALL
 )
 
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
-_GetUserGeoName = getattr(_kernel32, "GetUserGeoName", None)
-_SetUserGeoName = getattr(_kernel32, "SetUserGeoName", None)
+_kernel32 = None
+_GetUserGeoName = None
+_SetUserGeoName = None
 
-if _GetUserGeoName:
-    _GetUserGeoName.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
-    _GetUserGeoName.restype = ctypes.c_int
+# Only load WinDLL on Windows; skip on other platforms for CI compatibility
+if os.name == "nt":
+    try:
+        _kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+        _GetUserGeoName = getattr(_kernel32, "GetUserGeoName", None)
+        _SetUserGeoName = getattr(_kernel32, "SetUserGeoName", None)
 
-if _SetUserGeoName:
-    _SetUserGeoName.argtypes = [ctypes.c_wchar_p]
-    _SetUserGeoName.restype = ctypes.c_int  # BOOL
+        if _GetUserGeoName:
+            _GetUserGeoName.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+            _GetUserGeoName.restype = ctypes.c_int
+
+        if _SetUserGeoName:
+            _SetUserGeoName.argtypes = [ctypes.c_wchar_p]
+            _SetUserGeoName.restype = ctypes.c_int  # BOOL
+    except Exception:
+        # If WinDLL fails to load, set all to None and continue
+        pass
+else:
+    _GetUserGeoName = None
+    _SetUserGeoName = None
 
 
 def _decode(b: bytes) -> str:
