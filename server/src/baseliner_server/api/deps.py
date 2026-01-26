@@ -3,8 +3,7 @@ import hmac
 import secrets
 import uuid
 from datetime import datetime, timezone
-from typing import Generator, Optional
-from typing import Any
+from typing import Any, Generator, Optional
 
 from fastapi import Cookie, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import or_, select
