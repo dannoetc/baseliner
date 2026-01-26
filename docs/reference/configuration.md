@@ -49,6 +49,7 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 - `OIDC_ENABLED`
 - `OIDC_REQUIRED_FOR_ADMIN`
 - `ALLOW_ADMIN_KEYS_WITH_OIDC`
+- `ALLOW_OIDC_ADMIN_KEY_FALLBACK`
 - `OIDC_ISSUER`
 - `OIDC_AUDIENCE`
 - `OIDC_JWKS_URL`
@@ -56,6 +57,8 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 - `OIDC_TENANT_HEADER` (default `X-Baseliner-Tenant`)
 - `OIDC_JWKS_CACHE_SECONDS`
 - `OIDC_CLOCK_SKEW_SECONDS`
+- `OIDC_SUPERADMIN_GROUPS` (optional, comma-separated group names that grant superadmin)
+- `OIDC_SUPERADMIN_CLAIM` (optional, dot-path claim to treat as superadmin signal; e.g. `realm_access.roles`)
 
 ### Tooling convenience
 

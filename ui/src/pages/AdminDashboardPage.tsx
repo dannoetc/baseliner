@@ -609,13 +609,17 @@ function GlobalOidcPanel() {
               label="JWKS cache seconds"
               min={0}
               value={jwksCacheSeconds}
-              onChange={setJwksCacheSeconds}
+              onChange={(value) =>
+                setJwksCacheSeconds(value === "" ? "" : Number(value))
+              }
             />
             <NumberInput
               label="Clock skew seconds"
               min={0}
               value={clockSkewSeconds}
-              onChange={setClockSkewSeconds}
+              onChange={(value) =>
+                setClockSkewSeconds(value === "" ? "" : Number(value))
+              }
             />
           </Group>
 
