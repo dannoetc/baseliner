@@ -805,9 +805,11 @@ def require_admin_scope(required: AdminScope):
     return _dep
 
 
-def require_admin_actor(principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal)) -> str:
+def require_admin_actor(
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+) -> str:
     """Validate admin authentication and return a stable actor id for auditing.
-    
+
     Returns either the admin key hash (for key-based auth) or the user ID (for OIDC auth).
     """
     if not isinstance(principal, AdminPrincipal):
@@ -815,7 +817,7 @@ def require_admin_actor(principal: AdminPrincipal | UserPrincipal | ServiceKeyPr
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin authentication required",
         )
-    
+
     if principal.admin_key:
         return principal.admin_key.key_hash
     elif principal.user_id:
