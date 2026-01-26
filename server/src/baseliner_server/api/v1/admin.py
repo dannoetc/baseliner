@@ -1248,6 +1248,17 @@ def _get_policy_or_404(db: Session, tenant: Tenant, policy_id: uuid.UUID) -> Pol
     return policy
 
 
+def _invalidate_device_policies(db: Session, device_ids: list[uuid.UUID]) -> None:
+    """Mark devices' effective policies as invalidated (stale), so they recalculate on next fetch."""
+    if not device_ids:
+        return
+    now = datetime.now(timezone.utc)
+    db.execute(
+        select(Device).where(Device.id.in_(device_ids)).update({Device.policy_invalidated_at: now}, synchronize_session=False)
+    )
+    db.commit()
+
+
 def _device_group_memberships(
     db: Session, tenant: Tenant, group: DeviceGroup, include_unmatched: bool = False
 ) -> list[DeviceGroupMembership]:
@@ -1366,6 +1377,12 @@ def _add_device_group_memberships(
     db.commit()
     for membership in created:
         db.refresh(membership)
+
+    # Invalidate effective policies for the newly added devices so they recalculate
+    # and pick up any assignments targeting this group
+    if created:
+        device_ids_to_invalidate = [m.device_id for m in created]
+        _invalidate_device_policies(db, device_ids_to_invalidate)
 
     return created
 
@@ -1853,6 +1870,14 @@ def upsert_device_group_policy_assignment(
         )
 
     db.refresh(assignment)
+
+    # Invalidate policies for all devices in this group so they recalculate
+    # and pick up the new/updated assignment
+    group_memberships = _device_group_memberships(db, tenant, group)
+    if group_memberships:
+        device_ids = [m.device_id for m in group_memberships]
+        _invalidate_device_policies(db, device_ids)
+
     return GroupPolicyAssignmentOut(
         id=str(assignment.id),
         tenant_id=str(assignment.tenant_id),
@@ -1894,6 +1919,13 @@ def remove_device_group_policy_assignment(
         assignment.updated_at = utcnow()
         db.add(assignment)
         db.commit()
+
+        # Invalidate policies for all devices in this group so they recalculate
+        # without the removed assignment
+        group_memberships = _device_group_memberships(db, tenant, group)
+        if group_memberships:
+            device_ids = [m.device_id for m in group_memberships]
+            _invalidate_device_policies(db, device_ids)
     else:
         db.commit()
 
@@ -4242,6 +4274,26 @@ def assign_policy_target(
         pass
 
     scoped_db.commit()
+
+    # Invalidate affected devices' policies so they recalculate on next fetch
+    try:
+        if target_type == "device" and target_id:
+            # Device assignment: invalidate that single device
+            device_id = target_id if isinstance(target_id, uuid.UUID) else uuid.UUID(str(target_id))
+            _invalidate_device_policies(scoped_db.db, [device_id])
+        elif target_type == "device_group" and target_id:
+            # Group assignment: invalidate all devices in that group
+            group_id = target_id if isinstance(target_id, uuid.UUID) else uuid.UUID(str(target_id))
+            group = scoped_db.db.get(DeviceGroup, group_id)
+            if group:
+                memberships = _device_group_memberships(scoped_db.db, tenant_row, group)
+                if memberships:
+                    device_ids = [m.device_id for m in memberships]
+                    _invalidate_device_policies(scoped_db.db, device_ids)
+    except Exception:
+        # policy invalidation failure should not break the response
+        pass
+
     return PolicyAssignTargetResponse(ok=True)
 
 

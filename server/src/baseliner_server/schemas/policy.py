@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from pydantic import BaseModel, Field
@@ -19,6 +20,11 @@ class EffectivePolicyResponse(BaseModel):
     # operator/debug compile metadata (why each resource was selected)
     # NOTE: not used by the agent; not included in effective_policy_hash.
     compile: dict[str, Any] = Field(default_factory=dict)
+
+    # Policy invalidation tracking: if present, indicates the device's effective policy
+    # was recently invalidated (e.g., due to group membership or assignment changes).
+    # Client should clear its policy cache when this value changes.
+    policy_invalidated_at: datetime | None = None
 
 
 class DevicePolicyEnvelopeResponse(BaseModel):
@@ -44,3 +50,6 @@ class DevicePolicyEnvelopeResponse(BaseModel):
     effective_policy_hash: str | None = None
     sources: list[dict[str, Any]] = Field(default_factory=list)
     compile: dict[str, Any] = Field(default_factory=dict)
+
+    # Policy invalidation tracking: mirrored from EffectivePolicyResponse
+    policy_invalidated_at: datetime | None = None
