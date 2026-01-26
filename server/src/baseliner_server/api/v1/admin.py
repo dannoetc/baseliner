@@ -1253,11 +1253,7 @@ def _invalidate_device_policies(db: Session, device_ids: list[uuid.UUID]) -> Non
     if not device_ids:
         return
     now = datetime.now(timezone.utc)
-    db.execute(
-        update(Device)
-        .where(Device.id.in_(device_ids))
-        .values(policy_invalidated_at=now)
-    )
+    db.execute(update(Device).where(Device.id.in_(device_ids)).values(policy_invalidated_at=now))
     db.commit()
 
 
