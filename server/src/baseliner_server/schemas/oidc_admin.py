@@ -46,6 +46,42 @@ class UpsertTenantOIDCSettingsResponse(BaseModel):
     settings: TenantOIDCSettingsResponse
 
 
+class GlobalOIDCSettings(BaseModel):
+    enabled: bool
+    required_for_admin: bool
+    allow_admin_keys_with_oidc: bool
+    allow_oidc_admin_key_fallback: bool
+    issuer: str | None = None
+    audience: str | None = None
+    jwks_url: str | None = None
+    discovery_url: str | None = None
+    jwks_cache_seconds: int | None = None
+    clock_skew_seconds: int | None = None
+    superadmin_groups: str | None = None
+    superadmin_claim: str | None = None
+    updated_at: datetime | None = None
+    updated_by: str | None = None
+
+
+class UpsertGlobalOIDCSettingsRequest(BaseModel):
+    enabled: bool | None = None
+    required_for_admin: bool | None = None
+    allow_admin_keys_with_oidc: bool | None = None
+    allow_oidc_admin_key_fallback: bool | None = None
+    issuer: str | None = None
+    audience: str | None = None
+    jwks_url: str | None = None
+    discovery_url: str | None = None
+    jwks_cache_seconds: int | None = None
+    clock_skew_seconds: int | None = None
+    superadmin_groups: str | None = None
+    superadmin_claim: str | None = None
+
+
+class UpsertGlobalOIDCSettingsResponse(BaseModel):
+    settings: GlobalOIDCSettings
+
+
 class OIDCDiscoveryResponse(BaseModel):
     authorization_endpoint: str
     token_endpoint: str
