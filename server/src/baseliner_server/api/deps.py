@@ -627,6 +627,13 @@ def get_admin_key(
 
     raw_key = x_admin_key.strip() if x_admin_key is not None else None
     if not raw_key:
+        # If an OIDC bearer token is present and OIDC is enabled, do not
+        # silently fall back to the bootstrap admin key. Require explicit
+        # admin-key authentication for admin endpoints.
+        auth_header = request.headers.get("Authorization")
+        has_bearer = bool(auth_header and auth_header.lower().startswith("bearer "))
+        if settings.oidc_enabled and has_bearer:
+            raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
         if settings.allow_oidc_admin_key_fallback or not settings.oidc_enabled:
             raw_key = settings.baseliner_admin_key
         else:
