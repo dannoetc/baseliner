@@ -3,9 +3,6 @@
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import update
-from sqlalchemy.orm import Session
-
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     Device,
@@ -15,6 +12,8 @@ from baseliner_server.db.models import (
     PolicyAssignment,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from sqlalchemy import update
+from sqlalchemy.orm import Session
 
 
 def _utcnow() -> datetime:
