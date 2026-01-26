@@ -218,7 +218,7 @@ def _is_oidc_superadmin(claims: dict) -> bool:
     if settings.oidc_superadmin_claim:
         # Support nested claims like "realm_access.roles" by splitting on "."
         claim_path = settings.oidc_superadmin_claim.strip().split(".")
-        claim_value = claims
+        claim_value: Any = claims
         for key in claim_path:
             if isinstance(claim_value, dict):
                 claim_value = claim_value.get(key)
