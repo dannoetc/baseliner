@@ -7,7 +7,13 @@ from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import Device, DeviceGroup, DeviceGroupMembership, Policy, PolicyAssignment
+from baseliner_server.db.models import (
+    Device,
+    DeviceGroup,
+    DeviceGroupMembership,
+    Policy,
+    PolicyAssignment,
+)
 from baseliner_server.services.policy_compiler import compile_effective_policy
 
 
@@ -29,7 +35,9 @@ def _create_device(
     return d
 
 
-def _create_policy(db: Session, name: str = "test-policy", tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> Policy:
+def _create_policy(
+    db: Session, name: str = "test-policy", tenant_id: uuid.UUID = DEFAULT_TENANT_ID
+) -> Policy:
     p = Policy(
         tenant_id=tenant_id,
         name=name,
@@ -45,7 +53,9 @@ def _create_policy(db: Session, name: str = "test-policy", tenant_id: uuid.UUID 
     return p
 
 
-def _create_group(db: Session, name: str = "test-group", tenant_id: uuid.UUID = DEFAULT_TENANT_ID) -> DeviceGroup:
+def _create_group(
+    db: Session, name: str = "test-group", tenant_id: uuid.UUID = DEFAULT_TENANT_ID
+) -> DeviceGroup:
     g = DeviceGroup(
         tenant_id=tenant_id,
         name=name,
@@ -82,9 +92,7 @@ def test_device_policy_invalidated_when_added_to_group(db: Session) -> None:
     # For now, the invalidation happens outside this helper, so we manually trigger it
     # In the real API, this happens in add_device_group_memberships()
     now = _utcnow()
-    db.execute(
-        update(Device).where(Device.id == device.id).values(policy_invalidated_at=now)
-    )
+    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=now))
     db.commit()
 
     # Refresh to see updated value
@@ -106,9 +114,7 @@ def test_device_receives_invalidation_timestamp_in_policy_response(client, db: S
 
     # Set invalidation timestamp
     now = _utcnow()
-    db.execute(
-        update(Device).where(Device.id == device.id).values(policy_invalidated_at=now)
-    )
+    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=now))
     db.commit()
 
     # Fetch policy again
@@ -137,9 +143,7 @@ def test_policy_invalidation_on_group_assignment_creation(db: Session) -> None:
     db.commit()
 
     # Clear the policy_invalidated_at we may have set earlier
-    db.execute(
-        update(Device).where(Device.id == device.id).values(policy_invalidated_at=None)
-    )
+    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=None))
     db.commit()
     db.refresh(device)
     assert device.policy_invalidated_at is None
@@ -161,9 +165,7 @@ def test_policy_invalidation_on_group_assignment_creation(db: Session) -> None:
 
     # Simulate what upsert_device_group_policy_assignment does: invalidate devices in the group
     now = _utcnow()
-    db.execute(
-        update(Device).where(Device.id == device.id).values(policy_invalidated_at=now)
-    )
+    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=now))
     db.commit()
 
     db.refresh(device)
@@ -210,9 +212,7 @@ def test_compiled_policy_includes_group_assignment_after_invalidation(db: Sessio
 
     # Invalidate the device's policy
     now = _utcnow()
-    db.execute(
-        update(Device).where(Device.id == device.id).values(policy_invalidated_at=now)
-    )
+    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=now))
     db.commit()
 
     # After device is in group, compiled policy should include the group assignment

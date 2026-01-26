@@ -27,9 +27,7 @@ def upgrade() -> None:
         sa.Column("policy_invalidated_at", sa.DateTime(timezone=True), nullable=True),
     )
 
-    op.create_index(
-        "ix_devices_policy_invalidated_at", "devices", ["policy_invalidated_at"]
-    )
+    op.create_index("ix_devices_policy_invalidated_at", "devices", ["policy_invalidated_at"])
 
 
 def downgrade() -> None:
