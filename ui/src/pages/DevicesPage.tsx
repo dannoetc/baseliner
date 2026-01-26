@@ -81,6 +81,8 @@ export default function DevicesPage() {
         status: statusFilter === 'all' ? undefined : statusFilter,
         sort: sortKey,
       }),
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnWindowFocus: false,
   })
 
   const items = (devicesQuery.data?.items ?? []) as any[]
@@ -709,7 +711,7 @@ export default function DevicesPage() {
           <Button variant="default"
             size="xs"
             onClick={() => setOffset(offset + limit)}
-            disabled={offset + limit >= total}
+            disabled={offset + items.length >= total}
           >
             Next
           </Button>
