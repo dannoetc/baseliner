@@ -414,7 +414,11 @@ def _audit_actor(
     principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal,
 ) -> tuple[str, str]:
     if isinstance(principal, AdminPrincipal):
-        actor_id = getattr(principal.admin_key, "key_hash", "admin")
+        if principal.admin_key:
+            actor_id = principal.admin_key.key_hash
+        else:
+            # OIDC superadmin
+            actor_id = str(principal.user_id)
         return "admin", str(actor_id)
     if isinstance(principal, ServiceKeyPrincipal):
         return "service_key", str(principal.key.id)
@@ -431,7 +435,11 @@ def _actor_type(principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal)
 
 def _actor_id(principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal) -> str:
     if isinstance(principal, AdminPrincipal):
-        return str(principal.admin_key.id)
+        if principal.admin_key:
+            return str(principal.admin_key.id)
+        else:
+            # OIDC superadmin
+            return str(principal.user_id)
     if isinstance(principal, ServiceKeyPrincipal):
         return str(principal.key.id)
     return str(principal.user_id)
@@ -471,7 +479,11 @@ def _admin_scope_for_principal(
     principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal,
 ) -> str:
     if isinstance(principal, AdminPrincipal):
-        scope_val = getattr(principal.admin_key, "scope", AdminScope.tenant_admin)
+        if principal.admin_key:
+            scope_val = principal.admin_key.scope
+        else:
+            # OIDC superadmin always has superadmin scope
+            scope_val = AdminScope.superadmin
         scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
         return scope.value
     if isinstance(principal, ServiceKeyPrincipal):
@@ -4246,7 +4258,11 @@ def assign_policy_target(
     # Emit audit (best-effort)
     try:
         if isinstance(principal, AdminPrincipal):
-            actor_id = getattr(principal.admin_key, "id", None)
+            if principal.admin_key:
+                actor_id = principal.admin_key.id
+            else:
+                # OIDC superadmin
+                actor_id = principal.user_id
         elif isinstance(principal, UserPrincipal):
             actor_id = getattr(principal, "user_id", None)
         elif isinstance(principal, ServiceKeyPrincipal):
@@ -6303,7 +6319,7 @@ def prune_runs(
 @router.get("/admin/whoami", response_model=WhoAmIResponse)
 def whoami(
     request: Request,
-    admin_key: AdminKey = Depends(get_admin_key),
+    principal: AdminPrincipal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> WhoAmIResponse:
     ctx = get_tenant_context(request)
@@ -6325,10 +6341,32 @@ def whoami(
         tenant = db.get(Tenant, tenant_uuid)
         if tenant is not None:
             tenant_name = tenant.name
-    if tenant_name is None and admin_key.tenant_id:
-        fallback_tenant = db.get(Tenant, admin_key.tenant_id)
+
+    # Fallback if tenant not found
+    if tenant_name is None and principal.admin_key and principal.admin_key.tenant_id:
+        fallback_tenant = db.get(Tenant, principal.admin_key.tenant_id)
         if fallback_tenant is not None:
             tenant_name = fallback_tenant.name
+
+    admin_key_response = None
+    oidc_admin_response = None
+
+    if principal.admin_key:
+        admin_key_response = {
+            "id": str(principal.admin_key.id),
+            "tenant_id": str(principal.admin_key.tenant_id),
+            "scope": principal.admin_key.scope,
+            "created_at": principal.admin_key.created_at,
+            "revoked_at": principal.admin_key.revoked_at,
+            "note": principal.admin_key.note,
+        }
+    elif principal.user_id:
+        # OIDC superadmin
+        oidc_admin_response = {
+            "user_id": str(principal.user_id),
+            "email": principal.user_email,
+            "display_name": principal.user_display_name,
+        }
 
     return WhoAmIResponse(
         tenant_id=effective,
@@ -6336,12 +6374,6 @@ def whoami(
         requested_tenant_id=requested,
         tenant_mismatch=mismatch,
         tenant={"id": effective, "name": tenant_name},
-        admin_key={
-            "id": str(admin_key.id),
-            "tenant_id": str(admin_key.tenant_id),
-            "scope": admin_key.scope,
-            "created_at": admin_key.created_at,
-            "revoked_at": admin_key.revoked_at,
-            "note": admin_key.note,
-        },
+        admin_key=admin_key_response,
+        oidc_admin=oidc_admin_response,
     )

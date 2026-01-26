@@ -78,6 +78,11 @@ class Settings(BaseSettings):
     oidc_jwks_cache_seconds: int = 3600
     oidc_clock_skew_seconds: int = 60
     oidc_session_ttl_seconds: int = 3600
+    # OIDC superadmin configuration: comma-separated group names or the OIDC claim name
+    # containing groups that should be granted superadmin scope.
+    # Example: OIDC_SUPERADMIN_GROUPS=admin,superusers or OIDC_SUPERADMIN_CLAIM=realm_access.roles
+    oidc_superadmin_groups: str | None = Field(default=None, alias="OIDC_SUPERADMIN_GROUPS")
+    oidc_superadmin_claim: str | None = Field(default=None, alias="OIDC_SUPERADMIN_CLAIM")
 
 
 def _validate_settings(s: Settings) -> None:
