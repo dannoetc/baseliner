@@ -86,7 +86,7 @@ export default function DevicesPage() {
   })
 
   const items = (devicesQuery.data?.items ?? []) as any[]
-  const total = (devicesQuery.data?.total ?? items.length) as number
+  const total = typeof devicesQuery.data?.total === 'number' ? devicesQuery.data.total : items.length
   const tenantId = loadSession()?.tenantId ?? ''
 
   const deviceGroupsQuery = useQuery({
@@ -711,7 +711,7 @@ export default function DevicesPage() {
           <Button variant="default"
             size="xs"
             onClick={() => setOffset(offset + limit)}
-            disabled={offset + items.length >= total}
+            disabled={items.length < limit}
           >
             Next
           </Button>
