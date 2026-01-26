@@ -101,23 +101,43 @@ def test_device_policy_invalidated_when_added_to_group(db: Session) -> None:
 
 def test_device_receives_invalidation_timestamp_in_policy_response(client, db: Session) -> None:
     """Test that the policy response includes policy_invalidated_at when set."""
-    # Create a device
-    device = _create_device(db, key="POLICY-RESPONSE-TEST")
-    db.commit()
+    # Enroll a device via API to obtain an auth token
+    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    enroll = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    assert enroll.status_code == 200, enroll.text
+    tok = enroll.json()["token"]
+
+    payload = {
+        "enroll_token": tok,
+        "device_key": "POLICY-RESPONSE-TEST",
+        "hostname": "POLICY-RESPONSE-TEST",
+        "os": "windows",
+        "arch": "x64",
+        "agent_version": "1.0.0",
+        "tags": {},
+    }
+    dev = client.post("/api/v1/enroll", json=payload, headers=headers)
+    assert dev.status_code == 200, dev.text
+    device_id = uuid.UUID(dev.json()["device_id"]) if dev.json().get("device_id") else None
+    device_token = dev.json()["device_token"]
+
+    def _device_headers(token: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}", "X-Admin-Key": "", "X-Tenant-ID": ""}
 
     # Initially, no invalidation timestamp
-    r = client.get("/api/v1/device/policy")
+    r = client.get("/api/v1/device/policy", headers=_device_headers(device_token))
     assert r.status_code == 200
     resp = r.json()
     assert "policy_invalidated_at" in resp
 
     # Set invalidation timestamp
     now = _utcnow()
-    db.execute(update(Device).where(Device.id == device.id).values(policy_invalidated_at=now))
+    if device_id:
+        db.execute(update(Device).where(Device.id == device_id).values(policy_invalidated_at=now))
     db.commit()
 
     # Fetch policy again
-    r = client.get("/api/v1/device/policy")
+    r = client.get("/api/v1/device/policy", headers=_device_headers(device_token))
     assert r.status_code == 200
     resp = r.json()
     assert resp["policy_invalidated_at"] is not None

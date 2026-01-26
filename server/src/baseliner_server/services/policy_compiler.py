@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from typing import Any, Iterable
+from datetime import timezone
 
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
@@ -142,12 +143,20 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
 
     def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
         assignment, _ = row
-        timestamp = assignment.updated_at or assignment.created_at
+        ts = assignment.updated_at or assignment.created_at
+        # Normalize timestamps to UTC to avoid local-time skew with naive datetimes (SQLite).
+        if ts is None:
+            ts_epoch = 0.0
+        else:
+            if ts.tzinfo is None:
+                ts_epoch = ts.replace(tzinfo=timezone.utc).timestamp()
+            else:
+                ts_epoch = ts.astimezone(timezone.utc).timestamp()
         device_first = 0 if assignment.device_id is not None else 1
         return (
             -assignment.priority,
             device_first,
-            -(timestamp.timestamp()),
+            -ts_epoch,
             -assignment.id.int,
         )
 

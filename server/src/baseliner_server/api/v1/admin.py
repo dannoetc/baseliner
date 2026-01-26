@@ -13,7 +13,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import Field
-from sqlalchemy import Text, and_, asc, case, cast, desc, func, nullslast, or_, select
+from sqlalchemy import Text, and_, asc, case, cast, desc, func, nullslast, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 from starlette.requests import Request
@@ -1254,9 +1254,9 @@ def _invalidate_device_policies(db: Session, device_ids: list[uuid.UUID]) -> Non
         return
     now = datetime.now(timezone.utc)
     db.execute(
-        select(Device)
+        update(Device)
         .where(Device.id.in_(device_ids))
-        .update({Device.policy_invalidated_at: now}, synchronize_session=False)
+        .values(policy_invalidated_at=now)
     )
     db.commit()
 

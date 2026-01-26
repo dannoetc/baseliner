@@ -10,7 +10,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision = "a7b8c9d0e1f2"
-down_revision = "9a3b1c4d5e6f"
+down_revision = "a1b2c3d4e5f6"
 branch_labels = None
 depends_on = None
 
@@ -19,7 +19,13 @@ def upgrade() -> None:
     bind = op.get_bind()
     insp = sa.inspect(bind)
 
-    if insp.has_column("devices", "policy_invalidated_at"):
+    def _has_column(inspector: sa.Inspector, table: str, column: str) -> bool:
+        try:
+            return any(col.get("name") == column for col in inspector.get_columns(table))
+        except Exception:
+            return False
+
+    if _has_column(insp, "devices", "policy_invalidated_at"):
         return
 
     op.add_column(
