@@ -1497,9 +1497,9 @@ function TenantEnrollTokensPanel({ tenantId }: { tenantId: string | null }) {
         allowed_tags:
           allowedTags.trim().length > 0
             ? allowedTags
-                .split(",")
-                .map((tag) => tag.trim())
-                .filter(Boolean)
+              .split(",")
+              .map((tag) => tag.trim())
+              .filter(Boolean)
             : undefined,
         ttl_seconds: typeof ttlSeconds === "number" ? ttlSeconds : undefined,
         note: note.trim() || undefined,
