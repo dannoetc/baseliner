@@ -6,7 +6,6 @@ import sys
 import tempfile
 from pathlib import Path
 from shutil import which
-import sys
 
 
 def test_alembic_sqlite_upgrade_head_smoke() -> None:
