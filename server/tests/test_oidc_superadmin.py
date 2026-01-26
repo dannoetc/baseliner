@@ -10,8 +10,18 @@ This file focuses on regression tests for admin key auth and core logic.
 
 from __future__ import annotations
 
+import pytest
 from baseliner_server.api.deps import _is_oidc_superadmin
 from baseliner_server.core.config import settings
+
+
+@pytest.fixture(autouse=True)
+def reset_superadmin_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure OIDC/superadmin settings are disabled for isolation."""
+    monkeypatch.setattr(settings, "oidc_superadmin_groups", None)
+    monkeypatch.setattr(settings, "oidc_superadmin_claim", None)
+    monkeypatch.setattr(settings, "oidc_enabled", False)
+    monkeypatch.setattr(settings, "oidc_required_for_admin", False)
 
 
 def test_is_oidc_superadmin_no_config():

@@ -1,6 +1,33 @@
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+
+
+@pytest.fixture(autouse=True)
+def reset_global_oidc_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ensure each test leaves global OIDC settings unchanged."""
+    from baseliner_server.core.config import settings
+
+    original = {
+        "oidc_enabled": settings.oidc_enabled,
+        "oidc_required_for_admin": settings.oidc_required_for_admin,
+        "allow_admin_keys_with_oidc": settings.allow_admin_keys_with_oidc,
+        "allow_oidc_admin_key_fallback": settings.allow_oidc_admin_key_fallback,
+        "oidc_issuer": settings.oidc_issuer,
+        "oidc_audience": settings.oidc_audience,
+        "oidc_jwks_url": settings.oidc_jwks_url,
+        "oidc_discovery_url": settings.oidc_discovery_url,
+        "oidc_jwks_cache_seconds": settings.oidc_jwks_cache_seconds,
+        "oidc_clock_skew_seconds": settings.oidc_clock_skew_seconds,
+        "oidc_superadmin_groups": settings.oidc_superadmin_groups,
+        "oidc_superadmin_claim": settings.oidc_superadmin_claim,
+    }
+
+    yield
+
+    for key, value in original.items():
+        monkeypatch.setattr(settings, key, value)
 
 
 def test_get_global_oidc_settings_defaults(client: TestClient, monkeypatch):
