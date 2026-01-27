@@ -147,10 +147,9 @@ The agent also supports:
 
 ### Scheduling knobs
 
-When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the Scheduled Task runs a
-**single long-lived** process:
-
-- `baseliner-agent run-loop`
+When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the installer places the
+agent under `C:\Program Files\Baseliner` and installs a Windows Service named
+`BaselinerAgent` that runs the long-lived agent process (equivalent to `baseliner-agent run-loop`).
 
 The cadence is controlled by `agent.toml`:
 
@@ -162,7 +161,7 @@ The cadence is controlled by `agent.toml`:
 To change the cadence:
 
 1. Edit `C:\ProgramData\Baseliner\agent.toml`
-2. Restart the Scheduled Task (`Baseliner Agent`) or reboot
+2. Restart the service: `Restart-Service -Name BaselinerAgent` or reboot
 
 ## TLS reverse proxy overlay (nginx + certbot)
 
