@@ -73,7 +73,8 @@ function Stop-ExistingTaskIfAny {
             Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
             Start-Sleep -Seconds 2
         }
-    } catch {
+    }
+    catch {
         # Task doesn't exist
     }
 }
@@ -82,7 +83,8 @@ function Remove-ExistingTaskIfAny {
     param([Parameter(Mandatory)][string]$TaskName)
     try {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop | Out-Null
-    } catch {
+    }
+    catch {
         # ignore
     }
 }
@@ -249,7 +251,8 @@ log_level = "info"
 "@
     Write-Utf8NoBom -Path $configPath -Content $base
     Write-Host "[OK] Created agent.toml"
-} else {
+}
+else {
     Write-Host "[INFO] Updating agent.toml (upsert keys)"
 }
 
@@ -346,7 +349,8 @@ if (-not $SkipEnroll) {
         )
         if ($BulkTokenId) {
             $enrollArgs += @("--bulk-token-id", $BulkTokenId, "--bulk-secret", $BulkSecret)
-        } else {
+        }
+        else {
             $enrollArgs += @("--enroll-token", $EnrollToken)
         }
         if (-not [string]::IsNullOrWhiteSpace($Tags)) {
@@ -355,10 +359,12 @@ if (-not $SkipEnroll) {
         & $exePath @enrollArgs
         if ($LASTEXITCODE -ne 0) { throw "Enroll failed: exit_code=$LASTEXITCODE" }
         Write-Host "[OK] Enrolled."
-    } else {
+    }
+    else {
         Write-Host "[INFO] Device token exists; skipping enroll (use -ReEnroll to force)."
     }
-} else {
+}
+else {
     Write-Host "[INFO] SkipEnroll set; not enrolling."
 }
 
@@ -377,10 +383,12 @@ if ($existingSvc) {
     Write-Host "[INFO] Service exists; updating configuration"
     try {
         if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
-    } catch { }
+    }
+    catch { }
     sc.exe config $svcName binPath= $binPath start= auto | Out-Null
     sc.exe description $svcName "$svcDesc" | Out-Null
-} else {
+}
+else {
     sc.exe create $svcName binPath= $binPath start= auto DisplayName= "$svcDisplay" | Out-Null
     sc.exe description $svcName "$svcDesc" | Out-Null
 }

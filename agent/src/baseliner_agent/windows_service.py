@@ -28,7 +28,9 @@ def _setup_logger(path: str):
     logger = logging.getLogger("baseliner.service")
     logger.setLevel(logging.INFO)
     if not logger.handlers:
-        handler = RotatingFileHandler(path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        handler = RotatingFileHandler(
+            path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8"
+        )
         fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
         handler.setFormatter(fmt)
         logger.addHandler(handler)
@@ -74,7 +76,9 @@ class BaselinerService(win32serviceutil.ServiceFramework):
             # If the binary supports --service to run as service and handoff, avoid recursion.
             # We explicitly spawn run-loop to keep stop semantics simple.
             self.logger.info("Spawning child: %s", " ".join(cmd))
-            self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            )
 
             # Relay child's stdout to our log conservatively
             while True:
@@ -88,7 +92,9 @@ class BaselinerService(win32serviceutil.ServiceFramework):
                     except Exception:
                         pass
                     if self.proc.poll() is not None:
-                        self.logger.info("Child process exited with code %s", str(self.proc.returncode))
+                        self.logger.info(
+                            "Child process exited with code %s", str(self.proc.returncode)
+                        )
                         break
                 if rc == win32event.WAIT_OBJECT_0:
                     self.logger.info("Stop event set; terminating child if running")
