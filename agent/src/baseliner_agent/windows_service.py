@@ -1,7 +1,7 @@
+import logging
 import os
 import subprocess
 import sys
-import logging
 from logging.handlers import RotatingFileHandler
 
 try:
