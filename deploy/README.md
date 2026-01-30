@@ -6,6 +6,7 @@
   - `BASELINER_DOMAIN`
   - `CERTBOT_EMAIL`
   - Secrets (e.g., `BASELINER_ADMIN_KEY`, `BASELINER_TOKEN_PEPPER`, database credentials)
+  - Rate limiting (e.g., `RATE_LIMIT_BACKEND=redis`, `RATE_LIMIT_REDIS_URL=redis://redis:6379/0`)
 - Docker access on the target host (docker compose v2).
 
 ## Deploying
