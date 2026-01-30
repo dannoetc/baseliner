@@ -7,6 +7,12 @@ services:
     build: null
     volumes: []
     command: ["bash", "-lc", "uvicorn baseliner_server.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-redis}
+      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      RATE_LIMIT_REDIS_KEY_PREFIX: ${RATE_LIMIT_REDIS_KEY_PREFIX:-baseliner:rate_limit:}
+      RATE_LIMIT_REDIS_STALE_SECONDS: ${RATE_LIMIT_REDIS_STALE_SECONDS:-3600}
+      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-2.0}
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz').read()\""]
       interval: 10s
@@ -21,4 +27,6 @@ services:
     volumes: []
     ports: !reset []
   keycloak:
+    pull_policy: always
+  redis:
     pull_policy: always

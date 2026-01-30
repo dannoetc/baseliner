@@ -3,9 +3,11 @@ from __future__ import annotations
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Protocol
 
 from fastapi import Depends, Header, HTTPException, Request
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from starlette.status import HTTP_429_TOO_MANY_REQUESTS
@@ -23,6 +25,18 @@ class RateLimitConfig:
     reports_burst: int = 10
     reports_ip_per_minute: int = 60
     reports_ip_burst: int = 10
+
+
+class RateLimiterBackend(Protocol):
+    def consume(
+        self,
+        *,
+        key: str,
+        capacity: int,
+        per_minute: int,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        """Consume one token from the key's bucket."""
 
 
 class _TokenBucket:
@@ -121,6 +135,99 @@ class InMemoryRateLimiter:
             return allowed, retry_after
 
 
+class RedisRateLimiter:
+    """Redis-backed token bucket store.
+
+    Uses a Lua script to atomically refill and consume tokens.
+    """
+
+    _SCRIPT = """
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local refill_rate = tonumber(ARGV[2])
+local now = tonumber(ARGV[3])
+local amount = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+
+local data = redis.call("HMGET", key, "tokens", "ts")
+local tokens = tonumber(data[1])
+local ts = tonumber(data[2])
+
+if tokens == nil then
+  tokens = capacity
+end
+if ts == nil then
+  ts = now
+end
+
+if now > ts then
+  local delta = now - ts
+  tokens = math.min(capacity, tokens + (delta * refill_rate))
+  ts = now
+end
+
+local allowed = 0
+local retry_after = 0
+if tokens >= amount then
+  tokens = tokens - amount
+  allowed = 1
+else
+  local missing = amount - tokens
+  if refill_rate <= 0 then
+    retry_after = 60
+  else
+    retry_after = math.max(1, math.ceil(missing / refill_rate))
+  end
+end
+
+redis.call("HMSET", key, "tokens", tokens, "ts", ts)
+redis.call("EXPIRE", key, ttl)
+return {allowed, retry_after}
+"""
+
+    def __init__(
+        self,
+        *,
+        redis_url: str,
+        key_prefix: str = "baseliner:rate_limit:",
+        stale_after_seconds: int = 3600,
+        socket_timeout_seconds: float = 2.0,
+    ):
+        self._redis = Redis.from_url(
+            redis_url,
+            socket_timeout=socket_timeout_seconds,
+            socket_connect_timeout=socket_timeout_seconds,
+            decode_responses=True,
+        )
+        self._key_prefix = key_prefix
+        self._stale_after = int(stale_after_seconds)
+        self._script = self._redis.register_script(self._SCRIPT)
+
+    def consume(
+        self,
+        *,
+        key: str,
+        capacity: int,
+        per_minute: int,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        n = time.time() if now is None else float(now)
+        cap = max(1, int(capacity))
+        rpm = max(1, int(per_minute))
+        refill_rate = float(rpm) / 60.0
+        redis_key = f"{self._key_prefix}{key}"
+        ttl = max(60, self._stale_after)
+        try:
+            allowed, retry_after = self._script(
+                keys=[redis_key],
+                args=[cap, refill_rate, n, 1, ttl],
+            )
+        except RedisError:
+            # Fail open on Redis outages to avoid hard downtime.
+            return True, 0
+        return bool(int(allowed)), int(retry_after)
+
+
 def _client_ip(request: Request) -> str:
     try:
         if request.client and request.client.host:
@@ -162,8 +269,8 @@ def _get_config(request: Request) -> RateLimitConfig:
     return cfg
 
 
-def _get_limiter(request: Request) -> InMemoryRateLimiter:
-    limiter: InMemoryRateLimiter | None = getattr(
+def _get_limiter(request: Request) -> RateLimiterBackend:
+    limiter: RateLimiterBackend | None = getattr(
         getattr(request.app, "state", None), "rate_limiter", None
     )
     if limiter is None:

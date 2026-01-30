@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import Generator
+
 import pytest
 from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)
-def reset_global_oidc_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+def reset_global_oidc_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> Generator[None, None, None]:
     """Ensure each test leaves global OIDC settings unchanged."""
     from baseliner_server.core.config import settings
 
