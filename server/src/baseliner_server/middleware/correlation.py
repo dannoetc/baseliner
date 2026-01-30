@@ -42,11 +42,17 @@ def normalize_correlation_id(value: str | None) -> str:
     return v
 
 
-_SENSITIVE_HEADERS = {"authorization", "proxy-authorization", "x-api-key"}
+_SENSITIVE_HEADERS = {
+    "authorization",
+    "proxy-authorization",
+    "x-api-key",
+    "x-admin-key",
+    "x-tenant-id",
+}
 
 
 def scrub_authorization_header(headers: Mapping[str, str] | None) -> dict[str, str]:
-    """Return a copy of headers with Authorization and Proxy-Authorization masked."""
+    """Return a copy of headers with sensitive authorization headers masked."""
 
     if headers is None:
         return {}
