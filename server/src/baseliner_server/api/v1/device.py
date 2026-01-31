@@ -227,6 +227,7 @@ def get_effective_policy(
         effective_policy_hash=str(snap.meta.get("effective_hash") or ""),
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
+        policy_invalidated_at=device.policy_invalidated_at,
     )
 
     # Use the effective policy hash as a stable ETag so devices can short-circuit
@@ -253,6 +254,7 @@ def get_effective_policy(
         effective_policy_hash=eff.effective_policy_hash,
         sources=eff.sources,
         compile=eff.compile,
+        policy_invalidated_at=eff.policy_invalidated_at,
     )
     return envelope.model_dump()
 

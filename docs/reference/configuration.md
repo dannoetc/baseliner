@@ -43,12 +43,18 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 - `RATE_LIMIT_REPORTS_BURST`
 - `RATE_LIMIT_REPORTS_IP_PER_MINUTE`
 - `RATE_LIMIT_REPORTS_IP_BURST`
+- `RATE_LIMIT_BACKEND` (default `in_memory`, set to `redis` to share across instances)
+- `RATE_LIMIT_REDIS_URL` (required when `RATE_LIMIT_BACKEND=redis`)
+- `RATE_LIMIT_REDIS_KEY_PREFIX` (default `baseliner:rate_limit:`)
+- `RATE_LIMIT_REDIS_STALE_SECONDS` (default `3600`)
+- `RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS` (default `2.0`)
 
 ### OIDC (optional)
 
 - `OIDC_ENABLED`
 - `OIDC_REQUIRED_FOR_ADMIN`
 - `ALLOW_ADMIN_KEYS_WITH_OIDC`
+- `ALLOW_OIDC_ADMIN_KEY_FALLBACK`
 - `OIDC_ISSUER`
 - `OIDC_AUDIENCE`
 - `OIDC_JWKS_URL`
@@ -56,6 +62,8 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 - `OIDC_TENANT_HEADER` (default `X-Baseliner-Tenant`)
 - `OIDC_JWKS_CACHE_SECONDS`
 - `OIDC_CLOCK_SKEW_SECONDS`
+- `OIDC_SUPERADMIN_GROUPS` (optional, comma-separated group names that grant superadmin)
+- `OIDC_SUPERADMIN_CLAIM` (optional, dot-path claim to treat as superadmin signal; e.g. `realm_access.roles`)
 
 ### Tooling convenience
 
@@ -144,10 +152,9 @@ The agent also supports:
 
 ### Scheduling knobs
 
-When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the Scheduled Task runs a
-**single long-lived** process:
-
-- `baseliner-agent run-loop`
+When installed via `agent/packaging/Install-BaselinerAgent.ps1`, the installer places the
+agent under `C:\Program Files\Baseliner` and installs a Windows Service named
+`BaselinerAgent` that runs the long-lived agent process (equivalent to `baseliner-agent run-loop`).
 
 The cadence is controlled by `agent.toml`:
 
@@ -159,7 +166,7 @@ The cadence is controlled by `agent.toml`:
 To change the cadence:
 
 1. Edit `C:\ProgramData\Baseliner\agent.toml`
-2. Restart the Scheduled Task (`Baseliner Agent`) or reboot
+2. Restart the service: `Restart-Service -Name BaselinerAgent` or reboot
 
 ## TLS reverse proxy overlay (nginx + certbot)
 

@@ -20,7 +20,12 @@ a = Analysis(
     pathex=["."],
     binaries=[],
     datas=[(str(certifi_cacert), "certifi")],
-    hiddenimports=[],
+    hiddenimports=[
+        'win32service',
+        'win32serviceutil',
+        'win32event',
+        'pywintypes',
+    ],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

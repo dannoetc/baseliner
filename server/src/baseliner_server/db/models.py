@@ -251,6 +251,12 @@ class Device(Base):
     )
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    # Policy invalidation tracking: set when device's effective policy should be recalculated
+    # (e.g., when added to a group with assignments, or when an assignment changes)
+    policy_invalidated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     # Store only a hash of the device auth token
     auth_token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
 
@@ -286,6 +292,7 @@ class Device(Base):
         Index("ix_devices_last_seen_at", "last_seen_at"),
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
+        Index("ix_devices_policy_invalidated_at", "policy_invalidated_at"),
         Index("ix_devices_device_attributes", "device_attributes", postgresql_using="gin"),
     )
 

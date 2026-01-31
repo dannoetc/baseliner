@@ -3,7 +3,7 @@ import hmac
 import secrets
 import uuid
 from datetime import datetime, timezone
-from typing import Generator, Optional
+from typing import Any, Generator, Optional
 
 from fastapi import Cookie, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy import or_, select
@@ -163,7 +163,8 @@ def _select_user_tenant(
     return requested
 
 
-def _build_admin_principal(request: Request, admin_key: AdminKey) -> AdminPrincipal:
+def _build_admin_principal(request: Request, admin_key: AdminKey | None = None) -> AdminPrincipal:
+    """Build an AdminPrincipal from either an AdminKey or OIDC superadmin context."""
     ctx = get_tenant_context(request)
     requested = getattr(request.state, "requested_tenant_id", None)
     effective = str(getattr(request.state, "effective_tenant_id", ctx.id))
@@ -172,13 +173,64 @@ def _build_admin_principal(request: Request, admin_key: AdminKey) -> AdminPrinci
     if requested and not mismatch:
         mismatch = requested != effective
 
+    user_id = getattr(request.state, "user_id", None)
+    user_id_obj = None
+
+    if user_id:
+        try:
+            user_id_obj = uuid.UUID(user_id)
+        except Exception:
+            pass
+
     request.state.principal_type = "admin"
     return AdminPrincipal(
         admin_key=admin_key,
         requested_tenant_id=requested,
         effective_tenant_id=effective,
         tenant_mismatch=mismatch,
+        user_id=user_id_obj,
     )
+
+
+def _is_oidc_superadmin(claims: dict) -> bool:
+    """Check if an OIDC token has superadmin claims based on configured groups/claim."""
+    if not settings.oidc_superadmin_groups and not settings.oidc_superadmin_claim:
+        return False
+
+    # If superadmin_groups is configured, check for group membership
+    if settings.oidc_superadmin_groups:
+        superadmin_groups = {
+            g.strip() for g in (settings.oidc_superadmin_groups or "").split(",") if g.strip()
+        }
+        if not superadmin_groups:
+            return False
+
+        # Look for groups in the token
+        user_groups = claims.get("groups", [])
+        if isinstance(user_groups, str):
+            user_groups = [user_groups]
+        if isinstance(user_groups, list):
+            user_groups = {str(g).strip() for g in user_groups if g}
+            if superadmin_groups & user_groups:
+                return True
+
+    # If superadmin_claim is configured, check that specific claim
+    if settings.oidc_superadmin_claim:
+        # Support nested claims like "realm_access.roles" by splitting on "."
+        claim_path = settings.oidc_superadmin_claim.strip().split(".")
+        claim_value: Any = claims
+        for key in claim_path:
+            if isinstance(claim_value, dict):
+                claim_value = claim_value.get(key)
+            else:
+                claim_value = None
+                break
+
+        # If claim_value is truthy (non-empty list, non-empty string, True, etc.), grant superadmin
+        if claim_value:
+            return True
+
+    return False
 
 
 def _build_user_principal(
@@ -188,7 +240,7 @@ def _build_user_principal(
     token: str,
     x_baseliner_tenant: Optional[str],
     select_tenant: Optional[str],
-) -> UserPrincipal:
+) -> UserPrincipal | AdminPrincipal:
     validator = _get_oidc_validator()
     claims = validator.validate(token)
 
@@ -208,6 +260,36 @@ def _build_user_principal(
         display_name=display_name,
     )
     db.flush()
+
+    # Check if this OIDC user is a superadmin
+    if _is_oidc_superadmin(claims):
+        # Promote to superadmin: create synthetic AdminPrincipal with tenant context
+        # Superadmins can specify tenant via header; if not, use default or first membership
+        effective_tenant_id = DEFAULT_TENANT_ID
+        if x_baseliner_tenant:
+            try:
+                effective_tenant_id = uuid.UUID(x_baseliner_tenant)
+            except Exception:
+                pass
+
+        tenant = _get_tenant(db, effective_tenant_id)
+        request.state.tenant_context = TenantContext(
+            id=effective_tenant_id, admin_scope="superadmin"
+        )
+        request.state.principal_type = "admin"
+        request.state.user_id = str(user.id)
+
+        db.commit()
+
+        return AdminPrincipal(
+            admin_key=None,  # OIDC-authenticated, no admin key
+            requested_tenant_id=x_baseliner_tenant,
+            effective_tenant_id=str(effective_tenant_id),
+            tenant_mismatch=False,
+            user_id=user.id,
+            user_email=user.email,
+            user_display_name=user.display_name,
+        )
 
     memberships = list_memberships(db, user.id)
     selected_tenant_id = _select_user_tenant(
@@ -545,6 +627,13 @@ def get_admin_key(
 
     raw_key = x_admin_key.strip() if x_admin_key is not None else None
     if not raw_key:
+        # If an OIDC bearer token is present and OIDC is enabled, do not
+        # silently fall back to the bootstrap admin key. Require explicit
+        # admin-key authentication for admin endpoints.
+        auth_header = request.headers.get("Authorization")
+        has_bearer = bool(auth_header and auth_header.lower().startswith("bearer "))
+        if settings.oidc_enabled and has_bearer:
+            raise HTTPException(status_code=401, detail="Missing X-Admin-Key")
         if settings.allow_oidc_admin_key_fallback or not settings.oidc_enabled:
             raw_key = settings.baseliner_admin_key
         else:
@@ -723,10 +812,26 @@ def require_admin_scope(required: AdminScope):
     return _dep
 
 
-def require_admin_actor(admin_key: AdminKey = Depends(get_admin_key)) -> str:
-    """Validate admin key and return a stable actor id for auditing."""
+def require_admin_actor(
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+) -> str:
+    """Validate admin authentication and return a stable actor id for auditing.
 
-    return getattr(admin_key, "key_hash", None) or hash_admin_key(settings.baseliner_admin_key)
+    Returns either the admin key hash (for key-based auth) or the user ID (for OIDC auth).
+    """
+    if not isinstance(principal, AdminPrincipal):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin authentication required",
+        )
+
+    if principal.admin_key:
+        return principal.admin_key.key_hash
+    elif principal.user_id:
+        return str(principal.user_id)
+    else:
+        # Fallback (should not happen with proper auth)
+        return hash_admin_key(settings.baseliner_admin_key)
 
 
 def get_current_device(

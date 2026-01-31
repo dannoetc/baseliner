@@ -68,6 +68,7 @@ pip-cache/
 .env
 .env.*
 !.env.example
+!.env.docker.example
 !**/.env.example
 
 # explicit local env files that should never be committed

@@ -36,6 +36,15 @@ if ($existing) {
     try { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false } catch { }
 }
 
+# Also stop/delete the Windows service if present (migration path)
+$svcName = "BaselinerAgent"
+$svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+if ($svc) {
+    Write-Host "== removing Windows service: $svcName =="
+    try { if ($svc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue } } catch { }
+    try { sc.exe delete $svcName | Out-Null } catch { }
+}
+
 if (Test-Path -LiteralPath $InstallDir) {
     Write-Host "== removing binaries =="
     try { Remove-Item -Recurse -Force -LiteralPath $InstallDir } catch { }

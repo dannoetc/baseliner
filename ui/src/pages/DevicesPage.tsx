@@ -81,10 +81,12 @@ export default function DevicesPage() {
         status: statusFilter === 'all' ? undefined : statusFilter,
         sort: sortKey,
       }),
+    staleTime: 1000 * 60 * 5, // 5 minutes
+    refetchOnWindowFocus: false,
   })
 
   const items = (devicesQuery.data?.items ?? []) as any[]
-  const total = (devicesQuery.data?.total ?? items.length) as number
+  const total = typeof devicesQuery.data?.total === 'number' ? devicesQuery.data.total : items.length
   const tenantId = loadSession()?.tenantId ?? ''
 
   const deviceGroupsQuery = useQuery({
@@ -709,7 +711,7 @@ export default function DevicesPage() {
           <Button variant="default"
             size="xs"
             onClick={() => setOffset(offset + limit)}
-            disabled={offset + limit >= total}
+            disabled={items.length < limit}
           >
             Next
           </Button>

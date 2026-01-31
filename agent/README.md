@@ -88,3 +88,38 @@ Default path: `%ProgramData%\Baseliner\`
 - When winget is missing, the agent can surface a bootstrap plan for installing
   DesktopAppInstaller. By default (`admin_approve`), it reports the plan but will not
   install until explicitly approved via configuration.
+
+**Windows Service**
+
+- **Install**: use the installer script in `agent/packaging/Install-BaselinerAgent.ps1`. Run from an elevated PowerShell and pass required args:
+
+```powershell
+cd agent/packaging
+#.\Install-BaselinerAgent.ps1 -ServerUrl https://your-server -EnrollToken <TOKEN> -StartNow
+```
+
+- The installer will migrate and remove the legacy Scheduled Task `Baseliner Agent` (if present), copy the bundled `baseliner-agent.exe` to `C:\Program Files\Baseliner\`, write configuration under `%ProgramData%\Baseliner\agent.toml`, and install a Windows Service named `BaselinerAgent` (binPath runs the exe with `--service`).
+
+- **Start / Stop / Status**:
+
+```powershell
+Get-Service -Name BaselinerAgent
+Start-Service -Name BaselinerAgent
+Stop-Service -Name BaselinerAgent
+```
+
+- **Logs**: service logs are written to `%ProgramData%\Baseliner\logs\service.log`. The agent's run-loop runner (if used) continues to write `%ProgramData%\Baseliner\logs\run-loop.log`.
+
+- **Uninstall**: use `agent/packaging/Uninstall-BaselinerAgent.ps1` (run elevated). The script will stop and delete `BaselinerAgent` service and remove the legacy Scheduled Task if present. Use `-PurgeData` to remove `%ProgramData%\Baseliner`.
+
+- **Verification**: after install (with `-StartNow`):
+  - Confirm the Scheduled Task `Baseliner Agent` is absent.
+  - Confirm `BaselinerAgent` service exists and is set to `Automatic` and is `Running`.
+  - Check `%ProgramData%\Baseliner\logs\service.log` and `%ProgramData%\Baseliner\logs\run-loop.log` for activity.
+
+Note: the service runs as `LocalSystem` by default; DPAPI-encrypted device token behavior remains user-scoped. To avoid DPAPI issues, run the service under a consistent account or switch to machine DPAPI in a later task.
+
+**Packaging / pywin32 notes**
+
+- Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for `win32service`, `win32serviceutil`, `win32event`, and `pywintypes` to ensure the frozen bundle contains the pywin32 bits.
+- On the build host install `pywin32` in the build environment (e.g., `pip install pywin32`) before running the `Build-Agent.ps1` packaging script.

@@ -194,6 +194,38 @@ export interface OidcDiscoveryResponse {
   supported_scopes?: string[] | null;
 }
 
+export interface GlobalOidcSettings {
+  enabled: boolean;
+  required_for_admin: boolean;
+  allow_admin_keys_with_oidc: boolean;
+  allow_oidc_admin_key_fallback: boolean;
+  issuer?: string | null;
+  audience?: string | null;
+  jwks_url?: string | null;
+  discovery_url?: string | null;
+  jwks_cache_seconds?: number | null;
+  clock_skew_seconds?: number | null;
+  superadmin_groups?: string | null;
+  superadmin_claim?: string | null;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface UpsertGlobalOidcSettingsRequest {
+  enabled?: boolean;
+  required_for_admin?: boolean;
+  allow_admin_keys_with_oidc?: boolean;
+  allow_oidc_admin_key_fallback?: boolean;
+  issuer?: string | null;
+  audience?: string | null;
+  jwks_url?: string | null;
+  discovery_url?: string | null;
+  jwks_cache_seconds?: number | null;
+  clock_skew_seconds?: number | null;
+  superadmin_groups?: string | null;
+  superadmin_claim?: string | null;
+}
+
 export interface AuditEvent {
   id: string;
   created_at: string;
@@ -297,6 +329,10 @@ export async function getTenantOidcSettings(tenantId: string): Promise<TenantOid
   return apiFetch(`/api/v1/admin/tenants/${tenantId}/oidc`);
 }
 
+export async function getGlobalOidcSettings(): Promise<GlobalOidcSettings> {
+  return apiFetch(`/api/v1/admin/oidc`);
+}
+
 export async function upsertTenantOidcSettings(
   tenantId: string,
   body: UpsertTenantOidcSettingsRequest,
@@ -308,11 +344,30 @@ export async function upsertTenantOidcSettings(
   return res.settings;
 }
 
+export async function upsertGlobalOidcSettings(
+  body: UpsertGlobalOidcSettingsRequest,
+): Promise<GlobalOidcSettings> {
+  const res = (await apiFetch(`/api/v1/admin/oidc`, {
+    method: "PUT",
+    body: JSON.stringify(body ?? {}),
+  })) as { settings: GlobalOidcSettings };
+  return res.settings;
+}
+
 export async function testTenantOidcSettings(
   tenantId: string,
   body: Pick<UpsertTenantOidcSettingsRequest, "issuer_url">,
 ): Promise<OidcDiscoveryResponse> {
   return apiFetch(`/api/v1/admin/tenants/${tenantId}/oidc/test`, {
+    method: "POST",
+    body: JSON.stringify(body ?? {}),
+  });
+}
+
+export async function testGlobalOidcSettings(
+  body: Pick<UpsertGlobalOidcSettingsRequest, "issuer">,
+): Promise<OidcDiscoveryResponse> {
+  return apiFetch(`/api/v1/admin/oidc/test`, {
     method: "POST",
     body: JSON.stringify(body ?? {}),
   });

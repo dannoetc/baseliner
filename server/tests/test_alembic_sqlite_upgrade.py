@@ -25,6 +25,13 @@ def test_alembic_sqlite_upgrade_head_smoke() -> None:
         env = os.environ.copy()
         env["DATABASE_URL"] = db_url
 
+        # Ensure venv console scripts are on PATH for Windows/Linux
+        try:
+            venv_bin = Path(sys.executable).resolve().parent
+            os.environ["PATH"] = str(venv_bin) + os.pathsep + os.environ.get("PATH", "")
+        except Exception:
+            pass
+
         alembic_exe = which("alembic")
         if alembic_exe:
             cmd = [alembic_exe, "-c", str(alembic_ini), "upgrade", "head"]

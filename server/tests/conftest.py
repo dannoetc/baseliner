@@ -40,6 +40,18 @@ from sqlalchemy import create_engine, select  # noqa: E402
 from sqlalchemy.orm import Session, sessionmaker  # noqa: E402
 
 
+# Ensure admin-key authentication remains enabled across the test suite.
+# Some OIDC tests mutate global settings; this autouse fixture prevents leakage
+# that would disable admin-key auth for unrelated suites.
+@pytest.fixture(autouse=True)
+def _force_admin_key_auth(monkeypatch: pytest.MonkeyPatch) -> None:
+    from baseliner_server.core.config import settings
+
+    # Ensure admin-key auth is not hard-disabled. Do not override oidc_enabled
+    # so OIDC tests can enable it and exercise expected behaviors.
+    monkeypatch.setattr(settings, "oidc_required_for_admin", False)
+
+
 @pytest.fixture()
 def db_engine():
     """

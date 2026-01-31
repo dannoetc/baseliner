@@ -81,6 +81,14 @@ class TenantInfo(BaseModel):
     name: str | None = None
 
 
+class OIDCAdminInfo(BaseModel):
+    """OIDC admin (superadmin via OIDC) user information."""
+
+    user_id: str
+    email: str | None = None
+    display_name: str | None = None
+
+
 class WhoAmIResponse(BaseModel):
     """Identity/tenancy debugging endpoint.
 
@@ -92,4 +100,5 @@ class WhoAmIResponse(BaseModel):
     requested_tenant_id: str | None = None
     tenant_mismatch: bool = False
     tenant: TenantInfo | None = None
-    admin_key: AdminKeySummary
+    admin_key: AdminKeySummary | None = None  # None if OIDC superadmin
+    oidc_admin: OIDCAdminInfo | None = None  # Present if OIDC superadmin

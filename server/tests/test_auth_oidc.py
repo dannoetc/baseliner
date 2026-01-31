@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, DEFAULT_TENANT_NAME
@@ -117,31 +116,23 @@ def build_jwks(kid: str = RSA_KID) -> dict:
 
 
 def _rs256_sign(signing_input: bytes) -> bytes:
-    with tempfile.NamedTemporaryFile("w+", delete=False) as key_file:
-        key_file.write(PRIVATE_KEY_PEM)
-        key_file.flush()
-        key_path = key_file.name
+    """Sign the JWT input using RS256 via the cryptography library.
 
-    with tempfile.NamedTemporaryFile(delete=False) as data_file:
-        data_file.write(signing_input)
-        data_file.flush()
-        data_path = data_file.name
+    Eliminates the dependency on the external `openssl` CLI for portability
+    across Windows/macOS/Linux and CI environments.
+    """
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
 
-    sig_fd, sig_path = tempfile.mkstemp()
-    os.close(sig_fd)
-
-    try:
-        subprocess.run(
-            ["openssl", "dgst", "-sha256", "-sign", key_path, "-out", sig_path, data_path],
-            check=True,
-        )
-        return Path(sig_path).read_bytes()
-    finally:
-        for path in [key_path, data_path, sig_path]:
-            try:
-                os.unlink(path)
-            except Exception:
-                pass
+    key = serialization.load_pem_private_key(
+        PRIVATE_KEY_PEM.encode("utf-8"),
+        password=None,
+    )
+    return key.sign(
+        signing_input,
+        padding.PKCS1v15(),
+        hashes.SHA256(),
+    )
 
 
 def make_token(

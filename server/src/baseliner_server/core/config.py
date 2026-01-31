@@ -45,6 +45,12 @@ class Settings(BaseSettings):
     rate_limit_reports_burst: int = 10
     rate_limit_reports_ip_per_minute: int = 60
     rate_limit_reports_ip_burst: int = 10
+    # Backend selection: "in_memory" (default) or "redis".
+    rate_limit_backend: str = "in_memory"
+    rate_limit_redis_url: str | None = None
+    rate_limit_redis_key_prefix: str = "baseliner:rate_limit:"
+    rate_limit_redis_stale_seconds: int = 3600
+    rate_limit_redis_socket_timeout_seconds: float = 2.0
 
     # If true, reject enrollments when a device_key already exists for the tenant.
     enforce_device_key_uniqueness: bool = False
@@ -78,6 +84,11 @@ class Settings(BaseSettings):
     oidc_jwks_cache_seconds: int = 3600
     oidc_clock_skew_seconds: int = 60
     oidc_session_ttl_seconds: int = 3600
+    # OIDC superadmin configuration: comma-separated group names or the OIDC claim name
+    # containing groups that should be granted superadmin scope.
+    # Example: OIDC_SUPERADMIN_GROUPS=admin,superusers or OIDC_SUPERADMIN_CLAIM=realm_access.roles
+    oidc_superadmin_groups: str | None = Field(default=None, alias="OIDC_SUPERADMIN_GROUPS")
+    oidc_superadmin_claim: str | None = Field(default=None, alias="OIDC_SUPERADMIN_CLAIM")
 
 
 def _validate_settings(s: Settings) -> None:

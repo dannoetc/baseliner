@@ -73,7 +73,8 @@ function Stop-ExistingTaskIfAny {
             Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue | Out-Null
             Start-Sleep -Seconds 2
         }
-    } catch {
+    }
+    catch {
         # Task doesn't exist
     }
 }
@@ -82,7 +83,8 @@ function Remove-ExistingTaskIfAny {
     param([Parameter(Mandatory)][string]$TaskName)
     try {
         Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction Stop | Out-Null
-    } catch {
+    }
+    catch {
         # ignore
     }
 }
@@ -226,6 +228,10 @@ Ensure-Dir -Path $installDir
 Ensure-Dir -Path $stateDir
 Ensure-Dir -Path $logsDir
 
+# Migrate old Scheduled Task if present: stop and remove it.
+Stop-ExistingTaskIfAny -TaskName $taskName
+Remove-ExistingTaskIfAny -TaskName $taskName
+
 # Copy agent exe
 $payloadExe = Resolve-AgentExe -PackagingDir $PackagingDir
 Copy-Item -LiteralPath $payloadExe -Destination $exePath -Force
@@ -245,7 +251,8 @@ log_level = "info"
 "@
     Write-Utf8NoBom -Path $configPath -Content $base
     Write-Host "[OK] Created agent.toml"
-} else {
+}
+else {
     Write-Host "[INFO] Updating agent.toml (upsert keys)"
 }
 
@@ -342,7 +349,8 @@ if (-not $SkipEnroll) {
         )
         if ($BulkTokenId) {
             $enrollArgs += @("--bulk-token-id", $BulkTokenId, "--bulk-secret", $BulkSecret)
-        } else {
+        }
+        else {
             $enrollArgs += @("--enroll-token", $EnrollToken)
         }
         if (-not [string]::IsNullOrWhiteSpace($Tags)) {
@@ -351,45 +359,48 @@ if (-not $SkipEnroll) {
         & $exePath @enrollArgs
         if ($LASTEXITCODE -ne 0) { throw "Enroll failed: exit_code=$LASTEXITCODE" }
         Write-Host "[OK] Enrolled."
-    } else {
+    }
+    else {
         Write-Host "[INFO] Device token exists; skipping enroll (use -ReEnroll to force)."
     }
-} else {
+}
+else {
     Write-Host "[INFO] SkipEnroll set; not enrolling."
 }
 
-# Scheduled Task: run-loop at startup (long-lived)
-Write-Host "[INFO] Installing Scheduled Task: $taskName"
-Stop-ExistingTaskIfAny -TaskName $taskName
-Remove-ExistingTaskIfAny -TaskName $taskName
+# Install Windows Service instead of Scheduled Task
+$svcName = "BaselinerAgent"
+$svcDisplay = "Baseliner Agent"
+$svcDesc = "Baseliner device agent (Python)."
+Write-Host "[INFO] Installing Windows Service: $svcName"
 
-$action = New-ScheduledTaskAction -Execute "powershell.exe" -Argument (
-    "-NoProfile -ExecutionPolicy Bypass -File `"$runnerPath`" " +
-    "-Exe `"$exePath`" " +
-    "-Config `"$configPath`" " +
-    "-State `"$stateDir`" " +
-    "-LogPath `"$runLoopLog`""
-)
+# Compose binPath with --service so the exe dispatches to pywin32 service harness
+$binPath = '"' + $exePath + '" --service'
 
-$trigger = New-ScheduledTaskTrigger -AtStartup
+# If service exists, update config; otherwise create it.
+$existingSvc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+if ($existingSvc) {
+    Write-Host "[INFO] Service exists; updating configuration"
+    try {
+        if ($existingSvc.Status -eq 'Running') { Stop-Service -Name $svcName -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2 }
+    }
+    catch { }
+    sc.exe config $svcName binPath= $binPath start= auto | Out-Null
+    sc.exe description $svcName "$svcDesc" | Out-Null
+}
+else {
+    sc.exe create $svcName binPath= $binPath start= auto DisplayName= "$svcDisplay" | Out-Null
+    sc.exe description $svcName "$svcDesc" | Out-Null
+}
 
-$settings = New-ScheduledTaskSettingsSet `
-    -StartWhenAvailable `
-    -AllowStartIfOnBatteries `
-    -DontStopIfGoingOnBatteries `
-    -MultipleInstances IgnoreNew `
-    -RestartCount 3 `
-    -RestartInterval (New-TimeSpan -Minutes 1) `
-    -ExecutionTimeLimit (New-TimeSpan -Minutes 0)
+# Configure failure recovery: restart on first/second/third failure, reset after 1 day
+sc.exe failure $svcName reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null
 
-$principal = New-ScheduledTaskPrincipal -UserId "SYSTEM" -RunLevel Highest
-
-Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Settings $settings -Principal $principal | Out-Null
-Write-Host "[OK] Installed Scheduled Task: $taskName"
+Write-Host "[OK] Service installed/updated: $svcName"
 
 if ($StartNow) {
-    Write-Host "[INFO] Starting Scheduled Task..."
-    Start-ScheduledTask -TaskName $taskName
+    Write-Host "[INFO] Starting service..."
+    Start-Service -Name $svcName
     Write-Host "[OK] Started."
 }
 

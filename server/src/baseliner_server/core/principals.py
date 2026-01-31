@@ -9,10 +9,14 @@ from baseliner_server.db.models import AdminKey, MembershipRole, ServiceApiKey, 
 
 @dataclass
 class AdminPrincipal:
-    admin_key: AdminKey
+    admin_key: AdminKey | None  # None if authenticated via OIDC superadmin
     requested_tenant_id: str | None
     effective_tenant_id: str
     tenant_mismatch: bool
+    # OIDC user info (present if authenticated via OIDC)
+    user_id: uuid.UUID | None = None
+    user_email: str | None = None
+    user_display_name: str | None = None
 
 
 @dataclass

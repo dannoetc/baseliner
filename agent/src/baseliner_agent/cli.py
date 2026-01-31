@@ -24,10 +24,25 @@ def main(argv: list[str] | None = None) -> int:
     # Pre-parse only to capture --config early
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--config", default=os.environ.get("BASELINER_CONFIG", ""))
+    # `--service` is used by the Windows Service binary to dispatch into the
+    # pywin32 service harness. When present, hand off to the service module.
+    pre.add_argument("--service", action="store_true", help="Run as Windows Service (pywin32)")
     pre_args, _ = pre.parse_known_args(argv)
 
     cfg_path = Path(pre_args.config).expanduser() if pre_args.config else default_config_path()
     cfg = load_config(cfg_path)
+
+    # Early dispatch for Windows service mode. This allows the installed
+    # exe to be registered as a service with `--service` as the binPath.
+    if getattr(pre_args, "service", False):
+        try:
+            from . import windows_service
+
+            windows_service.run_service()
+            return 0
+        except Exception as e:
+            print(f"[ERROR] Service dispatch failed: {e}", file=sys.stderr)
+            return 1
 
     exit_on_ca_failure = os.environ.get("BASELINER_CA_BUNDLE_EXIT_ON_FAILURE", "").strip()
     ensure_ca_bundle(exit_on_failure=exit_on_ca_failure in {"1", "true", "TRUE", "yes", "YES"})
