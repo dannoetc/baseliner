@@ -34,7 +34,9 @@ def main(argv: list[str] | None = None) -> int:
     # Check if we should run in service mode:
     # 1. Explicit --service flag passed
     # 2. BASELINER_RUN_AS_SERVICE environment variable set
-    if getattr(pre_args, "service", False) or os.environ.get("BASELINER_RUN_AS_SERVICE", "").lower() in {"1", "true", "yes"}:
+    if getattr(pre_args, "service", False) or os.environ.get(
+        "BASELINER_RUN_AS_SERVICE", ""
+    ).lower() in {"1", "true", "yes"}:
         try:
             from . import windows_service
 
@@ -63,6 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     # Configure EventLog
     try:
         from . import windows_eventlog
+
         windows_eventlog.configure_eventlog(
             enabled=getattr(cfg, "eventlog_enabled", True),
             level=getattr(cfg, "eventlog_level", "info"),
@@ -259,7 +262,10 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "status":
             from .status import run_status
-            return run_status(state_dir, Path(args.config).expanduser(), json_output=bool(args.json))
+
+            return run_status(
+                state_dir, Path(args.config).expanduser(), json_output=bool(args.json)
+            )
 
         if args.cmd == "enroll":
             tags_cli = _parse_tags(args.tags)
@@ -303,6 +309,7 @@ def main(argv: list[str] | None = None) -> int:
                 # Emit EventLog for enrollment failure
                 try:
                     from . import windows_eventlog
+
                     windows_eventlog.emit_error(
                         1101, "Device enrollment failed", {"device_key": args.device_key}, exc=e
                     )

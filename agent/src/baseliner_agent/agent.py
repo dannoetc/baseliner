@@ -714,10 +714,11 @@ def enroll_device(
     state.save_device_token(state_dir, device_token)
     state.save(state_dir)
     print(f"[OK] Enrolled device_id={state.device_id} device_key={state.device_key}")
-    
+
     # Emit EventLog for successful enrollment
     try:
         from . import windows_eventlog
+
         windows_eventlog.emit_info(
             1100,
             "Device enrolled successfully",
@@ -1212,7 +1213,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         state.consecutive_failures = int(state.consecutive_failures or 0) + 1
 
     state.save(state_dir)
-    
+
     # Emit EventLog for run summary (success or failure)
     try:
         from pathlib import Path
@@ -1226,7 +1227,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 queue_depth = len([p for p in queue_dir.glob("*.json") if p.is_file()])
         except Exception:
             pass
-        
+
         if status == "succeeded":
             windows_eventlog.emit_info(
                 1300,
@@ -1319,10 +1320,11 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "request_id": report_request_id,
             },
         )
-        
+
         # Emit EventLog for successful report submission
         try:
             from . import windows_eventlog
+
             duration_s = (datetime.fromisoformat(ended) - run_started_dt).total_seconds()
             windows_eventlog.emit_info(
                 1400,
@@ -1360,10 +1362,11 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "run_kind": "apply",
             },
         )
-        
+
         # Emit EventLog for queued report
         try:
             from . import windows_eventlog
+
             windows_eventlog.emit_warning(
                 1401,
                 "Report submit failed; queued locally",

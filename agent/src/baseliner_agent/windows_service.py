@@ -83,10 +83,9 @@ class BaselinerService(win32serviceutil.ServiceFramework):
         if windows_eventlog:
             try:
                 from .state import get_installed_agent_version
+
                 version = get_installed_agent_version() or "unknown"
-                windows_eventlog.emit_info(
-                    1000, "Agent service started", {"version": version}
-                )
+                windows_eventlog.emit_info(1000, "Agent service started", {"version": version})
             except Exception:
                 pass
         try:
@@ -125,9 +124,7 @@ class BaselinerService(win32serviceutil.ServiceFramework):
             while True:
                 rc = win32event.WaitForSingleObject(self.hWaitStop, 1000)
                 if self.proc and self.proc.poll() is not None:
-                    self.logger.info(
-                        "Child process exited with code %s", str(self.proc.returncode)
-                    )
+                    self.logger.info("Child process exited with code %s", str(self.proc.returncode))
                     break
                 if rc == win32event.WAIT_OBJECT_0:
                     self.logger.info("Stop event set; terminating child if running")
@@ -163,7 +160,7 @@ class BaselinerService(win32serviceutil.ServiceFramework):
 def run_service():
     if win32serviceutil is None:
         raise RuntimeError("pywin32 is required to run the Windows service")
-    
+
     # Remove --service flag from sys.argv if present (it may be in ImagePath).
     # The Service Manager will call us via binPath (which includes "--service"),
     # so we need to strip it before calling HandleCommandLine() which expects
@@ -171,7 +168,7 @@ def run_service():
     cleaned_argv = [arg for arg in sys.argv if arg != "--service"]
     if not cleaned_argv:
         cleaned_argv = [sys.argv[0]]
-    
+
     sys.argv = cleaned_argv
     service_commands = {"install", "remove", "update", "start", "stop", "restart", "debug"}
     if any(arg in service_commands for arg in sys.argv[1:]):

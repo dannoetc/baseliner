@@ -270,7 +270,7 @@ def _collect_winget_diagnostics(winget_path_hint: str | None) -> dict[str, Any]:
 def _collect_eventlog_entries(max_entries: int = 200) -> list[dict[str, Any]]:
     """Collect recent Windows EventLog entries for BaselinerAgent source."""
     entries: list[dict[str, Any]] = []
-    
+
     try:
         # Use PowerShell Get-EventLog to fetch entries
         cmd = [
@@ -281,7 +281,7 @@ def _collect_eventlog_entries(max_entries: int = 200) -> list[dict[str, Any]]:
             "Select-Object TimeGenerated, EntryType, EventID, Message | "
             "ConvertTo-Json -Compress",
         ]
-        
+
         result = subprocess.run(
             cmd,
             capture_output=True,
@@ -289,11 +289,12 @@ def _collect_eventlog_entries(max_entries: int = 200) -> list[dict[str, Any]]:
             timeout=10,
             shell=False,
         )
-        
+
         if result.returncode == 0 and result.stdout.strip():
             import json
+
             data = json.loads(result.stdout)
-            
+
             # Handle single entry (not an array) or array
             if isinstance(data, dict):
                 entries = [data]
@@ -301,7 +302,7 @@ def _collect_eventlog_entries(max_entries: int = 200) -> list[dict[str, Any]]:
                 entries = data
     except Exception:
         pass
-    
+
     return entries
 
 
@@ -309,6 +310,7 @@ def _collect_status_json(state_dir: Path, config_path: Path) -> dict[str, Any] |
     """Collect agent status as JSON."""
     try:
         from .status import get_status_data
+
         return get_status_data(state_dir, config_path)
     except Exception:
         return None
@@ -360,13 +362,14 @@ def create_support_bundle(
 
     policy_summary = _collect_policy_summary(sd)
     winget_diag = _collect_winget_diagnostics(winget_path_hint)
-    
+
     # Collect EventLog entries
     eventlog_entries = _collect_eventlog_entries(max_entries=200)
-    
+
     # Collect status JSON
     if config_path is None:
         from .config import default_config_path
+
         config_path = default_config_path()
     status_data = _collect_status_json(sd, config_path)
 
@@ -438,14 +441,14 @@ def create_support_bundle(
 
         _write_json_to_zip(zf, "diagnostics/winget.json", winget_diag)
         included.append("diagnostics/winget.json")
-        
+
         # Add EventLog entries
         if eventlog_entries:
             _write_json_to_zip(zf, "diagnostics/eventlog.json", {"entries": eventlog_entries})
             included.append("diagnostics/eventlog.json")
         else:
             skipped.append("diagnostics/eventlog.json (no entries)")
-        
+
         # Add status JSON
         if status_data:
             _write_json_to_zip(zf, "status.json", status_data)

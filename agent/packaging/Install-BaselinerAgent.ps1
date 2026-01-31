@@ -407,10 +407,12 @@ try {
         Write-Host "[INFO] Registering EventLog source: $eventSource"
         [System.Diagnostics.EventLog]::CreateEventSource($eventSource, $eventLog)
         Write-Host "[OK] EventLog source registered."
-    } else {
+    }
+    else {
         Write-Host "[INFO] EventLog source already exists: $eventSource"
     }
-} catch {
+}
+catch {
     Write-Host "[WARN] Could not register EventLog source (non-fatal): $_"
 }
 

@@ -19,7 +19,7 @@ def _query_service_status() -> dict[str, Any]:
         "state": None,
         "start_type": None,
     }
-    
+
     try:
         result = subprocess.run(
             ["sc", "query", svc_name],
@@ -28,11 +28,11 @@ def _query_service_status() -> dict[str, Any]:
             timeout=3,
             shell=False,
         )
-        
+
         if result.returncode == 0:
             status["exists"] = True
             output = result.stdout
-            
+
             # Parse sc query output
             for line in output.split("\n"):
                 line = line.strip()
@@ -45,7 +45,7 @@ def _query_service_status() -> dict[str, Any]:
                         words = state_part.split()
                         if words:
                             status["state"] = words[-1]
-        
+
         # Get startup type
         if status["exists"]:
             result2 = subprocess.run(
@@ -68,7 +68,7 @@ def _query_service_status() -> dict[str, Any]:
                                 status["start_type"] = words[-1]
     except Exception:
         pass
-    
+
     return status
 
 
@@ -77,7 +77,7 @@ def _count_queued_reports(state_dir: Path) -> int:
     queue_dir = state_dir / "queue"
     if not queue_dir.exists() or not queue_dir.is_dir():
         return 0
-    
+
     try:
         return len([p for p in queue_dir.glob("*.json") if p.is_file()])
     except Exception:
@@ -87,29 +87,30 @@ def _count_queued_reports(state_dir: Path) -> int:
 def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
     """Gather agent status data."""
     sd = Path(state_dir)
-    
+
     # Load state
     state = AgentState.load(sd)
-    
+
     # Version
     version = get_installed_agent_version() or state.agent_version
-    
+
     # Service status (Windows only, graceful fallback)
     service = _query_service_status()
-    
+
     # Enrollment status
     enrolled = bool(state.device_id)
-    
+
     # Queued reports
     queued_count = _count_queued_reports(sd)
-    
+
     # Load config for display (avoid importing full config module to prevent circular deps)
     from .config import load_config
+
     cfg = load_config(config_path)
-    
+
     # Paths
     logs_dir = sd / "logs"
-    
+
     return {
         "version": version,
         "service": service,
@@ -150,15 +151,15 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
 def format_status_human(data: dict[str, Any]) -> str:
     """Format status data as human-readable text."""
     lines = []
-    
+
     lines.append("Baseliner Agent Status")
     lines.append("======================")
     lines.append("")
-    
+
     # Version
     lines.append(f"Version: {data['version']}")
     lines.append("")
-    
+
     # Service
     svc = data["service"]
     if svc["exists"]:
@@ -170,7 +171,7 @@ def format_status_human(data: dict[str, Any]) -> str:
     else:
         lines.append("Service: Not installed")
     lines.append("")
-    
+
     # Enrollment
     enroll = data["enrollment"]
     if enroll["enrolled"]:
@@ -180,47 +181,47 @@ def format_status_human(data: dict[str, Any]) -> str:
     else:
         lines.append("Enrollment: ✗ Not enrolled")
     lines.append("")
-    
+
     # Policy
     policy = data["policy"]
     lines.append("Policy:")
     lines.append(f"  Last Applied Hash: {policy['last_applied_hash'] or 'None'}")
     lines.append(f"  Last Run: {policy['last_run_at'] or 'Never'}")
     lines.append("")
-    
+
     # Health
     health = data["health"]
     lines.append("Health:")
     lines.append(f"  Last Success: {health['last_success_at'] or 'Never'}")
-    if health['consecutive_failures'] > 0:
+    if health["consecutive_failures"] > 0:
         lines.append(f"  Consecutive Failures: {health['consecutive_failures']}")
-    if health['last_run_status']:
+    if health["last_run_status"]:
         lines.append(f"  Last Run Status: {health['last_run_status']}")
     lines.append("")
-    
+
     # Queue
     queue = data["queue"]
     lines.append(f"Queue: {queue['queued_reports']} queued report(s)")
     lines.append("")
-    
+
     # Config
     cfg = data["config"]
     lines.append("Configuration:")
     lines.append(f"  Server: {cfg['server_url'] or 'Not configured'}")
     lines.append(f"  Poll Interval: {cfg['poll_interval_seconds']}s")
-    if cfg['heartbeat_interval_seconds'] > 0:
+    if cfg["heartbeat_interval_seconds"] > 0:
         lines.append(f"  Heartbeat Interval: {cfg['heartbeat_interval_seconds']}s")
-    if cfg['tags']:
+    if cfg["tags"]:
         lines.append(f"  Tags: {', '.join(f'{k}={v}' for k, v in cfg['tags'].items())}")
     lines.append("")
-    
+
     # Paths
     paths = data["paths"]
     lines.append("Paths:")
     lines.append(f"  State: {paths['state_dir']}")
     lines.append(f"  Config: {paths['config']}")
     lines.append(f"  Logs: {paths['logs_dir']}")
-    
+
     return "\n".join(lines)
 
 
@@ -228,12 +229,12 @@ def run_status(state_dir: str | Path, config_path: Path, json_output: bool = Fal
     """Execute status command."""
     try:
         data = get_status_data(state_dir, config_path)
-        
+
         if json_output:
             print(json.dumps(data, indent=2, sort_keys=True))
         else:
             print(format_status_human(data))
-        
+
         return 0
     except Exception as e:
         print(f"[ERROR] Failed to get status: {e}")
