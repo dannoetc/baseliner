@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import logging
+import math
 import threading
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Protocol
 
 from fastapi import Depends, Header, HTTPException, Request
+from redis import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from starlette.status import HTTP_429_TOO_MANY_REQUESTS
 
 from baseliner_server.api.deps import get_db, hash_token
 from baseliner_server.db.models import Device, DeviceAuthToken
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,133 @@ class InMemoryRateLimiter:
             return allowed, retry_after
 
 
+class RateLimiter(Protocol):
+    def consume(
+        self,
+        *,
+        key: str,
+        capacity: int,
+        per_minute: int,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        ...
+
+
+_REDIS_TOKEN_BUCKET_LUA = """
+local key = KEYS[1]
+local capacity = tonumber(ARGV[1])
+local refill_rate = tonumber(ARGV[2])
+local now = tonumber(ARGV[3])
+local amount = tonumber(ARGV[4])
+local ttl = tonumber(ARGV[5])
+
+local data = redis.call("HMGET", key, "tokens", "last_ts")
+local tokens = tonumber(data[1])
+local last_ts = tonumber(data[2])
+
+if not tokens or not last_ts then
+  tokens = capacity
+  last_ts = now
+end
+
+local dt = now - last_ts
+if dt < 0 then
+  dt = 0
+end
+
+tokens = math.min(capacity, tokens + (dt * refill_rate))
+
+local allowed = 0
+local retry_after = 0
+
+if tokens >= amount then
+  tokens = tokens - amount
+  allowed = 1
+else
+  allowed = 0
+  if refill_rate <= 0 then
+    retry_after = 60
+  else
+    local missing = amount - tokens
+    retry_after = math.floor(math.max(1.0, missing / refill_rate))
+  end
+end
+
+redis.call("HSET", key, "tokens", tokens, "last_ts", now)
+if ttl and ttl > 0 then
+  redis.call("EXPIRE", key, ttl)
+end
+
+return {allowed, retry_after}
+"""
+
+
+class RedisRateLimiter:
+    def __init__(self, redis: Redis, *, prefix: str = "baseliner:rate_limit:") -> None:
+        self._redis = redis
+        self._prefix = prefix
+        self._script = redis.register_script(_REDIS_TOKEN_BUCKET_LUA)
+        self._warned = False
+
+    @classmethod
+    def from_url(
+        cls,
+        url: str,
+        *,
+        prefix: str = "baseliner:rate_limit:",
+        socket_timeout_seconds: float | None = 0.2,
+        socket_connect_timeout_seconds: float | None = 0.2,
+    ) -> "RedisRateLimiter":
+        redis = Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_timeout=socket_timeout_seconds,
+            socket_connect_timeout=socket_connect_timeout_seconds,
+        )
+        return cls(redis, prefix=prefix)
+
+    def _ttl_seconds(self, *, capacity: int, per_minute: int) -> int:
+        cap = max(1, int(capacity))
+        rpm = max(1, int(per_minute))
+        refill_rate = float(rpm) / 60.0
+        if refill_rate <= 0:
+            return 60
+        refill_time = cap / refill_rate
+        return max(60, int(math.ceil(refill_time * 2.0)))
+
+    def consume(
+        self,
+        *,
+        key: str,
+        capacity: int,
+        per_minute: int,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        n = time.time() if now is None else float(now)
+        cap = max(1, int(capacity))
+        rpm = max(1, int(per_minute))
+        refill_rate = float(rpm) / 60.0
+        ttl = self._ttl_seconds(capacity=cap, per_minute=rpm)
+        redis_key = f"{self._prefix}{key}"
+
+        try:
+            result = self._script(
+                keys=[redis_key],
+                args=[cap, refill_rate, n, 1.0, ttl],
+            )
+            allowed = bool(int(result[0]))
+            retry_after = int(result[1])
+            return allowed, retry_after
+        except (RedisError, TypeError, ValueError):
+            if not self._warned:
+                logger.warning(
+                    "Redis rate limiter unavailable; falling back to allow-all behavior.",
+                    exc_info=True,
+                )
+                self._warned = True
+            return True, 0
+
+
 def _client_ip(request: Request) -> str:
     try:
         if request.client and request.client.host:
@@ -162,8 +295,8 @@ def _get_config(request: Request) -> RateLimitConfig:
     return cfg
 
 
-def _get_limiter(request: Request) -> InMemoryRateLimiter:
-    limiter: InMemoryRateLimiter | None = getattr(
+def _get_limiter(request: Request) -> RateLimiter:
+    limiter: RateLimiter | None = getattr(
         getattr(request.app, "state", None), "rate_limiter", None
     )
     if limiter is None:

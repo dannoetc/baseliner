@@ -714,6 +714,17 @@ def enroll_device(
     state.save_device_token(state_dir, device_token)
     state.save(state_dir)
     print(f"[OK] Enrolled device_id={state.device_id} device_key={state.device_key}")
+    
+    # Emit EventLog for successful enrollment
+    try:
+        from . import windows_eventlog
+        windows_eventlog.emit_info(
+            1100,
+            "Device enrolled successfully",
+            {"device_id": state.device_id, "device_key": state.device_key},
+        )
+    except Exception:
+        pass
 
 
 def run_once(server: str, state_dir: str, force: bool = False) -> None:
@@ -1201,6 +1212,48 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         state.consecutive_failures = int(state.consecutive_failures or 0) + 1
 
     state.save(state_dir)
+    
+    # Emit EventLog for run summary (success or failure)
+    try:
+        from pathlib import Path
+
+        from . import windows_eventlog
+
+        queue_depth = 0
+        try:
+            queue_dir = Path(state_dir) / "queue"
+            if queue_dir.exists():
+                queue_depth = len([p for p in queue_dir.glob("*.json") if p.is_file()])
+        except Exception:
+            pass
+        
+        if status == "succeeded":
+            windows_eventlog.emit_info(
+                1300,
+                "Policy run succeeded",
+                {
+                    "policy_hash": effective_hash,
+                    "duration_ms": duration_ms,
+                    "items_total": items_total,
+                    "items_changed": items_changed,
+                    "items_failed": items_failed,
+                    "queue_depth": queue_depth,
+                },
+            )
+        else:
+            windows_eventlog.emit_error(
+                1301,
+                "Policy run failed",
+                {
+                    "policy_hash": effective_hash,
+                    "duration_ms": duration_ms,
+                    "items_failed": items_failed,
+                    "reason": summary.get("reason"),
+                    "queue_depth": queue_depth,
+                },
+            )
+    except Exception:
+        pass
 
     # Always write health.json
     try:
@@ -1266,6 +1319,22 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "request_id": report_request_id,
             },
         )
+        
+        # Emit EventLog for successful report submission
+        try:
+            from . import windows_eventlog
+            duration_s = (datetime.fromisoformat(ended) - run_started_dt).total_seconds()
+            windows_eventlog.emit_info(
+                1400,
+                "Report submitted successfully",
+                {
+                    "run_id": run_id,
+                    "policy_hash": effective_hash,
+                    "duration_s": round(duration_s, 1),
+                },
+            )
+        except Exception:
+            pass
     except Exception as e:
         mf, mb = queue_limits()
         stats1 = prune_queue(state_dir, max_files=mf, max_bytes=mb)
@@ -1291,6 +1360,17 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "run_kind": "apply",
             },
         )
+        
+        # Emit EventLog for queued report
+        try:
+            from . import windows_eventlog
+            windows_eventlog.emit_warning(
+                1401,
+                "Report submit failed; queued locally",
+                {"error": str(e), "queued_path": str(path)},
+            )
+        except Exception:
+            pass
 
         stats2 = prune_queue(state_dir, max_files=mf, max_bytes=mb)
         if stats2.get("removed_files", 0) > 0:

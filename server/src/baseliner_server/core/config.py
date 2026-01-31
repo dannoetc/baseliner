@@ -45,6 +45,11 @@ class Settings(BaseSettings):
     rate_limit_reports_burst: int = 10
     rate_limit_reports_ip_per_minute: int = 60
     rate_limit_reports_ip_burst: int = 10
+    # Optional Redis-backed limiter for cross-process consistency.
+    rate_limit_redis_url: str | None = None
+    rate_limit_redis_prefix: str = "baseliner:rate_limit:"
+    rate_limit_redis_socket_timeout_seconds: float = 0.2
+    rate_limit_redis_socket_connect_timeout_seconds: float = 0.2
 
     # If true, reject enrollments when a device_key already exists for the tenant.
     enforce_device_key_uniqueness: bool = False

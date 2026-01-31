@@ -9,22 +9,28 @@ onefile temp-extract edge cases).
 from pathlib import Path
 
 import certifi
+import win32
 from PyInstaller.building.build_main import Analysis, PYZ, EXE, COLLECT
 
 block_cipher = None
 
 certifi_cacert = Path(certifi.where())
+win32_lib = Path(list(win32.__path__)[0]) / "lib"
 
 a = Analysis(
     ["entrypoint.py"],
-    pathex=["."],
+    pathex=[".", str(win32_lib)],
     binaries=[],
     datas=[(str(certifi_cacert), "certifi")],
     hiddenimports=[
         'win32service',
         'win32serviceutil',
         'win32event',
+        'win32evtlog',
+        'win32evtlogutil',
+        'servicemanager',
         'pywintypes',
+        'pythoncom',
     ],
     hookspath=[],
     hooksconfig={},

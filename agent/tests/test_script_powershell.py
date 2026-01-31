@@ -9,7 +9,11 @@ class _DummyWinDLL:
         return None
 
 
-ctypes.WinDLL = lambda name, use_last_error=None: _DummyWinDLL()  # type: ignore[attr-defined]
+def _dummy_windll(*_args, **_kwargs) -> _DummyWinDLL:
+    return _DummyWinDLL()
+
+
+ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment]
 
 from baseliner_agent.resources.script_powershell import PowerShellScriptHandler  # noqa: E402
 

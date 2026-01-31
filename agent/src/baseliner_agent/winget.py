@@ -258,6 +258,16 @@ def resolve_winget_with_diagnostics() -> WingetResolutionDiagnostics:
                     scan_details=scan_details,
                     verbose=verbose,
                 )
+        final_error = _build_winget_resolution_error(attempts, system_context)
+        return WingetResolutionDiagnostics(
+            resolved_path=None,
+            attempts=attempts,
+            final_error=final_error,
+            system_context=system_context,
+            configured_path=configured_path,
+            scan_details=scan_details,
+            verbose=verbose,
+        )
 
     found = shutil.which("winget")
     if found:

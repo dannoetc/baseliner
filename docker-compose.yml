@@ -1,4 +1,15 @@
 services:
+  redis:
+    image: redis:7.4-alpine
+    container_name: baseliner-redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: [ "CMD", "redis-cli", "ping" ]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
   db:
     image: postgres:16
     container_name: baseliner-db
@@ -24,6 +35,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       # Inside compose network, Postgres is reachable at hostname "db".
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://$${POSTGRES_USER:-baseliner}:$${POSTGRES_PASSWORD:-baseliner}@db:5432/$${POSTGRES_DB:-baseliner}}
@@ -31,9 +44,10 @@ services:
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
       BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY}
-      JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED}
+      JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED:-false}
       PUBLIC_BASE_URL: ${BASE_URL}
       OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
+      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
       # Server is a src-layout package (server/src/baseliner_server). Ensure it is importable
       # even before the image is rebuilt (and in case the editable install is removed).
       PYTHONPATH: /app/server/src

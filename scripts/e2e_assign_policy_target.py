@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-import requests
+import requests  # type: ignore[import-untyped]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SERVER_SRC = REPO_ROOT / "server" / "src"

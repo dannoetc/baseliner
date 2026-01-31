@@ -24,17 +24,17 @@ def main(argv: list[str] | None = None) -> int:
     # Pre-parse only to capture --config early
     pre = argparse.ArgumentParser(add_help=False)
     pre.add_argument("--config", default=os.environ.get("BASELINER_CONFIG", ""))
-    # `--service` is used by the Windows Service binary to dispatch into the
-    # pywin32 service harness. When present, hand off to the service module.
+    # `--service` is used to explicitly dispatch into the pywin32 service harness.
     pre.add_argument("--service", action="store_true", help="Run as Windows Service (pywin32)")
     pre_args, _ = pre.parse_known_args(argv)
 
     cfg_path = Path(pre_args.config).expanduser() if pre_args.config else default_config_path()
     cfg = load_config(cfg_path)
 
-    # Early dispatch for Windows service mode. This allows the installed
-    # exe to be registered as a service with `--service` as the binPath.
-    if getattr(pre_args, "service", False):
+    # Check if we should run in service mode:
+    # 1. Explicit --service flag passed
+    # 2. BASELINER_RUN_AS_SERVICE environment variable set
+    if getattr(pre_args, "service", False) or os.environ.get("BASELINER_RUN_AS_SERVICE", "").lower() in {"1", "true", "yes"}:
         try:
             from . import windows_service
 
@@ -60,18 +60,32 @@ def main(argv: list[str] | None = None) -> int:
         )
     )
 
+    # Configure EventLog
+    try:
+        from . import windows_eventlog
+        windows_eventlog.configure_eventlog(
+            enabled=getattr(cfg, "eventlog_enabled", True),
+            level=getattr(cfg, "eventlog_level", "info"),
+            heartbeat_enabled=getattr(cfg, "eventlog_heartbeat_enabled", False),
+            min_run_summary_interval_seconds=getattr(
+                cfg, "eventlog_min_run_summary_interval_seconds", 300
+            ),
+        )
+    except Exception:
+        pass  # EventLog is optional; don't fail if unavailable
+
     parser = argparse.ArgumentParser(
         prog="baseliner-agent", description="Baseliner Windows agent (MVP)"
     )
     parser.add_argument(
         "--config",
         default=str(cfg_path),
-        help="Config file path (default: %ProgramData%\\Baseliner\\agent.toml)",
+        help="Config file path (default: %%ProgramData%%\\Baseliner\\agent.toml)",
     )
     parser.add_argument(
         "--state-dir",
         default=str(cfg.state_dir or default_state_dir()),
-        help="State directory (default: %ProgramData%\\Baseliner)",
+        help="State directory (default: %%ProgramData%%\\Baseliner)",
     )
 
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -183,6 +197,12 @@ def main(argv: list[str] | None = None) -> int:
         "--force", action="store_true", help="Run even if effectivePolicyHash unchanged"
     )
 
+    # STATUS
+    p_status = sub.add_parser("status", help="Show agent status (enrollment, service, health)")
+    p_status.add_argument(
+        "--json", action="store_true", help="Output status as JSON instead of human-readable text"
+    )
+
     # SUPPORT-BUNDLE
     p_sb = sub.add_parser(
         "support-bundle",
@@ -237,6 +257,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(str(path))
                 return 0
 
+        if args.cmd == "status":
+            from .status import run_status
+            return run_status(state_dir, Path(args.config).expanduser(), json_output=bool(args.json))
+
         if args.cmd == "enroll":
             tags_cli = _parse_tags(args.tags)
             tags = merge_tags(cfg.tags, tags_cli)
@@ -266,14 +290,25 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return 2
-            enroll_device(
-                server=args.server,
-                enroll_token=enroll_token,
-                device_key=args.device_key,
-                tags=tags,
-                state_dir=state_dir,
-                tenant_id=args.tenant_id,
-            )
+            try:
+                enroll_device(
+                    server=args.server,
+                    enroll_token=enroll_token,
+                    device_key=args.device_key,
+                    tags=tags,
+                    state_dir=state_dir,
+                    tenant_id=args.tenant_id,
+                )
+            except Exception as e:
+                # Emit EventLog for enrollment failure
+                try:
+                    from . import windows_eventlog
+                    windows_eventlog.emit_error(
+                        1101, "Device enrollment failed", {"device_key": args.device_key}, exc=e
+                    )
+                except Exception:
+                    pass
+                raise
             return 0
 
         if args.cmd == "run-once":
@@ -311,6 +346,7 @@ def main(argv: list[str] | None = None) -> int:
                 include_queue=(not bool(args.no_queue)),
                 include_config_redacted=_redact_config_for_print(cfg2),
                 winget_path_hint=getattr(cfg2, "winget_path", None),
+                config_path=Path(args.config).expanduser(),
             )
             print(str(bundle))
             return 0

@@ -5,7 +5,6 @@ import subprocess
 import tempfile
 import uuid
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, DEFAULT_TENANT_NAME
@@ -122,9 +121,8 @@ def _rs256_sign(signing_input: bytes) -> bytes:
     Eliminates the dependency on the external `openssl` CLI for portability
     across Windows/macOS/Linux and CI environments.
     """
-    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding
-    from cryptography.hazmat.primitives import serialization
 
     key = serialization.load_pem_private_key(
         PRIVATE_KEY_PEM.encode("utf-8"),

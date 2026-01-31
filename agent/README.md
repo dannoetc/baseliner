@@ -98,7 +98,7 @@ cd agent/packaging
 #.\Install-BaselinerAgent.ps1 -ServerUrl https://your-server -EnrollToken <TOKEN> -StartNow
 ```
 
-- The installer will migrate and remove the legacy Scheduled Task `Baseliner Agent` (if present), copy the bundled `baseliner-agent.exe` to `C:\Program Files\Baseliner\`, write configuration under `%ProgramData%\Baseliner\agent.toml`, and install a Windows Service named `BaselinerAgent` (binPath runs the exe with `--service`).
+- The installer will migrate and remove the legacy Scheduled Task `Baseliner Agent` (if present), copy the bundled `baseliner-agent.exe` to `C:\Program Files\Baseliner\`, write configuration under `%ProgramData%\Baseliner\agent.toml`, and install a Windows Service named `BaselinerAgent` (binPath runs the exe directly; service mode is enabled via `BASELINER_RUN_AS_SERVICE=1` in the service environment).
 
 - **Start / Stop / Status**:
 
@@ -121,5 +121,97 @@ Note: the service runs as `LocalSystem` by default; DPAPI-encrypted device token
 
 **Packaging / pywin32 notes**
 
-- Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for `win32service`, `win32serviceutil`, `win32event`, and `pywintypes` to ensure the frozen bundle contains the pywin32 bits.
+- Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for `win32service`, `win32serviceutil`, `win32event`, `win32evtlogutil`, `servicemanager`, and `pywintypes` to ensure the frozen bundle contains the pywin32 bits.
 - On the build host install `pywin32` in the build environment (e.g., `pip install pywin32`) before running the `Build-Agent.ps1` packaging script.
+
+## Observability for MSPs
+
+### Agent Status Command
+
+Check agent health, enrollment, and configuration at a glance:
+
+```powershell
+# Human-readable status
+baseliner-agent.exe status
+
+# JSON output for automation
+baseliner-agent.exe status --json
+```
+
+The status command shows:
+- Agent version and service state
+- Enrollment status (device ID, device key)
+- Last policy run and health metrics
+- Configuration summary (server URL, intervals, tags)
+- Queued report count
+- File paths (state, config, logs)
+
+### Windows Event Log Integration
+
+The agent emits structured, low-noise events to the Windows Application Event Log (source: `BaselinerAgent`). MSPs can monitor these events in Event Viewer or via centralized logging tools.
+
+**Event Taxonomy:**
+
+| Event ID | Level       | Description |
+|----------|-------------|-------------|
+| 1000     | Information | Agent service started |
+| 1001     | Information | Agent service stopped |
+| 1100     | Information | Device enrollment succeeded |
+| 1101     | Error       | Device enrollment failed |
+| 1200     | Information | Policy fetch succeeded |
+| 1201     | Error       | Policy fetch failed |
+| 1300     | Information | Policy run succeeded (includes item counts, duration, queue depth) |
+| 1301     | Error       | Policy run failed (includes reason, error details) |
+| 1400     | Information | Report submitted successfully |
+| 1401     | Warning     | Report submit failed; queued locally |
+| 1500     | Information | Heartbeat (optional, disabled by default) |
+
+**Configuration:**
+
+Control EventLog behavior via `agent.toml` or environment variables:
+
+```toml
+# agent.toml
+eventlog_enabled = true
+eventlog_level = "info"  # error|warning|info
+eventlog_heartbeat_enabled = false
+eventlog_min_run_summary_interval_seconds = 300  # throttle repeated run summaries
+```
+
+Environment variables:
+- `BASELINER_EVENTLOG_ENABLED` (true/false)
+- `BASELINER_EVENTLOG_LEVEL` (error|warning|info)
+- `BASELINER_EVENTLOG_HEARTBEAT_ENABLED` (true/false)
+- `BASELINER_EVENTLOG_MIN_RUN_SUMMARY_INTERVAL_SECONDS` (int)
+
+**Best practices:**
+- EventLog emission is conservative by design to avoid Defender noise
+- Run summaries (1300/1301) are throttled to prevent spam during tight loops
+- Heartbeat events (1500) are disabled by default; enable only if needed for monitoring
+- Events include compact JSON payloads for structured data (e.g., policy hash, error details)
+
+### Support Bundles
+
+Generate a comprehensive diagnostic bundle for troubleshooting:
+
+```powershell
+baseliner-agent.exe support-bundle
+# Creates: %ProgramData%\Baseliner\support-bundle-<hostname>-<timestamp>.zip
+```
+
+The bundle includes:
+- `status.json` - Full agent status output
+- `state.json` - Local agent state (enrollment, policy hashes, run metadata)
+- `health.json` - Agent health metrics
+- `config/redacted.json` - Configuration with secrets removed
+- `logs/` - Recent run logs and agent logs
+- `queue/` - Queued report files (if any)
+- `diagnostics/eventlog.json` - Recent Windows Event Log entries for BaselinerAgent
+- `diagnostics/winget.json` - Winget diagnostics
+- `manifest.json` - Bundle metadata and file listing
+
+Options:
+- `--since-hours N` - Include only files modified in last N hours (default: 24)
+- `--max-run-logs N` - Limit run log count (default: 50)
+- `--no-queue` - Exclude queued reports
+

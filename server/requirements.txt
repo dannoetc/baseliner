@@ -37,6 +37,7 @@ pytest==9.0.2
 python-dotenv==1.2.1
 python-json-logger==2.0.7
 PyYAML==6.0.3
+redis==5.0.4
 rich==14.2.0
 ruff==0.14.10
 shellingham==1.5.4

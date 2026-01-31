@@ -129,6 +129,7 @@ try {
 
     Write-Host "[INFO] Installing build deps (pyinstaller + agent)"
     Invoke-Checked -Exe $venvPy -Args @("-m", "pip", "install", "--upgrade", "pyinstaller") -What "install pyinstaller"
+    Invoke-Checked -Exe $venvPy -Args @("-m", "pip", "install", "--upgrade", "pywin32") -What "install pywin32"
     Invoke-Checked -Exe $venvPy -Args @("-m", "pip", "install", "-e", ".") -What "install agent"
 
     Write-Host "[INFO] Building with PyInstaller"

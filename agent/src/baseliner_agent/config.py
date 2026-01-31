@@ -38,6 +38,12 @@ class AgentConfig:
     winget_bootstrap_local_path: str | None = None
     winget_bootstrap_allow_insecure: bool = False
 
+    # Event Log settings (Windows)
+    eventlog_enabled: bool = True
+    eventlog_level: str = "info"
+    eventlog_heartbeat_enabled: bool = False
+    eventlog_min_run_summary_interval_seconds: int = 300
+
 
 def default_config_path() -> Path:
     programdata = os.environ.get("ProgramData") or r"C:\ProgramData"
@@ -147,6 +153,18 @@ def load_config(
     if _parse_bool(raw.get("winget_bootstrap_allow_insecure")) is True:
         cfg.winget_bootstrap_allow_insecure = True
 
+    # EventLog settings
+    if _parse_bool(raw.get("eventlog_enabled")) is False:
+        cfg.eventlog_enabled = False
+    if isinstance(raw.get("eventlog_level"), str):
+        cfg.eventlog_level = raw["eventlog_level"]
+    if _parse_bool(raw.get("eventlog_heartbeat_enabled")) is True:
+        cfg.eventlog_heartbeat_enabled = True
+    if isinstance(raw.get("eventlog_min_run_summary_interval_seconds"), int):
+        cfg.eventlog_min_run_summary_interval_seconds = raw[
+            "eventlog_min_run_summary_interval_seconds"
+        ]
+
     tags_val = raw.get("tags")
     if isinstance(tags_val, dict):
         cfg.tags = dict(tags_val)
@@ -224,6 +242,25 @@ def load_config(
         parsed = _parse_bool(env.get("BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE"))
         if parsed is not None:
             cfg.winget_bootstrap_allow_insecure = parsed
+
+    # EventLog env overrides
+    if env.get("BASELINER_EVENTLOG_ENABLED"):
+        parsed = _parse_bool(env.get("BASELINER_EVENTLOG_ENABLED"))
+        if parsed is not None:
+            cfg.eventlog_enabled = parsed
+    if env.get("BASELINER_EVENTLOG_LEVEL"):
+        cfg.eventlog_level = env["BASELINER_EVENTLOG_LEVEL"].strip() or cfg.eventlog_level
+    if env.get("BASELINER_EVENTLOG_HEARTBEAT_ENABLED"):
+        parsed = _parse_bool(env.get("BASELINER_EVENTLOG_HEARTBEAT_ENABLED"))
+        if parsed is not None:
+            cfg.eventlog_heartbeat_enabled = parsed
+    if env.get("BASELINER_EVENTLOG_MIN_RUN_SUMMARY_INTERVAL_SECONDS"):
+        try:
+            cfg.eventlog_min_run_summary_interval_seconds = int(
+                env["BASELINER_EVENTLOG_MIN_RUN_SUMMARY_INTERVAL_SECONDS"]
+            )
+        except Exception:
+            pass
 
     return cfg
 

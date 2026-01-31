@@ -110,6 +110,31 @@ function Resolve-AgentExe {
     throw "Could not find baseliner-agent.exe. Expected it next to this installer (bundle), or in agent\dist."
 }
 
+function Copy-AgentPayload {
+    param(
+        [Parameter(Mandatory)][string]$PayloadExe,
+        [Parameter(Mandatory)][string]$InstallDir
+    )
+
+    $payloadDir = Split-Path -Parent $PayloadExe
+    if (-not (Test-Path -LiteralPath $payloadDir)) {
+        throw "Payload directory not found: $payloadDir"
+    }
+
+    if (Test-Path -LiteralPath $InstallDir) {
+        Get-ChildItem -LiteralPath $InstallDir -Force | ForEach-Object {
+            Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $exclude = @(
+        "Install-BaselinerAgent.ps1",
+        "Uninstall-BaselinerAgent.ps1",
+        "README.md"
+    )
+    Copy-Item -Path (Join-Path $payloadDir "*") -Destination $InstallDir -Recurse -Force -Exclude $exclude
+}
+
 function Escape-TomlString {
     param([Parameter(Mandatory)][string]$Value)
     # minimal TOML string escaping
@@ -232,10 +257,10 @@ Ensure-Dir -Path $logsDir
 Stop-ExistingTaskIfAny -TaskName $taskName
 Remove-ExistingTaskIfAny -TaskName $taskName
 
-# Copy agent exe
+# Copy agent payload (onedir output)
 $payloadExe = Resolve-AgentExe -PackagingDir $PackagingDir
-Copy-Item -LiteralPath $payloadExe -Destination $exePath -Force
-Write-Host "[OK] Copied agent: $exePath"
+Copy-AgentPayload -PayloadExe $payloadExe -InstallDir $installDir
+Write-Host "[OK] Copied agent payload: $installDir"
 
 # Ensure/Upsert agent.toml scheduling knobs
 if (-not (Test-Path -LiteralPath $configPath)) {
@@ -374,7 +399,22 @@ $svcDisplay = "Baseliner Agent"
 $svcDesc = "Baseliner device agent (Python)."
 Write-Host "[INFO] Installing Windows Service: $svcName"
 
-# Compose binPath with --service so the exe dispatches to pywin32 service harness
+# Register EventLog source (only if not already registered)
+$eventSource = "BaselinerAgent"
+$eventLog = "Application"
+try {
+    if (-not [System.Diagnostics.EventLog]::SourceExists($eventSource)) {
+        Write-Host "[INFO] Registering EventLog source: $eventSource"
+        [System.Diagnostics.EventLog]::CreateEventSource($eventSource, $eventLog)
+        Write-Host "[OK] EventLog source registered."
+    } else {
+        Write-Host "[INFO] EventLog source already exists: $eventSource"
+    }
+} catch {
+    Write-Host "[WARN] Could not register EventLog source (non-fatal): $_"
+}
+
+# Compose binPath - include --service to force service mode
 $binPath = '"' + $exePath + '" --service'
 
 # If service exists, update config; otherwise create it.
@@ -392,6 +432,11 @@ else {
     sc.exe create $svcName binPath= $binPath start= auto DisplayName= "$svcDisplay" | Out-Null
     sc.exe description $svcName "$svcDesc" | Out-Null
 }
+
+# Set environment variable for service to know it should run in service mode
+$regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$svcName"
+New-Item -Path "$regPath\Environment" -Force | Out-Null
+Set-ItemProperty -Path "$regPath\Environment" -Name "BASELINER_RUN_AS_SERVICE" -Value "1" | Out-Null
 
 # Configure failure recovery: restart on first/second/third failure, reset after 1 day
 sc.exe failure $svcName reset= 86400 actions= restart/60000/restart/60000/restart/60000 | Out-Null

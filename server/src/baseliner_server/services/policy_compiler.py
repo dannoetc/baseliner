@@ -141,17 +141,17 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
 
     rows = db.execute(stmt).all()
 
-    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
-        assignment, _ = row
-        ts = assignment.updated_at or assignment.created_at
+    def _ts_epoch(ts) -> float:
         # Normalize timestamps to UTC to avoid local-time skew with naive datetimes (SQLite).
         if ts is None:
-            ts_epoch = 0.0
-        else:
-            if ts.tzinfo is None:
-                ts_epoch = ts.replace(tzinfo=timezone.utc).timestamp()
-            else:
-                ts_epoch = ts.astimezone(timezone.utc).timestamp()
+            return 0.0
+        if ts.tzinfo is None:
+            return ts.replace(tzinfo=timezone.utc).timestamp()
+        return ts.astimezone(timezone.utc).timestamp()
+
+    def _sort_key(row: tuple[PolicyAssignment, Policy]) -> tuple[int, int, float, int]:
+        assignment, _ = row
+        ts_epoch = max(_ts_epoch(assignment.updated_at), _ts_epoch(assignment.created_at))
         device_first = 0 if assignment.device_id is not None else 1
         return (
             -assignment.priority,

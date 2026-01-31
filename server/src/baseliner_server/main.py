@@ -10,7 +10,11 @@ from baseliner_server.api.public_auth import router as public_auth_router
 from baseliner_server.api.v1.router import router as v1_router
 from baseliner_server.core.config import settings
 from baseliner_server.middleware.correlation import CorrelationIdMiddleware
-from baseliner_server.middleware.rate_limit import InMemoryRateLimiter, RateLimitConfig
+from baseliner_server.middleware.rate_limit import (
+    InMemoryRateLimiter,
+    RateLimitConfig,
+    RedisRateLimiter,
+)
 from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
@@ -99,7 +103,15 @@ app.state.rate_limit_config = RateLimitConfig(
     reports_ip_per_minute=settings.rate_limit_reports_ip_per_minute,
     reports_ip_burst=settings.rate_limit_reports_ip_burst,
 )
-app.state.rate_limiter = InMemoryRateLimiter()
+if settings.rate_limit_redis_url:
+    app.state.rate_limiter = RedisRateLimiter.from_url(
+        settings.rate_limit_redis_url,
+        prefix=settings.rate_limit_redis_prefix,
+        socket_timeout_seconds=settings.rate_limit_redis_socket_timeout_seconds,
+        socket_connect_timeout_seconds=settings.rate_limit_redis_socket_connect_timeout_seconds,
+    )
+else:
+    app.state.rate_limiter = InMemoryRateLimiter()
 
 # Reject oversized bodies early (streaming-safe).
 app.add_middleware(RequestSizeLimitMiddleware)

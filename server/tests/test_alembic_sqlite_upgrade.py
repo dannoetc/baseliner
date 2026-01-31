@@ -17,6 +17,7 @@ def test_alembic_sqlite_upgrade_head_smoke() -> None:
     """
     server_dir = Path(__file__).resolve().parents[1]
     alembic_ini = server_dir / "alembic.ini"
+    alembic_ini_arg = alembic_ini.as_posix()
 
     with tempfile.TemporaryDirectory(prefix="baseliner_alembic_smoke_") as td:
         db_path = Path(td) / "alembic_smoke.db"
@@ -34,7 +35,7 @@ def test_alembic_sqlite_upgrade_head_smoke() -> None:
 
         alembic_exe = which("alembic")
         if alembic_exe:
-            cmd = [alembic_exe, "-c", str(alembic_ini), "upgrade", "head"]
+            cmd = [alembic_exe, "-c", alembic_ini_arg, "upgrade", "head"]
         else:
             # Some environments don't expose an `alembic` console script on PATH.
             # Call the Alembic CLI entrypoint via Python instead.
@@ -44,7 +45,7 @@ def test_alembic_sqlite_upgrade_head_smoke() -> None:
                 (
                     "import sys; "
                     "from alembic.config import main as alembic_main; "
-                    f"sys.exit(alembic_main(['-c','{alembic_ini}','upgrade','head']))"
+                    f"sys.exit(alembic_main(['-c','{alembic_ini_arg}','upgrade','head']))"
                 ),
             ]
 
