@@ -27,9 +27,10 @@ the agent may see `403 Forbidden` when calling `/api/v1/device/policy`.
 3. Verify the api container has the values you expect:
 
    ```bash
-   docker compose exec api env | egrep 'DATABASE_URL|BASELINER_ADMIN_KEY|BASELINER_TOKEN_PEPPER|SERVICE_API_KEY_PEPPER'
+   docker compose exec api env | egrep 'DATABASE_URL|BASELINER_ADMIN_KEY|BASELINER_TOKEN_PEPPER|SERVICE_API_KEY_PEPPER|RATE_LIMIT_BACKEND|RATE_LIMIT_REDIS_URL'
    ```
 
 Notes:
 - Changing `BASELINER_TOKEN_PEPPER` will invalidate existing device auth tokens. For a fresh
   dev reset, wipe the DB volume (see your usual dev reset steps) then re-enroll devices.
+- For shared rate limiting across containers, set `RATE_LIMIT_BACKEND=redis` in `.env`.

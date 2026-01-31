@@ -103,12 +103,23 @@ app.state.rate_limit_config = RateLimitConfig(
     reports_ip_per_minute=settings.rate_limit_reports_ip_per_minute,
     reports_ip_burst=settings.rate_limit_reports_ip_burst,
 )
+<<<<<<< HEAD
 if settings.rate_limit_redis_url:
     app.state.rate_limiter = RedisRateLimiter.from_url(
         settings.rate_limit_redis_url,
         prefix=settings.rate_limit_redis_prefix,
         socket_timeout_seconds=settings.rate_limit_redis_socket_timeout_seconds,
         socket_connect_timeout_seconds=settings.rate_limit_redis_socket_connect_timeout_seconds,
+=======
+if settings.rate_limit_backend == "redis":
+    if not settings.rate_limit_redis_url:
+        raise RuntimeError("RATE_LIMIT_REDIS_URL must be set when RATE_LIMIT_BACKEND=redis")
+    app.state.rate_limiter = RedisRateLimiter(
+        redis_url=settings.rate_limit_redis_url,
+        key_prefix=settings.rate_limit_redis_key_prefix,
+        stale_after_seconds=settings.rate_limit_redis_stale_seconds,
+        socket_timeout_seconds=settings.rate_limit_redis_socket_timeout_seconds,
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
     )
 else:
     app.state.rate_limiter = InMemoryRateLimiter()

@@ -31,6 +31,18 @@ class RateLimitConfig:
     reports_ip_burst: int = 10
 
 
+class RateLimiterBackend(Protocol):
+    def consume(
+        self,
+        *,
+        key: str,
+        capacity: int,
+        per_minute: int,
+        now: Optional[float] = None,
+    ) -> tuple[bool, int]:
+        """Consume one token from the key's bucket."""
+
+
 class _TokenBucket:
     __slots__ = ("capacity", "refill_rate", "tokens", "last_ts")
 
@@ -127,6 +139,7 @@ class InMemoryRateLimiter:
             return allowed, retry_after
 
 
+<<<<<<< HEAD
 class RateLimiter(Protocol):
     def consume(
         self,
@@ -140,6 +153,15 @@ class RateLimiter(Protocol):
 
 
 _REDIS_TOKEN_BUCKET_LUA = """
+=======
+class RedisRateLimiter:
+    """Redis-backed token bucket store.
+
+    Uses a Lua script to atomically refill and consume tokens.
+    """
+
+    _SCRIPT = """
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
 local key = KEYS[1]
 local capacity = tonumber(ARGV[1])
 local refill_rate = tonumber(ARGV[2])
@@ -147,6 +169,7 @@ local now = tonumber(ARGV[3])
 local amount = tonumber(ARGV[4])
 local ttl = tonumber(ARGV[5])
 
+<<<<<<< HEAD
 local data = redis.call("HMGET", key, "tokens", "last_ts")
 local tokens = tonumber(data[1])
 local last_ts = tonumber(data[2])
@@ -166,10 +189,32 @@ tokens = math.min(capacity, tokens + (dt * refill_rate))
 local allowed = 0
 local retry_after = 0
 
+=======
+local data = redis.call("HMGET", key, "tokens", "ts")
+local tokens = tonumber(data[1])
+local ts = tonumber(data[2])
+
+if tokens == nil then
+  tokens = capacity
+end
+if ts == nil then
+  ts = now
+end
+
+if now > ts then
+  local delta = now - ts
+  tokens = math.min(capacity, tokens + (delta * refill_rate))
+  ts = now
+end
+
+local allowed = 0
+local retry_after = 0
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
 if tokens >= amount then
   tokens = tokens - amount
   allowed = 1
 else
+<<<<<<< HEAD
   allowed = 0
   if refill_rate <= 0 then
     retry_after = 60
@@ -220,6 +265,38 @@ class RedisRateLimiter:
             return 60
         refill_time = cap / refill_rate
         return max(60, int(math.ceil(refill_time * 2.0)))
+=======
+  local missing = amount - tokens
+  if refill_rate <= 0 then
+    retry_after = 60
+  else
+    retry_after = math.max(1, math.ceil(missing / refill_rate))
+  end
+end
+
+redis.call("HMSET", key, "tokens", tokens, "ts", ts)
+redis.call("EXPIRE", key, ttl)
+return {allowed, retry_after}
+"""
+
+    def __init__(
+        self,
+        *,
+        redis_url: str,
+        key_prefix: str = "baseliner:rate_limit:",
+        stale_after_seconds: int = 3600,
+        socket_timeout_seconds: float = 2.0,
+    ):
+        self._redis = Redis.from_url(
+            redis_url,
+            socket_timeout=socket_timeout_seconds,
+            socket_connect_timeout=socket_timeout_seconds,
+            decode_responses=True,
+        )
+        self._key_prefix = key_prefix
+        self._stale_after = int(stale_after_seconds)
+        self._script = self._redis.register_script(self._SCRIPT)
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
 
     def consume(
         self,
@@ -233,6 +310,7 @@ class RedisRateLimiter:
         cap = max(1, int(capacity))
         rpm = max(1, int(per_minute))
         refill_rate = float(rpm) / 60.0
+<<<<<<< HEAD
         ttl = self._ttl_seconds(capacity=cap, per_minute=rpm)
         redis_key = f"{self._prefix}{key}"
 
@@ -252,6 +330,19 @@ class RedisRateLimiter:
                 )
                 self._warned = True
             return True, 0
+=======
+        redis_key = f"{self._key_prefix}{key}"
+        ttl = max(60, self._stale_after)
+        try:
+            allowed, retry_after = self._script(
+                keys=[redis_key],
+                args=[cap, refill_rate, n, 1, ttl],
+            )
+        except RedisError:
+            # Fail open on Redis outages to avoid hard downtime.
+            return True, 0
+        return bool(int(allowed)), int(retry_after)
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
 
 
 def _client_ip(request: Request) -> str:
@@ -295,8 +386,13 @@ def _get_config(request: Request) -> RateLimitConfig:
     return cfg
 
 
+<<<<<<< HEAD
 def _get_limiter(request: Request) -> RateLimiter:
     limiter: RateLimiter | None = getattr(
+=======
+def _get_limiter(request: Request) -> RateLimiterBackend:
+    limiter: RateLimiterBackend | None = getattr(
+>>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
         getattr(request.app, "state", None), "rate_limiter", None
     )
     if limiter is None:

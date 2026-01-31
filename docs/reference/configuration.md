@@ -43,6 +43,11 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 - `RATE_LIMIT_REPORTS_BURST`
 - `RATE_LIMIT_REPORTS_IP_PER_MINUTE`
 - `RATE_LIMIT_REPORTS_IP_BURST`
+- `RATE_LIMIT_BACKEND` (default `in_memory`, set to `redis` to share across instances)
+- `RATE_LIMIT_REDIS_URL` (required when `RATE_LIMIT_BACKEND=redis`)
+- `RATE_LIMIT_REDIS_KEY_PREFIX` (default `baseliner:rate_limit:`)
+- `RATE_LIMIT_REDIS_STALE_SECONDS` (default `3600`)
+- `RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS` (default `2.0`)
 
 ### OIDC (optional)
 
