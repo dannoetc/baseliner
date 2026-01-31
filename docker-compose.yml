@@ -2,8 +2,11 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: baseliner-redis
+    command: [ "redis-server", "--appendonly", "yes" ]
     ports:
       - "6379:6379"
+    volumes:
+      - baseliner_redis:/data
     healthcheck:
       test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
@@ -46,13 +49,11 @@ services:
       BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY}
       JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED:-false}
       PUBLIC_BASE_URL: ${BASE_URL}
-      RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-in_memory}
       RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
-      RATE_LIMIT_REDIS_KEY_PREFIX: ${RATE_LIMIT_REDIS_KEY_PREFIX:-baseliner:rate_limit:}
-      RATE_LIMIT_REDIS_STALE_SECONDS: ${RATE_LIMIT_REDIS_STALE_SECONDS:-3600}
-      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-2.0}
+      RATE_LIMIT_REDIS_PREFIX: ${RATE_LIMIT_REDIS_PREFIX:-baseliner:rate_limit:}
+      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-0.2}
+      RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS:-0.2}
       OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
-      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
       # Server is a src-layout package (server/src/baseliner_server). Ensure it is importable
       # even before the image is rebuilt (and in case the editable install is removed).
       PYTHONPATH: /app/server/src
@@ -88,18 +89,6 @@ services:
       KC_HTTP_ENABLED: "true"
     command: [ "start-dev" ]
     ports: []
-
-  redis:
-    image: redis:7.4-alpine
-    container_name: baseliner-redis
-    command: [ "redis-server", "--appendonly", "yes" ]
-    volumes:
-      - baseliner_redis:/data
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 5s
-      timeout: 3s
-      retries: 20
 
 volumes:
   baseliner_pg:
