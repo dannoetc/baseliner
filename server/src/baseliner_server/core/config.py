@@ -122,9 +122,7 @@ def _validate_settings(s: Settings) -> None:
                 "Production deployments must configure DATABASE_URL (sqlite is not allowed)."
             )
         if s.baseliner_admin_key in insecure_values:
-            raise RuntimeError(
-                "BASELINER_ADMIN_KEY is unset or insecure. Set a strong admin key."
-            )
+            raise RuntimeError("BASELINER_ADMIN_KEY is unset or insecure. Set a strong admin key.")
         if s.baseliner_token_pepper in insecure_values:
             raise RuntimeError(
                 "BASELINER_TOKEN_PEPPER is unset or insecure. Set a strong random value."
