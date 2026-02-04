@@ -1,10 +1,6 @@
 from __future__ import annotations
 
-<<<<<<< HEAD
-from typing import Generator
-=======
 from collections.abc import Generator
->>>>>>> f51b4f1d64cbca7f1c6e10e444a561bb8be33cf6
 
 import pytest
 from fastapi.testclient import TestClient
