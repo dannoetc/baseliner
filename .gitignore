@@ -107,6 +107,7 @@ pgdata/
 docker-compose.override.yml
 docker-compose.*.local.yml
 docker-compose.*.override.yml
+instances/
 
 # If you use DOCKER_CONFIG inside the repo for deploys
 .docker/
