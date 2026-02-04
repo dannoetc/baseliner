@@ -14,19 +14,105 @@ export type TenantSummary = {
 
 export type RunSummary = {
   id: string
+  device_id?: string | null
+  kind?: string | null
   status?: string | null
   started_at?: string | null
   ended_at?: string | null
   agent_version?: string | null
-  device_id?: string | null
-  device_hostname?: string | null
-  summary?: any
-  [key: string]: any
+  summary?: Record<string, unknown>
+  logs_count?: number | null
 }
 
 export type RunsListResponse = {
   items: RunSummary[]
-  total?: number
+  limit: number
+  offset: number
+  total: number
+}
+
+export type RunsListParams = {
+  limit?: number
+  offset?: number
+  device_id?: string
+  status?: string
+  kind?: string
+  start_ts?: string
+  end_ts?: string
+}
+
+export type RunItemDetail = {
+  id: string
+  ordinal: number
+  resource_type: string
+  resource_id: string
+  name?: string | null
+  changed: boolean
+  reboot_required: boolean
+  status_detect: string
+  status_remediate: string
+  status_validate: string
+  started_at?: string | null
+  ended_at?: string | null
+  evidence?: Record<string, unknown>
+  error?: Record<string, unknown>
+}
+
+export type RunLogEvent = {
+  id: string
+  ts: string
+  level: 'debug' | 'info' | 'warning' | 'error' | string
+  message: string
+  data: Record<string, unknown>
+  run_item_id?: string | null
+}
+
+export type RunDetailResponse = {
+  id: string
+  device_id: string
+  kind?: string | null
+  correlation_id?: string | null
+  started_at: string
+  ended_at?: string | null
+  status: string
+  agent_version?: string | null
+  summary: Record<string, unknown>
+  policy_snapshot?: Record<string, unknown>
+  items: RunItemDetail[]
+  logs: RunLogEvent[]
+}
+
+export type AuditEvent = {
+  id: string
+  ts: string
+  actor_type: string
+  actor_id: string
+  action: string
+  target_type?: string | null
+  target_id?: string | null
+  request_path?: string | null
+  correlation_id?: string | null
+  remote_addr?: string | null
+  data: Record<string, unknown>
+}
+
+export type AuditListResponse = {
+  items: AuditEvent[]
+  limit: number
+  next_cursor?: string
+}
+
+export type AuditListParams = {
+  start_ts?: string
+  end_ts?: string
+  actor_type?: string
+  actor_id?: string
+  action?: string
+  target_type?: string
+  target_id?: string
+  q?: string
+  limit?: number
+  cursor?: string
 }
 
 export type AuthDiscoverResponse = {
@@ -266,6 +352,19 @@ const buildQueryString = (params: Record<string, any> = {}) => {
   return queryString ? `?${queryString}` : ''
 }
 
+export function listRunsWithFilters(params: RunsListParams = {}): Promise<RunsListResponse> {
+  return apiFetch<RunsListResponse>(`/api/v1/admin/runs${buildQueryString(params)}`)
+}
+
+export function getRunDetail(runId: string): Promise<RunDetailResponse> {
+  if (!runId) throw new Error('runId is required')
+  return apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`)
+}
+
+export function listAuditEvents(params: AuditListParams = {}): Promise<AuditListResponse> {
+  return apiFetch<AuditListResponse>(`/api/v1/admin/audit${buildQueryString(params)}`)
+}
+
 export async function fetchDevicesWithFallback(params: Record<string, any> = {}) {
   const limit = params.limit ?? DEFAULT_DEVICE_LIMIT
   const nextParams = { ...params, limit }
@@ -401,8 +500,7 @@ export const api = {
       { method: 'POST', body: JSON.stringify(payload) }
     )
   },
-  listRuns: (params: Record<string, any> = {}) =>
-    apiFetch<RunsListResponse>(`/api/v1/admin/runs${buildQueryString(params)}`),
+  listRuns: (params: RunsListParams = {}) => listRunsWithFilters(params),
   searchAdmin: (q: string) =>
     apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),

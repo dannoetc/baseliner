@@ -1,36 +1,37 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Badge, Button, Group, Loader, Stack, Table, Text } from '@mantine/core'
 import {
-  apiFetch,
-  DEFAULT_DEVICE_LIMIT,
-  fetchDevicesWithFallback,
-  type ApiError,
-} from '../../lib/api'
+  ActionIcon,
+  Alert,
+  Badge,
+  Button,
+  Group,
+  Loader,
+  Select,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+  Tooltip,
+} from '@mantine/core'
+import { useDebouncedValue } from '@mantine/hooks'
+import { IconCopy, IconExternalLink } from '@tabler/icons-react'
+import { useSearchParams } from 'react-router-dom'
+import { notifications } from '@mantine/notifications'
+import { listRunsWithFilters, type RunSummary } from '../../lib/api'
 import RunDetailModal from './RunDetailModal'
-
-type RunSummary = {
-  id: string
-  device_id: string | null
-  kind?: string | null
-  status?: string | null
-  started_at?: string | null
-  ended_at?: string | null
-  summary?: Record<string, unknown>
-  logs_count?: number | null
-}
-
-type RunsListResponse = {
-  items: RunSummary[]
-  limit: number
-  offset: number
-  total: number
-}
+import { useDeviceMap } from './useDeviceMap'
 
 const STATUS_COLORS: Record<string, string> = {
+  succeeded: 'green',
+  success: 'green',
   ok: 'green',
-  warning: 'yellow',
+  running: 'blue',
+  in_progress: 'blue',
+  failed: 'red',
   fail: 'red',
-  unknown: 'gray'
+  partial: 'yellow',
+  warning: 'yellow',
+  unknown: 'gray',
 }
 
 const formatDuration = (started?: string | null, ended?: string | null) => {
@@ -47,28 +48,87 @@ const getSummaryCount = (summary: Record<string, unknown> | undefined, key: stri
   return typeof val === 'number' ? val : 0
 }
 
+const TIME_RANGE_OPTIONS = [
+  { value: '24h', label: 'Last 24h', ms: 24 * 60 * 60 * 1000 },
+  { value: '7d', label: 'Last 7 days', ms: 7 * 24 * 60 * 60 * 1000 },
+  { value: '30d', label: 'Last 30 days', ms: 30 * 24 * 60 * 60 * 1000 },
+]
+
+type TimeRangeValue = '24h' | '7d' | '30d'
+
 export default function RunReportsTab() {
+  const [searchParams, setSearchParams] = useSearchParams()
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
   const [total, setTotal] = useState(0)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
-  const [deviceNameById, setDeviceNameById] = useState<Record<string, string>>({})
+  const [deviceId, setDeviceId] = useState<string | null>(null)
+  const [status, setStatus] = useState<string | null>(null)
+  const [timeRange, setTimeRange] = useState<TimeRangeValue>('7d')
+  const [kind, setKind] = useState<string | null>(null)
+  const [deviceSearch, setDeviceSearch] = useState('')
+
+  const [debouncedDeviceSearch] = useDebouncedValue(deviceSearch, 250)
+  const { deviceNameById, deviceOptions } = useDeviceMap()
 
   const limit = 50
+
+  const rangeStart = useMemo(() => {
+    const entry = TIME_RANGE_OPTIONS.find((option) => option.value === timeRange)
+    if (!entry) return null
+    return new Date(Date.now() - entry.ms)
+  }, [timeRange])
+
+  const rangeStartIso = rangeStart?.toISOString()
+  const rangeEndIso = new Date().toISOString()
+
+  const filteredDeviceOptions = useMemo(() => {
+    if (!debouncedDeviceSearch) return deviceOptions
+    const term = debouncedDeviceSearch.toLowerCase()
+    return deviceOptions.filter((opt) => opt.label.toLowerCase().includes(term))
+  }, [debouncedDeviceSearch, deviceOptions])
+
+  const runMatchesFilters = (run: RunSummary) => {
+    if (deviceId && run.device_id !== deviceId) return false
+    if (status) {
+      const normalized = String(run.status ?? '').toLowerCase()
+      if (normalized !== status.toLowerCase()) return false
+    }
+    if (kind) {
+      const normalizedKind = String(run.kind ?? '').toLowerCase()
+      if (normalizedKind !== kind.toLowerCase()) return false
+    }
+    if (rangeStart) {
+      if (!run.started_at) return false
+      const started = new Date(run.started_at)
+      if (started < rangeStart) return false
+    }
+    return true
+  }
 
   const loadRuns = async (reset = false) => {
     setLoading(true)
     setError(null)
+    const currentOffset = reset ? 0 : offset
     try {
-      const resp = await apiFetch<RunsListResponse>(`/api/v1/admin/runs?limit=${limit}&offset=${reset ? 0 : offset}`)
-      setRuns((prev) => (reset ? resp.items : [...prev, ...resp.items]))
-      setOffset((prev) => (reset ? resp.items.length : prev + resp.items.length))
+      const resp = await listRunsWithFilters({
+        limit,
+        offset: currentOffset,
+        device_id: deviceId || undefined,
+        status: status || undefined,
+        kind: kind || undefined,
+        start_ts: rangeStartIso,
+        end_ts: rangeEndIso,
+      })
+      const filteredItems = resp.items.filter(runMatchesFilters)
+      setRuns((prev) => (reset ? filteredItems : [...prev, ...filteredItems]))
+      setOffset(currentOffset + resp.items.length)
       setTotal(resp.total ?? 0)
     } catch (err) {
-      const status = (err as { status?: number })?.status
-      if (status === 404) {
+      const statusCode = (err as { status?: number })?.status
+      if (statusCode === 404) {
         setError('Runs API is not available for this environment.')
       } else {
         setError('Unable to load runs.')
@@ -79,36 +139,104 @@ export default function RunReportsTab() {
   }
 
   useEffect(() => {
+    setRuns([])
+    setOffset(0)
     loadRuns(true)
-  }, [])
+  }, [deviceId, status, timeRange, kind])
 
   useEffect(() => {
-    let active = true
-    const loadDevices = async () => {
-      try {
-        const resp = await fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT, offset: 0 })
-        const map: Record<string, string> = {}
-        ;(resp?.items || []).forEach((device: any) => {
-          if (device?.id) {
-            map[device.id] = device.hostname || device.device_key || device.id
-          }
-        })
-        if (active) setDeviceNameById(map)
-      } catch (err) {
-        const apiErr = err as ApiError
-        console.error('Failed to load devices', err, apiErr?.detail)
-      }
-    }
-    loadDevices()
-    return () => {
-      active = false
-    }
-  }, [])
+    const runId = searchParams.get('runId')
+    setSelectedRun(runId)
+  }, [searchParams])
 
-  const canLoadMore = useMemo(() => runs.length > 0 && runs.length < total, [runs.length, total])
+  const canLoadMore = useMemo(() => runs.length > 0 && offset < total, [runs.length, offset, total])
+
+  const handleOpenRun = (runId: string) => {
+    setSelectedRun(runId)
+    const params = new URLSearchParams(searchParams)
+    params.set('tab', 'runs')
+    params.set('runId', runId)
+    setSearchParams(params)
+  }
+
+  const handleCloseRun = () => {
+    setSelectedRun(null)
+    const params = new URLSearchParams(searchParams)
+    params.delete('runId')
+    setSearchParams(params)
+  }
+
+  const handleCopyRunId = async (runId: string) => {
+    try {
+      await navigator.clipboard.writeText(runId)
+      notifications.show({ message: 'Run ID copied to clipboard.' })
+    } catch {
+      notifications.show({ message: 'Unable to copy run ID.', color: 'red' })
+    }
+  }
 
   return (
     <Stack gap="md">
+      <Stack gap="xs">
+        <Group wrap="wrap" align="flex-end">
+          <Stack gap={4} style={{ minWidth: 220 }}>
+            <Text fw={600} fz={12} c="dimmed">
+              Device search
+            </Text>
+            <TextInput
+              placeholder="Search devices"
+              value={deviceSearch}
+              onChange={(e) => setDeviceSearch(e.currentTarget.value)}
+            />
+          </Stack>
+          <Select
+            label="Device"
+            placeholder="All devices"
+            clearable
+            value={deviceId}
+            data={filteredDeviceOptions}
+            onChange={setDeviceId}
+            style={{ minWidth: 260 }}
+          />
+          <Select
+            label="Status"
+            placeholder="All statuses"
+            clearable
+            data={[
+              { value: 'succeeded', label: 'Success' },
+              { value: 'failed', label: 'Failure' },
+              { value: 'running', label: 'In progress' },
+              { value: 'partial', label: 'Partial' },
+            ]}
+            value={status}
+            onChange={setStatus}
+            style={{ minWidth: 180 }}
+          />
+          <Select
+            label="Time range"
+            data={TIME_RANGE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+            value={timeRange}
+            onChange={(value) => setTimeRange((value as TimeRangeValue) ?? '7d')}
+            style={{ minWidth: 180 }}
+          />
+          <Select
+            label="Kind"
+            placeholder="All kinds"
+            clearable
+            data={[
+              { value: 'apply', label: 'Apply' },
+              { value: 'heartbeat', label: 'Heartbeat' },
+            ]}
+            value={kind}
+            onChange={setKind}
+            style={{ minWidth: 160 }}
+          />
+        </Group>
+        <Text fz={12} c="dimmed">
+          Showing {runs.length} of {total} runs loaded
+        </Text>
+      </Stack>
+
       {error && <Alert color="red">{error}</Alert>}
       {loading && !runs.length && (
         <Group justify="center" py="md">
@@ -137,15 +265,14 @@ export default function RunReportsTab() {
               const summary = run.summary || {}
               const okCount = getSummaryCount(summary, 'success') || getSummaryCount(summary, 'success_count')
               const failCount = getSummaryCount(summary, 'fail') || getSummaryCount(summary, 'fail_count')
+              const statusValue = String(run.status ?? 'unknown').toLowerCase()
               return (
                 <Table.Tr key={run.id} tabIndex={0}>
                   <Table.Td>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</Table.Td>
-                  <Table.Td>
-                    {run.device_id ? deviceNameById[run.device_id] ?? run.device_id : '—'}
-                  </Table.Td>
+                  <Table.Td>{run.device_id ? deviceNameById[run.device_id] ?? run.device_id : '—'}</Table.Td>
                   <Table.Td>{run.kind ?? '—'}</Table.Td>
                   <Table.Td>
-                    <Badge variant="light" color={STATUS_COLORS[run.status ?? 'unknown'] ?? 'gray'}>
+                    <Badge variant="light" color={STATUS_COLORS[statusValue] ?? 'gray'}>
                       {run.status ?? 'unknown'}
                     </Badge>
                   </Table.Td>
@@ -155,9 +282,16 @@ export default function RunReportsTab() {
                   </Table.Td>
                   <Table.Td>{run.logs_count ?? '—'}</Table.Td>
                   <Table.Td>
-                    <Button size="xs" variant="light" onClick={() => setSelectedRun(run.id)}>
-                      View Run
-                    </Button>
+                    <Group gap="xs" justify="flex-end">
+                      <Tooltip label="Copy run ID" withArrow>
+                        <ActionIcon variant="light" onClick={() => handleCopyRunId(run.id)} aria-label="Copy run ID">
+                          <IconCopy size={16} />
+                        </ActionIcon>
+                      </Tooltip>
+                      <Button size="xs" variant="light" leftSection={<IconExternalLink size={14} />} onClick={() => handleOpenRun(run.id)}>
+                        Open
+                      </Button>
+                    </Group>
                   </Table.Td>
                 </Table.Tr>
               )
@@ -172,12 +306,7 @@ export default function RunReportsTab() {
         </Button>
       </Group>
 
-      <RunDetailModal
-        runId={selectedRun}
-        opened={!!selectedRun}
-        onClose={() => setSelectedRun(null)}
-        deviceNameById={deviceNameById}
-      />
+      <RunDetailModal runId={selectedRun} opened={!!selectedRun} onClose={handleCloseRun} deviceNameById={deviceNameById} />
     </Stack>
   )
 }

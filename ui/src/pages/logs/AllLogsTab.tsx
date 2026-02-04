@@ -6,11 +6,7 @@ import LogFilters, { type LogFilterValues } from '../../components/LogFilters'
 import LogTable from '../../components/LogTable'
 import { getLog, getLogs, tailLogs, type LogEvent, type LogLevel } from '../../api/logs'
 import RunDetailModal from './RunDetailModal'
-import {
-  DEFAULT_DEVICE_LIMIT,
-  fetchDevicesWithFallback,
-  type ApiError,
-} from '../../lib/api'
+import { useDeviceMap } from './useDeviceMap'
 
 const DEFAULT_LIMIT = 100
 
@@ -31,7 +27,7 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
   const [error, setError] = useState<string | null>(null)
   const [detailLog, setDetailLog] = useState<LogEvent | null>(null)
   const [runModalId, setRunModalId] = useState<string | null>(null)
-  const [deviceNameById, setDeviceNameById] = useState<Record<string, string>>({})
+  const { deviceNameById } = useDeviceMap()
 
   const filterValues = useMemo<LogFilterValues>(() => {
     return {
@@ -157,29 +153,6 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
   ])
 
   useEffect(() => {
-    let active = true
-    const loadDevices = async () => {
-      try {
-        const resp = await fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT, offset: 0 })
-        const map: Record<string, string> = {}
-        ;(resp?.items || []).forEach((device: any) => {
-          if (device?.id) {
-            map[device.id] = device.hostname || device.device_key || device.id
-          }
-        })
-        if (active) setDeviceNameById(map)
-      } catch (err) {
-        const apiErr = err as ApiError
-        console.error('Failed to load devices', err, apiErr?.detail)
-      }
-    }
-    loadDevices()
-    return () => {
-      active = false
-    }
-  }, [])
-
-  useEffect(() => {
     const logId = searchParams.get('log_id')
     if (!logId) return
     let active = true
@@ -209,7 +182,7 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
 
   const buildLogLink = (event: LogEvent) => {
     const url = new URL(window.location.href)
-    url.searchParams.set('tab', 'all')
+    url.searchParams.set('tab', 'logs')
     url.searchParams.set('log_id', event.id)
     return url.toString()
   }
@@ -218,6 +191,18 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
     setDetailLog(null)
     const params = new URLSearchParams(searchParams)
     params.delete('log_id')
+    setSearchParams(params)
+  }
+
+  useEffect(() => {
+    const runId = searchParams.get('runId')
+    setRunModalId(runId)
+  }, [searchParams])
+
+  const handleRunClose = () => {
+    setRunModalId(null)
+    const params = new URLSearchParams(searchParams)
+    params.delete('runId')
     setSearchParams(params)
   }
 
@@ -237,7 +222,12 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
       {items.length > 0 && (
         <LogTable
           items={items}
-          onViewRun={setRunModalId}
+          onViewRun={(runId) => {
+            setRunModalId(runId)
+            const params = new URLSearchParams(searchParams)
+            params.set('runId', runId)
+            setSearchParams(params)
+          }}
           buildLogLink={buildLogLink}
           deviceNameById={deviceNameById}
         />
@@ -269,7 +259,7 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
       <RunDetailModal
         runId={runModalId}
         opened={!!runModalId}
-        onClose={() => setRunModalId(null)}
+        onClose={handleRunClose}
         deviceNameById={deviceNameById}
       />
     </Stack>

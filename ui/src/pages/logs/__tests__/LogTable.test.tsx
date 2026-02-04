@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MantineProvider } from '@mantine/core'
 import LogTable from '../../../components/LogTable'
@@ -29,8 +29,9 @@ describe('LogTable', () => {
     )
 
     await userEvent.click(screen.getByLabelText('Expand log'))
-    expect(await screen.findByRole('dialog')).toBeInTheDocument()
-    expect(screen.getByText(sampleLog.message)).toBeInTheDocument()
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toBeInTheDocument()
+    expect(within(dialog).getByText(sampleLog.message)).toBeInTheDocument()
 
     await userEvent.click(screen.getByLabelText('View run'))
     expect(onViewRun).toHaveBeenCalledWith(sampleLog.run_id)
