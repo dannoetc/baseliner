@@ -12,11 +12,12 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
+
 def _dummy_windll(*_args, **_kwargs) -> SimpleNamespace:
     return SimpleNamespace()
 
 
-ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment]
+ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
 
 from baseliner_agent.agent import _hydrate_powershell_script_refs  # noqa: E402
 from baseliner_agent.powershell import PowerShellResult  # noqa: E402
