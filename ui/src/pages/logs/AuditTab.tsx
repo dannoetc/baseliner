@@ -13,29 +13,10 @@ import {
   Code,
   ScrollArea
 } from '@mantine/core'
+import { useDebouncedValue } from '@mantine/hooks'
 import { useSearchParams } from 'react-router-dom'
 import { IconArrowsMaximize } from '@tabler/icons-react'
-import { apiFetch } from '../../lib/api'
-
-export type AuditEvent = {
-  id: string
-  ts: string
-  actor_type: string
-  actor_id: string
-  action: string
-  target_type?: string | null
-  target_id?: string | null
-  request_path?: string | null
-  correlation_id?: string | null
-  remote_addr?: string | null
-  data: Record<string, unknown>
-}
-
-type AuditListResponse = {
-  items: AuditEvent[]
-  limit: number
-  next_cursor?: string
-}
+import { listAuditEvents, type AuditEvent } from '../../lib/api'
 
 export default function AuditTab() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -50,6 +31,7 @@ export default function AuditTab() {
       start_ts: searchParams.get('audit_start_ts') ?? '',
       end_ts: searchParams.get('audit_end_ts') ?? '',
       actor_type: searchParams.get('audit_actor_type') ?? '',
+      actor_id: searchParams.get('audit_actor_id') ?? '',
       action: searchParams.get('audit_action') ?? '',
       target_type: searchParams.get('audit_target_type') ?? '',
       target_id: searchParams.get('audit_target_id') ?? '',
@@ -64,6 +46,7 @@ export default function AuditTab() {
     next.set('audit_start_ts', merged.start_ts)
     next.set('audit_end_ts', merged.end_ts)
     next.set('audit_actor_type', merged.actor_type)
+    next.set('audit_actor_id', merged.actor_id)
     next.set('audit_action', merged.action)
     next.set('audit_target_type', merged.target_type)
     next.set('audit_target_id', merged.target_id)
@@ -72,22 +55,27 @@ export default function AuditTab() {
     setSearchParams(next)
   }
 
+  const [debouncedAction] = useDebouncedValue(filters.action, 300)
+  const [debouncedActorId] = useDebouncedValue(filters.actor_id, 300)
+  const [debouncedTargetId] = useDebouncedValue(filters.target_id, 300)
+  const [debouncedQuery] = useDebouncedValue(filters.q, 300)
+
   const loadAudit = async (cursor?: string, append = false) => {
     setLoading(true)
     setError(null)
     try {
-      const params = new URLSearchParams()
-      if (filters.start_ts) params.set('start_ts', filters.start_ts)
-      if (filters.end_ts) params.set('end_ts', filters.end_ts)
-      if (filters.actor_type) params.set('actor_type', filters.actor_type)
-      if (filters.action) params.set('action', filters.action)
-      if (filters.target_type) params.set('target_type', filters.target_type)
-      if (filters.target_id) params.set('target_id', filters.target_id)
-      if (filters.q) params.set('q', filters.q)
-      params.set('limit', String(filters.limit))
-      if (cursor) params.set('cursor', cursor)
-
-      const resp = await apiFetch<AuditListResponse>(`/api/v1/admin/audit?${params.toString()}`)
+      const resp = await listAuditEvents({
+        start_ts: filters.start_ts || undefined,
+        end_ts: filters.end_ts || undefined,
+        actor_type: filters.actor_type || undefined,
+        actor_id: debouncedActorId || undefined,
+        action: debouncedAction || undefined,
+        target_type: filters.target_type || undefined,
+        target_id: debouncedTargetId || undefined,
+        q: debouncedQuery || undefined,
+        limit: filters.limit,
+        cursor,
+      })
       setNextCursor(resp.next_cursor)
       setItems((prev) => (append ? [...prev, ...resp.items] : resp.items))
     } catch (err) {
@@ -103,8 +91,29 @@ export default function AuditTab() {
   }
 
   useEffect(() => {
+    setItems([])
+    setNextCursor(undefined)
     loadAudit()
-  }, [filters.start_ts, filters.end_ts, filters.actor_type, filters.action, filters.target_type, filters.target_id, filters.q, filters.limit])
+  }, [
+    filters.start_ts,
+    filters.end_ts,
+    filters.actor_type,
+    filters.target_type,
+    debouncedActorId,
+    debouncedAction,
+    debouncedTargetId,
+    debouncedQuery,
+    filters.limit,
+  ])
+
+  const handleCopyJson = async () => {
+    if (!expanded) return
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(expanded, null, 2))
+    } catch {
+      // no-op
+    }
+  }
 
   return (
     <Stack gap="md">
@@ -126,6 +135,13 @@ export default function AuditTab() {
           value={filters.actor_type}
           onChange={(e) => updateFilters({ actor_type: e.currentTarget.value })}
         />
+        <TextInput
+          label="Actor ID"
+          value={filters.actor_id}
+          onChange={(e) => updateFilters({ actor_id: e.currentTarget.value })}
+        />
+      </Group>
+      <Group grow>
         <TextInput
           label="Action"
           value={filters.action}
@@ -218,6 +234,11 @@ export default function AuditTab() {
             <Text fz={12} c="dimmed">
               {expanded.actor_type}:{expanded.actor_id} • {new Date(expanded.ts).toLocaleString()}
             </Text>
+            <Group justify="flex-end">
+              <Button variant="light" onClick={handleCopyJson}>
+                Copy JSON
+              </Button>
+            </Group>
             <ScrollArea h={320}>
               <Code block>{JSON.stringify(expanded.data, null, 2)}</Code>
             </ScrollArea>

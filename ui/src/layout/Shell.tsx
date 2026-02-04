@@ -30,10 +30,8 @@ import {
   IconLayoutDashboard,
   IconListDetails,
   IconMenu2,
-  IconReportAnalytics,
   IconSearch,
   IconSettings,
-  IconLogs,
 } from '@tabler/icons-react'
 import { api, type ApiError, type TenantSummary } from '../lib/api'
 import { clearSession, loadSession, saveSession } from '../lib/auth'
@@ -90,8 +88,7 @@ const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
-  { label: 'Reports', icon: IconReportAnalytics, to: '/reports' },
-  { label: 'Logs', icon: IconListDetails, to: '/logs' },
+  { label: 'Runs & Logs', icon: IconListDetails, to: '/logs' },
   { label: 'Library', icon: IconLibrary, to: '/library' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
