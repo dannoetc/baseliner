@@ -18,6 +18,7 @@ from baseliner_server.middleware.rate_limit import (
 from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
+from baseliner_server.services.webhooks import WebhookWorker
 
 
 @asynccontextmanager
@@ -42,8 +43,16 @@ async def lifespan(_: FastAPI):
             db.close()
         except Exception:
             pass
+    worker: WebhookWorker | None = None
+    if settings.webhook_worker_enabled:
+        worker = WebhookWorker()
+        await worker.start()
 
-    yield
+    try:
+        yield
+    finally:
+        if worker is not None:
+            await worker.stop()
 
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)
