@@ -84,6 +84,53 @@ function runStatusColor(status?: string | null) {
   return 'gray'
 }
 
+export type ParsedCommandOutput = {
+  parsed: Record<string, unknown> | null
+  rawJson: string
+}
+
+export function parseCommandOutput(input: unknown): ParsedCommandOutput {
+  if (input === null || input === undefined) {
+    return { parsed: null, rawJson: '' }
+  }
+
+  if (typeof input === 'string') {
+    if (!input.trim()) return { parsed: null, rawJson: '' }
+
+    try {
+      const parsed = JSON.parse(input)
+
+      // Sometimes the backend sends a JSON-string-inside-a-string
+      if (typeof parsed === 'string') {
+        try {
+          const nested = JSON.parse(parsed)
+          if (nested && typeof nested === 'object') {
+            return { parsed: nested as Record<string, unknown>, rawJson: parsed }
+          }
+        } catch {
+          // ignore nested parse failures
+        }
+        return { parsed: null, rawJson: parsed }
+      }
+
+      if (parsed && typeof parsed === 'object') {
+        return { parsed: parsed as Record<string, unknown>, rawJson: input }
+      }
+    } catch {
+      return { parsed: null, rawJson: input }
+    }
+
+    return { parsed: null, rawJson: input }
+  }
+
+  if (typeof input === 'object') {
+    return { parsed: input as Record<string, unknown>, rawJson: JSON.stringify(input) }
+  }
+
+  return { parsed: null, rawJson: String(input) }
+}
+
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
 

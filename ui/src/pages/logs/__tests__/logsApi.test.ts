@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { getLogs } from '../../../api/logs'
 
-const apiFetchMock = vi.fn()
+const apiFetchMock = vi.hoisted(() => vi.fn())
 
 vi.mock('../../../lib/api', () => ({
   apiFetch: apiFetchMock

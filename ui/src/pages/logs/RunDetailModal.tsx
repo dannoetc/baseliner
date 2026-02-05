@@ -1,48 +1,96 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Badge, Group, Loader, Modal, Stack, Table, Text } from '@mantine/core'
-import { apiFetch } from '../../lib/api'
+import {
+  Alert,
+  Badge,
+  Button,
+  Divider,
+  Group,
+  Loader,
+  Modal,
+  ScrollArea,
+  Select,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  TextInput,
+} from '@mantine/core'
+import { useDebouncedValue } from '@mantine/hooks'
+import { notifications } from '@mantine/notifications'
 import LogTable from '../../components/LogTable'
 import type { LogEvent } from '../../api/logs'
-
-type RunItemDetail = {
-  id: string
-  ordinal: number
-  resource_type: string
-  resource_id: string
-  name?: string | null
-  changed: boolean
-  reboot_required: boolean
-  status_detect: string
-  status_remediate: string
-  status_validate: string
-}
-
-type LogEventDetail = {
-  id: string
-  ts: string
-  level: 'debug' | 'info' | 'warning' | 'error'
-  message: string
-  data: Record<string, unknown>
-  run_item_id?: string | null
-}
-
-type RunDetailResponse = {
-  id: string
-  device_id: string
-  kind?: string | null
-  correlation_id?: string | null
-  started_at: string
-  ended_at?: string | null
-  status: string
-  summary: Record<string, unknown>
-  items: RunItemDetail[]
-  logs: LogEventDetail[]
-}
+import { getRunDetail, type RunDetailResponse, type RunItemDetail } from '../../lib/api'
 
 const statusColor: Record<string, string> = {
+  succeeded: 'green',
+  success: 'green',
   ok: 'green',
+  running: 'blue',
+  in_progress: 'blue',
+  failed: 'red',
+  fail: 'red',
+  partial: 'yellow',
   warning: 'yellow',
-  fail: 'red'
+}
+
+const failureStatuses = new Set(['failed', 'fail', 'error'])
+
+const formatTimestamp = (value?: string | null) => {
+  if (!value) return '—'
+  return new Date(value).toLocaleString()
+}
+
+const formatDuration = (started?: string | null, ended?: string | null) => {
+  if (!started) return '—'
+  const start = new Date(started).getTime()
+  const end = ended ? new Date(ended).getTime() : Date.now()
+  const seconds = Math.max(0, Math.round((end - start) / 1000))
+  return `${seconds}s`
+}
+
+const resolvePolicyHash = (data: RunDetailResponse | null) => {
+  if (!data) return null
+  const summaryHash = data.summary?.effective_policy_hash
+  if (typeof summaryHash === 'string' && summaryHash) return summaryHash
+  const snapshotHash = data.policy_snapshot?.effective_policy_hash
+  if (typeof snapshotHash === 'string' && snapshotHash) return snapshotHash
+  const policyHash = data.policy_snapshot?.hash
+  if (typeof policyHash === 'string' && policyHash) return policyHash
+  return null
+}
+
+const resolveItemMessage = (item: RunItemDetail) => {
+  const error = item.error ?? {}
+  const message = (error as { message?: string }).message
+  if (message) return message
+  const detail = (error as { detail?: string }).detail
+  if (detail) return detail
+  return ''
+}
+
+const buildSummaryText = (
+  data: RunDetailResponse,
+  deviceLabel: string,
+  policyHash: string | null
+) => {
+  const totalItems = data.items.length
+  const failedItems = data.items.filter((item) => failureStatuses.has(String(item.status_validate ?? '').toLowerCase()))
+  const failedList = failedItems
+    .map((item) => `${item.resource_type}:${item.resource_id}`)
+    .slice(0, 20)
+    .join(', ')
+  const failureSuffix = failedItems.length > 20 ? ` (+${failedItems.length - 20} more)` : ''
+  return [
+    `Run ${data.id}`,
+    `Device: ${deviceLabel}`,
+    `Status: ${data.status}`,
+    `Started: ${formatTimestamp(data.started_at)}`,
+    `Ended: ${formatTimestamp(data.ended_at)}`,
+    `Duration: ${formatDuration(data.started_at, data.ended_at)}`,
+    `Policy hash: ${policyHash ?? 'Not reported'}`,
+    `Items: ${totalItems} total, ${failedItems.length} failed`,
+    `Failed items: ${failedItems.length ? `${failedList}${failureSuffix}` : 'None'}`,
+  ].join('\n')
 }
 
 export default function RunDetailModal({
@@ -59,6 +107,10 @@ export default function RunDetailModal({
   const [data, setData] = useState<RunDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [logSearch, setLogSearch] = useState('')
+  const [logLevel, setLogLevel] = useState<string | null>(null)
+
+  const [debouncedLogSearch] = useDebouncedValue(logSearch, 250)
 
   useEffect(() => {
     if (!runId || !opened) return
@@ -67,7 +119,7 @@ export default function RunDetailModal({
       setLoading(true)
       setError(null)
       try {
-        const resp = await apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`)
+        const resp = await getRunDetail(runId)
         if (mounted) setData(resp)
       } catch (err) {
         if (mounted) setError('Unable to load run detail.')
@@ -81,19 +133,37 @@ export default function RunDetailModal({
     }
   }, [runId, opened])
 
+  useEffect(() => {
+    if (!opened) {
+      setLogSearch('')
+      setLogLevel(null)
+    }
+  }, [opened])
+
   const logItems = useMemo<LogEvent[]>(() => {
     if (!data) return []
     return data.logs.map((log) => ({
       id: log.id,
       ts: log.ts,
-      level: log.level,
+      level: log.level as LogEvent['level'],
       message: log.message,
       data: log.data,
       run_id: data.id,
       run_item_id: log.run_item_id ?? null,
-      device_id: data.device_id
+      device_id: data.device_id,
     }))
   }, [data])
+
+  const filteredLogs = useMemo(() => {
+    if (!logItems.length) return []
+    const searchTerm = debouncedLogSearch.trim().toLowerCase()
+    return logItems.filter((log) => {
+      if (logLevel && log.level !== logLevel) return false
+      if (!searchTerm) return true
+      const haystack = `${log.message} ${JSON.stringify(log.data)}`.toLowerCase()
+      return haystack.includes(searchTerm)
+    })
+  }, [debouncedLogSearch, logItems, logLevel])
 
   const durationSeconds = useMemo(() => {
     if (!data?.started_at) return null
@@ -102,8 +172,33 @@ export default function RunDetailModal({
     return Math.max(0, Math.round((end - start) / 1000))
   }, [data])
 
+  const policyHash = resolvePolicyHash(data)
+  const deviceLabel = data ? deviceNameById[data.device_id] ?? data.device_id : '—'
+
+  const handleDownload = () => {
+    if (!data) return
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `run-${data.id}.json`
+    link.click()
+    URL.revokeObjectURL(url)
+  }
+
+  const handleCopySummary = async () => {
+    if (!data) return
+    try {
+      const summary = buildSummaryText(data, deviceLabel, policyHash)
+      await navigator.clipboard.writeText(summary)
+      notifications.show({ message: 'Run summary copied to clipboard.' })
+    } catch {
+      notifications.show({ message: 'Unable to copy summary.', color: 'red' })
+    }
+  }
+
   return (
-    <Modal opened={opened} onClose={onClose} title="Run Detail" size="xl">
+    <Modal opened={opened} onClose={onClose} title="Run Detail" size="xl" padding="lg">
       {loading && (
         <Group justify="center" py="md">
           <Loader />
@@ -112,15 +207,18 @@ export default function RunDetailModal({
       {error && <Alert color="red">{error}</Alert>}
       {data && (
         <Stack gap="md">
-          <Group justify="space-between">
+          <Group justify="space-between" align="flex-start">
             <Stack gap={2}>
               <Text fw={600}>{data.id}</Text>
               <Text fz={12} c="dimmed">
-                {deviceNameById[data.device_id] ?? data.device_id} • {new Date(data.started_at).toLocaleString()}
+                {deviceLabel} • {formatTimestamp(data.started_at)}
+              </Text>
+              <Text fz={12} c="dimmed">
+                Ended: {formatTimestamp(data.ended_at)} • Duration: {formatDuration(data.started_at, data.ended_at)}
               </Text>
             </Stack>
             <Group>
-              <Badge color={statusColor[data.status] ?? 'gray'} variant="light">
+              <Badge color={statusColor[String(data.status ?? 'unknown').toLowerCase()] ?? 'gray'} variant="light">
                 {data.status}
               </Badge>
               {durationSeconds !== null && <Badge variant="outline">{durationSeconds}s</Badge>}
@@ -129,38 +227,116 @@ export default function RunDetailModal({
 
           <Stack gap={4}>
             <Text fw={600} fz={13}>
-              Run Items
+              Policy
             </Text>
-            <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Order</Table.Th>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Resource</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Changed</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {data.items.map((item) => (
-                  <Table.Tr key={item.id}>
-                    <Table.Td>{item.ordinal}</Table.Td>
-                    <Table.Td>{item.name ?? item.resource_id}</Table.Td>
-                    <Table.Td>{item.resource_type}</Table.Td>
-                    <Table.Td>{item.status_validate}</Table.Td>
-                    <Table.Td>{item.changed ? 'Yes' : 'No'}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
+            <Text fz={12} c="dimmed">
+              Effective policy hash: {policyHash ?? 'Not reported'}
+            </Text>
           </Stack>
 
-          <Stack gap={4}>
-            <Text fw={600} fz={13}>
-              Logs
-            </Text>
-            <LogTable items={logItems} deviceNameById={deviceNameById} />
-          </Stack>
+          <Divider />
+
+          <Tabs defaultValue="results">
+            <Tabs.List>
+              <Tabs.Tab value="results">Results</Tabs.Tab>
+              <Tabs.Tab value="logs">Logs</Tabs.Tab>
+              <Tabs.Tab value="evidence">Evidence</Tabs.Tab>
+            </Tabs.List>
+
+            <Tabs.Panel value="results" pt="md">
+              <Stack gap={6}>
+                <Text fw={600} fz={13}>
+                  Run items
+                </Text>
+                {data.items.length === 0 ? (
+                  <Text c="dimmed">No run items recorded for this run.</Text>
+                ) : (
+                  <ScrollArea h={320}>
+                    <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Resource</Table.Th>
+                          <Table.Th>Validate</Table.Th>
+                          <Table.Th>Changed</Table.Th>
+                          <Table.Th>Message</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {data.items.map((item) => (
+                          <Table.Tr key={item.id}>
+                            <Table.Td>
+                              <Stack gap={0}>
+                                <Text fw={600} fz={12}>
+                                  {item.resource_type}:{item.resource_id}
+                                </Text>
+                                <Text fz={11} c="dimmed">
+                                  {item.name ?? '—'}
+                                </Text>
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>{item.status_validate}</Table.Td>
+                            <Table.Td>{item.changed ? 'Yes' : 'No'}</Table.Td>
+                            <Table.Td>
+                              <Text fz={12} lineClamp={2}>
+                                {resolveItemMessage(item) || '—'}
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </ScrollArea>
+                )}
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="logs" pt="md">
+              <Stack gap="sm">
+                <Group grow>
+                  <TextInput
+                    label="Search logs"
+                    placeholder="Search messages or JSON"
+                    value={logSearch}
+                    onChange={(e) => setLogSearch(e.currentTarget.value)}
+                  />
+                  <Select
+                    label="Severity"
+                    placeholder="All levels"
+                    clearable
+                    data={[
+                      { value: 'debug', label: 'Debug' },
+                      { value: 'info', label: 'Info' },
+                      { value: 'warning', label: 'Warning' },
+                      { value: 'error', label: 'Error' },
+                    ]}
+                    value={logLevel}
+                    onChange={setLogLevel}
+                  />
+                </Group>
+                {filteredLogs.length === 0 ? (
+                  <Text c="dimmed">No logs match the selected filters.</Text>
+                ) : (
+                  <LogTable items={filteredLogs} deviceNameById={deviceNameById} />
+                )}
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="evidence" pt="md">
+              <Stack gap="sm">
+                <Text fz={13} c="dimmed">
+                  Download or copy evidence from this run for reporting and audits.
+                </Text>
+                <Group>
+                  <Button variant="light" onClick={handleDownload}>
+                    Download JSON
+                  </Button>
+                  <Button variant="default" onClick={handleCopySummary}>
+                    Copy summary
+                  </Button>
+                </Group>
+              </Stack>
+            </Tabs.Panel>
+          </Tabs>
         </Stack>
       )}
     </Modal>

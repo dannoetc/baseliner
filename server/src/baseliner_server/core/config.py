@@ -66,6 +66,27 @@ class Settings(BaseSettings):
     # Allow just-in-time tenant membership provisioning for OIDC users.
     jit_membership_enabled: bool = False
 
+    # --- Webhooks / outbound signals ---
+    webhook_worker_enabled: bool = True
+    webhook_poll_interval_seconds: int = 10
+    webhook_offline_check_interval_seconds: int = 60
+    offline_threshold_seconds: int = 3600
+    webhook_max_deliveries_per_minute: int = 120
+    webhook_batch_size: int = 25
+    webhook_request_timeout_seconds: int = 10
+    webhook_max_payload_bytes: int = 200_000
+    webhook_response_snippet_bytes: int = 2000
+    webhook_retry_schedule_seconds: list[int] = Field(
+        default_factory=lambda: [60, 300, 900, 3600, 14400]
+    )
+    allow_insecure_webhooks: bool = Field(default=False, alias="ALLOW_INSECURE_WEBHOOKS")
+    webhook_environment: str = Field(default="development", alias="BASELINER_ENVIRONMENT")
+
+    # --- Evidence exports ---
+    evidence_item_limit: int = 500
+    evidence_log_limit: int = 200
+    evidence_log_message_bytes: int = 4000
+
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
     oidc_required_for_admin: bool = False

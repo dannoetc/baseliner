@@ -135,8 +135,7 @@ class RateLimiter(Protocol):
         capacity: int,
         per_minute: int,
         now: Optional[float] = None,
-    ) -> tuple[bool, int]:
-        ...
+    ) -> tuple[bool, int]: ...
 
 
 _REDIS_TOKEN_BUCKET_LUA = """
@@ -296,9 +295,7 @@ def _get_config(request: Request) -> RateLimitConfig:
 
 
 def _get_limiter(request: Request) -> RateLimiter:
-    limiter: RateLimiter | None = getattr(
-        getattr(request.app, "state", None), "rate_limiter", None
-    )
+    limiter: RateLimiter | None = getattr(getattr(request.app, "state", None), "rate_limiter", None)
     if limiter is None:
         limiter = InMemoryRateLimiter()
         request.app.state.rate_limiter = limiter

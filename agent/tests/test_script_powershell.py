@@ -13,7 +13,7 @@ def _dummy_windll(*_args, **_kwargs) -> _DummyWinDLL:
     return _DummyWinDLL()
 
 
-ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment]
+ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
 
 from baseliner_agent.resources.script_powershell import PowerShellScriptHandler  # noqa: E402
 
