@@ -8,7 +8,10 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import SoftwareLibraryItem, SoftwareLibraryScope, SoftwareSourceType
-from baseliner_server.services.script_library import resolve_visible_script_library_item
+from baseliner_server.services.script_library import (
+    resolve_visible_script_library_item,
+    resolved_script_content,
+)
 
 
 def _sha256(text: str) -> str:
@@ -194,7 +197,14 @@ def expand_software_library_resource(
                     f"script library item {script_id} not found (or not visible/active)"
                 )
                 return None
-            return {"id": str(script.id), "kind": kind, "sha256": script.sha256}
+            _, sha, version_id = resolved_script_content(script)
+            return {
+                "id": str(script.id),
+                "kind": kind,
+                "sha256": sha,
+                "script_version_id": version_id,
+                "scope": getattr(script.scope, "value", script.scope),
+            }
 
         expanded: dict[str, Any] = {
             "type": "winget.package",

@@ -134,7 +134,19 @@ class SoftwareLibraryScope(str, enum.Enum):
 
 class ScriptLibraryScope(str, enum.Enum):
     global_ = "global"
-    tenant = "tenant"
+    local = "local"
+
+
+class ScriptLibrarySupportTier(str, enum.Enum):
+    supported = "supported"
+    community = "community"
+    local = "local"
+
+
+class ScriptVersionStatus(str, enum.Enum):
+    draft = "draft"
+    published = "published"
+    deprecated = "deprecated"
 
 
 class SoftwareSourceType(str, enum.Enum):
@@ -864,7 +876,7 @@ class ScriptLibraryItem(Base):
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
-        default=ScriptLibraryScope.tenant,
+        default=ScriptLibraryScope.local,
     )
 
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -877,6 +889,21 @@ class ScriptLibraryItem(Base):
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    support_tier: Mapped[ScriptLibrarySupportTier] = mapped_column(
+        Enum(ScriptLibrarySupportTier, name="scriptlibrarysupporttier"),
+        nullable=False,
+        default=ScriptLibrarySupportTier.local,
+    )
+    deprecated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    origin_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_items.id", ondelete="SET NULL"), nullable=True
+    )
+    origin_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    latest_published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_versions.id", ondelete="SET NULL"), nullable=True
+    )
     language: Mapped[str] = mapped_column(
         Enum("powershell", name="scriptlanguage", values_callable=lambda x: ["powershell"]),
         nullable=False,
@@ -897,15 +924,61 @@ class ScriptLibraryItem(Base):
     created_by_actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="system")
     created_by_actor_id: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
 
+    versions: Mapped[list["ScriptLibraryVersion"]] = relationship(
+        back_populates="script_item",
+        cascade="all, delete-orphan",
+        foreign_keys="ScriptLibraryVersion.script_item_id",
+    )
+    latest_published_version: Mapped["ScriptLibraryVersion | None"] = relationship(
+        foreign_keys=[latest_published_version_id],
+    )
+    origin_version: Mapped["ScriptLibraryVersion | None"] = relationship(
+        foreign_keys=[origin_version_id],
+    )
+
     __table_args__ = (
         CheckConstraint(
-            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'tenant' AND tenant_id IS NOT NULL))",
+            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'local' AND tenant_id IS NOT NULL))",
             name="ck_script_library_items_scope_tenant",
+        ),
+        CheckConstraint(
+            "((scope = 'local') OR (origin_item_id IS NULL AND origin_version_id IS NULL))",
+            name="ck_script_library_origin_only_local",
         ),
         Index("ix_script_library_items_scope", "scope"),
         Index("ix_script_library_items_tenant_id", "tenant_id"),
         Index("ix_script_library_items_name", "name"),
         Index("ix_script_library_items_active", "active"),
+    )
+
+
+class ScriptLibraryVersion(Base):
+    __tablename__ = "script_library_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    script_item_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("script_library_items.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[ScriptVersionStatus] = mapped_column(
+        Enum(ScriptVersionStatus, name="scriptversionstatus"),
+        nullable=False,
+        default=ScriptVersionStatus.draft,
+    )
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    script_item: Mapped[ScriptLibraryItem] = relationship(
+        back_populates="versions", foreign_keys=[script_item_id]
+    )
+
+    __table_args__ = (
+        Index("ix_script_library_versions_script_item_id", "script_item_id"),
+        Index("ix_script_library_versions_status", "status"),
     )
 
 
