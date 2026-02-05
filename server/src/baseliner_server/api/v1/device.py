@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -43,8 +44,10 @@ from baseliner_server.services.script_library import resolve_visible_script_libr
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
+from baseliner_server.services.webhooks import enqueue_run_events
 
 router = APIRouter(tags=["device"])
+logger = logging.getLogger(__name__)
 
 
 def utcnow() -> datetime:
@@ -410,6 +413,18 @@ def _submit_report_impl(
     items_changed_calc = sum(
         1 for it in (payload.items or []) if bool(getattr(it, "changed", False))
     )
+    drift_detected = any(
+        (
+            getattr(it, "compliant_after", None) is False
+            or _coerce_step_status(getattr(it, "status_validate", None)) == StepStatus.fail
+            or _coerce_step_status(getattr(it, "status_detect", None)) == StepStatus.fail
+        )
+        for it in (payload.items or [])
+    )
+    remediation_failed = any(
+        _coerce_step_status(getattr(it, "status_remediate", None)) == StepStatus.fail
+        for it in (payload.items or [])
+    )
 
     ended_at = payload.ended_at or utcnow()
     status = _normalize_run_status(
@@ -537,6 +552,20 @@ def _submit_report_impl(
             record_report_ingest(outcome="success", reason="other")
             return SubmitReportResponse(run_id=str(existing_run.id))
         raise
+
+    try:
+        base_url = str(request.base_url).rstrip("/") if request is not None else None
+        enqueue_run_events(
+            db,
+            run_id=run.id,
+            base_url=base_url,
+            drift_detected=drift_detected,
+            remediation_failed=remediation_failed,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to enqueue webhook events for run %s", run.id)
 
     record_report_ingest(outcome="success", reason="other")
     return SubmitReportResponse(run_id=str(run.id))

@@ -157,6 +157,13 @@ class DeviceCommandStatus(str, enum.Enum):
     expired = "expired"
 
 
+class WebhookDeliveryStatus(str, enum.Enum):
+    pending = "pending"
+    sent = "sent"
+    failed = "failed"
+    permanent_failed = "permanent_failed"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -294,6 +301,43 @@ class Device(Base):
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
         Index("ix_devices_policy_invalidated_at", "policy_invalidated_at"),
         Index("ix_devices_device_attributes", "device_attributes", postgresql_using="gin"),
+    )
+
+
+class DeviceOfflineState(Base):
+    __tablename__ = "device_offline_states"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+
+    is_offline: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    offline_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_emitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_event_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    device: Mapped["Device"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint("device_id", name="uq_device_offline_states_device_id"),
+        Index("ix_device_offline_states_tenant_id", "tenant_id"),
+        Index("ix_device_offline_states_device_id", "device_id"),
+        Index("ix_device_offline_states_is_offline", "is_offline"),
     )
 
 
@@ -980,6 +1024,94 @@ class AuditLog(Base):
         Index("ix_audit_logs_ts", "ts"),
         Index("ix_audit_logs_action", "action"),
         Index("ix_audit_logs_target", "target_type", "target_id"),
+    )
+
+
+class WebhookEndpoint(Base):
+    __tablename__ = "webhook_endpoints"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    url: Mapped[str] = mapped_column(Text, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    # Encrypted when BASELINER_BULK_SECRET_KEY is configured.
+    secret: Mapped[str] = mapped_column(Text, nullable=False)
+    secret_is_encrypted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    event_types: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    headers: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+
+    created_by_actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    deliveries: Mapped[list["WebhookDelivery"]] = relationship(
+        back_populates="endpoint", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        Index("ix_webhook_endpoints_tenant_id", "tenant_id"),
+        Index("ix_webhook_endpoints_is_enabled", "is_enabled"),
+    )
+
+
+class WebhookDelivery(Base):
+    __tablename__ = "webhook_deliveries"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("webhook_endpoints.id", ondelete="CASCADE"), nullable=False
+    )
+
+    event_id: Mapped[uuid.UUID] = mapped_column(GUID(), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+
+    status: Mapped[WebhookDeliveryStatus] = mapped_column(
+        Enum(WebhookDeliveryStatus), nullable=False, default=WebhookDeliveryStatus.pending
+    )
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_response_snippet: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    payload_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    endpoint: Mapped["WebhookEndpoint"] = relationship(back_populates="deliveries")
+
+    __table_args__ = (
+        UniqueConstraint("endpoint_id", "event_id", name="uq_webhook_deliveries_endpoint_event"),
+        Index("ix_webhook_deliveries_endpoint_id", "endpoint_id"),
+        Index("ix_webhook_deliveries_event_id", "event_id"),
+        Index("ix_webhook_deliveries_status", "status"),
+        Index("ix_webhook_deliveries_next_attempt_at", "next_attempt_at"),
     )
 
 
