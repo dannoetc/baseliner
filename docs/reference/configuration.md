@@ -9,6 +9,10 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 
 ### Core secrets
 
+- `ENV` (default `dev`)
+  Deployment mode. Any value other than `dev`, `development`, `test`, `ci`, or `local` enables the
+  production safety gate that rejects placeholder secrets and sqlite. Use `ENV=production` for
+  customer instances.
 - `DATABASE_URL`
   SQLAlchemy DB URL. Example (docker compose):
   `postgresql+psycopg://baseliner:baseliner@db:5432/baseliner`
@@ -18,6 +22,8 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
   Secret pepper used when hashing enroll + device tokens.
 - `SERVICE_API_KEY_PEPPER`
   Secret pepper used for service API keys.
+- `BASELINER_SESSION_SECRET`
+  Secret used to sign Baseliner user sessions (required for production safety gate).
 - `BASELINER_BULK_SECRET_KEY` (optional)
   Fernet key required for bulk enroll token creation/rotation.
 
@@ -74,10 +80,12 @@ These values are loaded by the server settings object (`server/src/baseliner_ser
 ### Example `.env`
 
 ```bash
+ENV=production
 DATABASE_URL=postgresql+psycopg://baseliner:baseliner@db:5432/baseliner
-BASELINER_ADMIN_KEY=change-me-too
-BASELINER_TOKEN_PEPPER=change-me-too
-SERVICE_API_KEY_PEPPER=change-me-too
+BASELINER_ADMIN_KEY=replace-with-strong-admin-key
+BASELINER_TOKEN_PEPPER=replace-with-strong-pepper
+SERVICE_API_KEY_PEPPER=replace-with-strong-pepper
+BASELINER_SESSION_SECRET=replace-with-strong-session-secret
 ```
 
 ## Agent (Windows)
