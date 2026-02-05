@@ -52,7 +52,7 @@ def test_tenant_admin_cannot_access_other_tenant_resources(user_client: TestClie
     db.add(
         ScriptLibraryItem(
             id=uuid.uuid4(),
-            scope=ScriptLibraryScope.tenant,
+            scope=ScriptLibraryScope.local,
             tenant_id=tenant_b.id,
             name="tenant-b-script",
             description="tenant-b-script",

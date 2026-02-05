@@ -325,6 +325,7 @@ export default function SoftwareLibraryPage() {
                       <Table.Tr>
                         <Table.Th>Name</Table.Th>
                         <Table.Th>Source</Table.Th>
+                        <Table.Th>Metadata</Table.Th>
                         <Table.Th>Active</Table.Th>
                         <Table.Th>Validated</Table.Th>
                         <Table.Th>Updated</Table.Th>
@@ -358,6 +359,13 @@ export default function SoftwareLibraryPage() {
                           </Table.Td>
                           <Table.Td>
                             <Badge variant="light">{displayResourceType(it.source_type || 'resource')}</Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Group gap={4}>
+                              <Badge color={it.scope === 'global' ? 'violet' : 'blue'}>{it.scope || scope}</Badge>
+                              {it.publisher ? <Badge variant="outline">{it.publisher}</Badge> : null}
+                              {it.category ? <Badge variant="outline">{it.category}</Badge> : null}
+                            </Group>
                           </Table.Td>
                           <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
                           <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
@@ -447,7 +455,9 @@ export default function SoftwareLibraryPage() {
             ) : (
               <Stack gap="xs">
                 <Group gap="xs">
-                  <Badge variant="light">{selectedItem.scope}</Badge>
+                  <Badge color={selectedItem.scope === 'global' ? 'violet' : 'blue'}>{selectedItem.scope}</Badge>
+                  {selectedItem.publisher ? <Badge variant="outline">Publisher: {selectedItem.publisher}</Badge> : null}
+                  {selectedItem.category ? <Badge variant="outline">Category: {selectedItem.category}</Badge> : null}
                   <Badge variant="light">{displayResourceType(selectedItem.source_type || 'resource')}</Badge>
                   <Badge color={selectedItem.active ? 'green' : 'gray'} variant="light">
                     {selectedItem.active ? 'Active' : 'Inactive'}

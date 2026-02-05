@@ -7,7 +7,16 @@ from typing import Any, cast
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from baseliner_server.db.models import ScriptLibraryItem, ScriptLibraryScope
+from baseliner_server.db.models import (
+    ScriptLibraryItem,
+    ScriptLibraryScope,
+    ScriptLibraryVersion,
+    ScriptVersionStatus,
+)
+
+
+def script_sha256(content: str) -> str:
+    return hashlib.sha256(content.encode("utf-8")).hexdigest()
 
 
 def _raw_session(db: Any) -> Session:
@@ -26,7 +35,7 @@ def resolve_visible_script_library_item(
         or_(
             ScriptLibraryItem.scope == ScriptLibraryScope.global_,
             and_(
-                ScriptLibraryItem.scope == ScriptLibraryScope.tenant,
+                ScriptLibraryItem.scope == ScriptLibraryScope.local,
                 ScriptLibraryItem.tenant_id == tenant_id,
             ),
         ),
@@ -35,6 +44,26 @@ def resolve_visible_script_library_item(
         stmt = stmt.where(ScriptLibraryItem.active.is_(True))
     session = _raw_session(db)
     return session.scalar(stmt)
+
+
+def resolved_script_content(item: ScriptLibraryItem) -> tuple[str, str, str | None]:
+    version = item.latest_published_version
+    if version is not None:
+        return version.content, version.content_sha256, str(version.id)
+    return item.body, (item.sha256 or script_sha256(item.body)), None
+
+
+def latest_published_version_for_item(db: Any, item_id: uuid.UUID) -> ScriptLibraryVersion | None:
+    session = _raw_session(db)
+    return session.scalar(
+        select(ScriptLibraryVersion)
+        .where(
+            ScriptLibraryVersion.script_item_id == item_id,
+            ScriptLibraryVersion.status == ScriptVersionStatus.published,
+        )
+        .order_by(ScriptLibraryVersion.created_at.desc())
+        .limit(1)
+    )
 
 
 def validate_policy_script_library_refs(
@@ -89,7 +118,7 @@ def validate_policy_script_library_refs(
 
             expected_sha = ref.get("sha256")
             expected_sha_str = str(expected_sha).strip() if expected_sha else ""
-            actual_sha = item.sha256 or hashlib.sha256(item.body.encode("utf-8")).hexdigest()
+            _, actual_sha, _ = resolved_script_content(item)
             if expected_sha_str and expected_sha_str != actual_sha:
                 errors.append(
                     {"path": f"{path_prefix}.sha256", "message": "sha256 mismatch for script body"}
