@@ -286,7 +286,9 @@ export type UpsertSoftwareLibraryItemRequest = {
 // -------------------------
 
 export type ScriptLanguage = 'powershell' | string
-export type ScriptScope = 'tenant' | 'global'
+export type ScriptScope = 'local' | 'tenant' | 'global'
+export type ScriptSupportTier = 'supported' | 'community' | 'local'
+export type ScriptVersionStatus = 'draft' | 'published' | 'deprecated'
 
 export type ScriptLibraryItemSummary = {
   id: string
@@ -295,10 +297,40 @@ export type ScriptLibraryItemSummary = {
   language: ScriptLanguage
   sha256: string
   scope: ScriptScope
+  support_tier: ScriptSupportTier
   tenant_id?: string | null
   active: boolean
+  deprecated: boolean
+  origin_item_id?: string | null
+  origin_version_id?: string | null
+  latest_published_version_id?: string | null
+  latest_published_version?: ScriptLibraryVersionSummary | null
+  upstream_latest_version_id?: string | null
+  upstream_has_updates?: boolean
+  diverged_from_origin?: boolean
   created_at: string
   updated_at: string
+}
+
+export type ScriptLibraryVersionSummary = {
+  id: string
+  script_item_id: string
+  status: ScriptVersionStatus
+  content_sha256: string
+  message?: string | null
+  created_at: string
+  created_by?: string | null
+}
+
+export type ScriptLibraryVersionDetail = ScriptLibraryVersionSummary & {
+  content: string
+}
+
+export type ScriptWhereUsedPolicyRef = {
+  policy_id: string
+  policy_name: string
+  reference_type: string
+  referenced_version_id?: string | null
 }
 
 // Alias used throughout the UI
@@ -315,6 +347,17 @@ export type UpsertScriptLibraryItemRequest = {
   body: string
   active?: boolean
   scope?: ScriptScope
+  message?: string
+}
+
+export type CreateScriptVersionRequest = {
+  content: string
+  message?: string
+}
+
+export type CloneScriptRequest = {
+  new_name?: string
+  notes?: string
 }
 
 type ScriptLibraryListResponse = {
@@ -331,6 +374,23 @@ type ScriptLibraryBodyResponse = {
 
 type ScriptLibraryItemResponse = {
   item: ScriptLibraryItemDetail
+}
+
+type ScriptLibraryVersionsListResponse = {
+  items: ScriptLibraryVersionSummary[]
+}
+
+type ScriptLibraryVersionResponse = {
+  version: ScriptLibraryVersionDetail
+}
+
+type ScriptVersionPublishResponse = {
+  version: ScriptLibraryVersionSummary
+  item: ScriptLibraryItemDetail
+}
+
+type ScriptWhereUsedResponse = {
+  items: ScriptWhereUsedPolicyRef[]
 }
 
 type SoftwareLibraryListResponse = {
@@ -743,11 +803,39 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload)
     }),
-  updateScriptLibraryItem: (itemId: string, payload: UpsertScriptLibraryItemRequest) =>
-    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}`, {
-      method: 'PUT',
+  deleteScriptLibraryItem: (itemId: string) =>
+    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' }),
+  listScriptLibraryVersions: (itemId: string) =>
+    apiFetch<ScriptLibraryVersionsListResponse>(`/api/v1/admin/script-library/${itemId}/versions`),
+  getScriptLibraryVersion: (versionId: string) =>
+    apiFetch<ScriptLibraryVersionResponse>(`/api/v1/admin/script-library/versions/${versionId}`),
+  createScriptLibraryVersion: (itemId: string, payload: CreateScriptVersionRequest) =>
+    apiFetch<ScriptLibraryVersionResponse>(`/api/v1/admin/script-library/${itemId}/versions`, {
+      method: 'POST',
       body: JSON.stringify(payload)
     }),
-  deleteScriptLibraryItem: (itemId: string) =>
-    apiFetch<void>(`/api/v1/admin/script-library/${itemId}`, { method: 'DELETE' })
+  publishScriptLibraryVersion: (versionId: string) =>
+    apiFetch<ScriptVersionPublishResponse>(`/api/v1/admin/script-library/versions/${versionId}/publish`, {
+      method: 'POST'
+    }),
+  setScriptLibraryLatestVersion: (itemId: string, versionId: string) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}/set-latest`, {
+      method: 'POST',
+      body: JSON.stringify({ version_id: versionId })
+    }),
+  cloneGlobalScriptLibraryItem: (itemId: string, payload: CloneScriptRequest = {}) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  rebaseScriptLibraryItem: (itemId: string) =>
+    apiFetch<ScriptLibraryVersionResponse>(`/api/v1/admin/script-library/${itemId}/rebase`, {
+      method: 'POST'
+    }),
+  whereUsedScriptLibraryItem: (itemId: string) =>
+    apiFetch<ScriptWhereUsedResponse>(`/api/v1/admin/script-library/${itemId}/where-used`),
+  deprecateScriptLibraryItem: (itemId: string) =>
+    apiFetch<ScriptLibraryItemResponse>(`/api/v1/admin/script-library/${itemId}/deprecate`, {
+      method: 'POST'
+    })
 }
