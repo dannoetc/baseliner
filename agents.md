@@ -1,0 +1,120 @@
+# agents.md
+
+This repo contains two primary codebases:
+
+- **server/**: Baseliner API + database migrations + admin UI backend
+- **agent/**: Baseliner endpoint agent (Windows-first today)
+
+This file is the “how we work” contract. As we discover sharp edges (CI failures, flaky tests, dev env gotchas), we **update this file** so the next person doesn’t repeat the same pain.
+
+---
+
+## Quick rules of thumb
+
+- Keep changes small and reviewable.
+- Prefer improving existing patterns over introducing new ones.
+- If you add or change behavior that affects operators (API, policy semantics, logging, auth), update docs and/or add tests.
+- If you fix a bug that could regress, add a test.
+- If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
+
+---
+
+## Required local checks (matches CI)
+
+Run these from the repo root.
+
+### Formatting
+```bash
+ruff format --check .
+Lint
+ruff check .
+Type checking
+python -m mypy --config-file pyproject.toml server agent
+Tests
+(cd server && pytest -q)
+(cd agent && pytest -q)
+If you’re touching both server and agent, run all of the above.
+
+Preferred workflow for changes
+1) Identify the layer(s) you’re changing
+Server-only: API routes, DB models/migrations, policy compilation, admin actions, reporting.
+
+Agent-only: resource execution, OS-specific integrations (winget/registry/etc), logging, enrollment.
+
+Both: changes to payload schemas, run item formats, evidence/export structures.
+
+2) Add/adjust tests early
+Server: prefer unit tests for policy/compiler logic, service functions, and API contract tests where practical.
+
+Agent: prefer unit tests for resource execution parsing and deterministic output formatting.
+
+3) Keep the contract stable
+If you change anything that is part of the server↔agent contract:
+
+run payloads
+
+run item fields
+
+status enums
+
+evidence structures
+
+…then update the appropriate docs (and ideally add a compatibility test).
+
+4) Run the local CI sequence
+Before pushing, run the commands in Required local checks.
+
+Migrations
+When you change DB models:
+
+add an Alembic migration (server)
+
+ensure the server test suite passes
+
+confirm a fresh DB can migrate to head
+
+If the migration requires backfill or has special order-of-operations, document it in:
+
+the migration message/body, and
+
+(if operationally relevant) in a doc under server/docs/ or docs/operations/
+
+Logging & evidence expectations
+When adding new run item fields or logs:
+
+keep payload sizes bounded
+
+prefer structured logs where possible
+
+ensure run detail UI can handle missing/optional fields
+
+include correlation/request IDs where available
+
+When a feature is compliance-adjacent, ask:
+
+“Can we prove what happened after the fact?”
+If not, add evidence fields or audit hooks.
+
+Known issues / fixes (keep updated)
+Add entries here when you hit issues that are likely to recur.
+
+Example template:
+
+<Issue title>
+Symptom:
+Cause:
+Fix:
+Prevention (optional):
+
+When to update this file
+Update agents.md when:
+
+a CI command changes
+
+you discover a recurring developer setup issue
+
+a common test failure has a known fix
+
+you introduce a new repo-wide convention that affects how others work (naming, structure, patterns)
+
+This is a living document.
