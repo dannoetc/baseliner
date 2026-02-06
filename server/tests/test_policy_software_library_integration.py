@@ -123,6 +123,10 @@ def test_policy_can_reference_global_software_library_item_end_to_end(
     resources = body["effective_policy"]["document"]["resources"]
     assert any(r.get("type") == "winget.package" for r in resources)
     assert all(r.get("type") != "software.library_item" for r in resources)
+    winget = next(r for r in resources if r.get("type") == "winget.package")
+    assert winget.get("software_item_id") == global_item_id
+    assert winget.get("software_version_id")
+    assert winget.get("definition_sha256")
 
 
 def test_policy_upsert_rejects_invalid_swlib_reference(client: TestClient, db) -> None:
@@ -160,7 +164,7 @@ def test_powershell_swlib_scripts_are_fetched_via_device_endpoint(client: TestCl
     db.add(
         SoftwareLibraryItem(
             id=item_id,
-            scope=SoftwareLibraryScope.tenant,
+            scope=SoftwareLibraryScope.local,
             tenant_id=tenant.id,
             name="LOB App",
             publisher="Acme",
@@ -271,7 +275,7 @@ def test_swlib_powershell_uses_script_refs_and_device_can_fetch_scripts(
     db.add(
         SoftwareLibraryItem(
             id=item_id,
-            scope=SoftwareLibraryScope.tenant,
+            scope=SoftwareLibraryScope.local,
             tenant_id=tenant.id,
             name="LOB Tool",
             publisher="Acme",
@@ -366,7 +370,7 @@ def test_swlib_powershell_absent_requires_uninstall(client: TestClient, db) -> N
     db.add(
         SoftwareLibraryItem(
             id=item_id,
-            scope=SoftwareLibraryScope.tenant,
+            scope=SoftwareLibraryScope.local,
             tenant_id=tenant.id,
             name="LOB App",
             publisher="Acme",
@@ -413,7 +417,7 @@ def test_swlib_powershell_absent_uses_uninstall_and_sets_ensure(client: TestClie
     db.add(
         SoftwareLibraryItem(
             id=item_id,
-            scope=SoftwareLibraryScope.tenant,
+            scope=SoftwareLibraryScope.local,
             tenant_id=tenant.id,
             name="LOB App",
             publisher="Acme",

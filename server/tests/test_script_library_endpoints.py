@@ -8,8 +8,8 @@ from fastapi.testclient import TestClient
 def test_script_library_crud_and_policy_refs(client: TestClient) -> None:
     body = "Write-Host 'pre'"
     r = client.post(
-        "/api/v1/script-library",
-        json={"name": "PreScript", "language": "powershell", "body": body, "scope": "global"},
+        "/api/v1/admin/script-library",
+        json={"name": "PreScript", "language": "powershell", "body": body, "scope": "local"},
     )
     assert r.status_code == 200, r.text
     item = r.json()["item"]
@@ -17,11 +17,11 @@ def test_script_library_crud_and_policy_refs(client: TestClient) -> None:
     sha = item["sha256"]
     assert sha == hashlib.sha256(body.encode("utf-8")).hexdigest()
 
-    r_list = client.get("/api/v1/script-library")
+    r_list = client.get("/api/v1/admin/script-library")
     assert r_list.status_code == 200, r_list.text
     assert any(it["id"] == item_id for it in r_list.json()["items"])
 
-    r_detail = client.get(f"/api/v1/script-library/{item_id}")
+    r_detail = client.get(f"/api/v1/admin/script-library/{item_id}")
     assert r_detail.status_code == 200, r_detail.text
 
     bad_policy = {
@@ -61,7 +61,5 @@ def test_script_library_crud_and_policy_refs(client: TestClient) -> None:
     r_good = client.post("/api/v1/admin/policies", json=good_policy)
     assert r_good.status_code == 200, r_good.text
 
-    r_del = client.delete(f"/api/v1/script-library/{item_id}")
-    assert r_del.status_code == 204, r_del.text
-    r_missing = client.get(f"/api/v1/script-library/{item_id}")
-    assert r_missing.status_code == 404
+    r_del = client.delete(f"/api/v1/admin/script-library/{item_id}")
+    assert r_del.status_code == 409, r_del.text
