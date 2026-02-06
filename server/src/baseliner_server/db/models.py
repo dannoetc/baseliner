@@ -162,6 +162,11 @@ class ScriptVersionStatus(str, enum.Enum):
     deprecated = "deprecated"
 
 
+class FeedChannel(str, enum.Enum):
+    stable = "stable"
+    beta = "beta"
+
+
 class SoftwareSourceType(str, enum.Enum):
     winget = "winget"
     powershell = "powershell"
@@ -983,6 +988,11 @@ class ScriptLibraryVersion(Base):
         nullable=False,
         default=ScriptVersionStatus.draft,
     )
+    feed_channel: Mapped[FeedChannel] = mapped_column(
+        Enum(FeedChannel, name="feedchannel"),
+        nullable=False,
+        default=FeedChannel.stable,
+    )
     message: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     script_item: Mapped[ScriptLibraryItem] = relationship(
@@ -1124,6 +1134,11 @@ class SoftwareLibraryVersion(Base):
         nullable=False,
         default=SoftwareVersionStatus.draft,
     )
+    feed_channel: Mapped[FeedChannel] = mapped_column(
+        Enum(FeedChannel, name="feedchannel"),
+        nullable=False,
+        default=FeedChannel.stable,
+    )
     schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     definition_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
     definition_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -1137,6 +1152,18 @@ class SoftwareLibraryVersion(Base):
         Index("ix_software_library_versions_item_id", "software_item_id"),
         Index("ix_software_library_versions_status", "status"),
     )
+
+
+class FeedSyncState(Base):
+    __tablename__ = "feed_sync_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_applied_revision: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    channel: Mapped[str] = mapped_column(String(16), nullable=False, default="stable")
+    frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class AuditLog(Base):

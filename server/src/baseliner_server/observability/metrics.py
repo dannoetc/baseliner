@@ -45,6 +45,12 @@ report_ingest_total = Counter(
     labelnames=["outcome", "reason"],
 )
 
+feed_sync_total = Counter(
+    "feed_sync_total",
+    "Feed sync attempts",
+    labelnames=["outcome"],
+)
+
 
 def _coerce_label(value: str, allowed: Iterable[str], *, default: str) -> str:
     value = (value or "").strip().lower()
@@ -71,6 +77,15 @@ def record_report_ingest(*, outcome: str, reason: str) -> None:
     reason_val = _coerce_label(reason, allowed=["validation", "other"], default="other")
     outcome_val = _coerce_label(outcome, allowed=["success", "fail"], default="fail")
     report_ingest_total.labels(outcome=outcome_val, reason=reason_val).inc()
+
+
+def record_feed_sync(*, outcome: str) -> None:
+    outcome_val = _coerce_label(
+        outcome,
+        allowed=["success", "error", "noop", "skipped"],
+        default="error",
+    )
+    feed_sync_total.labels(outcome=outcome_val).inc()
 
 
 def generate_metrics_response() -> tuple[bytes, str]:
