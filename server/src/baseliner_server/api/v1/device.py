@@ -40,7 +40,10 @@ from baseliner_server.schemas.script_library import ScriptLibraryBodyResponse
 from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.policy_compiler import compile_effective_policy
-from baseliner_server.services.script_library import resolve_visible_script_library_item
+from baseliner_server.services.script_library import (
+    resolve_visible_script_library_item,
+    resolved_script_content,
+)
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
@@ -345,7 +348,7 @@ def get_script_library_body(
     if item is None:
         raise HTTPException(status_code=404, detail="Not Found")
 
-    sha256 = item.sha256 or hashlib.sha256(item.body.encode("utf-8")).hexdigest()
+    body, sha256, _version_id = resolved_script_content(item)
     etag = f'"{sha256}"'
 
     response.headers["Cache-Control"] = "no-store"
@@ -357,7 +360,7 @@ def get_script_library_body(
         if etag in candidates or sha256 in candidates or f'"{sha256}"' in candidates:
             return Response(status_code=304, headers={"Cache-Control": "no-store", "ETag": etag})
 
-    return ScriptLibraryBodyResponse(id=str(item.id), body=item.body, sha256=sha256)
+    return ScriptLibraryBodyResponse(id=str(item.id), body=body, sha256=sha256)
 
 
 @router.post(

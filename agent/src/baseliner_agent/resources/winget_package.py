@@ -290,6 +290,12 @@ class WingetPackageHandler:
             compliant_before = not bool(installed)
 
         evidence: dict[str, Any] = {
+            "software_provenance": {
+                "software_item_id": res.get("software_item_id"),
+                "software_version_id": res.get("software_version_id"),
+                "definition_sha256": res.get("definition_sha256"),
+                "scope": res.get("software_scope"),
+            },
             "detect": {
                 "requested_package_id": package_id,
                 "source": source,
@@ -302,7 +308,7 @@ class WingetPackageHandler:
                 "min_version": min_version,
                 "allow_upgrade": allow_upgrade,
                 "timeout_seconds": detect_timeout_s,
-            }
+            },
         }
 
         status_detect = "ok" if detect.exit_code == 0 else "fail"

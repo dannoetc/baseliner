@@ -111,3 +111,53 @@ def test_tenant_crud_validate_and_cross_tenant_blocked(client: TestClient) -> No
         headers={"X-Admin-Key": key_b},
     )
     assert r.status_code in (403, 404), r.text
+
+
+def test_v2_clone_rebase_and_where_used_delete_block(client: TestClient) -> None:
+    # global source
+    g = client.post(
+        "/api/v1/admin/software-library",
+        json={
+            "scope": "global",
+            "name": "Git",
+            "source_type": "winget",
+            "winget_id": "Git.Git",
+        },
+    )
+    assert g.status_code == 200, g.text
+    gid = g.json()["item"]["id"]
+
+    tenant_id = _create_tenant(client, name="t_swlib_v2")
+    key = _issue_tenant_admin_key(client, tenant_id)
+    h = {"X-Admin-Key": key, "X-Tenant-ID": tenant_id}
+
+    clone = client.post(f"/api/v1/admin/software-library/{gid}/clone", headers=h, json={})
+    assert clone.status_code == 200, clone.text
+    lid = clone.json()["item"]["id"]
+
+    versions = client.get(f"/api/v1/admin/software-library/{lid}/versions", headers=h)
+    assert versions.status_code == 200, versions.text
+    assert versions.json()["items"]
+
+    rebase = client.post(f"/api/v1/admin/software-library/{lid}/rebase", headers=h)
+    assert rebase.status_code == 200, rebase.text
+    draft_id = rebase.json()["version"]["id"]
+
+    publish = client.post(f"/api/v1/admin/software-library/versions/{draft_id}/publish", headers=h)
+    assert publish.status_code == 200, publish.text
+
+    policy = {
+        "name": "uses-swlib-local",
+        "schema_version": "1.0",
+        "document": {"resources": [{"type": "software.library_item", "id": lid}]},
+        "is_active": True,
+    }
+    r = client.post("/api/v1/admin/policies", headers=h, json=policy)
+    assert r.status_code == 200, r.text
+
+    where = client.get(f"/api/v1/admin/software-library/{lid}/where-used", headers=h)
+    assert where.status_code == 200, where.text
+    assert where.json()["items"]
+
+    delete = client.delete(f"/api/v1/admin/software-library/{lid}", headers=h)
+    assert delete.status_code == 409, delete.text

@@ -1,515 +1,247 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ActionIcon,
   Badge,
-  Box,
   Button,
   Card,
-  Divider,
   Group,
   Loader,
   Modal,
   ScrollArea,
+  SegmentedControl,
   Stack,
   Table,
-  Tabs,
   Text,
   TextInput,
-  Tooltip
 } from '@mantine/core'
-import { IconCopy } from '@tabler/icons-react'
-import { useDebouncedValue } from '@mantine/hooks'
+import { IconArrowBackUp, IconCopy, IconGitBranch, IconPencil, IconStack2 } from '@tabler/icons-react'
 import { showNotification } from '@mantine/notifications'
-import { api, SoftwareLibraryListItem, SoftwareLibraryScope } from '../lib/api'
-import { loadSession } from '../lib/auth'
+import { api, SoftwareLibraryListItem, SoftwareLibraryVersionSummary } from '../lib/api'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
-import PreviewModal from '../components/softwareLibrary/PreviewModal'
-import { displayResourceType } from '../lib/resourceDisplay'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 
-function formatDate(v?: string | null) {
-  if (!v) return '—'
-  try {
-    const d = new Date(v)
-    if (Number.isNaN(d.getTime())) return v
-    return d.toLocaleString()
-  } catch {
-    return v
-  }
-}
-
-function formatError(err: unknown): string {
-  if (!err) return 'Unknown error'
-  if (typeof err === 'string') return err
-  if (err instanceof Error) return err.message
-  const anyErr = err as any
-  if (typeof anyErr?.message === 'string') return anyErr.message
-  if (typeof anyErr?.detail === 'string') return anyErr.detail
-  if (anyErr?.detail && typeof anyErr.detail === 'object') {
-    try {
-      return JSON.stringify(anyErr.detail)
-    } catch {
-      /* ignore */
-    }
-  }
-  try {
-    return JSON.stringify(err)
-  } catch {
-    return String(err)
-  }
-}
-
-function getPreferredSha(item?: SoftwareLibraryListItem | null) {
-  return item?.sha256_install || item?.sha256_detect || item?.sha256_uninstall || item?.sha256 || ''
-}
-
-function PreviewBlock({
-  label,
-  value
-}: {
-  label: string
-  value?: string | null
-}) {
-  const [modalOpen, setModalOpen] = useState(false)
-
-  const handleCopy = async () => {
-    if (!value) {
-      showNotification({ title: 'Nothing to copy', message: 'No preview content available.', color: 'yellow' })
-      return
-    }
-    if (!navigator?.clipboard?.writeText) {
-      showNotification({ title: 'Clipboard unavailable', message: 'Copy is not supported in this browser.', color: 'red' })
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(value)
-      showNotification({ title: 'Copied', message: 'Copied to clipboard.', color: 'green' })
-    } catch {
-      showNotification({ title: 'Copy failed', message: 'Unable to copy to clipboard.', color: 'red' })
-    }
-  }
-
-  return (
-    <Stack gap={6}>
-      <Group justify="space-between" align="center">
-        <Text fw={600} size="sm">
-          {label}
-        </Text>
-        <Group gap="xs">
-          <Button size="xs" variant="subtle" onClick={handleCopy}>
-            Copy
-          </Button>
-          <Button size="xs" variant="subtle" onClick={() => setModalOpen(true)}>
-            Expand
-          </Button>
-        </Group>
-      </Group>
-      <Box
-        style={{
-          border: '1px solid var(--mantine-color-gray-3)',
-          borderRadius: 6,
-          padding: 10,
-          maxHeight: 200,
-          overflow: 'auto'
-        }}
-      >
-        <Text
-          component="pre"
-          style={{
-            margin: 0,
-            whiteSpace: 'pre-wrap',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
-          }}
-        >
-          {value || 'Preview unavailable'}
-        </Text>
-      </Box>
-      <PreviewModal opened={modalOpen} onClose={() => setModalOpen(false)} title={label} body={value ?? null} />
-    </Stack>
-  )
-}
-
-type TabKey = 'tenant' | 'global'
+type ScopeFilter = 'local' | 'global' | 'all'
 
 export default function SoftwareLibraryPage() {
   const queryClient = useQueryClient()
-  const session = loadSession()
-  const tenantId = session?.tenantId ?? null
-
-  const [tab, setTab] = useState<TabKey>(tenantId ? 'tenant' : 'global')
+  const [scope, setScope] = useState<ScopeFilter>('local')
   const [search, setSearch] = useState('')
-  const [debouncedSearch] = useDebouncedValue(search, 350)
-  const [includeInactive, setIncludeInactive] = useState(false)
-  const [limit] = useState(50)
-  const [offset, setOffset] = useState(0)
-
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editorItem, setEditorItem] = useState<SoftwareLibraryListItem | null>(null)
-
-  const [deleteOpen, setDeleteOpen] = useState(false)
-  const [deleteItem, setDeleteItem] = useState<SoftwareLibraryListItem | null>(null)
-
-  const [copyState, setCopyState] = useState<{ key: string; status: 'copied' | 'error' } | null>(null)
-
-  const scope: SoftwareLibraryScope = tab === 'tenant' ? 'tenant' : 'global'
+  const [versionsOpen, setVersionsOpen] = useState(false)
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
+  const [cloneOpen, setCloneOpen] = useState(false)
+  const [cloneName, setCloneName] = useState('')
 
   const listQuery = useQuery({
-    queryKey: ['software-library-items', scope, tenantId, debouncedSearch, includeInactive, limit, offset],
-    queryFn: () => {
-      if (scope === 'tenant') {
-        if (!tenantId) throw new Error('Tenant is required for tenant library')
-        return api.listTenantSoftwareLibrary({
-          tenantId,
-          q: debouncedSearch || undefined,
-          include_inactive: includeInactive ? 'true' : 'false',
-          limit,
-          offset
-        })
-      }
-      return api.listGlobalSoftwareLibrary({
-        q: debouncedSearch || undefined,
-        include_inactive: includeInactive ? 'true' : 'false',
-        limit,
-        offset
-      })
-    },
-    staleTime: 30_000
+    queryKey: ['software-library-v2', scope, search],
+    queryFn: () => api.listSoftwareLibraryV2({ scope, search, limit: 200, include_inactive: true }),
   })
 
   const items = useMemo(() => listQuery.data?.items ?? [], [listQuery.data])
+
+  useEffect(() => {
+    if (!selectedId && items[0]) setSelectedId(items[0].id)
+    if (selectedId && !items.some((it) => it.id === selectedId) && items[0]) setSelectedId(items[0].id)
+  }, [items, selectedId])
+
   const selectedItem = useMemo(() => items.find((i) => i.id === selectedId) ?? null, [items, selectedId])
 
   const detailQuery = useQuery({
-    queryKey: ['software-library-item', scope, tenantId, selectedId],
-    queryFn: () => {
-      if (!selectedId) throw new Error('No item selected')
-      return api.getSoftwareLibraryItem({ id: selectedId, scope, tenantId: tenantId ?? undefined })
-    },
-    enabled: !!selectedId
+    queryKey: ['software-library-detail-v2', selectedId],
+    queryFn: () => api.getSoftwareLibraryItemV2(selectedId!),
+    enabled: !!selectedId,
   })
 
-  const detailItem = useMemo(
-    () => (detailQuery.data?.item as SoftwareLibraryListItem | undefined) || selectedItem,
-    [detailQuery.data, selectedItem]
-  )
-  const detailSha = useMemo(() => getPreferredSha(detailItem), [detailItem])
-  const detailShaLabel = detailSha ? (detailSha.length > 12 ? `${detailSha.slice(0, 12)}…` : detailSha) : '—'
+  const versionsQuery = useQuery({
+    queryKey: ['software-library-versions', selectedId],
+    queryFn: () => api.listSoftwareLibraryVersions(selectedId!),
+    enabled: !!selectedId,
+  })
 
-  const handleCopy = async (key: string, value?: string | null) => {
-    if (!value) return
-    if (!navigator?.clipboard?.writeText) {
-      setCopyState({ key, status: 'error' })
-      showNotification({ title: 'Clipboard unavailable', message: 'Copy is not supported in this browser.', color: 'red' })
-      setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), 1500)
-      return
-    }
-    try {
-      await navigator.clipboard.writeText(value)
-      setCopyState({ key, status: 'copied' })
-      showNotification({ title: 'Copied', message: 'Copied to clipboard.', color: 'green' })
-    } catch {
-      setCopyState({ key, status: 'error' })
-      showNotification({ title: 'Copy failed', message: 'Unable to copy to clipboard.', color: 'red' })
-    }
-    setTimeout(() => setCopyState((prev) => (prev?.key === key ? null : prev)), 1500)
-  }
+  const versionDetailQuery = useQuery({
+    queryKey: ['software-library-version-detail', selectedVersionId],
+    queryFn: () => api.getSoftwareLibraryVersion(selectedVersionId!),
+    enabled: !!selectedVersionId,
+  })
 
-  const copyLabel = (key: string) => {
-    if (copyState?.key !== key) return 'Copy'
-    return copyState.status === 'copied' ? 'Copied' : 'Clipboard unavailable'
-  }
+  const whereUsedQuery = useQuery({
+    queryKey: ['software-library-where-used', selectedId],
+    queryFn: () => api.whereUsedSoftwareLibraryItem(selectedId!),
+    enabled: !!selectedId,
+  })
 
-  // Keep a reasonable selection as lists change.
-  if (items.length > 0 && !selectedId) {
-    setSelectedId(items[0]?.id ?? null)
-  } else if (selectedId && items.length > 0 && !items.some((i) => i.id === selectedId)) {
-    setSelectedId(items[0]?.id ?? null)
-  }
-
-  const openCreate = () => {
-    setEditorItem(null)
-    setEditorOpen(true)
-  }
-
-  const openEdit = () => {
-    if (!selectedItem) return
-    setEditorItem(selectedItem)
-    setEditorOpen(true)
-  }
-
-  const requestDelete = () => {
-    if (!selectedItem) return
-    setDeleteItem(selectedItem)
-    setDeleteOpen(true)
-  }
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      if (!deleteItem) return
-      await api.deleteSoftwareLibraryItem({ id: deleteItem.id, scope, tenantId: tenantId ?? undefined })
+  const cloneMutation = useMutation({
+    mutationFn: async () => api.cloneGlobalSoftwareLibraryItem(selectedId!, { new_name: cloneName || undefined }),
+    onSuccess: async (resp) => {
+      await queryClient.invalidateQueries({ queryKey: ['software-library-v2'] })
+      setScope('local')
+      setSelectedId(resp.item.id)
+      setCloneOpen(false)
     },
+  })
+
+  const rebaseMutation = useMutation({
+    mutationFn: async () => api.rebaseSoftwareLibraryItem(selectedId!),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
-      setDeleteOpen(false)
-      setDeleteItem(null)
-    }
+      showNotification({ title: 'Rebased', message: 'Created draft from upstream', color: 'green' })
+      await queryClient.invalidateQueries({ queryKey: ['software-library-versions', selectedId] })
+      setVersionsOpen(true)
+    },
   })
 
-  const closeDelete = () => {
-    setDeleteOpen(false)
-    setDeleteItem(null)
-    deleteMutation.reset()
-  }
+  const publishMutation = useMutation({
+    mutationFn: async (versionId: string) => api.publishSoftwareLibraryVersion(versionId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['software-library-v2'] })
+      await queryClient.invalidateQueries({ queryKey: ['software-library-detail-v2', selectedId] })
+      await queryClient.invalidateQueries({ queryKey: ['software-library-versions', selectedId] })
+    },
+  })
+
+  const setLatestMutation = useMutation({
+    mutationFn: async (versionId: string) => api.setSoftwareLibraryLatestVersion(selectedId!, versionId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ['software-library-v2'] })
+      await queryClient.invalidateQueries({ queryKey: ['software-library-detail-v2', selectedId] })
+    },
+  })
+
+  const rows = items.map((it) => (
+    <Table.Tr key={it.id} onClick={() => setSelectedId(it.id)} style={{ cursor: 'pointer', background: selectedId === it.id ? 'var(--mantine-color-gray-1)' : undefined }}>
+      <Table.Td>
+        <Text fw={600}>{it.name}</Text>
+        <Group gap={6} mt={4}>
+          <Badge color={it.scope === 'global' ? 'violet' : 'blue'}>{(it.scope || 'local').toUpperCase()}</Badge>
+          <Badge variant="light">{it.support_tier || 'local'}</Badge>
+          {it.deprecated ? <Badge color="red">Deprecated</Badge> : null}
+          {it.upstream_has_updates ? <Badge color="orange">Upstream updates</Badge> : null}
+        </Group>
+      </Table.Td>
+      <Table.Td>{it.source_type}</Table.Td>
+      <Table.Td>{it.winget_id || '—'}</Table.Td>
+    </Table.Tr>
+  ))
+
+  const versions = versionsQuery.data?.items ?? []
 
   return (
     <Stack gap="md">
       <LibraryHeader
-        title="Software & Script Library"
-        subtitle="Manage reusable install/ensure items. Tenant items are private to the selected tenant; global items are curated and shared."
-        actions={<Button onClick={openCreate}>Add item</Button>}
+        title="Software Library"
+        subtitle="Global items are curated and read-only. Clone to local before editing, then publish immutable versions."
+        actions={<Button onClick={() => { setEditorItem(null); setEditorOpen(true) }}>Add item</Button>}
       />
+
+      <Group>
+        <SegmentedControl value={scope} onChange={(v) => setScope(v as ScopeFilter)} data={[{ label: 'Local', value: 'local' }, { label: 'Global', value: 'global' }, { label: 'All', value: 'all' }]} />
+        <TextInput placeholder="Search by name/id/package" value={search} onChange={(e) => setSearch(e.currentTarget.value)} style={{ flex: 1 }} />
+      </Group>
 
       <Group gap="md" align="flex-start" wrap="nowrap">
         <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
-          <Stack gap="sm">
-            <Tabs
-              value={tab}
-              onChange={(v) => {
-                setTab((v as TabKey) || tab)
-                setOffset(0)
-              }}
-            >
-              <Tabs.List>
-                <Tabs.Tab value="tenant" disabled={!tenantId}>
-                  Tenant
-                </Tabs.Tab>
-                <Tabs.Tab value="global">Global</Tabs.Tab>
-              </Tabs.List>
-            </Tabs>
-
-            <Group gap="sm">
-              <TextInput
-                placeholder="Search by name, id, or source type…"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.currentTarget.value)
-                  setOffset(0)
-                }}
-                style={{ flex: 1 }}
-              />
-              <Tooltip label="Toggle to show inactive items" withArrow>
-                <Button variant={includeInactive ? 'filled' : 'default'} onClick={() => setIncludeInactive((v) => !v)}>
-                  {includeInactive ? 'Including inactive' : 'Active only'}
-                </Button>
-              </Tooltip>
-            </Group>
-
-            <Divider />
-
-            {listQuery.isLoading ? (
-              <Group>
-                <Loader size="sm" />
-                <Text>Loading…</Text>
-              </Group>
-            ) : listQuery.isError ? (
-              <Text c="red">Error loading items: {formatError(listQuery.error)}</Text>
-            ) : items.length === 0 ? (
-              <Text c="dimmed">No library items found.</Text>
-            ) : (
-              <Stack gap="xs">
-                <ScrollArea h={520}>
-                  <Table highlightOnHover withTableBorder withColumnBorders stickyHeader>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Name</Table.Th>
-                        <Table.Th>Source</Table.Th>
-                        <Table.Th>Active</Table.Th>
-                        <Table.Th>Validated</Table.Th>
-                        <Table.Th>Updated</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {items.map((it) => (
-                      <Table.Tr
-                        key={it.id}
-                        onClick={() => setSelectedId(it.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === 'Enter') {
-                            event.preventDefault()
-                            setSelectedId(it.id)
-                          }
-                        }}
-                        tabIndex={0}
-                        aria-label={`Select ${it.name}`}
-                        style={{
-                          cursor: 'pointer',
-                          background: it.id === selectedId ? 'var(--mantine-color-gray-1)' : undefined
-                        }}
-                      >
-                          <Table.Td>
-                            <Stack gap={2}>
-                              <Text fw={600}>{it.name}</Text>
-                              <Text size="xs" c="dimmed">
-                                {it.id}
-                              </Text>
-                            </Stack>
-                          </Table.Td>
-                          <Table.Td>
-                            <Badge variant="light">{displayResourceType(it.source_type || 'resource')}</Badge>
-                          </Table.Td>
-                          <Table.Td>{it.active ? 'yes' : 'no'}</Table.Td>
-                          <Table.Td>{formatDate(it.last_validated_at)}</Table.Td>
-                          <Table.Td>{formatDate(it.updated_at)}</Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
-                </ScrollArea>
-                <Group justify="space-between">
-                  <Button variant="default" onClick={() => setOffset((v) => Math.max(0, v - limit))} disabled={offset === 0}>
-                    Prev
-                  </Button>
-                  <Button variant="default" onClick={() => setOffset((v) => v + limit)} disabled={items.length < limit}>
-                    Next
-                  </Button>
-                </Group>
-              </Stack>
-            )}
-          </Stack>
+          {listQuery.isLoading ? <Loader size="sm" /> : (
+            <ScrollArea h={520}>
+              <Table highlightOnHover>
+                <Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Type</Table.Th><Table.Th>Package</Table.Th></Table.Tr></Table.Thead>
+                <Table.Tbody>{rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed">No items found.</Text></Table.Td></Table.Tr>}</Table.Tbody>
+              </Table>
+            </ScrollArea>
+          )}
         </Card>
 
-        <Card withBorder radius="md" style={{ width: 520, minWidth: 360 }}>
+        <Card withBorder radius="md" style={{ width: 560 }}>
           <Stack gap="sm">
             <LibraryDetailHeader
               title={selectedItem?.name ?? 'Select an item'}
-              subtitle={
-                selectedItem ? selectedItem.description || `ID: ${selectedItem.id}` : undefined
-              }
+              subtitle={selectedItem?.description ?? undefined}
               actions={
-                <Group gap="xs">
-                  <Button variant="default" onClick={openEdit} disabled={!selectedItem}>
-                    Edit
-                  </Button>
-                  <Button color="red" variant="light" onClick={requestDelete} disabled={!selectedItem}>
-                    Delete
-                  </Button>
-                </Group>
+                selectedItem ? (
+                  <Group gap="xs">
+                    {selectedItem.scope === 'global' ? (
+                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Local)`); setCloneOpen(true) }}>Clone to Local</Button>
+                    ) : (
+                      <>
+                        <ActionIcon onClick={() => { setEditorItem(selectedItem); setEditorOpen(true) }}><IconPencil size={16} /></ActionIcon>
+                        <ActionIcon onClick={() => setVersionsOpen(true)}><IconStack2 size={16} /></ActionIcon>
+                        {selectedItem.upstream_has_updates ? <ActionIcon color="orange" onClick={() => rebaseMutation.mutate()}><IconArrowBackUp size={16} /></ActionIcon> : null}
+                      </>
+                    )}
+                  </Group>
+                ) : null
               }
             />
-            {selectedItem ? (
-              <Stack gap={2}>
-                <Group gap="xs">
-                  <Text size="sm" c="dimmed">
-                    ID: {selectedItem.id}
-                  </Text>
-                  <Tooltip label={copyLabel('detail-id')} withArrow>
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={() => handleCopy('detail-id', selectedItem.id)}
-                      aria-label="Copy ID"
-                    >
-                      <IconCopy size={14} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-                <Group gap="xs">
-                  <Text size="sm" c="dimmed">
-                    SHA: {detailShaLabel}
-                  </Text>
-                  <Tooltip label={copyLabel('detail-sha')} withArrow>
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={() => handleCopy('detail-sha', detailSha)}
-                      aria-label="Copy SHA"
-                    >
-                      <IconCopy size={14} />
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-              </Stack>
-            ) : null}
 
-            <Divider />
-
-            {detailQuery.isLoading ? (
-              <Group>
-                <Loader size="sm" />
-                <Text>Loading details…</Text>
-              </Group>
-            ) : detailQuery.isError ? (
-              <Text c="red">Error loading item details: {formatError(detailQuery.error)}</Text>
-            ) : !selectedItem ? (
-              <Text c="dimmed">Select an item to view details.</Text>
-            ) : (
+            {detailQuery.isLoading ? <Loader size="sm" /> : detailQuery.data?.item ? (
               <Stack gap="xs">
-                <Group gap="xs">
-                  <Badge variant="light">{selectedItem.scope}</Badge>
-                  <Badge variant="light">{displayResourceType(selectedItem.source_type || 'resource')}</Badge>
-                  <Badge color={selectedItem.active ? 'green' : 'gray'} variant="light">
-                    {selectedItem.active ? 'Active' : 'Inactive'}
-                  </Badge>
+                <Group gap={6}>
+                  <Badge color={detailQuery.data.item.scope === 'global' ? 'violet' : 'blue'}>{(detailQuery.data.item.scope || 'local').toUpperCase()}</Badge>
+                  <Badge variant="light">{detailQuery.data.item.support_tier}</Badge>
+                  {detailQuery.data.item.upstream_has_updates ? <Badge color="orange">Updates available</Badge> : <Badge color="green">Up-to-date</Badge>}
                 </Group>
+                <Text size="sm">ID: {detailQuery.data.item.id} <ActionIcon variant="subtle" size="xs" onClick={() => navigator.clipboard?.writeText(detailQuery.data!.item.id)}><IconCopy size={12} /></ActionIcon></Text>
+                <Text size="sm">Definition SHA: {detailQuery.data.item.definition_sha256 || detailQuery.data.item.latest_published_version?.definition_sha256 || '—'}</Text>
+                <Text size="sm" c="dimmed">Winget package: {detailQuery.data.item.winget_id || '—'} · version: {detailQuery.data.item.winget_version || 'latest'}</Text>
 
-                <Divider my="sm" />
-
-                <Box>
-                  <PreviewBlock label="Detect script" value={detailQuery.data?.item.detect_script || ''} />
-                </Box>
-                {selectedItem.source_type === 'powershell' ? (
-                  <>
-                    <Box>
-                      <PreviewBlock label="Install" value={detailQuery.data?.item.ps_script || ''} />
-                    </Box>
-                    <Box>
-                      <PreviewBlock label="Uninstall" value={detailQuery.data?.item.ps_uninstall_script || ''} />
-                    </Box>
-                  </>
-                ) : null}
+                <Text size="sm" fw={600}>Where used</Text>
+                {(whereUsedQuery.data?.items ?? []).length ? (
+                  (whereUsedQuery.data?.items ?? []).map((ref) => (
+                    <Text size="sm" key={`${ref.policy_id}-${ref.reference_type}`}>{ref.policy_name} ({ref.policy_id}) · {ref.reference_type}{ref.referenced_version_id ? ` · ${ref.referenced_version_id}` : ''}</Text>
+                  ))
+                ) : <Text size="sm" c="dimmed">No policy references.</Text>}
               </Stack>
-            )}
+            ) : <Text c="dimmed">Select an item to view details.</Text>}
           </Stack>
         </Card>
       </Group>
 
       <SoftwareLibraryEditorModal
         opened={editorOpen}
-        scope={scope}
-        tenantId={tenantId ?? undefined}
+        scope={(selectedItem?.scope as any) || 'local'}
+        tenantId={undefined}
         initialItem={editorItem}
         onClose={() => setEditorOpen(false)}
         onSaved={async () => {
-          await queryClient.invalidateQueries({ queryKey: ['software-library-items'] })
-          if (editorItem?.id) {
-            await queryClient.invalidateQueries({ queryKey: ['software-library-item', scope, tenantId, editorItem.id] })
-          }
+          await queryClient.invalidateQueries({ queryKey: ['software-library-v2'] })
         }}
       />
 
-      <Modal opened={deleteOpen} onClose={closeDelete} title="Delete item" centered>
-        <Stack gap="sm">
-          <Text>
-            Delete <b>{deleteItem?.name}</b>? This cannot be undone.
-          </Text>
-
-          {deleteMutation.isError ? <Text c="red">{formatError(deleteMutation.error)}</Text> : null}
-
+      <Modal opened={cloneOpen} onClose={() => setCloneOpen(false)} title="Clone to Local" centered>
+        <Stack>
+          <TextInput label="New local name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
           <Group justify="flex-end">
-            <Button variant="default" onClick={closeDelete} disabled={deleteMutation.isPending}>
-              Cancel
-            </Button>
-            <Button
-              color="red"
-              onClick={() => deleteMutation.mutate()}
-              loading={deleteMutation.isPending}
-              disabled={!deleteItem}
-            >
-              Delete
-            </Button>
+            <Button variant="default" onClick={() => setCloneOpen(false)}>Cancel</Button>
+            <Button onClick={() => cloneMutation.mutate()} loading={cloneMutation.isPending}>Clone</Button>
           </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={versionsOpen} onClose={() => setVersionsOpen(false)} title="Software versions" size="xl">
+        <Stack>
+          <Table>
+            <Table.Thead><Table.Tr><Table.Th>ID</Table.Th><Table.Th>Status</Table.Th><Table.Th>SHA</Table.Th><Table.Th>Actions</Table.Th></Table.Tr></Table.Thead>
+            <Table.Tbody>
+              {versions.map((v: SoftwareLibraryVersionSummary) => (
+                <Table.Tr key={v.id}>
+                  <Table.Td>{v.id}</Table.Td>
+                  <Table.Td><Badge>{v.status}</Badge></Table.Td>
+                  <Table.Td>{v.definition_sha256}</Table.Td>
+                  <Table.Td>
+                    <Group gap={4}>
+                      <Button size="xs" variant="subtle" onClick={() => setSelectedVersionId(v.id)}>View</Button>
+                      {v.status === 'draft' ? <Button size="xs" onClick={() => publishMutation.mutate(v.id)}>Publish</Button> : null}
+                      {v.status === 'published' ? <Button size="xs" variant="default" onClick={() => setLatestMutation.mutate(v.id)}>Set latest</Button> : null}
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+          {versionDetailQuery.data?.version ? (
+            <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(versionDetailQuery.data.version.definition_json, null, 2)}</Text>
+          ) : null}
         </Stack>
       </Modal>
     </Stack>

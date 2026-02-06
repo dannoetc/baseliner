@@ -15,7 +15,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import Field
 from sqlalchemy import Text, and_, asc, case, cast, desc, func, nullslast, or_, select, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, object_session, selectinload
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
@@ -78,10 +78,16 @@ from baseliner_server.db.models import (
     RunItem,
     ScriptLibraryItem,
     ScriptLibraryScope,
+    ScriptLibrarySupportTier,
+    ScriptLibraryVersion,
+    ScriptVersionStatus,
     ServiceApiKey,
     SoftwareLibraryItem,
     SoftwareLibraryScope,
+    SoftwareLibrarySupportTier,
+    SoftwareLibraryVersion,
     SoftwareSourceType,
+    SoftwareVersionStatus,
     Tenant,
     TenantMembership,
     TenantOIDCSettings,
@@ -182,10 +188,19 @@ from baseliner_server.schemas.policy_admin import (
 )
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
 from baseliner_server.schemas.script_library import (
+    ScriptLibraryCloneRequest,
     ScriptLibraryItemDetail,
     ScriptLibraryItemResponse,
     ScriptLibraryItemsListResponse,
     ScriptLibraryItemSummary,
+    ScriptLibrarySetLatestRequest,
+    ScriptLibraryVersionResponse,
+    ScriptLibraryVersionsListResponse,
+    ScriptLibraryVersionSummary,
+    ScriptVersionCreateRequest,
+    ScriptVersionPublishResponse,
+    ScriptWhereUsedPolicyRef,
+    ScriptWhereUsedResponse,
     UpsertScriptLibraryItemRequest,
 )
 from baseliner_server.schemas.service_keys import (
@@ -196,11 +211,21 @@ from baseliner_server.schemas.service_keys import (
     ServiceApiKeySummary,
 )
 from baseliner_server.schemas.software_library import (
+    SoftwareLibraryCloneRequest,
+    SoftwareLibraryItemDetail,
     SoftwareLibraryItemResponse,
     SoftwareLibraryItemsListResponse,
     SoftwareLibraryItemSummary,
+    SoftwareLibrarySetLatestRequest,
     SoftwareLibraryValidateResponse,
     SoftwareLibraryValidationResult,
+    SoftwareLibraryVersionResponse,
+    SoftwareLibraryVersionsListResponse,
+    SoftwareLibraryVersionSummary,
+    SoftwareVersionCreateRequest,
+    SoftwareVersionPublishResponse,
+    SoftwareWhereUsedPolicyRef,
+    SoftwareWhereUsedResponse,
     UpsertSoftwareLibraryItemRequest,
 )
 from baseliner_server.schemas.tenancy_admin import (
@@ -237,8 +262,16 @@ from baseliner_server.services.identity import (
 from baseliner_server.services.oidc_discovery import OIDCDiscoveryError, discover_oidc
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
+    latest_published_version_for_item,
     resolve_visible_script_library_item,
+    resolved_script_content,
+    script_sha256,
     validate_policy_script_library_refs,
+)
+from baseliner_server.services.software_library_resolution import (
+    definition_sha256,
+    item_to_definition,
+    latest_published_version_for_software,
 )
 from baseliner_server.services.webhooks import (
     create_webhook_endpoint,
@@ -1263,7 +1296,7 @@ def revoke_admin_key(
 
 
 # ---------------------------------------------------------------------------
-# Service API keys (tenant scoped)
+# Service API keys (local scoped)
 # ---------------------------------------------------------------------------
 
 
@@ -2280,35 +2313,35 @@ def _normalize_script_library_payload(
     if language != "powershell":
         errors.append("language must be 'powershell'")
 
-    scope_val = (payload.scope or getattr(existing, "scope", None) or "tenant") or "tenant"
+    scope_val = (payload.scope or getattr(existing, "scope", None) or "local") or "local"
     if isinstance(scope_val, str):
         scope_val = scope_val.strip().lower()
     try:
         scope_enum = ScriptLibraryScope(scope_val)
     except Exception:
-        errors.append("scope must be 'global' or 'tenant'")
-        scope_enum = ScriptLibraryScope.tenant
+        errors.append("scope must be 'global' or 'local'")
+        scope_enum = ScriptLibraryScope.local
 
     if not tenant.is_superadmin and scope_enum == ScriptLibraryScope.global_:
         errors.append("global scope requires superadmin")
-        scope_enum = ScriptLibraryScope.tenant
+        scope_enum = ScriptLibraryScope.local
 
     tenant_id_val: uuid.UUID | None = getattr(existing, "tenant_id", None)
-    if scope_enum == ScriptLibraryScope.tenant:
+    if scope_enum == ScriptLibraryScope.local:
         raw_tenant = payload.tenant_id or tenant_id_val or tenant.id
         try:
             tenant_id_val = uuid.UUID(str(raw_tenant))
         except Exception:
-            errors.append("tenant_id must be a UUID for tenant scope")
+            errors.append("tenant_id must be a UUID for local scope")
             tenant_id_val = None
 
         if not tenant.is_superadmin and tenant_id_val != tenant.id:
-            errors.append("tenant_id mismatch for tenant scope")
+            errors.append("tenant_id mismatch for local scope")
         if tenant.is_superadmin and tenant_id_val is not None:
             if db.get(Tenant, tenant_id_val) is None:
                 errors.append("tenant not found")
         if tenant_id_val is None:
-            errors.append("tenant_id is required for tenant scope")
+            errors.append("tenant_id is required for local scope")
     else:
         tenant_id_val = None
         scope_enum = ScriptLibraryScope.global_
@@ -2457,24 +2490,70 @@ def _parse_source_type_param(val: str) -> SoftwareSourceType:
         raise HTTPException(status_code=422, detail="Invalid source_type") from e
 
 
+def _software_version_summary(row: SoftwareLibraryVersion) -> SoftwareLibraryVersionSummary:
+    status_val = getattr(row.status, "value", row.status)
+    return SoftwareLibraryVersionSummary(
+        id=str(row.id),
+        software_item_id=str(row.software_item_id),
+        status=str(status_val),
+        schema_version=int(row.schema_version),
+        definition_sha256=row.definition_sha256,
+        message=row.message,
+        created_at=row.created_at,
+        created_by=row.created_by,
+    )
+
+
 def _software_item_summary(row: SoftwareLibraryItem) -> SoftwareLibraryItemSummary:
     scope_val = getattr(row.scope, "value", row.scope)
+    if scope_val == "tenant":
+        scope_val = "local"
     source_val = getattr(row.source_type, "value", row.source_type)
+    latest = row.latest_published_version
+
+    upstream_latest_version_id: str | None = None
+    upstream_has_updates = False
+    diverged_from_origin = False
+    sess = object_session(row)
+    if row.origin_item_id and sess is not None:
+        upstream = latest_published_version_for_software(sess, row.origin_item_id)
+        if upstream is not None:
+            upstream_latest_version_id = str(upstream.id)
+            upstream_has_updates = (
+                str(upstream.id) != str(row.origin_version_id) if row.origin_version_id else True
+            )
+        if row.origin_version is not None and latest is not None:
+            diverged_from_origin = latest.definition_sha256 != row.origin_version.definition_sha256
+
+    support_val = getattr(row.support_tier, "value", row.support_tier)
+
     return SoftwareLibraryItemSummary(
         id=str(row.id),
         scope=str(scope_val),
         tenant_id=str(row.tenant_id) if row.tenant_id else None,
         name=row.name,
         publisher=row.publisher,
+        description=row.description,
         category=row.category,
         source_type=str(source_val),
         winget_id=row.winget_id,
         winget_source=row.winget_source,
         winget_version=row.winget_version,
+        support_tier=str(support_val),
+        origin_item_id=str(row.origin_item_id) if row.origin_item_id else None,
+        origin_version_id=str(row.origin_version_id) if row.origin_version_id else None,
+        latest_published_version_id=str(row.latest_published_version_id)
+        if row.latest_published_version_id
+        else None,
+        latest_published_version=_software_version_summary(latest) if latest is not None else None,
+        upstream_latest_version_id=upstream_latest_version_id,
+        upstream_has_updates=upstream_has_updates,
+        diverged_from_origin=diverged_from_origin,
         install_timeout_seconds=row.install_timeout_seconds,
         last_validated_at=row.last_validated_at,
         last_validation_error=row.last_validation_error,
         active=bool(row.active),
+        deprecated=bool(getattr(row, "deprecated", False)),
         created_at=row.created_at,
         updated_at=row.updated_at,
         pre_install_script_id=str(row.pre_install_script_id) if row.pre_install_script_id else None,
@@ -2484,19 +2563,26 @@ def _software_item_summary(row: SoftwareLibraryItem) -> SoftwareLibraryItemSumma
     )
 
 
-def _software_item_detail(row: SoftwareLibraryItem) -> dict:
+def _software_item_detail(row: SoftwareLibraryItem) -> SoftwareLibraryItemDetail:
     base = _software_item_summary(row).model_dump()
+    latest = row.latest_published_version
     base.update(
         {
             "description": row.description,
             "ps_script": row.ps_script,
             "ps_uninstall_script": row.ps_uninstall_script,
             "detect_script": row.detect_script,
+            "definition_json": latest.definition_json
+            if latest is not None
+            else item_to_definition(row),
+            "definition_sha256": latest.definition_sha256
+            if latest is not None
+            else definition_sha256(item_to_definition(row)),
             "created_by_actor_type": row.created_by_actor_type,
             "created_by_actor_id": row.created_by_actor_id,
         }
     )
-    return base
+    return SoftwareLibraryItemDetail(**base)
 
 
 def _set_validation_fields(
@@ -2508,8 +2594,40 @@ def _set_validation_fields(
         row.last_validation_error = "; ".join(result.errors)
 
 
+def _script_version_summary(row: ScriptLibraryVersion) -> ScriptLibraryVersionSummary:
+    status_val = getattr(row.status, "value", row.status)
+    return ScriptLibraryVersionSummary(
+        id=str(row.id),
+        script_item_id=str(row.script_item_id),
+        status=str(status_val),
+        content_sha256=row.content_sha256,
+        message=row.message,
+        created_at=row.created_at,
+        created_by=row.created_by,
+    )
+
+
 def _script_item_summary(row: ScriptLibraryItem) -> ScriptLibraryItemSummary:
     scope_val = getattr(row.scope, "value", row.scope)
+    support_val = getattr(row.support_tier, "value", row.support_tier)
+    latest = row.latest_published_version
+    body, sha, _ = resolved_script_content(row)
+
+    upstream_latest_version_id: str | None = None
+    upstream_has_updates = False
+    diverged_from_origin = False
+    if row.origin_item_id:
+        upstream = latest_published_version_for_item(
+            _raw_session_for_model(row), row.origin_item_id
+        )
+        if upstream is not None:
+            upstream_latest_version_id = str(upstream.id)
+            upstream_has_updates = (
+                str(upstream.id) != str(row.origin_version_id) if row.origin_version_id else True
+            )
+        if row.origin_version is not None and latest is not None:
+            diverged_from_origin = latest.content_sha256 != row.origin_version.content_sha256
+
     return ScriptLibraryItemSummary(
         id=str(row.id),
         scope=str(scope_val),
@@ -2517,8 +2635,19 @@ def _script_item_summary(row: ScriptLibraryItem) -> ScriptLibraryItemSummary:
         name=row.name,
         description=row.description,
         language=row.language,
-        sha256=row.sha256,
+        sha256=sha,
+        support_tier=str(support_val),
         active=bool(row.active),
+        deprecated=bool(getattr(row, "deprecated", False)),
+        origin_item_id=str(row.origin_item_id) if row.origin_item_id else None,
+        origin_version_id=str(row.origin_version_id) if row.origin_version_id else None,
+        latest_published_version_id=str(row.latest_published_version_id)
+        if row.latest_published_version_id
+        else None,
+        latest_published_version=_script_version_summary(latest) if latest is not None else None,
+        upstream_latest_version_id=upstream_latest_version_id,
+        upstream_has_updates=upstream_has_updates,
+        diverged_from_origin=diverged_from_origin,
         created_at=row.created_at,
         updated_at=row.updated_at,
         created_by_actor_type=row.created_by_actor_type,
@@ -2528,8 +2657,16 @@ def _script_item_summary(row: ScriptLibraryItem) -> ScriptLibraryItemSummary:
 
 def _script_item_detail(row: ScriptLibraryItem) -> ScriptLibraryItemDetail:
     base = _script_item_summary(row).model_dump()
-    base.update({"body": row.body})
+    body, _, _ = resolved_script_content(row)
+    base.update({"body": body})
     return ScriptLibraryItemDetail(**base)
+
+
+def _raw_session_for_model(row: ScriptLibraryItem) -> Session:
+    sess = object_session(row)
+    if sess is None:
+        raise HTTPException(status_code=500, detail="Script item session not available")
+    return sess
 
 
 @router.get(
@@ -2806,7 +2943,7 @@ def list_tenant_software_library_items(
     )
 
     stmt = select(SoftwareLibraryItem).where(
-        SoftwareLibraryItem.scope == SoftwareLibraryScope.tenant,
+        SoftwareLibraryItem.scope == SoftwareLibraryScope.local,
         SoftwareLibraryItem.tenant_id == tenant.id,
     )
     if q:
@@ -2839,7 +2976,7 @@ def create_tenant_software_library_item(
     actor_type, actor_id = _audit_actor(principal)
 
     data, result = _validate_and_normalize_payload(
-        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.local
     )
     if not result.ok:
         raise HTTPException(
@@ -2848,7 +2985,7 @@ def create_tenant_software_library_item(
 
     row = SoftwareLibraryItem(
         id=uuid.uuid4(),
-        scope=SoftwareLibraryScope.tenant,
+        scope=SoftwareLibraryScope.local,
         tenant_id=tenant.id,
         name=data["name"],
         publisher=data["publisher"],
@@ -2904,7 +3041,7 @@ def get_tenant_software_library_item(
     )
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+    if row is None or row.scope != SoftwareLibraryScope.local or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     return SoftwareLibraryItemResponse(item=_software_item_detail(row))
@@ -2928,11 +3065,11 @@ def update_tenant_software_library_item(
     actor_type, actor_id = _audit_actor(principal)
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+    if row is None or row.scope != SoftwareLibraryScope.local or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     data, result = _validate_and_normalize_payload(
-        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.local
     )
     if not result.ok:
         raise HTTPException(
@@ -2999,7 +3136,7 @@ def validate_tenant_software_library_item(
     actor_type, actor_id = _audit_actor(principal)
 
     row = db.get(SoftwareLibraryItem, item_id)
-    if row is None or row.scope != SoftwareLibraryScope.tenant or row.tenant_id != tenant.id:
+    if row is None or row.scope != SoftwareLibraryScope.local or row.tenant_id != tenant.id:
         raise HTTPException(status_code=404, detail="Not found")
 
     payload = UpsertSoftwareLibraryItemRequest(
@@ -3023,7 +3160,7 @@ def validate_tenant_software_library_item(
     )
 
     _, result = _validate_and_normalize_payload(
-        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.tenant
+        payload, db=db, tenant_id=tenant.id, scope=SoftwareLibraryScope.local
     )
     _set_validation_fields(row, result)
     row.updated_at = utcnow()
@@ -3047,21 +3184,535 @@ def validate_tenant_software_library_item(
 
 
 # ---------------------------------------------------------------------------
-# Script Library (CRUD)
+# Software Library (versioned GLOBAL/LOCAL)
 # ---------------------------------------------------------------------------
 
 
+def _assert_software_visibility(row: SoftwareLibraryItem, tenant: TenantContext) -> None:
+    if row.scope == SoftwareLibraryScope.global_:
+        return
+    if row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _software_where_used(
+    db: Session, tenant_id: uuid.UUID, item_id: uuid.UUID
+) -> list[SoftwareWhereUsedPolicyRef]:
+    refs: list[SoftwareWhereUsedPolicyRef] = []
+    policies = db.scalars(select(Policy).where(Policy.tenant_id == tenant_id)).all()
+    for pol in policies:
+        doc = pol.document or {}
+        resources = doc.get("resources") if isinstance(doc, dict) else None
+        if not isinstance(resources, list):
+            continue
+        for res in resources:
+            if (
+                not isinstance(res, dict)
+                or str(res.get("type") or "").lower() != "software.library_item"
+            ):
+                continue
+            rid = str(res.get("id") or "")
+            if rid != str(item_id):
+                continue
+            vref = res.get("version_ref")
+            pinned = isinstance(vref, str) and vref and vref != "latest"
+            refs.append(
+                SoftwareWhereUsedPolicyRef(
+                    policy_id=str(pol.id),
+                    policy_name=pol.name,
+                    reference_type="pinned" if pinned else "latest",
+                    referenced_version_id=vref if pinned else None,
+                )
+            )
+    return refs
+
+
+@router.get("/admin/software-library", response_model=SoftwareLibraryItemsListResponse)
+def list_software_library_items_v2(
+    scope: str = Query(default="all"),
+    search: str | None = None,
+    include_inactive: bool = False,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemsListResponse:
+    stmt = select(SoftwareLibraryItem).options(
+        selectinload(SoftwareLibraryItem.latest_published_version),
+        selectinload(SoftwareLibraryItem.origin_version),
+    )
+    if scope == "global":
+        stmt = stmt.where(SoftwareLibraryItem.scope == SoftwareLibraryScope.global_)
+    elif scope == "local":
+        stmt = stmt.where(
+            SoftwareLibraryItem.scope.in_([SoftwareLibraryScope.local, SoftwareLibraryScope.local]),
+            SoftwareLibraryItem.tenant_id == tenant.id,
+        )
+    else:
+        stmt = stmt.where(
+            or_(
+                SoftwareLibraryItem.scope == SoftwareLibraryScope.global_,
+                and_(
+                    SoftwareLibraryItem.scope.in_(
+                        [SoftwareLibraryScope.local, SoftwareLibraryScope.local]
+                    ),
+                    SoftwareLibraryItem.tenant_id == tenant.id,
+                ),
+            )
+        )
+    if search:
+        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{search}%"))
+    if not include_inactive:
+        stmt = stmt.where(SoftwareLibraryItem.active.is_(True))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(SoftwareLibraryItem.name.asc()).offset(offset).limit(limit)
+    ).all()
+    return SoftwareLibraryItemsListResponse(
+        items=[_software_item_summary(r) for r in rows],
+        total=int(total),
+        limit=int(limit),
+        offset=int(offset),
+    )
+
+
+@router.get("/admin/software-library/{item_id}", response_model=SoftwareLibraryItemResponse)
+def get_software_library_item_v2(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(row, tenant)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.post("/admin/software-library", response_model=SoftwareLibraryItemResponse)
+def create_software_library_item_v2(
+    payload: UpsertSoftwareLibraryItemRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    data, result = _validate_and_normalize_payload(
+        payload,
+        db=db,
+        tenant_id=tenant.id,
+        scope=SoftwareLibraryScope.local,
+    )
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    scope = (payload.scope or "local").lower()
+    scope_enum = SoftwareLibraryScope.global_ if scope == "global" else SoftwareLibraryScope.local
+    if scope_enum == SoftwareLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=403, detail="global scope requires superadmin")
+
+    row = SoftwareLibraryItem(
+        id=uuid.uuid4(),
+        scope=scope_enum,
+        tenant_id=None if scope_enum == SoftwareLibraryScope.global_ else tenant.id,
+        name=data["name"],
+        publisher=data["publisher"],
+        description=data["description"],
+        category=data["category"],
+        source_type=SoftwareSourceType(data["source_type"]),
+        winget_id=data["winget_id"],
+        winget_source=data["winget_source"],
+        winget_version=data["winget_version"],
+        ps_script=data["ps_script"],
+        ps_uninstall_script=data["ps_uninstall_script"],
+        detect_script=data["detect_script"],
+        install_timeout_seconds=data["install_timeout_seconds"],
+        pre_install_script_id=data.get("pre_install_script_id"),
+        post_install_script_id=data.get("post_install_script_id"),
+        active=data["active"],
+        support_tier=SoftwareLibrarySupportTier.local
+        if scope_enum != SoftwareLibraryScope.global_
+        else SoftwareLibrarySupportTier.supported,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(row)
+    db.flush()
+
+    definition = item_to_definition(row)
+    v = SoftwareLibraryVersion(
+        id=uuid.uuid4(),
+        software_item_id=row.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        status=SoftwareVersionStatus.published,
+        schema_version=1,
+        definition_json=definition,
+        definition_sha256=definition_sha256(definition),
+        message=payload.message or "Initial version",
+    )
+    db.add(v)
+    db.flush()
+    row.latest_published_version_id = v.id
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
 @router.get(
-    "/script-library",
-    response_model=ScriptLibraryItemsListResponse,
-    deprecated=True,
+    "/admin/software-library/{item_id}/versions", response_model=SoftwareLibraryVersionsListResponse
 )
+def list_software_library_versions(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryVersionsListResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    rows = db.scalars(
+        select(SoftwareLibraryVersion)
+        .where(SoftwareLibraryVersion.software_item_id == item_id)
+        .order_by(SoftwareLibraryVersion.created_at.desc())
+    ).all()
+    return SoftwareLibraryVersionsListResponse(items=[_software_version_summary(v) for v in rows])
+
+
 @router.get(
-    "/admin/script-library",
-    response_model=ScriptLibraryItemsListResponse,
+    "/admin/software-library/versions/{version_id}", response_model=SoftwareLibraryVersionResponse
 )
+def get_software_library_version(
+    version_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryVersionResponse:
+    v = db.get(SoftwareLibraryVersion, version_id)
+    if v is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    item = db.get(SoftwareLibraryItem, v.software_item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    return SoftwareLibraryVersionResponse(
+        version={**_software_version_summary(v).model_dump(), "definition_json": v.definition_json}
+    )
+
+
+@router.post(
+    "/admin/software-library/{item_id}/versions", response_model=SoftwareLibraryVersionResponse
+)
+def create_software_library_version(
+    item_id: uuid.UUID,
+    payload: SoftwareVersionCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryVersionResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    if item.scope == SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=400, detail="GLOBAL software items are immutable")
+
+    v = SoftwareLibraryVersion(
+        id=uuid.uuid4(),
+        software_item_id=item.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        status=SoftwareVersionStatus.draft,
+        schema_version=1,
+        definition_json=payload.definition_json,
+        definition_sha256=definition_sha256(payload.definition_json),
+        message=payload.message,
+    )
+    db.add(v)
+    db.commit()
+    db.refresh(v)
+    return SoftwareLibraryVersionResponse(
+        version={**_software_version_summary(v).model_dump(), "definition_json": v.definition_json}
+    )
+
+
+@router.post(
+    "/admin/software-library/versions/{version_id}/publish",
+    response_model=SoftwareVersionPublishResponse,
+)
+def publish_software_library_version(
+    version_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareVersionPublishResponse:
+    v = db.get(SoftwareLibraryVersion, version_id)
+    if v is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    item = db.get(SoftwareLibraryItem, v.software_item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    v.status = SoftwareVersionStatus.published
+    item.latest_published_version_id = v.id
+    db.add(v)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    db.refresh(v)
+    return SoftwareVersionPublishResponse(
+        version=_software_version_summary(v), item=_software_item_detail(item)
+    )
+
+
+@router.post(
+    "/admin/software-library/{item_id}/set-latest", response_model=SoftwareLibraryItemResponse
+)
+def set_latest_software_library_version(
+    item_id: uuid.UUID,
+    payload: SoftwareLibrarySetLatestRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    v = db.get(SoftwareLibraryVersion, uuid.UUID(payload.version_id))
+    if v is None or v.software_item_id != item.id:
+        raise HTTPException(status_code=422, detail="Invalid version")
+    item.latest_published_version_id = v.id
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(item))
+
+
+@router.post("/admin/software-library/{item_id}/clone", response_model=SoftwareLibraryItemResponse)
+def clone_software_library_item(
+    item_id: uuid.UUID,
+    payload: SoftwareLibraryCloneRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    src = db.get(SoftwareLibraryItem, item_id)
+    if src is None or src.scope != SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=404, detail="Global software item not found")
+    if src.latest_published_version is None:
+        raise HTTPException(status_code=422, detail="Global software item has no published version")
+
+    dst = SoftwareLibraryItem(
+        id=uuid.uuid4(),
+        scope=SoftwareLibraryScope.local,
+        tenant_id=tenant.id,
+        name=(payload.new_name or f"{src.name} (local)").strip(),
+        publisher=src.publisher,
+        description=src.description,
+        category=src.category,
+        source_type=src.source_type,
+        winget_id=src.winget_id,
+        winget_source=src.winget_source,
+        winget_version=src.winget_version,
+        ps_script=src.ps_script,
+        ps_uninstall_script=src.ps_uninstall_script,
+        detect_script=src.detect_script,
+        install_timeout_seconds=src.install_timeout_seconds,
+        pre_install_script_id=src.pre_install_script_id,
+        post_install_script_id=src.post_install_script_id,
+        support_tier=SoftwareLibrarySupportTier.local,
+        origin_item_id=src.id,
+        origin_version_id=src.latest_published_version.id,
+        active=True,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(dst)
+    db.flush()
+
+    v = SoftwareLibraryVersion(
+        id=uuid.uuid4(),
+        software_item_id=dst.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        status=SoftwareVersionStatus.published,
+        schema_version=1,
+        definition_json=src.latest_published_version.definition_json,
+        definition_sha256=src.latest_published_version.definition_sha256,
+        message=payload.notes or "Cloned from global",
+    )
+    db.add(v)
+    db.flush()
+    dst.latest_published_version_id = v.id
+    db.add(dst)
+    db.commit()
+    db.refresh(dst)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(dst))
+
+
+@router.post(
+    "/admin/software-library/{item_id}/rebase", response_model=SoftwareLibraryVersionResponse
+)
+def rebase_software_library_item(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryVersionResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    if not item.origin_item_id:
+        raise HTTPException(status_code=422, detail="Software item has no origin")
+    upstream = db.get(SoftwareLibraryItem, item.origin_item_id)
+    if upstream is None or upstream.latest_published_version is None:
+        raise HTTPException(status_code=422, detail="Upstream unavailable")
+
+    v = SoftwareLibraryVersion(
+        id=uuid.uuid4(),
+        software_item_id=item.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        status=SoftwareVersionStatus.draft,
+        schema_version=1,
+        definition_json=upstream.latest_published_version.definition_json,
+        definition_sha256=upstream.latest_published_version.definition_sha256,
+        message="Rebased from upstream",
+    )
+    db.add(v)
+    db.commit()
+    db.refresh(v)
+    return SoftwareLibraryVersionResponse(
+        version={**_software_version_summary(v).model_dump(), "definition_json": v.definition_json}
+    )
+
+
+@router.get(
+    "/admin/software-library/{item_id}/where-used", response_model=SoftwareWhereUsedResponse
+)
+def where_used_software_library_item(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareWhereUsedResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    return SoftwareWhereUsedResponse(items=_software_where_used(db, tenant.id, item.id))
+
+
+@router.post(
+    "/admin/software-library/{item_id}/deprecate", response_model=SoftwareLibraryItemResponse
+)
+def deprecate_software_library_item(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    item.deprecated = True
+    item.deprecated_at = utcnow()
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(item))
+
+
+@router.delete("/admin/software-library/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_software_library_item_v2(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    item = db.get(SoftwareLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(item, tenant)
+    if item.scope == SoftwareLibraryScope.global_:
+        raise HTTPException(status_code=400, detail="GLOBAL software items are immutable")
+    if _software_where_used(db, tenant.id, item.id):
+        raise HTTPException(
+            status_code=409, detail="software item is referenced by policies and cannot be deleted"
+        )
+    db.delete(item)
+    db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ---------------------------------------------------------------------------
+# Script Library (versioned GLOBAL/LOCAL)
+# ---------------------------------------------------------------------------
+
+# NOTE: legacy /api/v1/script-library routes were removed in favor of /api/v1/admin/script-library.
+
+
+def _assert_script_visibility(row: ScriptLibraryItem, tenant: TenantContext) -> None:
+    if row.scope == ScriptLibraryScope.global_:
+        return
+    if row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _script_where_used(
+    db: Session, tenant_id: uuid.UUID, script_id: uuid.UUID
+) -> list[ScriptWhereUsedPolicyRef]:
+    refs: list[ScriptWhereUsedPolicyRef] = []
+    policies = db.scalars(select(Policy).where(Policy.tenant_id == tenant_id)).all()
+    sid = str(script_id)
+    for pol in policies:
+        resources = (pol.document or {}).get("resources") or []
+        for res in resources:
+            if not isinstance(res, dict):
+                continue
+            for key in (
+                "pre_install_ref",
+                "post_install_ref",
+                "detect_ref",
+                "remediate_ref",
+                "uninstall_ref",
+            ):
+                ref = res.get(key)
+                if isinstance(ref, dict) and str(ref.get("id") or "") == sid:
+                    refs.append(
+                        ScriptWhereUsedPolicyRef(
+                            policy_id=str(pol.id),
+                            policy_name=pol.name,
+                            reference_type="pinned" if ref.get("script_version_id") else "latest",
+                            referenced_version_id=str(ref.get("script_version_id"))
+                            if ref.get("script_version_id")
+                            else None,
+                        )
+                    )
+    return refs
+
+
+@router.get("/script-library", response_model=ScriptLibraryItemsListResponse, deprecated=True)
+@router.get("/admin/script-library", response_model=ScriptLibraryItemsListResponse)
 def list_script_library_items(
-    q: str | None = None,
+    scope: str = Query(default="all"),
+    search: str | None = None,
     include_inactive: bool = False,
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
@@ -3069,17 +3720,31 @@ def list_script_library_items(
     _admin_key: AdminKey = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemsListResponse:
-    stmt = select(ScriptLibraryItem).where(
-        or_(
-            ScriptLibraryItem.scope == ScriptLibraryScope.global_,
+    stmt = select(ScriptLibraryItem).options(
+        selectinload(ScriptLibraryItem.latest_published_version),
+        selectinload(ScriptLibraryItem.origin_version),
+    )
+    if scope == "global":
+        stmt = stmt.where(ScriptLibraryItem.scope == ScriptLibraryScope.global_)
+    elif scope == "local":
+        stmt = stmt.where(
+            ScriptLibraryItem.scope == ScriptLibraryScope.local,
             ScriptLibraryItem.tenant_id == tenant.id,
         )
-    )
-    if q:
-        stmt = stmt.where(ScriptLibraryItem.name.ilike(f"%{q}%"))
+    else:
+        stmt = stmt.where(
+            or_(
+                ScriptLibraryItem.scope == ScriptLibraryScope.global_,
+                and_(
+                    ScriptLibraryItem.scope == ScriptLibraryScope.local,
+                    ScriptLibraryItem.tenant_id == tenant.id,
+                ),
+            )
+        )
+    if search:
+        stmt = stmt.where(ScriptLibraryItem.name.ilike(f"%{search}%"))
     if not include_inactive:
         stmt = stmt.where(ScriptLibraryItem.active.is_(True))
-
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(ScriptLibraryItem.name.asc()).offset(offset).limit(limit)).all()
     return ScriptLibraryItemsListResponse(
@@ -3090,15 +3755,8 @@ def list_script_library_items(
     )
 
 
-@router.get(
-    "/script-library/{item_id}",
-    response_model=ScriptLibraryItemResponse,
-    deprecated=True,
-)
-@router.get(
-    "/admin/script-library/{item_id}",
-    response_model=ScriptLibraryItemResponse,
-)
+@router.get("/script-library/{item_id}", response_model=ScriptLibraryItemResponse, deprecated=True)
+@router.get("/admin/script-library/{item_id}", response_model=ScriptLibraryItemResponse)
 def get_script_library_item(
     item_id: uuid.UUID,
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -3108,24 +3766,12 @@ def get_script_library_item(
     row = db.get(ScriptLibraryItem, item_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
-        raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
-        raise HTTPException(status_code=404, detail="Not found")
-    if not row.active and not tenant.is_superadmin:
-        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(row, tenant)
     return ScriptLibraryItemResponse(item=_script_item_detail(row))
 
 
-@router.post(
-    "/script-library",
-    response_model=ScriptLibraryItemResponse,
-    deprecated=True,
-)
-@router.post(
-    "/admin/script-library",
-    response_model=ScriptLibraryItemResponse,
-)
+@router.post("/script-library", response_model=ScriptLibraryItemResponse, deprecated=True)
+@router.post("/admin/script-library", response_model=ScriptLibraryItemResponse)
 def create_script_library_item(
     payload: UpsertScriptLibraryItemRequest,
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -3133,86 +3779,306 @@ def create_script_library_item(
     admin_actor: str = Depends(require_admin_actor),
     db: Session = Depends(get_db),
 ) -> ScriptLibraryItemResponse:
-    data, errors = _normalize_script_library_payload(payload, tenant=tenant, db=db)
-    if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
-
+    body = payload.body or ""
+    scope = (payload.scope or "local").lower()
+    scope_enum = ScriptLibraryScope.global_ if scope == "global" else ScriptLibraryScope.local
+    if scope_enum == ScriptLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=403, detail="global scope requires superadmin")
     row = ScriptLibraryItem(
         id=uuid.uuid4(),
-        scope=data["scope"],
-        tenant_id=data["tenant_id"],
-        name=data["name"],
-        description=data["description"],
-        language=data["language"],
-        body=data["body"],
-        sha256=data["sha256"],
-        active=data["active"],
+        scope=scope_enum,
+        tenant_id=None if scope_enum == ScriptLibraryScope.global_ else tenant.id,
+        name=payload.name.strip(),
+        description=payload.description,
+        language="powershell",
+        body=body,
+        sha256=script_sha256(body),
+        active=bool(payload.active),
+        support_tier=ScriptLibrarySupportTier.local
+        if scope_enum == ScriptLibraryScope.local
+        else ScriptLibrarySupportTier.supported,
         created_at=utcnow(),
         updated_at=utcnow(),
         created_by_actor_type="admin",
         created_by_actor_id=admin_actor,
     )
     db.add(row)
-    db.commit()
-    db.refresh(row)
-    return ScriptLibraryItemResponse(item=_script_item_detail(row))
-
-
-@router.put(
-    "/script-library/{item_id}",
-    response_model=ScriptLibraryItemResponse,
-    deprecated=True,
-)
-@router.put(
-    "/admin/script-library/{item_id}",
-    response_model=ScriptLibraryItemResponse,
-)
-def update_script_library_item(
-    item_id: uuid.UUID,
-    payload: UpsertScriptLibraryItemRequest,
-    tenant: TenantContext = Depends(get_admin_tenant_context),
-    _admin_key: AdminKey = Depends(require_admin),
-    admin_actor: str = Depends(require_admin_actor),
-    db: Session = Depends(get_db),
-) -> ScriptLibraryItemResponse:
-    row = db.get(ScriptLibraryItem, item_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
-        raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
-        raise HTTPException(status_code=404, detail="Not found")
-
-    data, errors = _normalize_script_library_payload(payload, tenant=tenant, db=db, existing=row)
-    if errors:
-        raise HTTPException(status_code=422, detail={"errors": errors})
-
-    changed: list[str] = []
-    for field in ["name", "description", "language", "body", "sha256", "active"]:
-        val = data[field]
-        if getattr(row, field) != val:
-            setattr(row, field, val)
-            changed.append(field)
-
-    row.updated_at = utcnow()
-    row.created_by_actor_id = row.created_by_actor_id or admin_actor
-    row.created_by_actor_type = row.created_by_actor_type or "admin"
+    db.flush()
+    v = ScriptLibraryVersion(
+        id=uuid.uuid4(),
+        script_item_id=row.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        content=body,
+        content_sha256=script_sha256(body),
+        status=ScriptVersionStatus.published,
+        message=payload.message or "Initial version",
+    )
+    db.add(v)
+    db.flush()
+    row.latest_published_version_id = v.id
     db.add(row)
     db.commit()
     db.refresh(row)
     return ScriptLibraryItemResponse(item=_script_item_detail(row))
 
 
-@router.delete(
-    "/script-library/{item_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    deprecated=True,
+@router.post("/admin/script-library/{item_id}/clone", response_model=ScriptLibraryItemResponse)
+def clone_global_script(
+    item_id: uuid.UUID,
+    payload: ScriptLibraryCloneRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    src = db.get(ScriptLibraryItem, item_id)
+    if src is None or src.scope != ScriptLibraryScope.global_:
+        raise HTTPException(status_code=404, detail="Global script not found")
+    if src.latest_published_version is None:
+        raise HTTPException(status_code=422, detail="Global script has no published version")
+    new_name = (payload.new_name or f"{src.name} (local)").strip()
+    dst = ScriptLibraryItem(
+        id=uuid.uuid4(),
+        scope=ScriptLibraryScope.local,
+        tenant_id=tenant.id,
+        name=new_name,
+        description=src.description,
+        language=src.language,
+        body=src.latest_published_version.content,
+        sha256=src.latest_published_version.content_sha256,
+        active=True,
+        support_tier=ScriptLibrarySupportTier.local,
+        origin_item_id=src.id,
+        origin_version_id=src.latest_published_version.id,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(dst)
+    db.flush()
+    v = ScriptLibraryVersion(
+        id=uuid.uuid4(),
+        script_item_id=dst.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        content=dst.body,
+        content_sha256=dst.sha256,
+        status=ScriptVersionStatus.published,
+        message=payload.notes or "Cloned from global",
+    )
+    db.add(v)
+    db.flush()
+    dst.latest_published_version_id = v.id
+    db.add(dst)
+    db.commit()
+    db.refresh(dst)
+    return ScriptLibraryItemResponse(item=_script_item_detail(dst))
+
+
+@router.get(
+    "/admin/script-library/{item_id}/versions", response_model=ScriptLibraryVersionsListResponse
 )
-@router.delete(
-    "/admin/script-library/{item_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
+def list_script_versions(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryVersionsListResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    rows = db.scalars(
+        select(ScriptLibraryVersion)
+        .where(ScriptLibraryVersion.script_item_id == item_id)
+        .order_by(ScriptLibraryVersion.created_at.desc())
+    ).all()
+    return ScriptLibraryVersionsListResponse(items=[_script_version_summary(v) for v in rows])
+
+
+@router.get(
+    "/admin/script-library/versions/{version_id}", response_model=ScriptLibraryVersionResponse
 )
-def delete_script_library_item(
+def get_script_version(
+    version_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryVersionResponse:
+    v = db.get(ScriptLibraryVersion, version_id)
+    if v is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    item = db.get(ScriptLibraryItem, v.script_item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    return ScriptLibraryVersionResponse(
+        version={**_script_version_summary(v).model_dump(), "content": v.content}
+    )
+
+
+@router.post(
+    "/admin/script-library/{item_id}/versions", response_model=ScriptLibraryVersionResponse
+)
+def create_script_version(
+    item_id: uuid.UUID,
+    payload: ScriptVersionCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryVersionResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    if item.scope == ScriptLibraryScope.global_:
+        raise HTTPException(status_code=400, detail="GLOBAL scripts are immutable")
+    v = ScriptLibraryVersion(
+        id=uuid.uuid4(),
+        script_item_id=item.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        content=payload.content,
+        content_sha256=script_sha256(payload.content),
+        status=ScriptVersionStatus.draft,
+        message=payload.message,
+    )
+    db.add(v)
+    db.commit()
+    db.refresh(v)
+    return ScriptLibraryVersionResponse(
+        version={**_script_version_summary(v).model_dump(), "content": v.content}
+    )
+
+
+@router.post(
+    "/admin/script-library/versions/{version_id}/publish",
+    response_model=ScriptVersionPublishResponse,
+)
+def publish_script_version(
+    version_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptVersionPublishResponse:
+    v = db.get(ScriptLibraryVersion, version_id)
+    if v is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    item = db.get(ScriptLibraryItem, v.script_item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    v.status = ScriptVersionStatus.published
+    item.latest_published_version_id = v.id
+    item.body = v.content
+    item.sha256 = v.content_sha256
+    db.add(v)
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    db.refresh(v)
+    return ScriptVersionPublishResponse(
+        version=_script_version_summary(v), item=_script_item_detail(item)
+    )
+
+
+@router.post("/admin/script-library/{item_id}/set-latest", response_model=ScriptLibraryItemResponse)
+def set_latest_script(
+    item_id: uuid.UUID,
+    payload: ScriptLibrarySetLatestRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    v = db.get(ScriptLibraryVersion, uuid.UUID(payload.version_id))
+    if v is None or v.script_item_id != item.id:
+        raise HTTPException(status_code=422, detail="Invalid version")
+    item.latest_published_version_id = v.id
+    item.body = v.content
+    item.sha256 = v.content_sha256
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return ScriptLibraryItemResponse(item=_script_item_detail(item))
+
+
+@router.post("/admin/script-library/{item_id}/rebase", response_model=ScriptLibraryVersionResponse)
+def rebase_script(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryVersionResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    if not item.origin_item_id:
+        raise HTTPException(status_code=422, detail="Script has no origin")
+    upstream = db.get(ScriptLibraryItem, item.origin_item_id)
+    if upstream is None or upstream.latest_published_version is None:
+        raise HTTPException(status_code=422, detail="Upstream unavailable")
+    v = ScriptLibraryVersion(
+        id=uuid.uuid4(),
+        script_item_id=item.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        content=upstream.latest_published_version.content,
+        content_sha256=upstream.latest_published_version.content_sha256,
+        status=ScriptVersionStatus.draft,
+        message="Rebased from upstream",
+    )
+    db.add(v)
+    db.commit()
+    db.refresh(v)
+    return ScriptLibraryVersionResponse(
+        version={**_script_version_summary(v).model_dump(), "content": v.content}
+    )
+
+
+@router.get("/admin/script-library/{item_id}/where-used", response_model=ScriptWhereUsedResponse)
+def where_used_script(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptWhereUsedResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    return ScriptWhereUsedResponse(items=_script_where_used(db, tenant.id, item.id))
+
+
+@router.post("/admin/script-library/{item_id}/deprecate", response_model=ScriptLibraryItemResponse)
+def deprecate_script(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ScriptLibraryItemResponse:
+    item = db.get(ScriptLibraryItem, item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_script_visibility(item, tenant)
+    item.deprecated = True
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+    return ScriptLibraryItemResponse(item=_script_item_detail(item))
+
+
+@router.delete("/script-library/{item_id}", status_code=status.HTTP_204_NO_CONTENT, deprecated=True)
+@router.delete("/admin/script-library/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_script(
     item_id: uuid.UUID,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     _admin_key: AdminKey = Depends(require_admin),
@@ -3221,18 +4087,18 @@ def delete_script_library_item(
     row = db.get(ScriptLibraryItem, item_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.global_ and not tenant.is_superadmin:
-        raise HTTPException(status_code=404, detail="Not found")
-    if row.scope == ScriptLibraryScope.tenant and row.tenant_id != tenant.id:
-        raise HTTPException(status_code=404, detail="Not found")
-
+    _assert_script_visibility(row, tenant)
+    if _script_where_used(db, tenant.id, row.id):
+        raise HTTPException(
+            status_code=409, detail="script is referenced by policies and cannot be deleted"
+        )
     db.delete(row)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # ---------------------------------------------------------------------------
-# Tenant memberships (tenant scoped)
+# Tenant memberships (local scoped)
 # ---------------------------------------------------------------------------
 
 
@@ -4002,7 +4868,7 @@ def rotate_enroll_token_secret(
 
 
 # ---------------------------------------------------------------------------
-# Device commands (tenant scoped)
+# Device commands (local scoped)
 # ---------------------------------------------------------------------------
 
 

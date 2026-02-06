@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   ActionIcon,
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
+  Loader,
+  Modal,
   ScrollArea,
   SegmentedControl,
   Stack,
@@ -13,73 +16,234 @@ import {
   TextInput,
   Tooltip,
 } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
-import { IconPencil, IconPlus, IconSearch, IconStar, IconStarFilled, IconTrash } from '@tabler/icons-react'
+import { useDisclosure, useDebouncedValue } from '@mantine/hooks'
+import {
+  IconArrowBackUp,
+  IconCopy,
+  IconGitBranch,
+  IconPencil,
+  IconPlus,
+  IconSearch,
+  IconStack2,
+  IconUpload,
+} from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, ScriptLibraryItemDetail, ScriptLibraryListItem } from '../lib/api'
+import { showNotification } from '@mantine/notifications'
+import { useSearchParams } from 'react-router-dom'
+import {
+  api,
+  ScriptLibraryItemDetail,
+  ScriptLibraryListItem,
+  ScriptLibraryVersionSummary,
+  ScriptScope,
+} from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import CodeEditor from '../components/CodeEditor'
 import ScriptLibraryEditorModal from '../components/scriptLibrary/ScriptLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 
-function scopeLabel(scope: string) {
-  if (scope === 'global') return 'Global'
-  return 'Tenant'
+type ScopeFilter = 'local' | 'global' | 'all'
+
+function formatError(err: unknown): string {
+  if (!err) return 'Unknown error'
+  if (typeof err === 'string') return err
+  if (err instanceof Error) return err.message
+  const anyErr = err as any
+  return anyErr?.detail?.detail || anyErr?.detail || anyErr?.message || 'Unknown error'
+}
+
+function copyText(label: string, value?: string | null) {
+  if (!value || !navigator?.clipboard?.writeText) return
+  navigator.clipboard
+    .writeText(value)
+    .then(() => showNotification({ title: 'Copied', message: `${label} copied`, color: 'green' }))
+    .catch(() => showNotification({ title: 'Copy failed', message: 'Clipboard write failed', color: 'red' }))
+}
+
+function scopeBadge(scope: ScriptScope) {
+  return <Badge color={scope === 'global' ? 'violet' : 'blue'}>{scope.toUpperCase()}</Badge>
 }
 
 export default function ScriptLibraryPage() {
   const qc = useQueryClient()
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [editingId, setEditingId] = useState<string | null>(null)
-  const [createOpened, createHandlers] = useDisclosure(false)
-  const [editOpened, editHandlers] = useDisclosure(false)
+  const [params, setParams] = useSearchParams()
+  const scopeParam = (params.get('scriptsScope') as ScopeFilter | null) ?? 'local'
+  const scopeFilter: ScopeFilter = ['local', 'global', 'all'].includes(scopeParam) ? scopeParam : 'local'
 
-  const [scopeFilter, setScopeFilter] = useState<'all' | 'tenant' | 'global'>('all')
   const [search, setSearch] = useState('')
+  const [debouncedSearch] = useDebouncedValue(search, 250)
+  const [forkedOnly, setForkedOnly] = useState(false)
+  const [upstreamOnly, setUpstreamOnly] = useState(false)
+  const [showDeprecated, setShowDeprecated] = useState(false)
 
-  const { pinned, pinnedSet, togglePinned } = usePinnedIds('baseliner.pins.scriptLibrary')
+  const [selectedId, setSelectedId] = useState<string | null>(params.get('scriptId'))
+  const [cloneOpened, cloneHandlers] = useDisclosure(false)
+  const [versionsOpened, versionsHandlers] = useDisclosure(false)
+  const [draftOpened, draftHandlers] = useDisclosure(false)
+  const [createOpened, createHandlers] = useDisclosure(false)
+
+  const [cloneName, setCloneName] = useState('')
+  const [cloneNotes, setCloneNotes] = useState('')
+
+  const [draftVersion, setDraftVersion] = useState<ScriptLibraryVersionSummary | null>(null)
+  const [draftBody, setDraftBody] = useState('')
+  const [draftMessage, setDraftMessage] = useState('')
+
+  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
+
+  const { pinnedSet, togglePinned } = usePinnedIds('baseliner.pins.scriptLibrary')
 
   const listQuery = useQuery({
-    queryKey: ['scriptLibrary', 'list'],
-    queryFn: () => api.listScriptLibraryItems({ limit: 200, include_inactive: true })
+    queryKey: ['scriptLibrary', 'list', scopeFilter, debouncedSearch],
+    queryFn: () =>
+      api.listScriptLibraryItems({
+        limit: 200,
+        scope: scopeFilter,
+        search: debouncedSearch || undefined,
+        include_inactive: true,
+      }),
   })
 
   const items = (listQuery.data?.items ?? []) as ScriptLibraryListItem[]
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase()
     let out = items
-    if (scopeFilter !== 'all') out = out.filter((it) => it.scope === scopeFilter)
-    if (q) {
-      out = out.filter((it) => {
-        const hay = `${it.name} ${it.description ?? ''} ${it.language}`.toLowerCase()
-        return hay.includes(q)
-      })
-    }
+    if (!showDeprecated) out = out.filter((it) => !it.deprecated)
+    if (forkedOnly) out = out.filter((it) => it.scope === 'local' && !!it.origin_item_id)
+    if (upstreamOnly) out = out.filter((it) => it.scope === 'local' && !!it.upstream_has_updates)
     return [...out].sort((a, b) => {
       const ap = pinnedSet.has(a.id) ? 0 : 1
       const bp = pinnedSet.has(b.id) ? 0 : 1
       if (ap !== bp) return ap - bp
       return a.name.localeCompare(b.name)
     })
-  }, [items, search, scopeFilter, pinned])
+  }, [items, showDeprecated, forkedOnly, upstreamOnly, pinnedSet])
+
+  useEffect(() => {
+    if (selectedId && !filtered.some((it) => it.id === selectedId) && filtered[0]) setSelectedId(filtered[0].id)
+    if (!selectedId && filtered[0]) setSelectedId(filtered[0].id)
+  }, [filtered, selectedId])
+
+  useEffect(() => {
+    const next = new URLSearchParams(params)
+    if (selectedId) next.set('scriptId', selectedId)
+    else next.delete('scriptId')
+    setParams(next, { replace: true })
+  }, [selectedId])
 
   const detailQuery = useQuery({
     queryKey: ['scriptLibrary', 'detail', selectedId],
     queryFn: () => api.getScriptLibraryItem(selectedId!),
-    enabled: !!selectedId
+    enabled: !!selectedId,
   })
 
   const selectedItem = detailQuery.data?.item as ScriptLibraryItemDetail | undefined
 
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await api.deleteScriptLibraryItem(id)
+  const versionsQuery = useQuery({
+    queryKey: ['scriptLibrary', 'versions', selectedId],
+    queryFn: () => api.listScriptLibraryVersions(selectedId!),
+    enabled: !!selectedId,
+  })
+
+  const versions = versionsQuery.data?.items ?? []
+  const draftCandidate = versions.find((v) => v.status === 'draft')
+
+  const versionDetailQuery = useQuery({
+    queryKey: ['scriptLibrary', 'version-detail', selectedVersionId],
+    queryFn: () => api.getScriptLibraryVersion(selectedVersionId!),
+    enabled: !!selectedVersionId,
+  })
+
+  const whereUsedQuery = useQuery({
+    queryKey: ['scriptLibrary', 'where-used', selectedId],
+    queryFn: () => api.whereUsedScriptLibraryItem(selectedId!),
+    enabled: !!selectedId,
+  })
+
+  const cloneMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedItem) return null
+      return api.cloneGlobalScriptLibraryItem(selectedItem.id, { new_name: cloneName || undefined, notes: cloneNotes || undefined })
+    },
+    onSuccess: async (resp) => {
+      if (!resp) return
+      await qc.invalidateQueries({ queryKey: ['scriptLibrary'] })
+      setSelectedId(resp.item.id)
+      cloneHandlers.close()
+      setParams((prev) => {
+        const next = new URLSearchParams(prev)
+        next.set('scriptsScope', 'local')
+        return next
+      }, { replace: true })
+    },
+  })
+
+  const startDraftMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedItem) throw new Error('No selected script')
+      if (draftCandidate) return api.getScriptLibraryVersion(draftCandidate.id)
+      return api.createScriptLibraryVersion(selectedItem.id, {
+        content: selectedItem.body,
+        message: 'Draft edit',
+      })
+    },
+    onSuccess: (resp) => {
+      setDraftVersion(resp.version)
+      setDraftBody(resp.version.content)
+      setDraftMessage(resp.version.message ?? '')
+      draftHandlers.open()
+      void qc.invalidateQueries({ queryKey: ['scriptLibrary', 'versions', selectedId] })
+    },
+  })
+
+  const saveDraftMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedItem) throw new Error('No selected script')
+      return api.createScriptLibraryVersion(selectedItem.id, { content: draftBody, message: draftMessage || undefined })
+    },
+    onSuccess: (resp) => {
+      setDraftVersion(resp.version)
+      showNotification({ title: 'Draft saved', message: 'Draft revision created', color: 'green' })
+      void qc.invalidateQueries({ queryKey: ['scriptLibrary', 'versions', selectedId] })
+    },
+  })
+
+  const publishMutation = useMutation({
+    mutationFn: async () => {
+      if (!draftVersion) throw new Error('No draft')
+      return api.publishScriptLibraryVersion(draftVersion.id)
     },
     onSuccess: async () => {
-      await qc.invalidateQueries({ queryKey: ['scriptLibrary', 'list'] })
-      if (selectedId) setSelectedId(null)
-    }
+      showNotification({ title: 'Published', message: 'Draft is now published and immutable', color: 'green' })
+      draftHandlers.close()
+      await qc.invalidateQueries({ queryKey: ['scriptLibrary'] })
+    },
+  })
+
+  const rebaseMutation = useMutation({
+    mutationFn: async () => {
+      if (!selectedItem) throw new Error('No selected script')
+      return api.rebaseScriptLibraryItem(selectedItem.id)
+    },
+    onSuccess: (resp) => {
+      setDraftVersion(resp.version)
+      setDraftBody(resp.version.content)
+      setDraftMessage(resp.version.message ?? 'Rebased from upstream')
+      draftHandlers.open()
+      void qc.invalidateQueries({ queryKey: ['scriptLibrary', 'versions', selectedId] })
+    },
+  })
+
+  const setLatestMutation = useMutation({
+    mutationFn: async (versionId: string) => {
+      if (!selectedItem) throw new Error('No selected script')
+      return api.setScriptLibraryLatestVersion(selectedItem.id, versionId)
+    },
+    onSuccess: async () => {
+      showNotification({ title: 'Rollback complete', message: 'Latest published version updated', color: 'green' })
+      await qc.invalidateQueries({ queryKey: ['scriptLibrary'] })
+      await qc.invalidateQueries({ queryKey: ['scriptLibrary', 'versions', selectedId] })
+    },
   })
 
   const rows = filtered.map((it) => {
@@ -91,38 +255,20 @@ export default function ScriptLibraryPage() {
         style={{ cursor: 'pointer', background: selectedId === it.id ? 'var(--mantine-color-gray-1)' : undefined }}
       >
         <Table.Td w={42}>
-          <Tooltip label={isPinned ? 'Unpin' : 'Pin'}>
-            <ActionIcon
-              variant="subtle"
-              onClick={(e) => {
-                e.preventDefault()
-                e.stopPropagation()
-                togglePinned(it.id)
-              }}
-            >
-              {isPinned ? <IconStarFilled size={16} /> : <IconStar size={16} />}
-            </ActionIcon>
-          </Tooltip>
+          <ActionIcon variant="subtle" onClick={(e) => { e.stopPropagation(); togglePinned(it.id) }}>
+            {isPinned ? '★' : '☆'}
+          </ActionIcon>
         </Table.Td>
         <Table.Td>
           <Text fw={600}>{it.name}</Text>
-          {it.description ? (
-            <Text size="sm" c="dimmed" lineClamp={1}>
-              {it.description}
-            </Text>
-          ) : null}
+          <Group gap={6} mt={4}>
+            {scopeBadge(it.scope)}
+            <Badge variant="light">{it.support_tier}</Badge>
+            {it.deprecated ? <Badge color="red">Deprecated</Badge> : null}
+            {it.upstream_has_updates ? <Badge color="orange">Upstream updates</Badge> : null}
+          </Group>
         </Table.Td>
-        <Table.Td w={120}>
-          <Badge variant="light">{it.language}</Badge>
-        </Table.Td>
-        <Table.Td w={100}>
-          <Badge variant="light">{scopeLabel(it.scope)}</Badge>
-        </Table.Td>
-        <Table.Td w={90}>
-          <Badge color={it.active ? 'green' : 'gray'} variant="light">
-            {it.active ? 'Active' : 'Inactive'}
-          </Badge>
-        </Table.Td>
+        <Table.Td w={140}><Badge variant="outline">{it.language}</Badge></Table.Td>
       </Table.Tr>
     )
   })
@@ -131,70 +277,41 @@ export default function ScriptLibraryPage() {
     <Stack gap="md">
       <LibraryHeader
         title="Script Library"
-        subtitle="Reusable scripts for policies and software installs."
-        actions={
-          <Button
-            leftSection={<IconPlus size={16} />}
-            onClick={() => {
-              setEditingId(null)
-              createHandlers.open()
-            }}
-          >
-            New script
-          </Button>
-        }
+        subtitle="Global templates are read-only. Clone to local for customization and publish immutable versions."
+        actions={<Button leftSection={<IconPlus size={16} />} onClick={createHandlers.open}>New local script</Button>}
       />
+
+      <Group>
+        <SegmentedControl
+          value={scopeFilter}
+          onChange={(v) => {
+            const next = new URLSearchParams(params)
+            next.set('scriptsScope', v)
+            setParams(next, { replace: true })
+          }}
+          data={[{ label: 'Local', value: 'local' }, { label: 'Global', value: 'global' }, { label: 'All', value: 'all' }]}
+        />
+        <TextInput leftSection={<IconSearch size={16} />} placeholder="Search by name / tags / id" value={search} onChange={(e) => setSearch(e.currentTarget.value)} style={{ flex: 1 }} />
+      </Group>
+      <Group>
+        <Checkbox label="Forked from global" checked={forkedOnly} onChange={(e) => setForkedOnly(e.currentTarget.checked)} />
+        <Checkbox label="Upstream updates available" checked={upstreamOnly} onChange={(e) => setUpstreamOnly(e.currentTarget.checked)} />
+        <Checkbox label="Show deprecated" checked={showDeprecated} onChange={(e) => setShowDeprecated(e.currentTarget.checked)} />
+      </Group>
 
       <Group align="flex-start" wrap="nowrap">
         <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
-          <Group justify="space-between" mb="sm" align="flex-end">
-            <TextInput
-              leftSection={<IconSearch size={16} />}
-              placeholder="Search scripts…"
-              value={search}
-              onChange={(e) => setSearch(e.currentTarget.value)}
-              style={{ flex: 1 }}
-            />
-            <SegmentedControl
-              value={scopeFilter}
-              onChange={(v) => setScopeFilter(v as any)}
-              data={[
-                { label: 'All', value: 'all' },
-                { label: 'Tenant', value: 'tenant' },
-                { label: 'Global', value: 'global' }
-              ]}
-            />
-          </Group>
-
-          <ScrollArea h={520}>
-            <Table highlightOnHover striped>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th w={42}></Table.Th>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th w={120}>Language</Table.Th>
-                  <Table.Th w={100}>Scope</Table.Th>
-                  <Table.Th w={90}>Status</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
+          <ScrollArea h={580}>
+            <Table>
+              <Table.Thead><Table.Tr><Table.Th></Table.Th><Table.Th>Name</Table.Th><Table.Th>Language</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
-                {rows.length ? (
-                  rows
-                ) : (
-                  <Table.Tr>
-                    <Table.Td colSpan={5}>
-                      <Text c="dimmed" ta="center" py="md">
-                        {listQuery.isLoading ? 'Loading…' : 'No scripts found'}
-                      </Text>
-                    </Table.Td>
-                  </Table.Tr>
-                )}
+                {listQuery.isLoading ? <Table.Tr><Table.Td colSpan={3}><Loader size="sm" /></Table.Td></Table.Tr> : rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed" ta="center">No scripts found</Text></Table.Td></Table.Tr>}
               </Table.Tbody>
             </Table>
           </ScrollArea>
         </Card>
 
-        <Card withBorder radius="md" style={{ width: 520 }}>
+        <Card withBorder radius="md" style={{ width: 560 }}>
           {selectedItem ? (
             <Stack gap="sm">
               <LibraryDetailHeader
@@ -202,50 +319,48 @@ export default function ScriptLibraryPage() {
                 subtitle={selectedItem.description ?? undefined}
                 actions={
                   <Group gap={6}>
-                    <ActionIcon
-                      variant="subtle"
-                      onClick={() => {
-                        setEditingId(selectedItem.id)
-                        editHandlers.open()
-                      }}
-                    >
-                      <IconPencil size={16} />
-                    </ActionIcon>
-                    <ActionIcon
-                      variant="subtle"
-                      color="red"
-                      onClick={() => {
-                        if (!confirm('Delete this script? This cannot be undone.')) return
-                        deleteMutation.mutate(selectedItem.id)
-                      }}
-                    >
-                      <IconTrash size={16} />
-                    </ActionIcon>
+                    {selectedItem.scope === 'global' ? (
+                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Local)`); cloneHandlers.open() }}>Clone to Local</Button>
+                    ) : (
+                      <>
+                        <Tooltip label="Edit draft"><ActionIcon onClick={() => startDraftMutation.mutate()}><IconPencil size={16} /></ActionIcon></Tooltip>
+                        <Tooltip label="Versions"><ActionIcon onClick={versionsHandlers.open}><IconStack2 size={16} /></ActionIcon></Tooltip>
+                        {selectedItem.upstream_has_updates ? <Tooltip label="Rebase from upstream"><ActionIcon color="orange" onClick={() => rebaseMutation.mutate()}><IconArrowBackUp size={16} /></ActionIcon></Tooltip> : null}
+                      </>
+                    )}
                   </Group>
                 }
               />
 
               <Group>
-                <Badge variant="light">{selectedItem.language}</Badge>
-                <Badge variant="light">{scopeLabel(selectedItem.scope)}</Badge>
-                <Badge color={selectedItem.active ? 'green' : 'gray'} variant="light">
-                  {selectedItem.active ? 'Active' : 'Inactive'}
-                </Badge>
+                {scopeBadge(selectedItem.scope)}
+                <Badge variant="light">{selectedItem.support_tier}</Badge>
+                {selectedItem.deprecated ? <Badge color="red">Deprecated</Badge> : null}
+                {selectedItem.upstream_has_updates ? <Badge color="orange">Updates available</Badge> : <Badge color="green">Up-to-date</Badge>}
               </Group>
 
-              <div>
-                <Text size="sm" fw={600} mb={6}>
-                  Body
-                </Text>
-                <CodeEditor
-                  value={selectedItem.body ?? ''}
-                  onChange={() => {}}
-                  readOnly
-                  minHeight={320}
-                  ariaLabel="Script body"
-                  language="powershell"
-                />
-              </div>
+              <Group gap="xs">
+                <Text size="sm">ID: {selectedItem.id}</Text>
+                <ActionIcon variant="subtle" onClick={() => copyText('Script ID', selectedItem.id)}><IconCopy size={14} /></ActionIcon>
+                <Text size="sm">SHA: {selectedItem.sha256}</Text>
+                <ActionIcon variant="subtle" onClick={() => copyText('SHA256', selectedItem.sha256)}><IconCopy size={14} /></ActionIcon>
+              </Group>
+
+              {selectedItem.origin_item_id ? (
+                <Text size="sm" c="dimmed">Forked from {selectedItem.origin_item_id} @ {selectedItem.origin_version_id ?? 'unknown'}</Text>
+              ) : null}
+
+              <Text size="sm" fw={600}>Where used</Text>
+              {whereUsedQuery.isLoading ? <Loader size="sm" /> : (
+                <Stack gap={4}>
+                  {(whereUsedQuery.data?.items ?? []).length ? (whereUsedQuery.data?.items ?? []).map((ref) => (
+                    <Text key={`${ref.policy_id}-${ref.reference_type}`} size="sm">{ref.policy_name} ({ref.policy_id}) · {ref.reference_type}{ref.referenced_version_id ? ` · ${ref.referenced_version_id}` : ''}</Text>
+                  )) : <Text size="sm" c="dimmed">No policies reference this script.</Text>}
+                </Stack>
+              )}
+
+              <Text size="sm" fw={600}>Latest published content</Text>
+              <CodeEditor value={selectedItem.body ?? ''} onChange={() => {}} readOnly minHeight={260} ariaLabel="Script body" language="powershell" />
             </Stack>
           ) : (
             <Text c="dimmed">Select a script to view details.</Text>
@@ -253,22 +368,68 @@ export default function ScriptLibraryPage() {
         </Card>
       </Group>
 
-      <ScriptLibraryEditorModal
-        opened={createOpened}
-        onClose={createHandlers.close}
-        onSaved={() => {
-          createHandlers.close()
-        }}
-      />
+      <ScriptLibraryEditorModal opened={createOpened} onClose={createHandlers.close} initialScope="local" onSaved={async () => { await qc.invalidateQueries({ queryKey: ['scriptLibrary'] }) }} />
 
-      <ScriptLibraryEditorModal
-        opened={editOpened}
-        onClose={editHandlers.close}
-        itemId={editingId ?? undefined}
-        onSaved={() => {
-          editHandlers.close()
-        }}
-      />
+      <Modal opened={cloneOpened} onClose={cloneHandlers.close} title="Clone Global Script" centered>
+        <Stack>
+          <TextInput label="New local name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
+          <TextInput label="Notes" value={cloneNotes} onChange={(e) => setCloneNotes(e.currentTarget.value)} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={cloneHandlers.close}>Cancel</Button>
+            <Button onClick={() => cloneMutation.mutate()} loading={cloneMutation.isPending}>Clone</Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={draftOpened} onClose={draftHandlers.close} title="Draft Editor" size="xl">
+        <Stack>
+          <Badge color="yellow">Draft: publishing creates immutable evidence version</Badge>
+          <TextInput label="Draft message" value={draftMessage} onChange={(e) => setDraftMessage(e.currentTarget.value)} />
+          <CodeEditor value={draftBody} onChange={setDraftBody} minHeight={320} ariaLabel="Draft body" language="powershell" />
+          {draftVersion ? <Text size="sm">Draft id: {draftVersion.id} · SHA: {draftVersion.content_sha256}</Text> : null}
+          <Group justify="space-between">
+            <Button variant="default" onClick={draftHandlers.close}>Close</Button>
+            <Group>
+              <Button variant="default" onClick={() => saveDraftMutation.mutate()} loading={saveDraftMutation.isPending}>Save draft revision</Button>
+              <Button leftSection={<IconUpload size={16} />} onClick={() => publishMutation.mutate()} loading={publishMutation.isPending}>Publish</Button>
+            </Group>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={versionsOpened} onClose={versionsHandlers.close} title="Script Versions" size="xl">
+        <Stack>
+          {versionsQuery.isLoading ? <Loader size="sm" /> : (
+            <Table>
+              <Table.Thead><Table.Tr><Table.Th>ID</Table.Th><Table.Th>Status</Table.Th><Table.Th>SHA</Table.Th><Table.Th>Actions</Table.Th></Table.Tr></Table.Thead>
+              <Table.Tbody>
+                {versions.map((v) => (
+                  <Table.Tr key={v.id}>
+                    <Table.Td>{v.id}</Table.Td>
+                    <Table.Td><Badge>{v.status}</Badge></Table.Td>
+                    <Table.Td>{v.content_sha256}</Table.Td>
+                    <Table.Td>
+                      <Group gap={4}>
+                        <Button size="xs" variant="subtle" onClick={() => setSelectedVersionId(v.id)}>View</Button>
+                        <Button size="xs" variant="subtle" onClick={() => copyText('Version id', v.id)}>Copy id</Button>
+                        <Button size="xs" variant="subtle" onClick={() => copyText('Version sha', v.content_sha256)}>Copy sha</Button>
+                        {v.status === 'published' ? <Button size="xs" onClick={() => setLatestMutation.mutate(v.id)}>Set latest</Button> : null}
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          )}
+
+          {versionDetailQuery.data?.version ? (
+            <Stack>
+              <Text size="sm" c="dimmed">Viewing version {versionDetailQuery.data.version.id}</Text>
+              <CodeEditor value={versionDetailQuery.data.version.content} onChange={() => {}} readOnly minHeight={220} ariaLabel="Version content" language="powershell" />
+            </Stack>
+          ) : null}
+        </Stack>
+      </Modal>
     </Stack>
   )
 }
