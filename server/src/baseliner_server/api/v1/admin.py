@@ -159,6 +159,7 @@ from baseliner_server.schemas.device_commands import (
 )
 from baseliner_server.schemas.device_runs import DeviceRunsResponse, RunRollup
 from baseliner_server.schemas.evidence import EvidencePayload
+from baseliner_server.schemas.feed import FeedFreezeRequest, FeedSyncRunResponse, FeedSyncStatus
 from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
 from baseliner_server.schemas.membership_admin import (
@@ -254,6 +255,7 @@ from baseliner_server.schemas.webhooks import (
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.evidence import build_evidence_payload, render_evidence_text
+from baseliner_server.services.feed_sync import get_feed_sync_state, sync_feed_once
 from baseliner_server.services.identity import (
     MultipleUsersFound,
     find_user_by_email,
@@ -2492,10 +2494,12 @@ def _parse_source_type_param(val: str) -> SoftwareSourceType:
 
 def _software_version_summary(row: SoftwareLibraryVersion) -> SoftwareLibraryVersionSummary:
     status_val = getattr(row.status, "value", row.status)
+    feed_channel_val = getattr(row.feed_channel, "value", row.feed_channel)
     return SoftwareLibraryVersionSummary(
         id=str(row.id),
         software_item_id=str(row.software_item_id),
         status=str(status_val),
+        feed_channel=str(feed_channel_val),
         schema_version=int(row.schema_version),
         definition_sha256=row.definition_sha256,
         message=row.message,
@@ -2596,10 +2600,12 @@ def _set_validation_fields(
 
 def _script_version_summary(row: ScriptLibraryVersion) -> ScriptLibraryVersionSummary:
     status_val = getattr(row.status, "value", row.status)
+    feed_channel_val = getattr(row.feed_channel, "value", row.feed_channel)
     return ScriptLibraryVersionSummary(
         id=str(row.id),
         script_item_id=str(row.script_item_id),
         status=str(status_val),
+        feed_channel=str(feed_channel_val),
         content_sha256=row.content_sha256,
         message=row.message,
         created_at=row.created_at,
@@ -3189,183 +3195,6 @@ def validate_tenant_software_library_item(
 
 # NOTE: legacy /api/v1/script-library routes were removed in favor of /api/v1/admin/script-library.
 
-def _assert_software_visibility(row: SoftwareLibraryItem, tenant: TenantContext) -> None:
-    if row.scope == SoftwareLibraryScope.global_:
-        return
-    if row.tenant_id != tenant.id:
-        raise HTTPException(status_code=404, detail="Not found")
-
-
-def _software_where_used(
-    db: Session, tenant_id: uuid.UUID, item_id: uuid.UUID
-) -> list[SoftwareWhereUsedPolicyRef]:
-    refs: list[SoftwareWhereUsedPolicyRef] = []
-    policies = db.scalars(select(Policy).where(Policy.tenant_id == tenant_id)).all()
-    for pol in policies:
-        doc = pol.document or {}
-        resources = doc.get("resources") if isinstance(doc, dict) else None
-        if not isinstance(resources, list):
-            continue
-        for res in resources:
-            if (
-                not isinstance(res, dict)
-                or str(res.get("type") or "").lower() != "software.library_item"
-            ):
-                continue
-            rid = str(res.get("id") or "")
-            if rid != str(item_id):
-                continue
-            vref = res.get("version_ref")
-            pinned = isinstance(vref, str) and vref and vref != "latest"
-            refs.append(
-                SoftwareWhereUsedPolicyRef(
-                    policy_id=str(pol.id),
-                    policy_name=pol.name,
-                    reference_type="pinned" if pinned else "latest",
-                    referenced_version_id=vref if pinned else None,
-                )
-            )
-    return refs
-
-
-@router.get("/admin/software-library", response_model=SoftwareLibraryItemsListResponse)
-def list_software_library_items_v2(
-    scope: str = Query(default="all"),
-    search: str | None = None,
-    include_inactive: bool = False,
-    limit: int = Query(default=50, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
-    tenant: TenantContext = Depends(get_admin_tenant_context),
-    _admin_key: AdminKey = Depends(require_admin),
-    db: Session = Depends(get_db),
-) -> SoftwareLibraryItemsListResponse:
-    stmt = select(SoftwareLibraryItem).options(
-        selectinload(SoftwareLibraryItem.latest_published_version),
-        selectinload(SoftwareLibraryItem.origin_version),
-    )
-    if scope == "global":
-        stmt = stmt.where(SoftwareLibraryItem.scope == SoftwareLibraryScope.global_)
-    elif scope == "local":
-        stmt = stmt.where(
-            SoftwareLibraryItem.scope.in_([SoftwareLibraryScope.local, SoftwareLibraryScope.local]),
-            SoftwareLibraryItem.tenant_id == tenant.id,
-        )
-    else:
-        stmt = stmt.where(
-            or_(
-                SoftwareLibraryItem.scope == SoftwareLibraryScope.global_,
-                and_(
-                    SoftwareLibraryItem.scope.in_(
-                        [SoftwareLibraryScope.local, SoftwareLibraryScope.local]
-                    ),
-                    SoftwareLibraryItem.tenant_id == tenant.id,
-                ),
-            )
-        )
-    if search:
-        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{search}%"))
-    if not include_inactive:
-        stmt = stmt.where(SoftwareLibraryItem.active.is_(True))
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = db.scalars(
-        stmt.order_by(SoftwareLibraryItem.name.asc()).offset(offset).limit(limit)
-    ).all()
-    return SoftwareLibraryItemsListResponse(
-        items=[_software_item_summary(r) for r in rows],
-        total=int(total),
-        limit=int(limit),
-        offset=int(offset),
-    )
-
-
-@router.get("/admin/software-library/{item_id}", response_model=SoftwareLibraryItemResponse)
-def get_software_library_item_v2(
-    item_id: uuid.UUID,
-    tenant: TenantContext = Depends(get_admin_tenant_context),
-    _admin_key: AdminKey = Depends(require_admin),
-    db: Session = Depends(get_db),
-) -> SoftwareLibraryItemResponse:
-    row = db.get(SoftwareLibraryItem, item_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Not found")
-    _assert_software_visibility(row, tenant)
-    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
-
-
-@router.post("/admin/software-library", response_model=SoftwareLibraryItemResponse)
-def create_software_library_item_v2(
-    payload: UpsertSoftwareLibraryItemRequest,
-    tenant: TenantContext = Depends(get_admin_tenant_context),
-    _admin_key: AdminKey = Depends(require_admin),
-    admin_actor: str = Depends(require_admin_actor),
-    db: Session = Depends(get_db),
-) -> SoftwareLibraryItemResponse:
-    data, result = _validate_and_normalize_payload(
-        payload,
-        db=db,
-        tenant_id=tenant.id,
-        scope=SoftwareLibraryScope.local,
-    )
-    if not result.ok:
-        raise HTTPException(
-            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
-        )
-
-    scope = (payload.scope or "local").lower()
-    scope_enum = SoftwareLibraryScope.global_ if scope == "global" else SoftwareLibraryScope.local
-    if scope_enum == SoftwareLibraryScope.global_ and not tenant.is_superadmin:
-        raise HTTPException(status_code=403, detail="global scope requires superadmin")
-
-    row = SoftwareLibraryItem(
-        id=uuid.uuid4(),
-        scope=scope_enum,
-        tenant_id=None if scope_enum == SoftwareLibraryScope.global_ else tenant.id,
-        name=data["name"],
-        publisher=data["publisher"],
-        description=data["description"],
-        category=data["category"],
-        source_type=SoftwareSourceType(data["source_type"]),
-        winget_id=data["winget_id"],
-        winget_source=data["winget_source"],
-        winget_version=data["winget_version"],
-        ps_script=data["ps_script"],
-        ps_uninstall_script=data["ps_uninstall_script"],
-        detect_script=data["detect_script"],
-        install_timeout_seconds=data["install_timeout_seconds"],
-        pre_install_script_id=data.get("pre_install_script_id"),
-        post_install_script_id=data.get("post_install_script_id"),
-        active=data["active"],
-        support_tier=SoftwareLibrarySupportTier.local
-        if scope_enum != SoftwareLibraryScope.global_
-        else SoftwareLibrarySupportTier.supported,
-        created_at=utcnow(),
-        updated_at=utcnow(),
-        created_by_actor_type="admin",
-        created_by_actor_id=admin_actor,
-    )
-    db.add(row)
-    db.flush()
-
-    definition = item_to_definition(row)
-    v = SoftwareLibraryVersion(
-        id=uuid.uuid4(),
-        software_item_id=row.id,
-        created_at=utcnow(),
-        created_by=admin_actor,
-        status=SoftwareVersionStatus.published,
-        schema_version=1,
-        definition_json=definition,
-        definition_sha256=definition_sha256(definition),
-        message=payload.message or "Initial version",
-    )
-    db.add(v)
-    db.flush()
-    row.latest_published_version_id = v.id
-    db.add(row)
-    db.commit()
-    db.refresh(row)
-    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
-
 
 def _assert_software_visibility(row: SoftwareLibraryItem, tenant: TenantContext) -> None:
     if row.scope == SoftwareLibraryScope.global_:
@@ -3615,6 +3444,7 @@ def create_software_library_version(
         definition_json=payload.definition_json,
         definition_sha256=definition_sha256(payload.definition_json),
         message=payload.message,
+        feed_channel=payload.feed_channel,
     )
     db.add(v)
     db.commit()
@@ -4124,6 +3954,7 @@ def create_script_version(
         content_sha256=script_sha256(payload.content),
         status=ScriptVersionStatus.draft,
         message=payload.message,
+        feed_channel=payload.feed_channel,
     )
     db.add(v)
     db.commit()
@@ -7737,6 +7568,72 @@ def compile_policy_for_device(
 
     snap = compile_effective_policy(db, dev)
     return {"device_id": str(dev.id), "mode": snap.mode, "policy": snap.policy, "meta": snap.meta}
+
+
+@router.get(
+    "/admin/feed/status",
+    response_model=FeedSyncStatus,
+)
+def get_feed_status(
+    _tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    db: Session = Depends(get_db),
+) -> FeedSyncStatus:
+    state = get_feed_sync_state(db)
+    return FeedSyncStatus(
+        last_checked_at=state.last_checked_at,
+        last_applied_revision=state.last_applied_revision,
+        last_applied_at=state.last_applied_at,
+        last_error=state.last_error,
+        channel=state.channel,
+        frozen=state.frozen,
+    )
+
+
+@router.post(
+    "/admin/feed/sync-now",
+    response_model=FeedSyncRunResponse,
+)
+def trigger_feed_sync(
+    _tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    db: Session = Depends(get_db),
+) -> FeedSyncRunResponse:
+    outcome = sync_feed_once(db, force=True)
+    return FeedSyncRunResponse(
+        applied=outcome.applied,
+        feed_revision=outcome.feed_revision,
+        scripts_added=outcome.counts.scripts_added,
+        script_versions_added=outcome.counts.script_versions_added,
+        software_added=outcome.counts.software_added,
+        software_versions_added=outcome.counts.software_versions_added,
+        message=outcome.message,
+    )
+
+
+@router.post(
+    "/admin/feed/freeze",
+    response_model=FeedSyncStatus,
+)
+def set_feed_freeze(
+    payload: FeedFreezeRequest,
+    _tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    db: Session = Depends(get_db),
+) -> FeedSyncStatus:
+    state = get_feed_sync_state(db)
+    state.frozen = bool(payload.frozen)
+    db.add(state)
+    db.commit()
+    db.refresh(state)
+    return FeedSyncStatus(
+        last_checked_at=state.last_checked_at,
+        last_applied_revision=state.last_applied_revision,
+        last_applied_at=state.last_applied_at,
+        last_error=state.last_error,
+        channel=state.channel,
+        frozen=state.frozen,
+    )
 
 
 def _chunked(seq: list[Any], size: int) -> list[list[Any]]:
