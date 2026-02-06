@@ -238,6 +238,17 @@ export type SoftwareLibraryListItem = {
   last_validated_at?: string | null
   last_validation_error?: string | null
   active?: boolean
+  support_tier?: 'supported' | 'community' | 'local'
+  deprecated?: boolean
+  origin_item_id?: string | null
+  origin_version_id?: string | null
+  latest_published_version_id?: string | null
+  latest_published_version?: SoftwareLibraryVersionSummary | null
+  upstream_latest_version_id?: string | null
+  upstream_has_updates?: boolean
+  diverged_from_origin?: boolean
+  definition_sha256?: string | null
+  definition_json?: Record<string, unknown> | null
   created_at?: string
   created_by_actor_type?: string | null
   created_by_actor_id?: string | null
@@ -250,11 +261,34 @@ export type SoftwareLibraryItemDetail = SoftwareLibraryListItem & {
   detect_script?: string | null
 }
 
+
+
+export type SoftwareLibraryVersionSummary = {
+  id: string
+  software_item_id: string
+  status: 'draft' | 'published' | 'deprecated'
+  schema_version: number
+  definition_sha256: string
+  message?: string | null
+  created_at: string
+  created_by?: string | null
+}
+
+export type SoftwareLibraryVersionDetail = SoftwareLibraryVersionSummary & {
+  definition_json: Record<string, unknown>
+}
+
+export type SoftwareWhereUsedPolicyRef = {
+  policy_id: string
+  policy_name: string
+  reference_type: string
+  referenced_version_id?: string | null
+}
 // Backward-compatible alias for existing callers.
 export type SoftwareLibraryItem = SoftwareLibraryListItem
 
 // UI expects a discriminated scope type for global vs tenant.
-export type SoftwareLibraryScope = 'global' | 'tenant'
+export type SoftwareLibraryScope = 'global' | 'local' | 'tenant'
 
 export type SoftwareLibraryItemRef = {
   id: string
@@ -401,6 +435,18 @@ type SoftwareLibraryListResponse = {
 type SoftwareLibraryItemResponse = {
   item: SoftwareLibraryItemDetail
 }
+type SoftwareLibraryVersionsListResponse = {
+  items: SoftwareLibraryVersionSummary[]
+}
+
+type SoftwareLibraryVersionResponse = {
+  version: SoftwareLibraryVersionDetail
+}
+
+type SoftwareWhereUsedResponse = {
+  items: SoftwareWhereUsedPolicyRef[]
+}
+
 
 const buildQueryString = (params: Record<string, any> = {}) => {
   const qs = new URLSearchParams()
@@ -672,7 +718,7 @@ export const api = {
         ? { id: arg, scope: scope ?? 'global', tenantId: s?.tenantId ?? undefined }
         : arg
 
-    if (ref.scope === 'tenant') {
+    if (ref.scope !== 'global') {
       const tid = ref.tenantId ?? s?.tenantId
       if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<SoftwareLibraryItemResponse>(
@@ -686,7 +732,7 @@ export const api = {
   // UI-friendly wrappers (SoftwareLibraryPage / EditorModal)
   createSoftwareLibraryItem: (args: { scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
     const s = loadSession()
-    if (args.scope === 'tenant') {
+    if (args.scope !== 'global') {
       const tid = args.tenantId ?? s?.tenantId
       if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<SoftwareLibraryItemResponse>(
@@ -703,7 +749,7 @@ export const api = {
   updateSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string; body: Record<string, any> }) => {
     const s = loadSession()
     if (!args.id) throw new Error('Item ID required')
-    if (args.scope === 'tenant') {
+    if (args.scope !== 'global') {
       const tid = args.tenantId ?? s?.tenantId
       if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<SoftwareLibraryItemResponse>(
@@ -720,7 +766,7 @@ export const api = {
   deleteSoftwareLibraryItem: (args: { id: string; scope: SoftwareLibraryScope; tenantId?: string }) => {
     const s = loadSession()
     if (!args.id) throw new Error('Item ID required')
-    if (args.scope === 'tenant') {
+    if (args.scope !== 'global') {
       const tid = args.tenantId ?? s?.tenantId
       if (!tid) throw new Error('Tenant ID required for tenant software library item')
       return apiFetch<void>(
@@ -788,6 +834,36 @@ export const api = {
     apiFetch<void>(`/api/v1/admin/tenants/${tenantId}/software-library/items/${itemId}`, {
       method: 'DELETE'
     }),
+
+  listSoftwareLibraryV2: (params: Record<string, any> = {}) =>
+    apiFetch<SoftwareLibraryListResponse>(`/api/v1/admin/software-library${buildQueryString(params)}`),
+  getSoftwareLibraryItemV2: (itemId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/${itemId}`),
+  listSoftwareLibraryVersions: (itemId: string) =>
+    apiFetch<SoftwareLibraryVersionsListResponse>(`/api/v1/admin/software-library/${itemId}/versions`),
+  getSoftwareLibraryVersion: (versionId: string) =>
+    apiFetch<SoftwareLibraryVersionResponse>(`/api/v1/admin/software-library/versions/${versionId}`),
+  createSoftwareLibraryVersion: (itemId: string, payload: { definition_json: Record<string, unknown>; message?: string }) =>
+    apiFetch<SoftwareLibraryVersionResponse>(`/api/v1/admin/software-library/${itemId}/versions`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  publishSoftwareLibraryVersion: (versionId: string) =>
+    apiFetch<{ version: SoftwareLibraryVersionSummary; item: SoftwareLibraryItemDetail }>(`/api/v1/admin/software-library/versions/${versionId}/publish`, { method: 'POST' }),
+  setSoftwareLibraryLatestVersion: (itemId: string, versionId: string) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/${itemId}/set-latest`, {
+      method: 'POST',
+      body: JSON.stringify({ version_id: versionId })
+    }),
+  cloneGlobalSoftwareLibraryItem: (itemId: string, payload: { new_name?: string; notes?: string } = {}) =>
+    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/${itemId}/clone`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  rebaseSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<SoftwareLibraryVersionResponse>(`/api/v1/admin/software-library/${itemId}/rebase`, { method: 'POST' }),
+  whereUsedSoftwareLibraryItem: (itemId: string) =>
+    apiFetch<SoftwareWhereUsedResponse>(`/api/v1/admin/software-library/${itemId}/where-used`),
 
   // Script Library (tenant-scoped by default; global scope may require superadmin)
   listScriptLibraryItems: (params: Record<string, any> = {}) =>

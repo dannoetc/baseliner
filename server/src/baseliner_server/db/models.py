@@ -129,7 +129,20 @@ class DeviceGroupMembershipMode(str, enum.Enum):
 
 class SoftwareLibraryScope(str, enum.Enum):
     global_ = "global"
-    tenant = "tenant"
+    local = "local"
+    tenant = "tenant"  # legacy alias
+
+
+class SoftwareLibrarySupportTier(str, enum.Enum):
+    supported = "supported"
+    community = "community"
+    local = "local"
+
+
+class SoftwareVersionStatus(str, enum.Enum):
+    draft = "draft"
+    published = "published"
+    deprecated = "deprecated"
 
 
 class ScriptLibraryScope(str, enum.Enum):
@@ -994,7 +1007,7 @@ class SoftwareLibraryItem(Base):
             values_callable=lambda x: [e.value for e in x],
         ),
         nullable=False,
-        default=SoftwareLibraryScope.tenant,
+        default=SoftwareLibraryScope.local,
     )
 
     tenant_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -1009,6 +1022,22 @@ class SoftwareLibraryItem(Base):
     publisher: Mapped[str | None] = mapped_column(String(200), nullable=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    support_tier: Mapped[SoftwareLibrarySupportTier] = mapped_column(
+        Enum(SoftwareLibrarySupportTier, name="softwarelibrarysupporttier"),
+        nullable=False,
+        default=SoftwareLibrarySupportTier.local,
+    )
+    origin_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("software_library_items.id", ondelete="SET NULL"), nullable=True
+    )
+    origin_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("software_library_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    latest_published_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("software_library_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    deprecated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    deprecated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     source_type: Mapped[SoftwareSourceType] = mapped_column(
         Enum(SoftwareSourceType, name="softwaresourcetype"),
@@ -1050,13 +1079,63 @@ class SoftwareLibraryItem(Base):
 
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
+    latest_published_version: Mapped["SoftwareLibraryVersion | None"] = relationship(
+        "SoftwareLibraryVersion",
+        foreign_keys=[latest_published_version_id],
+        post_update=True,
+    )
+    origin_version: Mapped["SoftwareLibraryVersion | None"] = relationship(
+        "SoftwareLibraryVersion", foreign_keys=[origin_version_id], post_update=True
+    )
+    versions: Mapped[list["SoftwareLibraryVersion"]] = relationship(
+        "SoftwareLibraryVersion",
+        back_populates="software_item",
+        cascade="all, delete-orphan",
+        foreign_keys="SoftwareLibraryVersion.software_item_id",
+    )
+
     __table_args__ = (
+        CheckConstraint(
+            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'local' AND tenant_id IS NOT NULL) OR (scope='tenant' AND tenant_id IS NOT NULL))",
+            name="ck_software_library_items_scope_tenant",
+        ),
         Index("ix_software_library_items_scope", "scope"),
         Index("ix_software_library_items_tenant_id", "tenant_id"),
         Index("ix_software_library_items_source_type", "source_type"),
         Index("ix_software_library_items_name", "name"),
         Index("ix_software_library_items_pre_install_script_id", "pre_install_script_id"),
         Index("ix_software_library_items_post_install_script_id", "post_install_script_id"),
+    )
+
+
+class SoftwareLibraryVersion(Base):
+    __tablename__ = "software_library_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    software_item_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("software_library_items.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    status: Mapped[SoftwareVersionStatus] = mapped_column(
+        Enum(SoftwareVersionStatus, name="softwareversionstatus"),
+        nullable=False,
+        default=SoftwareVersionStatus.draft,
+    )
+    schema_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    definition_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    definition_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    message: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    software_item: Mapped[SoftwareLibraryItem] = relationship(
+        back_populates="versions", foreign_keys=[software_item_id]
+    )
+
+    __table_args__ = (
+        Index("ix_software_library_versions_item_id", "software_item_id"),
+        Index("ix_software_library_versions_status", "status"),
     )
 
 

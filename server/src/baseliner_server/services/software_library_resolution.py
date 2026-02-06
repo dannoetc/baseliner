@@ -1,17 +1,68 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from typing import Any, cast
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
-from baseliner_server.db.models import SoftwareLibraryItem, SoftwareLibraryScope, SoftwareSourceType
+from baseliner_server.db.models import (
+    SoftwareLibraryItem,
+    SoftwareLibraryScope,
+    SoftwareLibraryVersion,
+    SoftwareSourceType,
+    SoftwareVersionStatus,
+)
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
+
+
+def canonicalize_definition(definition: dict[str, Any]) -> str:
+    return json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def definition_sha256(definition: dict[str, Any]) -> str:
+    return hashlib.sha256(canonicalize_definition(definition).encode("utf-8")).hexdigest()
+
+
+def item_to_definition(item: SoftwareLibraryItem) -> dict[str, Any]:
+    if item.source_type == SoftwareSourceType.winget:
+        version_mode = "exact" if item.winget_version else "latest"
+        return {
+            "install_method": "winget",
+            "winget": {
+                "package_id": item.winget_id,
+                "source": item.winget_source,
+                "desired_version_mode": version_mode,
+                "desired_version": item.winget_version,
+                "install_scope": "machine",
+                "extra_install_args": None,
+                "allow_prerelease": False,
+            },
+            "detection": {"mode": "winget", "expected_package_id": item.winget_id},
+            "remediation": {"auto_update": True, "allow_downgrade": False},
+            "scripts": {
+                "pre_install_script_id": str(item.pre_install_script_id)
+                if item.pre_install_script_id
+                else None,
+                "post_install_script_id": str(item.post_install_script_id)
+                if item.post_install_script_id
+                else None,
+            },
+        }
+    return {
+        "install_method": "powershell",
+        "powershell": {
+            "detect_script": item.detect_script,
+            "install_script": item.ps_script,
+            "uninstall_script": item.ps_uninstall_script,
+        },
+        "remediation": {"auto_update": True},
+    }
 
 
 def _sha256(text: str) -> str:
@@ -19,11 +70,6 @@ def _sha256(text: str) -> str:
 
 
 def _raw_session(db: Any) -> Session:
-    """Return an unscoped SQLAlchemy Session.
-
-    TenantScopedSession automatically scopes SELECTs by tenant_id. Software library
-    lookups must bypass that so global (tenant_id=NULL) items remain visible.
-    """
     raw = getattr(db, "db", None)
     if raw is not None and hasattr(raw, "scalar") and hasattr(raw, "execute"):
         return cast(Session, raw)
@@ -33,22 +79,15 @@ def _raw_session(db: Any) -> Session:
 def resolve_visible_software_library_item(
     db: Any, *, tenant_id: uuid.UUID, item_id: uuid.UUID
 ) -> SoftwareLibraryItem | None:
-    """Resolve a software library item visible to a given tenant.
-
-    Visibility rules:
-      - global items are visible to all tenants
-      - tenant items are only visible to their tenant
-
-    Inactive items are not considered visible.
-    """
-
     stmt = select(SoftwareLibraryItem).where(
         SoftwareLibraryItem.id == item_id,
         SoftwareLibraryItem.active.is_(True),
         or_(
             SoftwareLibraryItem.scope == SoftwareLibraryScope.global_,
             and_(
-                SoftwareLibraryItem.scope == SoftwareLibraryScope.tenant,
+                SoftwareLibraryItem.scope.in_(
+                    [SoftwareLibraryScope.local, SoftwareLibraryScope.tenant]
+                ),
                 SoftwareLibraryItem.tenant_id == tenant_id,
             ),
         ),
@@ -57,18 +96,52 @@ def resolve_visible_software_library_item(
     return session.scalar(stmt)
 
 
+def resolved_software_definition(
+    db: Any,
+    *,
+    item: SoftwareLibraryItem,
+    version_ref: str | None = None,
+) -> tuple[dict[str, Any], str, str]:
+    session = _raw_session(db)
+    version: SoftwareLibraryVersion | None = None
+    if version_ref and version_ref != "latest":
+        try:
+            version_id = uuid.UUID(str(version_ref))
+        except Exception as exc:
+            raise ValueError("invalid version_ref") from exc
+        version = session.get(SoftwareLibraryVersion, version_id)
+        if version is None or version.software_item_id != item.id:
+            raise ValueError("software version not found")
+        if version.status != SoftwareVersionStatus.published:
+            raise ValueError("software version must be published")
+    else:
+        version = item.latest_published_version
+
+    if version is not None:
+        return version.definition_json, version.definition_sha256, str(version.id)
+
+    definition = item_to_definition(item)
+    return definition, definition_sha256(definition), str(item.id)
+
+
+def latest_published_version_for_software(
+    db: Any, item_id: uuid.UUID
+) -> SoftwareLibraryVersion | None:
+    session = _raw_session(db)
+    return session.scalar(
+        select(SoftwareLibraryVersion)
+        .where(
+            SoftwareLibraryVersion.software_item_id == item_id,
+            SoftwareLibraryVersion.status == SoftwareVersionStatus.published,
+        )
+        .order_by(SoftwareLibraryVersion.created_at.desc())
+        .limit(1)
+    )
+
+
 def validate_policy_software_library_refs(
     db: Any, *, tenant_id: uuid.UUID, document: dict[str, Any]
 ) -> tuple[list[dict[str, str]], list[str]]:
-    """Validate software.library_item resources in a policy document.
-
-    Returns:
-      - errors: list of {path, message}
-      - warnings: list of warning strings
-
-    This is intentionally offline and safe (no execution / no network).
-    """
-
     errors: list[dict[str, str]] = []
     warnings: list[str] = []
 
@@ -106,6 +179,13 @@ def validate_policy_software_library_refs(
             )
             continue
 
+        version_ref = res.get("version_ref")
+        if isinstance(version_ref, str) and version_ref.strip() and version_ref != "latest":
+            try:
+                resolved_software_definition(db, item=item, version_ref=version_ref)
+            except ValueError as exc:
+                errors.append({"path": f"{path_prefix}.version_ref", "message": str(exc)})
+
         ensure = str(res.get("ensure") or "present").strip().lower()
         if ensure not in ("present", "absent"):
             errors.append(
@@ -142,8 +222,10 @@ def validate_policy_software_library_refs(
                     )
                 if not item.detect_script:
                     warnings.append(
-                        f"{path_prefix}: powershell software library item has no detect_script; compilation will use a default"  # noqa: E501
+                        f"{path_prefix}: powershell software library item has no detect_script; compilation will use a default"
                     )
+            if item.latest_published_version is None:
+                warnings.append(f"{path_prefix}: powershell item has no published version")
 
     return errors, warnings
 
@@ -151,16 +233,6 @@ def validate_policy_software_library_refs(
 def expand_software_library_resource(
     db: Any, *, tenant_id: uuid.UUID, resource: dict[str, Any]
 ) -> tuple[list[dict[str, Any]], dict[str, Any] | None, list[str]]:
-    """Expand a single resource.
-
-    If resource is not a software.library_item, returns it unchanged.
-
-    Returns:
-      - expanded_resources
-      - expansion_meta (or None)
-      - errors (strings)
-    """
-
     rtype = str(resource.get("type") or "").strip().lower()
     if rtype != "software.library_item":
         return [resource], None, []
@@ -178,12 +250,27 @@ def expand_software_library_resource(
     if item is None:
         return [resource], None, ["software library item not found (or not visible/active)"]
 
+    version_ref = resource.get("version_ref")
+    version_ref_norm = (
+        version_ref if isinstance(version_ref, str) and version_ref.strip() else "latest"
+    )
+    try:
+        definition, definition_hash, software_version_id = resolved_software_definition(
+            db, item=item, version_ref=version_ref_norm
+        )
+    except ValueError as exc:
+        return [resource], None, [str(exc)]
+
     ensure = str(resource.get("ensure") or "present").strip().lower()
     if ensure not in ("present", "absent"):
         ensure = "present"
 
     if item.source_type == SoftwareSourceType.winget:
-        pkg_id = (item.winget_id or "").strip()
+        winget = definition.get("winget") if isinstance(definition, dict) else None
+        winget = winget if isinstance(winget, dict) else {}
+        pkg_id = str(winget.get("package_id") or item.winget_id or "").strip()
+        desired_mode = str(winget.get("desired_version_mode") or "latest")
+        desired_version = winget.get("desired_version")
         expansion_errors: list[str] = []
 
         def _script_ref(script_id: uuid.UUID | None, kind: str) -> dict[str, str] | None:
@@ -212,19 +299,40 @@ def expand_software_library_resource(
             "name": item.name,
             "package_id": pkg_id,
             "ensure": ensure,
+            "software_item_id": str(item.id),
+            "software_version_id": software_version_id,
+            "definition_sha256": definition_hash,
+            "software_scope": item.scope.value,
         }
-        if item.winget_source:
-            expanded["source"] = item.winget_source
+        source = winget.get("source") or item.winget_source
+        if isinstance(source, str) and source.strip():
+            expanded["source"] = source.strip()
 
-        # Allow per-resource override of version (while still permitting item-level pinning).
         version_override = resource.get("version")
         if isinstance(version_override, str) and version_override.strip():
             expanded["version"] = version_override.strip()
+        elif (
+            desired_mode == "exact" and isinstance(desired_version, str) and desired_version.strip()
+        ):
+            expanded["version"] = desired_version.strip()
         elif item.winget_version:
             expanded["version"] = item.winget_version
 
-        pre_ref = _script_ref(item.pre_install_script_id, "pre_install")
-        post_ref = _script_ref(item.post_install_script_id, "post_install")
+        scripts = definition.get("scripts") if isinstance(definition, dict) else None
+        scripts = scripts if isinstance(scripts, dict) else {}
+        pre_id = scripts.get("pre_install_script_id") or item.pre_install_script_id
+        post_id = scripts.get("post_install_script_id") or item.post_install_script_id
+        try:
+            pre_uuid = uuid.UUID(str(pre_id)) if pre_id else None
+        except Exception:
+            pre_uuid = None
+        try:
+            post_uuid = uuid.UUID(str(post_id)) if post_id else None
+        except Exception:
+            post_uuid = None
+
+        pre_ref = _script_ref(pre_uuid, "pre_install")
+        post_ref = _script_ref(post_uuid, "post_install")
         if pre_ref:
             expanded["pre_install_ref"] = pre_ref
         if post_ref:
@@ -239,18 +347,15 @@ def expand_software_library_resource(
                 "source_type": item.source_type.value,
                 "name": item.name,
                 "winget_id": item.winget_id,
+                "software_version_id": software_version_id,
+                "definition_sha256": definition_hash,
             },
         }
         if expansion_errors:
             return [resource], None, expansion_errors
         return [expanded], meta, []
 
-    # PowerShell: compile into a standard script.powershell resource, but do not inline scripts.
-    # The agent will fetch scripts on-demand using device auth.
     timeout = item.install_timeout_seconds or 600
-
-    # Deterministic integrity: embed expected digests in the policy so the agent
-    # can verify fetched script bodies.
     detect_script = item.detect_script or "exit 1"
     install_script = (item.ps_script or "").strip()
     uninstall_script = (item.ps_uninstall_script or "").strip()
@@ -262,6 +367,10 @@ def expand_software_library_resource(
         "timeout_seconds": timeout,
         "detect_ref": {"id": str(item.id), "kind": "detect", "sha256": _sha256(detect_script)},
         "ensure": ensure,
+        "software_item_id": str(item.id),
+        "software_version_id": software_version_id,
+        "definition_sha256": definition_hash,
+        "software_scope": item.scope.value,
     }
 
     if ensure == "absent":
@@ -292,6 +401,8 @@ def expand_software_library_resource(
             "scope": item.scope.value,
             "source_type": item.source_type.value,
             "name": item.name,
+            "software_version_id": software_version_id,
+            "definition_sha256": definition_hash,
         },
     }
     return [expanded_ps], meta, []
