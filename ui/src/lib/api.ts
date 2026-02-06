@@ -835,10 +835,52 @@ export const api = {
       method: 'DELETE'
     }),
 
-  listSoftwareLibraryV2: (params: Record<string, any> = {}) =>
-    apiFetch<SoftwareLibraryListResponse>(`/api/v1/admin/software-library${buildQueryString(params)}`),
-  getSoftwareLibraryItemV2: (itemId: string) =>
-    apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/${itemId}`),
+  listSoftwareLibraryV2: async (params: Record<string, any> = {}) => {
+    try {
+      return await apiFetch<SoftwareLibraryListResponse>(`/api/v1/admin/software-library${buildQueryString(params)}`)
+    } catch (err) {
+      const apiErr = err as ApiError
+      if (apiErr?.status !== 404) throw err
+
+      const scope = String(params.scope || 'all').toLowerCase()
+      const legacyParams = {
+        q: params.search,
+        include_inactive: params.include_inactive,
+        limit: params.limit,
+        offset: params.offset
+      }
+      if (scope === 'global') {
+        return api.listGlobalSoftwareLibrary(legacyParams)
+      }
+      if (scope === 'local') {
+        const local = await api.listTenantSoftwareLibrary(legacyParams)
+        return { ...local, items: (local.items || []).map((it) => ({ ...it, scope: it.scope || 'local' })) }
+      }
+      const [globalItems, localItems] = await Promise.all([
+        api.listGlobalSoftwareLibrary(legacyParams),
+        api.listTenantSoftwareLibrary(legacyParams).catch(() => ({ items: [] as SoftwareLibraryListItem[] }))
+      ])
+      return {
+        items: [
+          ...(globalItems.items || []).map((it) => ({ ...it, scope: it.scope || 'global' })),
+          ...(localItems.items || []).map((it) => ({ ...it, scope: it.scope || 'local' }))
+        ]
+      }
+    }
+  },
+  getSoftwareLibraryItemV2: async (itemId: string) => {
+    try {
+      return await apiFetch<SoftwareLibraryItemResponse>(`/api/v1/admin/software-library/${itemId}`)
+    } catch (err) {
+      const apiErr = err as ApiError
+      if (apiErr?.status !== 404) throw err
+      try {
+        return await api.getSoftwareLibraryItem({ id: itemId, scope: 'local' })
+      } catch {
+        return api.getSoftwareLibraryItem({ id: itemId, scope: 'global' })
+      }
+    }
+  },
   listSoftwareLibraryVersions: (itemId: string) =>
     apiFetch<SoftwareLibraryVersionsListResponse>(`/api/v1/admin/software-library/${itemId}/versions`),
   getSoftwareLibraryVersion: (versionId: string) =>

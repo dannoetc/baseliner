@@ -3367,6 +3367,184 @@ def create_software_library_item_v2(
     return SoftwareLibraryItemResponse(item=_software_item_detail(row))
 
 
+def _assert_software_visibility(row: SoftwareLibraryItem, tenant: TenantContext) -> None:
+    if row.scope == SoftwareLibraryScope.global_:
+        return
+    if row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Not found")
+
+
+def _software_where_used(
+    db: Session, tenant_id: uuid.UUID, item_id: uuid.UUID
+) -> list[SoftwareWhereUsedPolicyRef]:
+    refs: list[SoftwareWhereUsedPolicyRef] = []
+    policies = db.scalars(select(Policy).where(Policy.tenant_id == tenant_id)).all()
+    for pol in policies:
+        doc = pol.document or {}
+        resources = doc.get("resources") if isinstance(doc, dict) else None
+        if not isinstance(resources, list):
+            continue
+        for res in resources:
+            if (
+                not isinstance(res, dict)
+                or str(res.get("type") or "").lower() != "software.library_item"
+            ):
+                continue
+            rid = str(res.get("id") or "")
+            if rid != str(item_id):
+                continue
+            vref = res.get("version_ref")
+            pinned = isinstance(vref, str) and vref and vref != "latest"
+            refs.append(
+                SoftwareWhereUsedPolicyRef(
+                    policy_id=str(pol.id),
+                    policy_name=pol.name,
+                    reference_type="pinned" if pinned else "latest",
+                    referenced_version_id=vref if pinned else None,
+                )
+            )
+    return refs
+
+
+@router.get("/admin/software-library", response_model=SoftwareLibraryItemsListResponse)
+def list_software_library_items_v2(
+    scope: str = Query(default="all"),
+    search: str | None = None,
+    include_inactive: bool = False,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemsListResponse:
+    stmt = select(SoftwareLibraryItem).options(
+        selectinload(SoftwareLibraryItem.latest_published_version),
+        selectinload(SoftwareLibraryItem.origin_version),
+    )
+    if scope == "global":
+        stmt = stmt.where(SoftwareLibraryItem.scope == SoftwareLibraryScope.global_)
+    elif scope == "local":
+        stmt = stmt.where(
+            SoftwareLibraryItem.scope.in_([SoftwareLibraryScope.local, SoftwareLibraryScope.local]),
+            SoftwareLibraryItem.tenant_id == tenant.id,
+        )
+    else:
+        stmt = stmt.where(
+            or_(
+                SoftwareLibraryItem.scope == SoftwareLibraryScope.global_,
+                and_(
+                    SoftwareLibraryItem.scope.in_(
+                        [SoftwareLibraryScope.local, SoftwareLibraryScope.local]
+                    ),
+                    SoftwareLibraryItem.tenant_id == tenant.id,
+                ),
+            )
+        )
+    if search:
+        stmt = stmt.where(SoftwareLibraryItem.name.ilike(f"%{search}%"))
+    if not include_inactive:
+        stmt = stmt.where(SoftwareLibraryItem.active.is_(True))
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = db.scalars(
+        stmt.order_by(SoftwareLibraryItem.name.asc()).offset(offset).limit(limit)
+    ).all()
+    return SoftwareLibraryItemsListResponse(
+        items=[_software_item_summary(r) for r in rows],
+        total=int(total),
+        limit=int(limit),
+        offset=int(offset),
+    )
+
+
+@router.get("/admin/software-library/{item_id}", response_model=SoftwareLibraryItemResponse)
+def get_software_library_item_v2(
+    item_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    row = db.get(SoftwareLibraryItem, item_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    _assert_software_visibility(row, tenant)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
+@router.post("/admin/software-library", response_model=SoftwareLibraryItemResponse)
+def create_software_library_item_v2(
+    payload: UpsertSoftwareLibraryItemRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin),
+    admin_actor: str = Depends(require_admin_actor),
+    db: Session = Depends(get_db),
+) -> SoftwareLibraryItemResponse:
+    data, result = _validate_and_normalize_payload(
+        payload,
+        db=db,
+        tenant_id=tenant.id,
+        scope=SoftwareLibraryScope.local,
+    )
+    if not result.ok:
+        raise HTTPException(
+            status_code=422, detail={"errors": result.errors, "warnings": result.warnings}
+        )
+
+    scope = (payload.scope or "local").lower()
+    scope_enum = SoftwareLibraryScope.global_ if scope == "global" else SoftwareLibraryScope.local
+    if scope_enum == SoftwareLibraryScope.global_ and not tenant.is_superadmin:
+        raise HTTPException(status_code=403, detail="global scope requires superadmin")
+
+    row = SoftwareLibraryItem(
+        id=uuid.uuid4(),
+        scope=scope_enum,
+        tenant_id=None if scope_enum == SoftwareLibraryScope.global_ else tenant.id,
+        name=data["name"],
+        publisher=data["publisher"],
+        description=data["description"],
+        category=data["category"],
+        source_type=SoftwareSourceType(data["source_type"]),
+        winget_id=data["winget_id"],
+        winget_source=data["winget_source"],
+        winget_version=data["winget_version"],
+        ps_script=data["ps_script"],
+        ps_uninstall_script=data["ps_uninstall_script"],
+        detect_script=data["detect_script"],
+        install_timeout_seconds=data["install_timeout_seconds"],
+        pre_install_script_id=data.get("pre_install_script_id"),
+        post_install_script_id=data.get("post_install_script_id"),
+        active=data["active"],
+        support_tier=SoftwareLibrarySupportTier.local
+        if scope_enum != SoftwareLibraryScope.global_
+        else SoftwareLibrarySupportTier.supported,
+        created_at=utcnow(),
+        updated_at=utcnow(),
+        created_by_actor_type="admin",
+        created_by_actor_id=admin_actor,
+    )
+    db.add(row)
+    db.flush()
+
+    definition = item_to_definition(row)
+    v = SoftwareLibraryVersion(
+        id=uuid.uuid4(),
+        software_item_id=row.id,
+        created_at=utcnow(),
+        created_by=admin_actor,
+        status=SoftwareVersionStatus.published,
+        schema_version=1,
+        definition_json=definition,
+        definition_sha256=definition_sha256(definition),
+        message=payload.message or "Initial version",
+    )
+    db.add(v)
+    db.flush()
+    row.latest_published_version_id = v.id
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return SoftwareLibraryItemResponse(item=_software_item_detail(row))
+
+
 @router.get(
     "/admin/software-library/{item_id}/versions", response_model=SoftwareLibraryVersionsListResponse
 )
