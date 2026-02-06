@@ -88,6 +88,16 @@ class Settings(BaseSettings):
     evidence_log_limit: int = 200
     evidence_log_message_bytes: int = 4000
 
+    # --- Global feed sync ---
+    feed_base_url: str = Field(
+        default="https://feed.baseliner.online/feed/v1", alias="FEED_BASE_URL"
+    )
+    feed_channel: str = Field(default="stable", alias="FEED_CHANNEL")
+    feed_public_key: str | None = Field(default=None, alias="FEED_PUBLIC_KEY")
+    feed_sync_interval_seconds: int = Field(default=3600, alias="FEED_SYNC_INTERVAL_SECONDS")
+    feed_freeze: bool = Field(default=False, alias="FEED_FREEZE")
+    feed_data_dir: str = Field(default="feed_data", alias="FEED_DATA_DIR")
+
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
     oidc_required_for_admin: bool = False

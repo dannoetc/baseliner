@@ -11,12 +11,14 @@ SoftwareScope = Literal["global", "local", "tenant"]
 SoftwareSupportTier = Literal["supported", "community", "local"]
 SoftwareSourceType = Literal["winget", "powershell"]
 SoftwareVersionStatus = Literal["draft", "published", "deprecated"]
+FeedChannel = Literal["stable", "beta"]
 
 
 class SoftwareLibraryVersionSummary(BaseModel):
     id: str
     software_item_id: str
     status: SoftwareVersionStatus
+    feed_channel: FeedChannel = "stable"
     schema_version: int
     definition_sha256: str
     message: str | None = None
@@ -108,6 +110,7 @@ class UpsertSoftwareLibraryItemRequest(BaseModel):
 class SoftwareVersionCreateRequest(BaseModel):
     definition_json: dict[str, Any]
     message: str | None = None
+    feed_channel: FeedChannel = "stable"
 
 
 class SoftwareLibraryCloneRequest(BaseModel):
