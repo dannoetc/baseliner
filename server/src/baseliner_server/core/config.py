@@ -7,6 +7,7 @@ class Settings(BaseSettings):
 
     # Defaults keep test/development environments bootable without env vars.
     # Production deployments should override these via environment variables.
+    env: str = Field(default="dev", alias="ENV")
     database_url: str = "sqlite:///./baseliner.db"
     baseliner_token_pepper: str = "insecure-test-pepper"
     baseliner_admin_key: str = "test-admin-key"
@@ -123,6 +124,37 @@ def _validate_settings(s: Settings) -> None:
         if not (s.oidc_issuer or s.oidc_discovery_url):
             raise RuntimeError(
                 "OIDC is enabled but neither OIDC_ISSUER nor OIDC_DISCOVERY_URL is set."
+            )
+
+    env_value = s.env.lower()
+    is_prod = env_value not in {"dev", "development", "test", "ci", "local"}
+    if is_prod:
+        insecure_values = {
+            "",
+            "change-me-too",
+            "change-me-to-a-long-random-string",
+            "insecure-test-pepper",
+            "insecure-service-key-pepper",
+            "test-admin-key",
+            "insecure-test-session-secret",
+        }
+        if s.database_url.startswith("sqlite"):
+            raise RuntimeError(
+                "Production deployments must configure DATABASE_URL (sqlite is not allowed)."
+            )
+        if s.baseliner_admin_key in insecure_values:
+            raise RuntimeError("BASELINER_ADMIN_KEY is unset or insecure. Set a strong admin key.")
+        if s.baseliner_token_pepper in insecure_values:
+            raise RuntimeError(
+                "BASELINER_TOKEN_PEPPER is unset or insecure. Set a strong random value."
+            )
+        if s.service_api_key_pepper in insecure_values:
+            raise RuntimeError(
+                "SERVICE_API_KEY_PEPPER is unset or insecure. Set a strong random value."
+            )
+        if s.session_secret_key in insecure_values:
+            raise RuntimeError(
+                "BASELINER_SESSION_SECRET is unset or insecure. Set a strong random value."
             )
 
 
