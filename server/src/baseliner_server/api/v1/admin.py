@@ -3187,6 +3187,7 @@ def validate_tenant_software_library_item(
 # Software Library (versioned GLOBAL/LOCAL)
 # ---------------------------------------------------------------------------
 
+# NOTE: legacy /api/v1/script-library routes were removed in favor of /api/v1/admin/script-library.
 
 def _assert_software_visibility(row: SoftwareLibraryItem, tenant: TenantContext) -> None:
     if row.scope == SoftwareLibraryScope.global_:
