@@ -1,0 +1,859 @@
+from __future__ import annotations
+
+import uuid
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
+from sqlalchemy import desc, func, or_, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+from starlette.requests import Request
+
+from baseliner_server.api.deps import (
+    _enforce_tenant_active,
+    _get_tenant,
+    get_admin_tenant_context,
+    get_db,
+    get_principal,
+    get_scoped_session,
+    require_admin,
+    require_admin_actor,
+    require_admin_scope,
+)
+from baseliner_server.core.policy_validation import (
+    PolicyDocValidationError,
+    validate_and_normalize_document,
+)
+from baseliner_server.core.principals import AdminPrincipal, ServiceKeyPrincipal, UserPrincipal
+from baseliner_server.core.rbac import assert_tenant_admin_or_owner
+from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
+from baseliner_server.core.time import utcnow
+from baseliner_server.db.models import (
+    AdminKey,
+    AdminScope,
+    AssignmentMode,
+    Device,
+    DeviceGroup,
+    DeviceStatus,
+    Policy,
+    PolicyAssignment,
+)
+from baseliner_server.schemas.admin import (
+    AssignPolicyRequest,
+    AssignPolicyResponse,
+    ClearAssignmentsResponse,
+    DeviceAssignmentsResponse,
+    GroupPolicyAssignmentOut,
+    PolicyAssignmentOut,
+    PolicyAssignTargetRequest,
+    PolicyAssignTargetResponse,
+    RemoveAssignmentResponse,
+    UpsertGroupPolicyAssignmentRequest,
+)
+from baseliner_server.schemas.policy_admin import (
+    PoliciesListResponse,
+    PolicyDetailResponse,
+    PolicySummary,
+    UpsertPolicyRequest,
+    UpsertPolicyResponse,
+)
+from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.script_library import validate_policy_script_library_refs
+
+from ._common import (
+    _admin_scope_for_principal,
+    _device_group_memberships,
+    _get_device_group_or_404,
+    _get_policy_or_404,
+    _get_tenant_or_404,
+    _invalidate_device_policies,
+    _ordered_device_assignments,
+    _status,
+)
+
+router = APIRouter(tags=["admin"])
+
+
+@router.post(
+    "/admin/assign-policy",
+    response_model=AssignPolicyResponse,
+)
+def assign_policy(
+    request: Request,
+    payload: AssignPolicyRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> AssignPolicyResponse:
+    device = db.scalar(
+        select(Device).where(Device.id == payload.device_id, Device.tenant_id == tenant.id)
+    )
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    if device.status != DeviceStatus.active:
+        raise HTTPException(status_code=409, detail="Device is deactivated")
+
+    policy = db.scalar(
+        select(Policy).where(Policy.name == payload.policy_name, Policy.tenant_id == tenant.id)
+    )
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    mode = (
+        AssignmentMode.enforce
+        if (payload.mode or "").lower() == "enforce"
+        else AssignmentMode.audit
+    )
+
+    existing = db.scalar(
+        select(PolicyAssignment).where(
+            PolicyAssignment.device_id == device.id,
+            PolicyAssignment.policy_id == policy.id,
+            PolicyAssignment.tenant_id == tenant.id,
+        )
+    )
+
+    created = False
+    if existing:
+        existing.mode = mode
+        existing.priority = payload.priority
+        db.add(existing)
+    else:
+        created = True
+        db.add(
+            PolicyAssignment(
+                tenant_id=tenant.id,
+                device_id=device.id,
+                policy_id=policy.id,
+                mode=mode,
+                priority=payload.priority,
+            )
+        )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="assignment.set",
+        target_type="device",
+        target_id=str(device.id),
+        data={
+            "policy_id": str(policy.id),
+            "policy_name": policy.name,
+            "mode": _status(mode) or str(mode),
+            "priority": int(payload.priority),
+            "created": created,
+        },
+    )
+
+    db.commit()
+    return AssignPolicyResponse(ok=True)
+
+
+@router.post(
+    "/admin/assign-policy-target",
+    response_model=PolicyAssignTargetResponse,
+    tags=["admin"],
+)
+def assign_policy_target(
+    request: Request,
+    data: PolicyAssignTargetRequest,
+    db: Session = Depends(get_db),
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+) -> PolicyAssignTargetResponse:
+    """
+    Legacy admin endpoint to assign a policy to either a device (device_key) or a group (group_id).
+    Uses a tenant-scoped session so all queries are tenant-limited.
+    """
+
+    # Determine tenant deterministically.
+    # Older versions expected `principal.tenant_id`, but newer AdminPrincipal no longer has it.
+    principal_key = getattr(principal, "admin_key", None)
+    principal_scope = getattr(principal_key, "scope", None)
+    # Be resilient to older/newer representations of scope (string vs enum).
+    scope_str = str(principal_scope or "").lower()
+    is_superadmin = (principal_scope == AdminScope.superadmin) or scope_str.endswith("superadmin")
+
+    tenant_id = getattr(principal, "tenant_id", None)
+    if tenant_id is None:
+        tenant_id = getattr(principal_key, "tenant_id", None)
+    # Superadmins can target any tenant; honor the request payload.
+    if is_superadmin:
+        tenant_id = data.tenant_id
+    # Fall back to request payload (schema requires tenant_id)
+    tenant_id = tenant_id or data.tenant_id
+
+    tenant_row = _get_tenant(db, tenant_id)
+
+    # Tenant-admin keys are pinned to their tenant; superadmin may manage other tenants.
+    if not is_superadmin and data.tenant_id != tenant_row.id:
+        raise HTTPException(status_code=400, detail="tenant_id must match your tenant")
+
+    admin_scope = _admin_scope_for_principal(principal)
+    _enforce_tenant_active(tenant_row, admin_scope=admin_scope)
+
+    # Build tenant context and tenant-scoped session and attach to request.state
+    tenant_ctx = TenantContext(id=tenant_row.id, admin_scope=admin_scope)
+    scoped_db = TenantScopedSession(db=db, tenant=tenant_ctx)
+    request.state.tenant_context = tenant_ctx
+    request.state.scoped_session = scoped_db
+
+    # RBAC: ensure caller may administer this tenant
+    assert_tenant_admin_or_owner(principal, tenant_row.id)
+
+    # Resolve policy by name within the tenant
+    policy = scoped_db.scalar(select(Policy).where(Policy.name == data.policy_name))
+    if not policy:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Policy not found")
+
+    created = False
+    target_type = None
+    target_id = None
+
+    # If device_key provided -> device assignment path
+    if data.device_key:
+        device = scoped_db.scalar(
+            select(Device).where(
+                Device.device_key == data.device_key,
+                Device.tenant_id == tenant_row.id,
+                Device.status == DeviceStatus.active,
+            )
+        )
+        if not device:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+
+        target_type = "device"
+        target_id = device.id
+        existing = scoped_db.scalar(
+            select(PolicyAssignment).where(
+                PolicyAssignment.policy_id == policy.id, PolicyAssignment.device_id == device.id
+            )
+        )
+        if existing:
+            assignment = existing
+            created = False
+        else:
+            assignment = PolicyAssignment(
+                tenant_id=tenant_row.id,
+                policy_id=policy.id,
+                device_id=device.id,
+                group_id=None,
+                priority=data.priority,
+                mode=data.mode,
+                active=bool(data.active),
+            )
+            scoped_db.add(assignment)
+            scoped_db.flush()
+            created = True
+
+        target_type = "device"
+        target_id = str(device.id)
+
+    # Otherwise group assignment path (schema enforces one-of)
+    else:
+        group = _get_device_group_or_404(db, tenant_row, data.group_id)
+        target_type = "device_group"
+        target_id = group.id
+        existing = scoped_db.scalar(
+            select(PolicyAssignment).where(
+                PolicyAssignment.policy_id == policy.id, PolicyAssignment.group_id == group.id
+            )
+        )
+        if existing:
+            assignment = existing
+            created = False
+        else:
+            assignment = PolicyAssignment(
+                tenant_id=tenant_row.id,
+                policy_id=policy.id,
+                device_id=None,
+                group_id=group.id,
+                priority=data.priority,
+                mode=data.mode,
+                active=bool(data.active),
+            )
+            scoped_db.add(assignment)
+            scoped_db.flush()
+            created = True
+
+        target_type = "device_group"
+        target_id = str(group.id)
+
+    # Emit audit (best-effort)
+    try:
+        if isinstance(principal, AdminPrincipal):
+            if principal.admin_key:
+                actor_id = principal.admin_key.id
+            else:
+                # OIDC superadmin
+                actor_id = principal.user_id
+        elif isinstance(principal, UserPrincipal):
+            actor_id = getattr(principal, "user_id", None)
+        elif isinstance(principal, ServiceKeyPrincipal):
+            actor_id = getattr(principal.key, "id", None)
+        else:
+            actor_id = None
+
+        emit_admin_audit(
+            db=scoped_db,
+            request=request,
+            tenant_id=tenant_row.id,
+            actor_id=str(actor_id) if actor_id is not None else None,
+            action="assignment.set",
+            details={
+                "policy_id": str(policy.id),
+                "target_type": target_type,
+                "target_id": target_id,
+                "created": created,
+            },
+        )
+    except Exception:
+        # audit failure must not break the core flow
+        pass
+
+    scoped_db.commit()
+
+    # Invalidate affected devices' policies so they recalculate on next fetch
+    try:
+        if target_type == "device" and target_id:
+            # Device assignment: invalidate that single device
+            device_id = target_id if isinstance(target_id, uuid.UUID) else uuid.UUID(str(target_id))
+            _invalidate_device_policies(scoped_db.db, [device_id])
+        elif target_type == "device_group" and target_id:
+            # Group assignment: invalidate all devices in that group
+            group_id = target_id if isinstance(target_id, uuid.UUID) else uuid.UUID(str(target_id))
+            group = scoped_db.db.get(DeviceGroup, group_id)
+            if group:
+                memberships = _device_group_memberships(scoped_db.db, tenant_row, group)
+                if memberships:
+                    device_ids = [m.device_id for m in memberships]
+                    _invalidate_device_policies(scoped_db.db, device_ids)
+    except Exception:
+        # policy invalidation failure should not break the response
+        pass
+
+    return PolicyAssignTargetResponse(ok=True)
+
+
+@router.get(
+    "/admin/devices/{device_id}/assignments",
+    response_model=DeviceAssignmentsResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_device_assignments(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceAssignmentsResponse:
+    """Return the current policy assignments for a device (admin/debug helper)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    rows = _ordered_device_assignments(db, tenant_id=tenant.id, device_id=device.id)
+
+    out: list[PolicyAssignmentOut] = []
+    for a, pol in rows:
+        out.append(
+            PolicyAssignmentOut(
+                policy_id=str(a.policy_id),
+                policy_name=pol.name,
+                priority=int(a.priority),
+                mode=_status(a.mode) or "enforce",
+                is_active=bool(pol.is_active),
+            )
+        )
+
+    return DeviceAssignmentsResponse(device_id=str(device_id), assignments=out)
+
+
+@router.delete(
+    "/admin/devices/{device_id}/assignments",
+    response_model=ClearAssignmentsResponse,
+)
+def clear_device_assignments(
+    request: Request,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ClearAssignmentsResponse:
+    """Remove all policy assignments for a device (admin/debug helper)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    removed = (
+        db.query(PolicyAssignment)
+        .filter(PolicyAssignment.device_id == device.id, PolicyAssignment.tenant_id == tenant.id)
+        .delete(synchronize_session=False)
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="assignment.clear",
+        target_type="device",
+        target_id=str(device.id),
+        data={"removed": int(removed or 0)},
+    )
+
+    db.commit()
+    return ClearAssignmentsResponse(device_id=str(device_id), removed=int(removed or 0))
+
+
+@router.delete(
+    "/admin/devices/{device_id}/assignments/{policy_id}",
+    response_model=RemoveAssignmentResponse,
+)
+def remove_device_assignment(
+    request: Request,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    device_id: uuid.UUID = Path(..., description="Device UUID"),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RemoveAssignmentResponse:
+    """Remove a single policy assignment from a device (idempotent)."""
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    removed = (
+        db.query(PolicyAssignment)
+        .filter(
+            PolicyAssignment.device_id == device.id,
+            PolicyAssignment.policy_id == policy_id,
+            PolicyAssignment.tenant_id == tenant.id,
+        )
+        .delete(synchronize_session=False)
+    )
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="assignment.remove",
+        target_type="device",
+        target_id=str(device.id),
+        data={
+            "policy_id": str(policy_id),
+            "removed": int(removed or 0),
+        },
+    )
+
+    db.commit()
+    return RemoveAssignmentResponse(
+        device_id=str(device.id), policy_id=str(policy_id), removed=int(removed or 0)
+    )
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments",
+    response_model=list[GroupPolicyAssignmentOut],
+)
+def list_device_group_policy_assignments(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    include_inactive: bool = Query(False, description="Include inactive assignments"),
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> list[GroupPolicyAssignmentOut]:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+
+    stmt = (
+        select(PolicyAssignment, Policy)
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
+        .where(
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.tenant_id == tenant.id,
+            Policy.tenant_id == tenant.id,
+        )
+    )
+    if not include_inactive:
+        stmt = stmt.where(PolicyAssignment.active.is_(True))
+
+    rows = db.execute(
+        stmt.order_by(
+            PolicyAssignment.priority.desc(),
+            func.coalesce(PolicyAssignment.updated_at, PolicyAssignment.created_at).desc(),
+            PolicyAssignment.id.desc(),
+        )
+    ).all()
+
+    return [
+        GroupPolicyAssignmentOut(
+            id=str(a.id),
+            tenant_id=str(a.tenant_id),
+            group_id=str(a.group_id),
+            policy_id=str(a.policy_id),
+            policy_name=policy.name,
+            priority=int(a.priority),
+            mode=_status(a.mode) or "enforce",
+            active=bool(a.active),
+            created_at=a.created_at,
+            updated_at=a.updated_at,
+        )
+        for a, policy in rows
+    ]
+
+
+@router.put(
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    response_model=GroupPolicyAssignmentOut,
+    status_code=status.HTTP_200_OK,
+)
+def upsert_device_group_policy_assignment(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    policy_id: uuid.UUID,
+    payload: UpsertGroupPolicyAssignmentRequest,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> GroupPolicyAssignmentOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    if not group.is_active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group is inactive")
+    policy = _get_policy_or_404(db, tenant, policy_id)
+
+    try:
+        priority = int(payload.priority)
+    except Exception as exc:  # pragma: no cover - pydantic guards ints but be safe
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid priority"
+        ) from exc
+    if priority < 0 or priority > 10000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Priority must be between 0 and 10000"
+        )
+
+    try:
+        mode = AssignmentMode(str(payload.mode))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid assignment mode"
+        ) from exc
+
+    assignment = db.scalar(
+        select(PolicyAssignment).where(
+            PolicyAssignment.tenant_id == tenant.id,
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.policy_id == policy_id,
+        )
+    )
+
+    now = utcnow()
+    if assignment is None:
+        assignment = PolicyAssignment(
+            tenant_id=tenant.id,
+            group_id=group.id,
+            device_id=None,
+            policy_id=policy_id,
+            priority=priority,
+            mode=mode,
+            active=True if payload.active is None else bool(payload.active),
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(assignment)
+    else:
+        assignment.priority = priority
+        assignment.mode = mode
+        if payload.active is not None:
+            assignment.active = bool(payload.active)
+        assignment.updated_at = now
+        db.add(assignment)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Assignment violates target constraints",
+        )
+
+    db.refresh(assignment)
+
+    # Invalidate policies for all devices in this group so they recalculate
+    # and pick up the new/updated assignment
+    group_memberships = _device_group_memberships(db, tenant, group)
+    if group_memberships:
+        device_ids = [m.device_id for m in group_memberships]
+        _invalidate_device_policies(db, device_ids)
+
+    return GroupPolicyAssignmentOut(
+        id=str(assignment.id),
+        tenant_id=str(assignment.tenant_id),
+        group_id=str(assignment.group_id),
+        policy_id=str(assignment.policy_id),
+        policy_name=policy.name,
+        priority=int(assignment.priority),
+        mode=_status(assignment.mode) or "enforce",
+        active=bool(assignment.active),
+        created_at=assignment.created_at,
+        updated_at=assignment.updated_at,
+    )
+
+
+@router.delete(
+    "/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments/{policy_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def remove_device_group_policy_assignment(
+    tenant_id: uuid.UUID,
+    group_id: uuid.UUID,
+    policy_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> Response:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    group = _get_device_group_or_404(db, tenant, group_id)
+    _get_policy_or_404(db, tenant, policy_id)
+
+    assignment = db.scalar(
+        select(PolicyAssignment).where(
+            PolicyAssignment.tenant_id == tenant.id,
+            PolicyAssignment.group_id == group.id,
+            PolicyAssignment.policy_id == policy_id,
+        )
+    )
+    if assignment:
+        assignment.active = False
+        assignment.updated_at = utcnow()
+        db.add(assignment)
+        db.commit()
+
+        # Invalidate policies for all devices in this group so they recalculate
+        # without the removed assignment
+        group_memberships = _device_group_memberships(db, tenant, group)
+        if group_memberships:
+            device_ids = [m.device_id for m in group_memberships]
+            _invalidate_device_policies(db, device_ids)
+    else:
+        db.commit()
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/admin/policies",
+    response_model=PoliciesListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_policies(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    include_inactive: bool = Query(
+        False,
+        description="If true, include inactive policies in the list.",
+    ),
+    q: str | None = Query(
+        None,
+        description="Substring search on policy name/description (case-insensitive).",
+    ),
+) -> PoliciesListResponse:
+    stmt = select(Policy).where(Policy.tenant_id == tenant.id)
+
+    if not include_inactive:
+        stmt = stmt.where(Policy.is_active.is_(True))
+
+    qv = (q or "").strip()
+    if qv:
+        like = f"%{qv}%"
+        stmt = stmt.where(or_(Policy.name.ilike(like), Policy.description.ilike(like)))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+
+    rows = list(
+        db.scalars(
+            stmt.order_by(desc(Policy.updated_at), desc(Policy.created_at), desc(Policy.id))
+            .offset(offset)
+            .limit(limit)
+        ).all()
+    )
+
+    return PoliciesListResponse(
+        items=[
+            PolicySummary(
+                id=str(p.id),
+                name=p.name,
+                description=p.description,
+                schema_version=p.schema_version,
+                is_active=bool(p.is_active),
+                created_at=p.created_at,
+                updated_at=p.updated_at,
+            )
+            for p in rows
+        ],
+        limit=int(limit),
+        offset=int(offset),
+        total=int(total),
+    )
+
+
+@router.get(
+    "/admin/policies/{policy_id}",
+    response_model=PolicyDetailResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_policy(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> PolicyDetailResponse:
+    policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    return PolicyDetailResponse(
+        id=str(policy.id),
+        name=policy.name,
+        description=policy.description,
+        schema_version=policy.schema_version,
+        is_active=bool(policy.is_active),
+        created_at=policy.created_at,
+        updated_at=policy.updated_at,
+        document=policy.document or {},
+    )
+
+
+@router.post(
+    "/admin/policies",
+    response_model=UpsertPolicyResponse,
+)
+def upsert_policy(
+    request: Request,
+    payload: UpsertPolicyRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> UpsertPolicyResponse:
+    existing = db.scalar(
+        select(Policy).where(Policy.name == payload.name, Policy.tenant_id == tenant.id)
+    )
+
+    try:
+        normalized_doc = validate_and_normalize_document(payload.document)
+    except PolicyDocValidationError as e:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "policy document invalid",
+                "errors": [{"path": er.path, "message": er.message} for er in e.errors],
+            },
+        )
+
+    # Semantic validation for software library references (offline/safe).
+    from baseliner_server.services.software_library_resolution import (
+        validate_policy_software_library_refs,
+    )
+
+    sw_errors, sw_warnings = validate_policy_software_library_refs(
+        db, tenant_id=tenant.id, document=normalized_doc
+    )
+    if sw_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "policy references invalid software library items",
+                "errors": sw_errors,
+                "warnings": sw_warnings,
+            },
+        )
+    script_errors, script_warnings = validate_policy_script_library_refs(
+        db, tenant_id=tenant.id, document=normalized_doc
+    )
+    if script_errors:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "policy references invalid script library items",
+                "errors": script_errors,
+                "warnings": script_warnings,
+            },
+        )
+
+    created = False
+
+    if existing:
+        existing.description = payload.description
+        existing.schema_version = payload.schema_version
+        existing.document = normalized_doc
+        existing.is_active = payload.is_active
+        existing.updated_at = utcnow()
+        db.add(existing)
+        policy_id = str(existing.id)
+    else:
+        created = True
+        policy = Policy(
+            tenant_id=tenant.id,
+            name=payload.name,
+            description=payload.description,
+            schema_version=payload.schema_version,
+            document=normalized_doc,
+            is_active=payload.is_active,
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        db.add(policy)
+        db.flush()
+        policy_id = str(policy.id)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="policy.upsert",
+        target_type="policy",
+        target_id=policy_id,
+        data={
+            "name": payload.name,
+            "is_active": bool(payload.is_active),
+            "created": bool(created),
+        },
+    )
+
+    db.commit()
+    return UpsertPolicyResponse(policy_id=policy_id, name=payload.name, is_active=payload.is_active)
+
+
+@router.post(
+    "/admin/compile",
+    dependencies=[Depends(require_admin)],
+)
+def compile_policy_for_device(
+    device_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> dict[str, Any]:
+    """
+    Debug endpoint: compile effective policy snapshot for a device.
+
+    Called like:
+      POST /api/v1/admin/compile?device_id=<uuid>
+    """
+    dev = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant.id))
+    if not dev:
+        raise HTTPException(status_code=404, detail="Device not found")
+
+    snap = compile_effective_policy(db, dev)
+    return {"device_id": str(dev.id), "mode": snap.mode, "policy": snap.policy, "meta": snap.meta}
