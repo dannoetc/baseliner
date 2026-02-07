@@ -1,0 +1,77 @@
+import { Button, Card, Group, Stack, Table, Text } from '@mantine/core'
+import { useQuery } from '@tanstack/react-query'
+import { useParams } from 'react-router-dom'
+import { SupportTierBadge } from '../components/Badges'
+import CompactTable from '../components/CompactTable'
+import PageHeader from '../components/PageHeader'
+import { ErrorState, LoadingState } from '../components/States'
+import { controlApi } from '../lib/api'
+import { useRevisionDraft } from '../lib/draft'
+
+export default function LibraryScriptDetailPage() {
+  const { scriptId } = useParams()
+  const { addItem } = useRevisionDraft()
+
+  const query = useQuery({
+    queryKey: ['control', 'library', 'script', scriptId],
+    queryFn: () => controlApi.getLibraryItemDetail('script', scriptId ?? ''),
+    enabled: Boolean(scriptId),
+  })
+
+  if (query.isLoading) return <LoadingState message="Loading script details..." />
+  if (query.isError || !query.data) return <ErrorState message="Unable to load script." />
+
+  const item = query.data
+
+  return (
+    <Stack gap="md">
+      <PageHeader
+        title={item.name}
+        description="GLOBAL script item"
+        rightSection={
+          <Button
+            size="sm"
+            onClick={() => addItem('scripts', { id: item.id, name: item.name, version: item.latestVersion })}
+          >
+            Add to revision draft
+          </Button>
+        }
+      />
+
+      <Card padding="md">
+        <Group justify="space-between">
+          <SupportTierBadge tier={item.supportTier} />
+          <Text size="sm" c="dimmed">
+            {item.deprecated ? 'Deprecated' : 'Active'}
+          </Text>
+        </Group>
+      </Card>
+
+      <Card padding="md">
+        <Text fw={600} mb="sm">
+          Versions
+        </Text>
+        <CompactTable>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Version</Table.Th>
+              <Table.Th>Status</Table.Th>
+              <Table.Th>Created</Table.Th>
+              <Table.Th>SHA256</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {item.versions.map((version) => (
+              <Table.Tr key={version.id}>
+                <Table.Td>{version.version}</Table.Td>
+                <Table.Td>{version.status}</Table.Td>
+                <Table.Td>{new Date(version.createdAt).toLocaleDateString()}</Table.Td>
+                <Table.Td>{version.sha256}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </CompactTable>
+      </Card>
+    </Stack>
+  )
+}

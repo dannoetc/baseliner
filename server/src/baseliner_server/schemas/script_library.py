@@ -8,12 +8,14 @@ from pydantic import BaseModel, Field
 ScriptScope = Literal["global", "local"]
 ScriptSupportTier = Literal["supported", "community", "local"]
 ScriptVersionStatus = Literal["draft", "published", "deprecated"]
+FeedChannel = Literal["stable", "beta"]
 
 
 class ScriptLibraryVersionSummary(BaseModel):
     id: str
     script_item_id: str
     status: ScriptVersionStatus
+    feed_channel: FeedChannel = "stable"
     content_sha256: str
     message: str | None = None
     created_at: datetime
@@ -68,6 +70,7 @@ class UpsertScriptLibraryItemRequest(BaseModel):
 class ScriptVersionCreateRequest(BaseModel):
     content: str = Field(..., min_length=1)
     message: str | None = None
+    feed_channel: FeedChannel = "stable"
 
 
 class ScriptVersionPublishResponse(BaseModel):

@@ -1,0 +1,625 @@
+import { notifications } from '@mantine/notifications'
+
+export type HealthStatus = 'healthy' | 'degraded' | 'offline'
+export type SyncStatus = 'synced' | 'pending' | 'failed' | 'frozen'
+export type FeedChannel = 'stable' | 'beta'
+export type SupportTier = 'supported' | 'community' | 'local'
+
+export type DashboardMetrics = {
+  totalInstances: number
+  healthyInstances: number
+  offlineInstances: number
+  outOfDateFeed: number
+  syncFailures24h: number
+}
+
+export type AlertItem = {
+  id: string
+  severity: 'info' | 'warning' | 'critical'
+  message: string
+  instanceId?: string
+}
+
+export type ActivityItem = {
+  id: string
+  type: 'feed_publish' | 'instance_sync' | 'instance_freeze' | 'instance_unfreeze'
+  message: string
+  timestamp: string
+  instanceId?: string
+  revision?: string
+  channel?: FeedChannel
+}
+
+export type InstanceSummary = {
+  id: string
+  slug: string
+  customer: string
+  environment: string
+  region: string
+  health: HealthStatus
+  lastHeartbeat: string
+  channel: FeedChannel
+  lastRevision: string
+  syncStatus: SyncStatus
+  frozen: boolean
+  tenantUrl: string
+}
+
+export type InstanceEvent = {
+  id: string
+  message: string
+  timestamp: string
+  type: 'sync' | 'freeze' | 'alert' | 'heartbeat'
+}
+
+export type InstanceDetail = InstanceSummary & {
+  metrics: {
+    devices: number
+    policies: number
+    runs24h: number
+    failures24h: number
+  }
+  recentEvents: InstanceEvent[]
+  feedStatus: {
+    lastCheckedAt: string
+    lastAppliedRevision: string
+    lastError?: string | null
+  }
+}
+
+export type LibraryVersion = {
+  id: string
+  version: string
+  createdAt: string
+  status: 'published' | 'draft' | 'deprecated'
+  sha256: string
+}
+
+export type LibraryItem = {
+  id: string
+  name: string
+  type: 'software' | 'script'
+  supportTier: SupportTier
+  deprecated: boolean
+  latestVersion: string
+  versions: LibraryVersion[]
+}
+
+export type FeedRevision = {
+  revision: string
+  channel: FeedChannel
+  publishedAt: string
+  notes: string
+  scriptsCount: number
+  softwareCount: number
+  status: 'draft' | 'published'
+}
+
+export type FeedRevisionDetail = FeedRevision & {
+  signature: string
+  scripts: LibraryItem[]
+  software: LibraryItem[]
+  downloadUrl?: string
+}
+
+export type AuditEntry = {
+  id: string
+  actor: string
+  action: string
+  instanceId?: string
+  instanceName?: string
+  timestamp: string
+  metadata?: Record<string, string>
+}
+
+export type UserAccount = {
+  id: string
+  name: string
+  email: string
+  role: 'Superadmin' | 'Operator' | 'Viewer'
+  lastActive: string
+}
+
+export type SettingsInfo = {
+  appName: string
+  feedPublicKey: string
+  environment: string
+  region: string
+  controlPlaneVersion: string
+}
+
+const CONTROL_API_BASE_URL =
+  import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
+const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
+const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
+
+async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  const response = await fetch(`${CONTROL_API_BASE_URL}${path}`, {
+    headers: { 'Content-Type': 'application/json' },
+    ...options,
+  })
+  if (!response.ok) {
+    const message = await response.text()
+    throw new Error(message || `Request failed (${response.status})`)
+  }
+  return (await response.json()) as T
+}
+
+function notifyError(error: unknown, fallback: string) {
+  const message = error instanceof Error ? error.message : fallback
+  notifications.show({ color: 'red', title: 'Request failed', message })
+}
+
+function paginate<T>(items: T[], page: number, pageSize: number) {
+  const total = items.length
+  const start = (page - 1) * pageSize
+  return {
+    total,
+    items: items.slice(start, start + pageSize),
+  }
+}
+
+const mockLibraryVersions: LibraryVersion[] = [
+  {
+    id: 'ver-1',
+    version: '1.2.0',
+    createdAt: '2025-01-12T14:02:00Z',
+    status: 'published',
+    sha256: 'f19f...92c1',
+  },
+  {
+    id: 'ver-2',
+    version: '1.1.3',
+    createdAt: '2024-12-20T10:12:00Z',
+    status: 'published',
+    sha256: 'a72c...1b2e',
+  },
+]
+
+const mockLibraryItems: LibraryItem[] = [
+  {
+    id: 'soft-1',
+    name: 'Baseliner Agent',
+    type: 'software',
+    supportTier: 'supported',
+    deprecated: false,
+    latestVersion: '1.2.0',
+    versions: mockLibraryVersions,
+  },
+  {
+    id: 'soft-2',
+    name: 'Endpoint Sensor',
+    type: 'software',
+    supportTier: 'community',
+    deprecated: false,
+    latestVersion: '2.8.1',
+    versions: mockLibraryVersions,
+  },
+  {
+    id: 'script-1',
+    name: 'Disk Health Snapshot',
+    type: 'script',
+    supportTier: 'supported',
+    deprecated: false,
+    latestVersion: '3.4.0',
+    versions: mockLibraryVersions,
+  },
+  {
+    id: 'script-2',
+    name: 'Policy Baseline Audit',
+    type: 'script',
+    supportTier: 'local',
+    deprecated: true,
+    latestVersion: '2.0.0',
+    versions: mockLibraryVersions,
+  },
+]
+
+const mockInstances: InstanceSummary[] = [
+  {
+    id: 'inst-001',
+    slug: 'northwind',
+    customer: 'Northwind Traders',
+    environment: 'prod',
+    region: 'us-east',
+    health: 'healthy',
+    lastHeartbeat: '2025-02-08T15:04:00Z',
+    channel: 'stable',
+    lastRevision: 'rev-2025-02-08-01',
+    syncStatus: 'synced',
+    frozen: false,
+    tenantUrl: 'https://northwind.baseliner.online',
+  },
+  {
+    id: 'inst-002',
+    slug: 'fabrikam',
+    customer: 'Fabrikam',
+    environment: 'prod',
+    region: 'eu-west',
+    health: 'degraded',
+    lastHeartbeat: '2025-02-08T14:15:00Z',
+    channel: 'stable',
+    lastRevision: 'rev-2025-02-06-03',
+    syncStatus: 'pending',
+    frozen: false,
+    tenantUrl: 'https://fabrikam.baseliner.online',
+  },
+  {
+    id: 'inst-003',
+    slug: 'contoso',
+    customer: 'Contoso',
+    environment: 'staging',
+    region: 'us-west',
+    health: 'offline',
+    lastHeartbeat: '2025-02-07T03:41:00Z',
+    channel: 'beta',
+    lastRevision: 'rev-2025-02-04-02',
+    syncStatus: 'failed',
+    frozen: true,
+    tenantUrl: 'https://contoso.baseliner.online',
+  },
+]
+
+const mockRevisions: FeedRevision[] = [
+  {
+    revision: 'rev-2025-02-08-01',
+    channel: 'stable',
+    publishedAt: '2025-02-08T12:00:00Z',
+    notes: 'Security updates + script fixes',
+    scriptsCount: 8,
+    softwareCount: 12,
+    status: 'published',
+  },
+  {
+    revision: 'rev-2025-02-06-03',
+    channel: 'stable',
+    publishedAt: '2025-02-06T09:40:00Z',
+    notes: 'New software bundle',
+    scriptsCount: 6,
+    softwareCount: 9,
+    status: 'published',
+  },
+  {
+    revision: 'rev-2025-02-04-02',
+    channel: 'beta',
+    publishedAt: '2025-02-04T17:25:00Z',
+    notes: 'Beta channel refresh',
+    scriptsCount: 10,
+    softwareCount: 15,
+    status: 'published',
+  },
+]
+
+const mockAudit: AuditEntry[] = [
+  {
+    id: 'audit-001',
+    actor: 'ops@baseliner.online',
+    action: 'instance.sync',
+    instanceId: 'inst-001',
+    instanceName: 'Northwind Traders',
+    timestamp: '2025-02-08T15:05:00Z',
+    metadata: { channel: 'stable', revision: 'rev-2025-02-08-01' },
+  },
+  {
+    id: 'audit-002',
+    actor: 'publisher@baseliner.online',
+    action: 'feed.publish',
+    timestamp: '2025-02-08T12:00:00Z',
+    metadata: { channel: 'stable', revision: 'rev-2025-02-08-01' },
+  },
+  {
+    id: 'audit-003',
+    actor: 'ops@baseliner.online',
+    action: 'instance.freeze',
+    instanceId: 'inst-003',
+    instanceName: 'Contoso',
+    timestamp: '2025-02-07T03:42:00Z',
+    metadata: { reason: 'Maintenance window' },
+  },
+]
+
+const mockUsers: UserAccount[] = [
+  {
+    id: 'user-001',
+    name: 'Avery Woods',
+    email: 'avery@baseliner.online',
+    role: 'Superadmin',
+    lastActive: '2025-02-08T15:18:00Z',
+  },
+  {
+    id: 'user-002',
+    name: 'Jordan Lee',
+    email: 'jordan@baseliner.online',
+    role: 'Operator',
+    lastActive: '2025-02-08T13:02:00Z',
+  },
+  {
+    id: 'user-003',
+    name: 'Riley Chen',
+    email: 'riley@baseliner.online',
+    role: 'Viewer',
+    lastActive: '2025-02-08T09:44:00Z',
+  },
+]
+
+const mockSettings: SettingsInfo = {
+  appName: 'Baseliner Control Plane',
+  feedPublicKey: 'ED25519:7hNQ...mR6W',
+  environment: 'production',
+  region: 'us-east-1',
+  controlPlaneVersion: 'v1.0.0',
+}
+
+export const controlApi = {
+  isEnabled: CONTROL_API_ENABLED,
+  apiTokensEnabled: API_TOKEN_FEATURE,
+
+  async getDashboardMetrics(): Promise<DashboardMetrics> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        totalInstances: mockInstances.length,
+        healthyInstances: mockInstances.filter((i) => i.health === 'healthy').length,
+        offlineInstances: mockInstances.filter((i) => i.health === 'offline').length,
+        outOfDateFeed: 1,
+        syncFailures24h: mockInstances.filter((i) => i.syncStatus === 'failed').length,
+      }
+    }
+    return requestJson('/dashboard/metrics')
+  },
+
+  async getDashboardAlerts(): Promise<AlertItem[]> {
+    if (!CONTROL_API_ENABLED) {
+      return [
+        {
+          id: 'alert-001',
+          severity: 'critical',
+          message: 'Contoso instance offline for 12h',
+          instanceId: 'inst-003',
+        },
+        {
+          id: 'alert-002',
+          severity: 'warning',
+          message: 'Fabrikam feed sync pending (last 6h)',
+          instanceId: 'inst-002',
+        },
+      ]
+    }
+    return requestJson('/dashboard/alerts')
+  },
+
+  async getDashboardActivity(): Promise<ActivityItem[]> {
+    if (!CONTROL_API_ENABLED) {
+      return [
+        {
+          id: 'activity-001',
+          type: 'feed_publish',
+          message: 'Published stable revision rev-2025-02-08-01',
+          timestamp: '2025-02-08T12:00:00Z',
+          channel: 'stable',
+          revision: 'rev-2025-02-08-01',
+        },
+        {
+          id: 'activity-002',
+          type: 'instance_sync',
+          message: 'Northwind Traders synced to rev-2025-02-08-01',
+          timestamp: '2025-02-08T15:05:00Z',
+          instanceId: 'inst-001',
+        },
+        {
+          id: 'activity-003',
+          type: 'instance_freeze',
+          message: 'Contoso instance frozen by operator',
+          timestamp: '2025-02-07T03:42:00Z',
+          instanceId: 'inst-003',
+        },
+      ]
+    }
+    return requestJson('/dashboard/activity')
+  },
+
+  async getInstances(filters?: {
+    search?: string
+    health?: HealthStatus
+    syncStatus?: SyncStatus
+    channel?: FeedChannel
+    region?: string
+    page?: number
+    pageSize?: number
+  }): Promise<{ items: InstanceSummary[]; total: number }> {
+    if (!CONTROL_API_ENABLED) {
+      let items = [...mockInstances]
+      if (filters?.search) {
+        const q = filters.search.toLowerCase()
+        items = items.filter(
+          (i) =>
+            i.customer.toLowerCase().includes(q) ||
+            i.slug.toLowerCase().includes(q) ||
+            i.id.toLowerCase().includes(q) ||
+            i.region.toLowerCase().includes(q)
+        )
+      }
+      if (filters?.health) items = items.filter((i) => i.health === filters.health)
+      if (filters?.syncStatus) items = items.filter((i) => i.syncStatus === filters.syncStatus)
+      if (filters?.channel) items = items.filter((i) => i.channel === filters.channel)
+      if (filters?.region) items = items.filter((i) => i.region === filters.region)
+      const page = filters?.page ?? 1
+      const pageSize = filters?.pageSize ?? 10
+      return paginate(items, page, pageSize)
+    }
+
+    const params = new URLSearchParams()
+    if (filters?.search) params.set('search', filters.search)
+    if (filters?.health) params.set('health', filters.health)
+    if (filters?.syncStatus) params.set('syncStatus', filters.syncStatus)
+    if (filters?.channel) params.set('channel', filters.channel)
+    if (filters?.region) params.set('region', filters.region)
+    if (filters?.page) params.set('page', filters.page.toString())
+    if (filters?.pageSize) params.set('pageSize', filters.pageSize.toString())
+    return requestJson(`/instances?${params.toString()}`)
+  },
+
+  async getInstanceDetail(instanceId: string): Promise<InstanceDetail> {
+    if (!CONTROL_API_ENABLED) {
+      const base = mockInstances.find((i) => i.id === instanceId) ?? mockInstances[0]
+      return {
+        ...base,
+        metrics: { devices: 1240, policies: 38, runs24h: 512, failures24h: 9 },
+        recentEvents: [
+          {
+            id: 'evt-1',
+            message: 'Feed sync applied',
+            timestamp: '2025-02-08T15:05:00Z',
+            type: 'sync',
+          },
+          {
+            id: 'evt-2',
+            message: 'Heartbeat received',
+            timestamp: '2025-02-08T14:55:00Z',
+            type: 'heartbeat',
+          },
+        ],
+        feedStatus: {
+          lastCheckedAt: '2025-02-08T15:05:00Z',
+          lastAppliedRevision: base.lastRevision,
+          lastError: base.syncStatus === 'failed' ? 'Signature verification failed' : null,
+        },
+      }
+    }
+    return requestJson(`/instances/${instanceId}`)
+  },
+
+  async triggerSync(instanceId: string, reason: string, force?: boolean): Promise<void> {
+    if (!CONTROL_API_ENABLED) return
+    try {
+      await requestJson(`/instances/${instanceId}/sync`, {
+        method: 'POST',
+        body: JSON.stringify({ reason, force: Boolean(force) }),
+      })
+    } catch (error) {
+      notifyError(error, 'Unable to trigger sync')
+      throw error
+    }
+  },
+
+  async setFreeze(instanceId: string, frozen: boolean, reason: string): Promise<void> {
+    if (!CONTROL_API_ENABLED) return
+    try {
+      await requestJson(`/instances/${instanceId}/freeze`, {
+        method: 'POST',
+        body: JSON.stringify({ frozen, reason }),
+      })
+    } catch (error) {
+      notifyError(error, 'Unable to update freeze state')
+      throw error
+    }
+  },
+
+  async getLibraryItems(type: 'software' | 'script'): Promise<LibraryItem[]> {
+    if (!CONTROL_API_ENABLED) {
+      return mockLibraryItems.filter((item) => item.type === type)
+    }
+    return requestJson(`/library/${type}`)
+  },
+
+  async getLibraryItemDetail(type: 'software' | 'script', itemId: string): Promise<LibraryItem> {
+    if (!CONTROL_API_ENABLED) {
+      return mockLibraryItems.find((item) => item.id === itemId) ?? mockLibraryItems[0]
+    }
+    return requestJson(`/library/${type}/${itemId}`)
+  },
+
+  async getRevisions(channel?: FeedChannel): Promise<FeedRevision[]> {
+    if (!CONTROL_API_ENABLED) {
+      return channel ? mockRevisions.filter((rev) => rev.channel === channel) : mockRevisions
+    }
+    const params = channel ? `?channel=${channel}` : ''
+    return requestJson(`/feed/revisions${params}`)
+  },
+
+  async getRevisionDetail(channel: FeedChannel, revision: string): Promise<FeedRevisionDetail> {
+    if (!CONTROL_API_ENABLED) {
+      const revisionData =
+        mockRevisions.find((rev) => rev.revision === revision) ?? mockRevisions[0]
+      return {
+        ...revisionData,
+        signature: 'ed25519:89ab...12ff',
+        scripts: mockLibraryItems.filter((item) => item.type === 'script'),
+        software: mockLibraryItems.filter((item) => item.type === 'software'),
+        downloadUrl: '#',
+      }
+    }
+    return requestJson(`/feed/revisions/${channel}/${revision}`)
+  },
+
+  async createRevision(payload: {
+    channel: FeedChannel
+    notes: string
+    scripts: Array<{ id: string; version: string }>
+    software: Array<{ id: string; version: string }>
+  }): Promise<{ revision: string }> {
+    if (!CONTROL_API_ENABLED) {
+      return { revision: 'draft-2025-02-08-01' }
+    }
+    return requestJson(`/feed/revisions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async publishRevision(revision: string): Promise<void> {
+    if (!CONTROL_API_ENABLED) return
+    await requestJson(`/feed/revisions/${revision}/publish`, { method: 'POST' })
+  },
+
+  async getAuditEntries(filters?: {
+    search?: string
+    action?: string
+    instance?: string
+    page?: number
+    pageSize?: number
+  }): Promise<{ items: AuditEntry[]; total: number }> {
+    if (!CONTROL_API_ENABLED) {
+      let items = [...mockAudit]
+      if (filters?.search) {
+        const q = filters.search.toLowerCase()
+        items = items.filter(
+          (entry) =>
+            entry.actor.toLowerCase().includes(q) ||
+            entry.action.toLowerCase().includes(q) ||
+            entry.instanceName?.toLowerCase().includes(q)
+        )
+      }
+      if (filters?.action) items = items.filter((entry) => entry.action === filters.action)
+      if (filters?.instance) items = items.filter((entry) => entry.instanceId === filters.instance)
+      const page = filters?.page ?? 1
+      const pageSize = filters?.pageSize ?? 10
+      return paginate(items, page, pageSize)
+    }
+    return requestJson('/audit')
+  },
+
+  async getUsers(): Promise<UserAccount[]> {
+    if (!CONTROL_API_ENABLED) return mockUsers
+    return requestJson('/users')
+  },
+
+  async inviteUser(payload: { name: string; email: string; role: UserAccount['role'] }) {
+    if (!CONTROL_API_ENABLED) return
+    await requestJson('/users/invite', { method: 'POST', body: JSON.stringify(payload) })
+  },
+
+  async updateUserRole(userId: string, role: UserAccount['role']) {
+    if (!CONTROL_API_ENABLED) return
+    await requestJson(`/users/${userId}/role`, { method: 'POST', body: JSON.stringify({ role }) })
+  },
+
+  async getSettings(): Promise<SettingsInfo> {
+    if (!CONTROL_API_ENABLED) return mockSettings
+    return requestJson('/settings')
+  },
+
+  async getApiTokens(): Promise<null | Array<{ id: string; label: string; createdAt: string }>> {
+    if (!CONTROL_API_ENABLED || !API_TOKEN_FEATURE) return null
+    return requestJson('/settings/api-tokens')
+  },
+}
