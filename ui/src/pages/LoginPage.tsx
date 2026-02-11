@@ -98,12 +98,12 @@ export default function LoginPage() {
   return (
     <Group
       justify="center"
-      style={{ minHeight: 'calc(100vh - 32px)', padding: 16, background: '#F3F4F2' }}
+      style={{ minHeight: 'calc(100vh - 32px)', padding: 16, background: 'var(--mantine-color-gray-0)' }}
     >
       <Card withBorder radius="lg" padding="lg" style={{ width: 480, maxWidth: '100%' }}>
         <Stack gap="sm">
           <div>
-            <Title order={1} fz={22} c="#1F2937" m={0}>
+            <Title order={1} fz={22} c="gray.9" m={0}>
               Baseliner
             </Title>
             <Text fz={13} c="dimmed" mt={6}>
