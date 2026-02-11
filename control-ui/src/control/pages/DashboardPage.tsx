@@ -61,6 +61,42 @@ export default function DashboardPage() {
     queryFn: () => controlApi.getRevisions('stable'),
   })
 
+  const metrics = metricsQuery.data ?? {
+    totalInstances: 0,
+    healthyInstances: 0,
+    offlineInstances: 0,
+    outOfDateFeed: 0,
+    syncFailures24h: 0,
+  }
+  const alerts = alertsQuery.data ?? []
+  const activity = activityQuery.data ?? []
+  const instances = instancesQuery.data?.items ?? []
+  const latestStable = revisionsQuery.data?.[0]?.revision ?? 'unknown'
+
+  const filteredInstances = useMemo(() => {
+    switch (filter) {
+      case 'offline':
+        return instances.filter((instance) => instance.health === 'offline')
+      case 'failed':
+        return instances.filter((instance) => instance.syncStatus === 'failed')
+      case 'frozen':
+        return instances.filter((instance) => instance.frozen)
+      case 'outdated':
+        return instances.filter((instance) => instance.lastRevision !== latestStable)
+      default:
+        return instances
+    }
+  }, [filter, instances, latestStable])
+
+  const adoption = useMemo(
+    () => ({
+      upToDate: instances.filter((instance) => instance.lastRevision === latestStable).length,
+      outOfDate: instances.filter((instance) => instance.lastRevision !== latestStable).length,
+      failed: instances.filter((instance) => instance.syncStatus === 'failed').length,
+    }),
+    [instances, latestStable]
+  )
+
   if (
     metricsQuery.isLoading ||
     alertsQuery.isLoading ||
@@ -89,33 +125,6 @@ export default function DashboardPage() {
     !revisionsQuery.data
   ) {
     return <ErrorState message="Unable to load operations overview." />
-  }
-
-  const metrics = metricsQuery.data
-  const alerts = alertsQuery.data
-  const activity = activityQuery.data
-  const instances = instancesQuery.data.items
-  const latestStable = revisionsQuery.data[0]?.revision ?? 'unknown'
-
-  const filteredInstances = useMemo(() => {
-    switch (filter) {
-      case 'offline':
-        return instances.filter((instance) => instance.health === 'offline')
-      case 'failed':
-        return instances.filter((instance) => instance.syncStatus === 'failed')
-      case 'frozen':
-        return instances.filter((instance) => instance.frozen)
-      case 'outdated':
-        return instances.filter((instance) => instance.lastRevision !== latestStable)
-      default:
-        return instances
-    }
-  }, [filter, instances, latestStable])
-
-  const adoption = {
-    upToDate: instances.filter((instance) => instance.lastRevision === latestStable).length,
-    outOfDate: instances.filter((instance) => instance.lastRevision !== latestStable).length,
-    failed: instances.filter((instance) => instance.syncStatus === 'failed').length,
   }
 
   return (
