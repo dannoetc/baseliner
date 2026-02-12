@@ -92,7 +92,7 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   }
 
   const options = {
-    responsive: false,
+    responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { display: false }, tooltip: { enabled: false } },
     scales: {
@@ -104,8 +104,11 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   return (
     <Box
       style={{
-        width: 176,
-        height: 70,
+        width: '100%',
+        minWidth: 132,
+        maxWidth: 176,
+        minHeight: 70,
+        height: 'clamp(70px, 9vw, 84px)',
         borderRadius: 10,
         overflow: 'hidden',
         border: '1px solid var(--mantine-color-gray-4)',
@@ -113,7 +116,7 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
         position: 'relative',
       }}
     >
-      <Line data={data} options={options} width={176} height={70} />
+      <Line data={data} options={options} />
 
       <Box
         style={{
@@ -153,11 +156,11 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
 function MiniRing({
   labelValue = '91%',
   variant = 'compliance',
-  size = 104,
+  maxSize = 104,
 }: {
   labelValue?: string
   variant?: 'compliance' | 'drift'
-  size?: number
+  maxSize?: number
 }) {
   const values =
     variant === 'compliance'
@@ -188,11 +191,20 @@ function MiniRing({
     ],
   }
 
-  const options = { responsive: false, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+  const options = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
 
   return (
-    <Box style={{ width: size, height: size, position: 'relative' }}>
-      <Doughnut data={data} options={options} width={size} height={size} />
+    <Box
+      style={{
+        width: '100%',
+        maxWidth: maxSize,
+        aspectRatio: '1 / 1',
+        minWidth: 82,
+        minHeight: 82,
+        position: 'relative',
+      }}
+    >
+      <Doughnut data={data} options={options} />
       <Text fw={600} ta="center" fz={18} c="gray.8" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
         {labelValue}
       </Text>
@@ -223,28 +235,28 @@ function KpiCard({
       shadow="sm"
       withBorder
       style={{
-        height: 132,
+        minHeight: 132,
         background: isDevices
           ? 'linear-gradient(135deg, var(--mantine-color-olive-0) 0%, var(--mantine-color-gray-1) 55%, var(--mantine-color-olive-1) 100%)'
           : 'var(--mantine-color-gray-0)',
         borderColor: isDevices ? 'var(--mantine-color-olive-3)' : 'var(--mantine-color-gray-4)',
       }}
     >
-      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
-        <Stack gap={8} style={{ minWidth: 175, height: '100%' }}>
-          <Group gap={10} align="baseline" wrap="nowrap">
-            <Text fw={800} fz={32} lh={1}>
+      <Group justify="space-between" align="stretch" wrap="nowrap" gap="sm">
+        <Stack gap="xs" style={{ minWidth: 0, flex: 1 }}>
+          <Group gap="xs" align="baseline" wrap="wrap">
+            <Text fw={800} lh={1} style={{ fontSize: 'clamp(1.75rem, 2.6vw, 2rem)' }}>
               {value}
             </Text>
-            <Text fz={18} c="gray.8" fw={600}>
+            <Text c="gray.8" fw={600} style={{ fontSize: 'clamp(1rem, 1.4vw, 1.125rem)', overflowWrap: 'anywhere' }}>
               {title}
             </Text>
           </Group>
 
           {subtitle && (
-            <Group gap={6}>
+            <Group gap={6} wrap="wrap" align="center">
               {subtitleAccent}
-              <Text fz={14} c="gray.7">
+              <Text fz={14} c="gray.7" style={{ overflowWrap: 'anywhere' }}>
                 {subtitle}
               </Text>
             </Group>
@@ -262,7 +274,7 @@ function KpiCard({
           </Button>
         </Stack>
 
-        <Box>{right}</Box>
+        <Box style={{ width: 'clamp(86px, 38%, 176px)', minWidth: 86, alignSelf: 'stretch', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>{right}</Box>
       </Group>
     </Card>
   )
@@ -689,7 +701,7 @@ export default function DashboardPage() {
 
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="lg" verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing={{ base: 'md', sm: 'lg' }} verticalSpacing={{ base: 'md', sm: 'lg' }} styles={{ root: { alignItems: 'stretch' } }}>
         <KpiCard
           tone="devices"
           title="Devices"
