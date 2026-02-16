@@ -65,6 +65,13 @@ type RunRow = {
 }
 
 
+
+const resolveCssColor = (name: string, fallback: string) => {
+  if (typeof window === 'undefined') return fallback
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name)
+  return value ? value.trim() : fallback
+}
+
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
   const max = Math.max(...dataPoints) + 2
@@ -78,12 +85,19 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
         tension: 0.42,
         borderWidth: 1.2,
         pointRadius: 0,
-        borderColor: variant === 'failures' ? 'var(--mantine-color-red-7)' : 'var(--mantine-color-olive-6)',
+        borderColor: variant === 'failures'
+          ? resolveCssColor('--mantine-color-red-7', '#c92a2a')
+          : resolveCssColor('--mantine-color-olive-6', '#6c8b3d'),
         backgroundColor: (ctx: any) => {
           const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return 'var(--mantine-color-olive-2)'
+          if (!chartArea) return resolveCssColor('--mantine-color-olive-2', '#d7e7bd')
           const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
-          gradient.addColorStop(0, variant === 'failures' ? 'var(--mantine-color-red-2)' : 'var(--mantine-color-olive-2)')
+          gradient.addColorStop(
+            0,
+            variant === 'failures'
+              ? resolveCssColor('--mantine-color-red-2', '#ffc9c9')
+              : resolveCssColor('--mantine-color-olive-2', '#d7e7bd'),
+          )
           gradient.addColorStop(1, 'transparent')
           return gradient
         },
@@ -167,16 +181,12 @@ function MiniRing({
       ? [91, 9]
       : [78, 13, 9]
 
-  const resolveVar = (name: string, fallback: string) => {
-    if (typeof window === 'undefined') return fallback
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name)
-    return v ? v.trim() : fallback
-  }
+
 
   const colors =
     variant === 'compliance'
-      ? [resolveVar('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveVar('--mantine-color-gray-3', 'var(--mantine-color-gray-3)')]
-      : [resolveVar('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveVar('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'), resolveVar('--mantine-color-red-7', 'var(--mantine-color-red-7)')]
+      ? [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)')]
+      : [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'), resolveCssColor('--mantine-color-red-7', 'var(--mantine-color-red-7)')]
 
 
   const data = {
@@ -386,15 +396,15 @@ function OverviewChart({
         borderRadius: 4,
         backgroundColor: (ctx: any) => {
           const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return 'var(--mantine-color-olive-6)'
+          if (!chartArea) return resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
           const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
           const isDark = ctx.dataIndex % 2 === 0
           if (isDark) {
-            gradient.addColorStop(0, 'var(--mantine-color-olive-2)')
-            gradient.addColorStop(1, 'var(--mantine-color-olive-6)')
+            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-2', '#d7e7bd'))
+            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-6', '#6c8b3d'))
           } else {
-            gradient.addColorStop(0, 'var(--mantine-color-olive-3)')
-            gradient.addColorStop(1, 'var(--mantine-color-olive-5)')
+            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-3', '#c2d99f'))
+            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-5', '#7d9954'))
           }
           return gradient
         },
