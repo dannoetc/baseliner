@@ -21,7 +21,7 @@ export default function LogsPage() {
 
   return (
     <Card withBorder radius="lg" padding="md">
-      <Title order={2} m={0} fz={18} c="#1F2937" mb="sm">
+      <Title order={2} m={0} fz={18} c="gray.9" mb="sm">
         Runs & Logs
       </Title>
 

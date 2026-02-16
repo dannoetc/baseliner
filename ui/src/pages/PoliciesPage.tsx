@@ -19,7 +19,7 @@ export default function PoliciesPage() {
     <Card withBorder radius="lg" padding="md">
       <Group justify="space-between" mb="sm">
         <div>
-          <Title order={2} m={0} fz={18} c="#1F2937">
+          <Title order={2} m={0} fz={18} c="gray.9">
             Policies
           </Title>
           <Text fz={12} c="dimmed">

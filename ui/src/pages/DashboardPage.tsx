@@ -27,6 +27,7 @@ import {
   fetchDevicesWithFallback,
   type ApiError,
 } from '../lib/api'
+import { semanticColors } from '../theme'
 
 
 ChartJS.register(
@@ -64,6 +65,13 @@ type RunRow = {
 }
 
 
+
+const resolveCssColor = (name: string, fallback: string) => {
+  if (typeof window === 'undefined') return fallback
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name)
+  return value ? value.trim() : fallback
+}
+
 function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
   const max = Math.max(...dataPoints) + 2
@@ -77,13 +85,20 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
         tension: 0.42,
         borderWidth: 1.2,
         pointRadius: 0,
-        borderColor: variant === 'failures' ? 'rgba(180, 87, 83, 0.95)' : 'rgba(116, 129, 92, 0.75)',
+        borderColor: variant === 'failures'
+          ? resolveCssColor('--mantine-color-red-7', '#c92a2a')
+          : resolveCssColor('--mantine-color-olive-6', '#6c8b3d'),
         backgroundColor: (ctx: any) => {
           const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return 'rgba(116, 129, 92, 0.32)'
+          if (!chartArea) return resolveCssColor('--mantine-color-olive-2', '#d7e7bd')
           const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
-          gradient.addColorStop(0, variant === 'failures' ? 'rgba(180, 87, 83, 0.25)' : 'rgba(116, 129, 92, 0.35)')
-          gradient.addColorStop(1, 'rgba(255,255,255,0.00)')
+          gradient.addColorStop(
+            0,
+            variant === 'failures'
+              ? resolveCssColor('--mantine-color-red-2', '#ffc9c9')
+              : resolveCssColor('--mantine-color-olive-2', '#d7e7bd'),
+          )
+          gradient.addColorStop(1, 'transparent')
           return gradient
         },
       },
@@ -91,7 +106,7 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   }
 
   const options = {
-    responsive: false,
+    responsive: true,
     maintainAspectRatio: false,
     plugins: { legend: { display: false }, tooltip: { enabled: false } },
     scales: {
@@ -103,8 +118,11 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
   return (
     <Box
       style={{
-        width: 176,
-        height: 70,
+        width: '100%',
+        minWidth: 132,
+        maxWidth: 176,
+        minHeight: 70,
+        height: 'clamp(70px, 9vw, 84px)',
         borderRadius: 10,
         overflow: 'hidden',
         border: '1px solid var(--mantine-color-gray-4)',
@@ -112,7 +130,7 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
         position: 'relative',
       }}
     >
-      <Line data={data} options={options} width={176} height={70} />
+      <Line data={data} options={options} />
 
       <Box
         style={{
@@ -122,7 +140,7 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
           top: 38,
           height: 2,
           borderRadius: 2,
-          background: 'rgba(116, 129, 92, 0.35)',
+          background: 'var(--mantine-color-olive-2)',
         }}
       />
 
@@ -135,14 +153,14 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
             width: 28,
             height: 28,
             borderRadius: 999,
-            background: 'rgba(180, 87, 83, 0.16)',
-            border: '1px solid rgba(180, 87, 83, 0.25)',
+            background: 'var(--mantine-color-red-1)',
+            border: '1px solid var(--mantine-color-red-3)',
             display: 'grid',
             placeItems: 'center',
           }}
           aria-label="Failures indicator"
         >
-          <IconAlertTriangle size={16} color="rgba(180, 87, 83, 0.95)" />
+          <IconAlertTriangle size={16} color="var(--mantine-color-red-7)" />
         </Box>
       )}
     </Box>
@@ -152,27 +170,23 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
 function MiniRing({
   labelValue = '91%',
   variant = 'compliance',
-  size = 104,
+  maxSize = 104,
 }: {
   labelValue?: string
   variant?: 'compliance' | 'drift'
-  size?: number
+  maxSize?: number
 }) {
   const values =
     variant === 'compliance'
       ? [91, 9]
       : [78, 13, 9]
 
-  const resolveVar = (name: string, fallback: string) => {
-    if (typeof window === 'undefined') return fallback
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name)
-    return v ? v.trim() : fallback
-  }
+
 
   const colors =
     variant === 'compliance'
-      ? [resolveVar('--mantine-color-olive-6', '#74815C'), resolveVar('--mantine-color-gray-3', '#EBE7E8')]
-      : [resolveVar('--mantine-color-olive-6', '#74815C'), resolveVar('--mantine-color-gray-3', '#EBE7E8'), resolveVar('--mantine-color-red-7', '#B45753')]
+      ? [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)')]
+      : [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'), resolveCssColor('--mantine-color-red-7', 'var(--mantine-color-red-7)')]
 
 
   const data = {
@@ -187,11 +201,20 @@ function MiniRing({
     ],
   }
 
-  const options = { responsive: false, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+  const options = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
 
   return (
-    <Box style={{ width: size, height: size, position: 'relative' }}>
-      <Doughnut data={data} options={options} width={size} height={size} />
+    <Box
+      style={{
+        width: '100%',
+        maxWidth: maxSize,
+        aspectRatio: '1 / 1',
+        minWidth: 82,
+        minHeight: 82,
+        position: 'relative',
+      }}
+    >
+      <Doughnut data={data} options={options} />
       <Text fw={600} ta="center" fz={18} c="gray.8" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
         {labelValue}
       </Text>
@@ -222,28 +245,28 @@ function KpiCard({
       shadow="sm"
       withBorder
       style={{
-        height: 132,
+        minHeight: 132,
         background: isDevices
-          ? 'linear-gradient(135deg, rgba(116,129,92,0.14) 0%, rgba(53,58,54,0.10) 55%, rgba(116,129,92,0.10) 100%)'
+          ? 'linear-gradient(135deg, var(--mantine-color-olive-0) 0%, var(--mantine-color-gray-1) 55%, var(--mantine-color-olive-1) 100%)'
           : 'var(--mantine-color-gray-0)',
-        borderColor: isDevices ? 'rgba(116,129,92,0.32)' : 'var(--mantine-color-gray-4)',
+        borderColor: isDevices ? 'var(--mantine-color-olive-3)' : 'var(--mantine-color-gray-4)',
       }}
     >
-      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
-        <Stack gap={8} style={{ minWidth: 175, height: '100%' }}>
-          <Group gap={10} align="baseline" wrap="nowrap">
-            <Text fw={800} fz={32} lh={1}>
+      <Group justify="space-between" align="stretch" wrap="nowrap" gap="sm">
+        <Stack gap="xs" style={{ minWidth: 0, flex: 1 }}>
+          <Group gap="xs" align="baseline" wrap="wrap">
+            <Text fw={800} lh={1} style={{ fontSize: 'clamp(1.75rem, 2.6vw, 2rem)' }}>
               {value}
             </Text>
-            <Text fz={18} c="gray.8" fw={600}>
+            <Text c="gray.8" fw={600} style={{ fontSize: 'clamp(1rem, 1.4vw, 1.125rem)', overflowWrap: 'anywhere' }}>
               {title}
             </Text>
           </Group>
 
           {subtitle && (
-            <Group gap={6}>
+            <Group gap={6} wrap="wrap" align="center">
               {subtitleAccent}
-              <Text fz={14} c="gray.7">
+              <Text fz={14} c="gray.7" style={{ overflowWrap: 'anywhere' }}>
                 {subtitle}
               </Text>
             </Group>
@@ -261,7 +284,7 @@ function KpiCard({
           </Button>
         </Stack>
 
-        <Box>{right}</Box>
+        <Box style={{ width: 'clamp(86px, 38%, 176px)', minWidth: 86, alignSelf: 'stretch', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>{right}</Box>
       </Group>
     </Card>
   )
@@ -287,20 +310,20 @@ function SeverityBadge({ severity }: { severity: Severity }) {
 
   if (severity === 'Critical') {
     return (
-      <Badge color="red.7" {...common}>
+      <Badge color={semanticColors.critical.base} {...common}>
         Critical
       </Badge>
     )
   }
   if (severity === 'Warning') {
     return (
-      <Badge color="orange.5" {...common}>
+      <Badge color={semanticColors.warning.base} {...common}>
         Warning
       </Badge>
     )
   }
   return (
-    <Badge color="gray.7" {...common}>
+    <Badge color={semanticColors.neutral.mutedText} {...common}>
       Info
     </Badge>
   )
@@ -308,7 +331,7 @@ function SeverityBadge({ severity }: { severity: Severity }) {
 
 function DevicePill({ n }: { n: number }) {
   const bg =
-    n === 1 ? 'red.7' : n === 2 ? 'orange.5' : 'var(--mantine-color-gray-7)'
+    n === 1 ? semanticColors.critical.base : n === 2 ? semanticColors.warning.base : 'var(--mantine-color-gray-7)'
 
   return (
     <Box
@@ -373,15 +396,15 @@ function OverviewChart({
         borderRadius: 4,
         backgroundColor: (ctx: any) => {
           const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return 'rgba(116, 129, 92, 0.78)'
+          if (!chartArea) return resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
           const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
           const isDark = ctx.dataIndex % 2 === 0
           if (isDark) {
-            gradient.addColorStop(0, 'rgba(116, 129, 92, 0.28)')
-            gradient.addColorStop(1, 'rgba(116, 129, 92, 0.78)')
+            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-2', '#d7e7bd'))
+            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-6', '#6c8b3d'))
           } else {
-            gradient.addColorStop(0, 'rgba(140, 145, 119, 0.24)')
-            gradient.addColorStop(1, 'rgba(140, 145, 119, 0.70)')
+            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-3', '#c2d99f'))
+            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-5', '#7d9954'))
           }
           return gradient
         },
@@ -390,12 +413,12 @@ function OverviewChart({
       {
         type: 'line' as const,
         data: line,
-        borderColor: 'rgba(180, 87, 83, 0.92)',
+        borderColor: 'var(--mantine-color-red-7)',
         borderWidth: 1.15,
         fill: false,
         tension: 0.36,
         pointRadius: (ctx: any) => (highlightIdx.includes(ctx.dataIndex) || ctx.dataIndex === line.length - 1 ? 3.2 : 0),
-        pointBackgroundColor: 'rgba(180, 87, 83, 0.95)',
+        pointBackgroundColor: 'var(--mantine-color-red-7)',
         pointBorderColor: 'white',
         pointBorderWidth: 1.2,
       },
@@ -446,8 +469,8 @@ function ViewAllButton({
         root: {
           height: rem(28),
           paddingInline: rem(12),
-          backgroundColor: 'rgba(116,129,92,0.10)',
-          border: '1px solid rgba(116,129,92,0.16)',
+          backgroundColor: 'var(--mantine-color-olive-0)',
+          border: '1px solid var(--mantine-color-olive-2)',
         },
         label: {
           color: 'var(--mantine-color-gray-9)',
@@ -688,7 +711,7 @@ export default function DashboardPage() {
 
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="lg" verticalSpacing="lg" styles={{ root: { alignItems: 'start' } }}>
+      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing={{ base: 'md', sm: 'lg' }} verticalSpacing={{ base: 'md', sm: 'lg' }} styles={{ root: { alignItems: 'stretch' } }}>
         <KpiCard
           tone="devices"
           title="Devices"
@@ -831,11 +854,11 @@ export default function DashboardPage() {
 
             <Group gap="lg" mb="sm">
               <Group gap={8}>
-                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'rgba(116, 129, 92, 0.75)' }} />
+                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'var(--mantine-color-olive-6)' }} />
                 <Text size="sm" c="gray.8">Scans completed</Text>
               </Group>
               <Group gap={8}>
-                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'rgba(180, 87, 83, 0.85)' }} />
+                <Box style={{ width: 10, height: 10, borderRadius: 999, background: 'var(--mantine-color-red-7)' }} />
                 <Text size="sm" c="gray.8">Failed</Text>
               </Group>
             </Group>

@@ -4,10 +4,10 @@ export default function ReportsPage() {
   return (
     <Card withBorder radius="lg" padding="md">
       <Group justify="space-between" mb="sm">
-        <Title order={2} m={0} fz={18} c="#1F2937">
+        <Title order={2} m={0} fz={18} c="gray.9">
           Reports
         </Title>
-        <Text fz={12} c="dimmed">
+        <Text fz={12} c="gray.7">
           Coming soon
         </Text>
       </Group>
@@ -18,10 +18,10 @@ export default function ReportsPage() {
           { t: 'Org overview', d: 'Executive view of posture over time.' }
         ].map((c) => (
           <Card key={c.t} withBorder radius="lg" padding="md">
-            <Text fw={700} c="#1F2937">
+            <Text fw={700} c="gray.8">
               {c.t}
             </Text>
-            <Text fz={13} c="dimmed" mt={6}>
+            <Text fz={13} c="gray.7" mt={6}>
               {c.d}
             </Text>
           </Card>

@@ -250,7 +250,7 @@ function SoftwareListPane({
                         }}
                         tabIndex={0}
                         aria-label={`Select ${item.name}`}
-                        style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
+                        style={{ cursor: 'pointer', background: selectedId === item.id ? 'var(--mantine-color-olive-0)' : undefined }}
                       >
                         <Table.Td>
                           <Stack gap={2}>
@@ -395,7 +395,7 @@ function ScriptListPane({
                       }}
                       tabIndex={0}
                       aria-label={`Select ${item.name}`}
-                      style={{ cursor: 'pointer', background: selectedId === item.id ? '#F4F6F1' : undefined }}
+                      style={{ cursor: 'pointer', background: selectedId === item.id ? 'var(--mantine-color-olive-0)' : undefined }}
                     >
                       <Table.Td>
                         <Stack gap={2}>
@@ -632,8 +632,8 @@ function SoftwareDetailPane({
             bottom: 0,
             left: 0,
             right: 0,
-            background: 'white',
-            borderTop: '1px solid #E1E4DE',
+            background: 'var(--mantine-color-white)',
+            borderTop: '1px solid var(--mantine-color-gray-4)',
             marginTop: 12
           }}
         >
@@ -755,8 +755,8 @@ function ScriptDetailPane({
             bottom: 0,
             left: 0,
             right: 0,
-            background: 'white',
-            borderTop: '1px solid #E1E4DE',
+            background: 'var(--mantine-color-white)',
+            borderTop: '1px solid var(--mantine-color-gray-4)',
             marginTop: 12
           }}
         >

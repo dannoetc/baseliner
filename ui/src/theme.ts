@@ -1,5 +1,33 @@
 import { createTheme, rem } from '@mantine/core';
 
+export const semanticColors = {
+  success: {
+    base: 'olive.6',
+    strong: 'olive.7',
+    surface: 'olive.0',
+    border: 'olive.3',
+  },
+  warning: {
+    base: 'orange.5',
+    strong: 'orange.7',
+    surface: 'orange.0',
+    border: 'orange.3',
+  },
+  critical: {
+    base: 'red.7',
+    strong: 'red.8',
+    surface: 'red.0',
+    border: 'red.3',
+  },
+  neutral: {
+    pageBg: 'gray.0',
+    title: 'gray.9',
+    text: 'gray.8',
+    mutedText: 'gray.7',
+    border: 'gray.4',
+  },
+} as const;
+
 export const theme = createTheme({
   primaryColor: 'olive',
   primaryShade: 6,
