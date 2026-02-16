@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Alert, Button, Code, Group, Loader, Modal, ScrollArea, Stack, Text } from '@mantine/core'
+import { Button, Group, Loader, Modal, Stack, Text } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useSearchParams } from 'react-router-dom'
 import LogFilters, { type LogFilterValues } from '../../components/LogFilters'
@@ -7,6 +7,7 @@ import LogTable from '../../components/LogTable'
 import { getLog, getLogs, tailLogs, type LogEvent, type LogLevel } from '../../api/logs'
 import RunDetailModal from './RunDetailModal'
 import { useDeviceMap } from './useDeviceMap'
+import QueryStateCard from '../../components/states/QueryStateCard'
 
 const DEFAULT_LIMIT = 100
 
@@ -210,14 +211,21 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
     <Stack gap="md">
       <LogFilters value={filterValues} onChange={updateFilters} runIdOptions={runIdOptions} deviceIdOptions={deviceIdOptions} />
 
-      {error && <Alert color="red">{error}</Alert>}
+      {error ? (
+        <QueryStateCard
+          title="Unable to load logs"
+          message={`${error} Retry to try again.`}
+          onRetry={() => loadLogs()}
+          technicalDetails={error}
+        />
+      ) : null}
       {loading && !items.length && (
         <Group justify="center" py="md">
           <Loader />
         </Group>
       )}
 
-      {!loading && !items.length && <Text c="dimmed">No logs found for the selected filters.</Text>}
+      {!loading && !items.length && <Text c="dimmed">No items match current filters.</Text>}
 
       {items.length > 0 && (
         <LogTable
@@ -244,15 +252,11 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
 
       <Modal opened={!!detailLog} onClose={closeDetail} title="Log Detail" size="lg">
         {detailLog && (
-          <Stack gap="xs">
-            <Text fw={600}>{detailLog.message}</Text>
-            <Text fz={12} c="dimmed">
-              {detailLog.level.toUpperCase()} • {new Date(detailLog.ts).toLocaleString()} • {detailLog.id}
-            </Text>
-            <ScrollArea h={320} type="scroll">
-              <Code block>{JSON.stringify(detailLog.data, null, 2)}</Code>
-            </ScrollArea>
-          </Stack>
+          <QueryStateCard
+            title={detailLog.message}
+            message={`${detailLog.level.toUpperCase()} • ${new Date(detailLog.ts).toLocaleString()} • ${detailLog.id}`}
+            technicalDetails={detailLog.data}
+          />
         )}
       </Modal>
 
