@@ -4,6 +4,8 @@ import {
   ActionIcon,
   Button,
   Group,
+  Menu,
+  Tooltip,
   Loader,
   Modal,
   Select,
@@ -14,7 +16,7 @@ import {
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useSearchParams } from 'react-router-dom'
-import { IconArrowsMaximize } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconCopy, IconDotsVertical, IconExternalLink, IconFilter } from '@tabler/icons-react'
 import { listAuditEvents, type AuditEvent } from '../../lib/api'
 import QueryStateCard from '../../components/states/QueryStateCard'
 
@@ -66,6 +68,43 @@ function getDefaultAuditPresets(): Record<string, AuditPresetValues> {
       target_id: '',
       q: '',
     },
+  }
+}
+
+
+function pickStringValue(data: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = data[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return null
+}
+
+function summarizeAuditData(event: AuditEvent) {
+  const data = event.data ?? {}
+  const policyName = pickStringValue(data, ['policy_name', 'policyName'])
+  const scriptId = pickStringValue(data, ['script_id', 'scriptId'])
+  const result = pickStringValue(data, ['result', 'status', 'outcome'])
+  const errorCode = pickStringValue(data, ['error_code', 'errorCode', 'code'])
+  const actorIntent = pickStringValue(data, ['actor_intent', 'actorIntent', 'intent'])
+
+  const summary = [
+    policyName ? `Policy: ${policyName}` : null,
+    scriptId ? `Script: ${scriptId}` : null,
+    result ? `Result: ${result}` : null,
+    errorCode ? `Error: ${errorCode}` : null,
+    actorIntent ? `Intent: ${actorIntent}` : null,
+  ]
+    .filter(Boolean)
+    .join(' • ')
+
+  return {
+    summary: summary || 'No summarized fields',
+    policyName,
+    scriptId,
+    result,
+    errorCode,
+    actorIntent,
   }
 }
 
@@ -249,6 +288,49 @@ export default function AuditTab() {
     filters.limit,
   ])
 
+  const handleCopyEventId = async (eventId: string) => {
+    try {
+      await navigator.clipboard.writeText(eventId)
+    } catch {
+      // no-op
+    }
+  }
+
+  const openRelatedResource = (event: AuditEvent) => {
+    const policyId = pickStringValue(event.data ?? {}, ['policy_id', 'policyId'])
+    const runId = pickStringValue(event.data ?? {}, ['run_id', 'runId'])
+    const deviceId = pickStringValue(event.data ?? {}, ['device_id', 'deviceId'])
+
+    if (event.target_type === 'run' && event.target_id) {
+      window.open(`/runs/${event.target_id}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (runId) {
+      window.open(`/runs/${runId}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (event.target_type === 'policy' && event.target_id) {
+      window.open(`/policies/${event.target_id}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (policyId) {
+      window.open(`/policies/${policyId}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (event.target_type === 'device' && event.target_id) {
+      window.open(`/devices/${event.target_id}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    if (deviceId) {
+      window.open(`/devices/${deviceId}`, '_blank', 'noopener,noreferrer')
+    }
+  }
+
+  const pinFilterValue = (field: 'q' | 'actor_id' | 'target_id' | 'action', value: string) => {
+    if (!value) return
+    updateFilters({ [field]: value } as Partial<typeof filters>)
+  }
+
   const handleCopyJson = async () => {
     if (!expanded) return
     try {
@@ -379,7 +461,7 @@ export default function AuditTab() {
               <Table.Th>Action</Table.Th>
               <Table.Th>Target</Table.Th>
               <Table.Th>Request Path</Table.Th>
-              <Table.Th>Data</Table.Th>
+              <Table.Th>Summary</Table.Th>
               <Table.Th />
             </Table.Tr>
           </Table.Thead>
@@ -396,14 +478,51 @@ export default function AuditTab() {
                 </Table.Td>
                 <Table.Td>{event.request_path ?? '—'}</Table.Td>
                 <Table.Td>
-                  <Text fz={12} lineClamp={2} style={{ maxWidth: 200 }}>
-                    Technical details available
+                  <Text fz={12} lineClamp={2} style={{ maxWidth: 280 }}>
+                    {summarizeAuditData(event).summary}
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <ActionIcon variant="light" aria-label="Expand audit event" onClick={() => setExpanded(event)}>
-                    <IconArrowsMaximize size={16} />
-                  </ActionIcon>
+                  <Group gap="xs" wrap="nowrap">
+                    <Tooltip label="Expand" withArrow>
+                      <ActionIcon variant="light" aria-label="Expand audit event" onClick={() => setExpanded(event)}>
+                        <IconArrowsMaximize size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="Open related" withArrow>
+                      <ActionIcon variant="light" aria-label="Open related" onClick={() => openRelatedResource(event)}>
+                        <IconExternalLink size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="Copy event ID" withArrow>
+                      <ActionIcon variant="light" aria-label="Copy event ID" onClick={() => handleCopyEventId(event.id)}>
+                        <IconCopy size={16} />
+                      </ActionIcon>
+                    </Tooltip>
+                    <Menu withinPortal position="bottom-end">
+                      <Menu.Target>
+                        <ActionIcon variant="light" aria-label="Quick actions">
+                          <IconDotsVertical size={16} />
+                        </ActionIcon>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => pinFilterValue('q', event.id)}>
+                          Pin by event ID
+                        </Menu.Item>
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => pinFilterValue('actor_id', event.actor_id)}>
+                          Filter actor
+                        </Menu.Item>
+                        {event.target_id ? (
+                          <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => pinFilterValue('target_id', event.target_id!)}>
+                            Filter target
+                          </Menu.Item>
+                        ) : null}
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => pinFilterValue('action', event.action)}>
+                          Filter action
+                        </Menu.Item>
+                      </Menu.Dropdown>
+                    </Menu>
+                  </Group>
                 </Table.Td>
               </Table.Tr>
             ))}

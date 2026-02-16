@@ -3,6 +3,7 @@ import {
   ActionIcon,
   Badge,
   Group,
+  Menu,
   Modal,
   ScrollArea,
   Table,
@@ -11,7 +12,7 @@ import {
   Code,
   Stack
 } from '@mantine/core'
-import { IconArrowsMaximize, IconCopy, IconExternalLink } from '@tabler/icons-react'
+import { IconArrowsMaximize, IconCopy, IconDotsVertical, IconExternalLink, IconFilter } from '@tabler/icons-react'
 import type { LogEvent } from '../api/logs'
 
 const LEVEL_COLORS: Record<string, string> = {
@@ -39,9 +40,44 @@ export type LogTableProps = {
   onViewRun?: (runId: string) => void
   buildLogLink?: (event: LogEvent) => string
   deviceNameById?: Record<string, string>
+  onPinFilter?: (field: string, value: string) => void
 }
 
-export default function LogTable({ items, onViewRun, buildLogLink, deviceNameById }: LogTableProps) {
+function pickStringValue(data: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = data[key]
+    if (typeof value === 'string' && value.trim()) return value
+  }
+  return null
+}
+
+function summarizeData(log: LogEvent) {
+  const data = log.data ?? {}
+  const policyName = pickStringValue(data, ['policy_name', 'policyName'])
+  const scriptId = pickStringValue(data, ['script_id', 'scriptId'])
+  const result = pickStringValue(data, ['result', 'status', 'outcome'])
+  const errorCode = pickStringValue(data, ['error_code', 'errorCode', 'code'])
+  const actorIntent = pickStringValue(data, ['actor_intent', 'actorIntent', 'intent'])
+
+  const summaryItems = [
+    policyName ? `Policy: ${policyName}` : null,
+    scriptId ? `Script: ${scriptId}` : null,
+    result ? `Result: ${result}` : null,
+    errorCode ? `Error: ${errorCode}` : null,
+    actorIntent ? `Intent: ${actorIntent}` : null
+  ].filter(Boolean)
+
+  return {
+    summary: summaryItems.length ? summaryItems.join(' • ') : 'No summarized fields',
+    policyName,
+    scriptId,
+    result,
+    errorCode,
+    actorIntent
+  }
+}
+
+export default function LogTable({ items, onViewRun, buildLogLink: _buildLogLink, deviceNameById, onPinFilter }: LogTableProps) {
   const [expanded, setExpanded] = useState<LogEvent | null>(null)
 
   const sorted = useMemo(() => {
@@ -49,11 +85,26 @@ export default function LogTable({ items, onViewRun, buildLogLink, deviceNameByI
   }, [items])
 
   const handleCopy = async (event: LogEvent) => {
-    const link = buildLogLink?.(event) ?? window.location.href
+    const eventId = event.id
     try {
-      await navigator.clipboard.writeText(link)
+      await navigator.clipboard.writeText(eventId)
     } catch {
       // no-op if clipboard unavailable
+    }
+  }
+
+  const handleOpenRelated = (log: LogEvent) => {
+    if (log.run_id) {
+      onViewRun?.(log.run_id)
+      return
+    }
+    if (log.device_id) {
+      window.open(`/devices/${log.device_id}`, '_blank', 'noopener,noreferrer')
+      return
+    }
+    const policyId = pickStringValue(log.data ?? {}, ['policy_id', 'policyId'])
+    if (policyId) {
+      window.open(`/policies/${policyId}`, '_blank', 'noopener,noreferrer')
     }
   }
 
@@ -68,13 +119,16 @@ export default function LogTable({ items, onViewRun, buildLogLink, deviceNameByI
             <Table.Th>Run ID</Table.Th>
             <Table.Th>Run Item ID</Table.Th>
             <Table.Th>Device</Table.Th>
-            <Table.Th>Data</Table.Th>
+            <Table.Th>Summary</Table.Th>
             <Table.Th>Actions</Table.Th>
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
-          {sorted.map((log) => (
-            <Table.Tr key={log.id} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setExpanded(log)}>
+          {sorted.map((log) => {
+            const summary = summarizeData(log)
+            const hasOpenTarget = Boolean(log.run_id || log.device_id || pickStringValue(log.data ?? {}, ['policy_id', 'policyId']))
+            return (
+              <Table.Tr key={log.id} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setExpanded(log)}>
               <Table.Td>
                 <Text fz={12}>{new Date(log.ts).toLocaleString()}</Text>
               </Table.Td>
@@ -101,7 +155,7 @@ export default function LogTable({ items, onViewRun, buildLogLink, deviceNameByI
               </Table.Td>
               <Table.Td>
                 <Text fz={12} lineClamp={2} style={{ maxWidth: 200 }}>
-                  {prettyJson(log.data)}
+                  {summary.summary}
                 </Text>
               </Table.Td>
               <Table.Td>
@@ -111,25 +165,53 @@ export default function LogTable({ items, onViewRun, buildLogLink, deviceNameByI
                       <IconArrowsMaximize size={16} />
                     </ActionIcon>
                   </Tooltip>
-                  <Tooltip label="View run" withArrow>
+                  <Tooltip label="Open related" withArrow>
                     <ActionIcon
                       variant="light"
-                      aria-label="View run"
-                      disabled={!log.run_id}
-                      onClick={() => log.run_id && onViewRun?.(log.run_id)}
+                      aria-label="Open related"
+                      disabled={!hasOpenTarget}
+                      onClick={() => handleOpenRelated(log)}
                     >
                       <IconExternalLink size={16} />
                     </ActionIcon>
                   </Tooltip>
-                  <Tooltip label="Copy link" withArrow>
-                    <ActionIcon variant="light" aria-label="Copy link" onClick={() => handleCopy(log)}>
+                  <Tooltip label="Copy event ID" withArrow>
+                    <ActionIcon variant="light" aria-label="Copy event ID" onClick={() => handleCopy(log)}>
                       <IconCopy size={16} />
                     </ActionIcon>
                   </Tooltip>
+                  <Menu withinPortal position="bottom-end">
+                    <Menu.Target>
+                      <ActionIcon variant="light" aria-label="Quick actions">
+                        <IconDotsVertical size={16} />
+                      </ActionIcon>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => onPinFilter?.('event_id', log.id)}>
+                        Pin by event ID
+                      </Menu.Item>
+                      {typeof log.run_id === 'string' && log.run_id ? (
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => onPinFilter?.('run_id', log.run_id)}>
+                          Pin by run ID
+                        </Menu.Item>
+                      ) : null}
+                      {typeof log.device_id === 'string' && log.device_id ? (
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => onPinFilter?.('device_id', log.device_id as string)}>
+                          Pin by device ID
+                        </Menu.Item>
+                      ) : null}
+                      {summary.policyName ? (
+                        <Menu.Item leftSection={<IconFilter size={14} />} onClick={() => onPinFilter?.('policy_name', summary.policyName as string)}>
+                          Pin by policy
+                        </Menu.Item>
+                      ) : null}
+                    </Menu.Dropdown>
+                  </Menu>
                 </Group>
               </Table.Td>
-            </Table.Tr>
-          ))}
+              </Table.Tr>
+            )
+          })}
         </Table.Tbody>
       </Table>
 
