@@ -3,16 +3,15 @@ import {
   ActionIcon,
   Badge,
   Button,
+  CloseButton,
   Group,
   Loader,
   Select,
   Stack,
   Table,
   Text,
-  TextInput,
   Tooltip,
 } from '@mantine/core'
-import { useDebouncedValue } from '@mantine/hooks'
 import { IconCopy, IconExternalLink } from '@tabler/icons-react'
 import { useSearchParams } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
@@ -56,6 +55,16 @@ const TIME_RANGE_OPTIONS = [
 
 type TimeRangeValue = '24h' | '7d' | '30d'
 
+const RUN_FILTER_KEYS = ['run_device_id', 'run_status', 'run_time_range', 'run_kind'] as const
+const DEFAULT_TIME_RANGE: TimeRangeValue = '7d'
+
+const normalizeTimeRange = (value: string | null): TimeRangeValue => {
+  if (value === '24h' || value === '7d' || value === '30d') {
+    return value
+  }
+  return DEFAULT_TIME_RANGE
+}
+
 export default function RunReportsTab() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [runs, setRuns] = useState<RunSummary[]>([])
@@ -64,41 +73,63 @@ export default function RunReportsTab() {
   const [offset, setOffset] = useState(0)
   const [total, setTotal] = useState(0)
   const [selectedRun, setSelectedRun] = useState<string | null>(null)
-  const [deviceId, setDeviceId] = useState<string | null>(null)
-  const [status, setStatus] = useState<string | null>(null)
-  const [timeRange, setTimeRange] = useState<TimeRangeValue>('7d')
-  const [kind, setKind] = useState<string | null>(null)
-  const [deviceSearch, setDeviceSearch] = useState('')
-
-  const [debouncedDeviceSearch] = useDebouncedValue(deviceSearch, 250)
   const { deviceNameById, deviceOptions } = useDeviceMap()
 
   const limit = 50
 
+  const filters = useMemo(
+    () => ({
+      deviceId: searchParams.get('run_device_id'),
+      status: searchParams.get('run_status'),
+      timeRange: normalizeTimeRange(searchParams.get('run_time_range')),
+      kind: searchParams.get('run_kind'),
+    }),
+    [searchParams],
+  )
+
+  const updateFilters = (patch: Partial<typeof filters>) => {
+    const next = new URLSearchParams(searchParams)
+    const merged = { ...filters, ...patch }
+
+    if (merged.deviceId) next.set('run_device_id', merged.deviceId)
+    else next.delete('run_device_id')
+
+    if (merged.status) next.set('run_status', merged.status)
+    else next.delete('run_status')
+
+    if (merged.kind) next.set('run_kind', merged.kind)
+    else next.delete('run_kind')
+
+    if (merged.timeRange && merged.timeRange !== DEFAULT_TIME_RANGE) next.set('run_time_range', merged.timeRange)
+    else next.delete('run_time_range')
+
+    setSearchParams(next)
+  }
+
+  const resetFilters = () => {
+    const next = new URLSearchParams(searchParams)
+    RUN_FILTER_KEYS.forEach((key) => next.delete(key))
+    setSearchParams(next)
+  }
+
   const rangeStart = useMemo(() => {
-    const entry = TIME_RANGE_OPTIONS.find((option) => option.value === timeRange)
+    const entry = TIME_RANGE_OPTIONS.find((option) => option.value === filters.timeRange)
     if (!entry) return null
     return new Date(Date.now() - entry.ms)
-  }, [timeRange])
+  }, [filters.timeRange])
 
   const rangeStartIso = rangeStart?.toISOString()
   const rangeEndIso = new Date().toISOString()
 
-  const filteredDeviceOptions = useMemo(() => {
-    if (!debouncedDeviceSearch) return deviceOptions
-    const term = debouncedDeviceSearch.toLowerCase()
-    return deviceOptions.filter((opt) => opt.label.toLowerCase().includes(term))
-  }, [debouncedDeviceSearch, deviceOptions])
-
   const runMatchesFilters = (run: RunSummary) => {
-    if (deviceId && run.device_id !== deviceId) return false
-    if (status) {
+    if (filters.deviceId && run.device_id !== filters.deviceId) return false
+    if (filters.status) {
       const normalized = String(run.status ?? '').toLowerCase()
-      if (normalized !== status.toLowerCase()) return false
+      if (normalized !== filters.status.toLowerCase()) return false
     }
-    if (kind) {
+    if (filters.kind) {
       const normalizedKind = String(run.kind ?? '').toLowerCase()
-      if (normalizedKind !== kind.toLowerCase()) return false
+      if (normalizedKind !== filters.kind.toLowerCase()) return false
     }
     if (rangeStart) {
       if (!run.started_at) return false
@@ -116,9 +147,9 @@ export default function RunReportsTab() {
       const resp = await listRunsWithFilters({
         limit,
         offset: currentOffset,
-        device_id: deviceId || undefined,
-        status: status || undefined,
-        kind: kind || undefined,
+        device_id: filters.deviceId || undefined,
+        status: filters.status || undefined,
+        kind: filters.kind || undefined,
         start_ts: rangeStartIso,
         end_ts: rangeEndIso,
       })
@@ -142,7 +173,7 @@ export default function RunReportsTab() {
     setRuns([])
     setOffset(0)
     loadRuns(true)
-  }, [deviceId, status, timeRange, kind])
+  }, [filters.deviceId, filters.status, filters.timeRange, filters.kind])
 
   useEffect(() => {
     const runId = searchParams.get('runId')
@@ -179,23 +210,14 @@ export default function RunReportsTab() {
     <Stack gap="md">
       <Stack gap="xs">
         <Group wrap="wrap" align="flex-end">
-          <Stack gap={4} style={{ minWidth: 220 }}>
-            <Text fw={600} fz={12} c="dimmed">
-              Device search
-            </Text>
-            <TextInput
-              placeholder="Search devices"
-              value={deviceSearch}
-              onChange={(e) => setDeviceSearch(e.currentTarget.value)}
-            />
-          </Stack>
           <Select
             label="Device"
             placeholder="All devices"
             clearable
-            value={deviceId}
-            data={filteredDeviceOptions}
-            onChange={setDeviceId}
+            searchable
+            value={filters.deviceId}
+            data={deviceOptions}
+            onChange={(value) => updateFilters({ deviceId: value })}
             style={{ minWidth: 260 }}
           />
           <Select
@@ -208,15 +230,15 @@ export default function RunReportsTab() {
               { value: 'running', label: 'In progress' },
               { value: 'partial', label: 'Partial' },
             ]}
-            value={status}
-            onChange={setStatus}
+            value={filters.status}
+            onChange={(value) => updateFilters({ status: value })}
             style={{ minWidth: 180 }}
           />
           <Select
             label="Time range"
             data={TIME_RANGE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
-            value={timeRange}
-            onChange={(value) => setTimeRange((value as TimeRangeValue) ?? '7d')}
+            value={filters.timeRange}
+            onChange={(value) => updateFilters({ timeRange: normalizeTimeRange(value) })}
             style={{ minWidth: 180 }}
           />
           <Select
@@ -227,10 +249,47 @@ export default function RunReportsTab() {
               { value: 'apply', label: 'Apply' },
               { value: 'heartbeat', label: 'Heartbeat' },
             ]}
-            value={kind}
-            onChange={setKind}
+            value={filters.kind}
+            onChange={(value) => updateFilters({ kind: value })}
             style={{ minWidth: 160 }}
           />
+          <Button variant="subtle" onClick={resetFilters}>
+            Reset filters
+          </Button>
+        </Group>
+        <Group gap="xs">
+          {filters.deviceId && (
+            <Badge
+              variant="light"
+              rightSection={<CloseButton size="xs" onClick={() => updateFilters({ deviceId: null })} aria-label="Remove device filter" />}
+            >
+              Device: {deviceNameById[filters.deviceId] ?? filters.deviceId}
+            </Badge>
+          )}
+          {filters.status && (
+            <Badge
+              variant="light"
+              rightSection={<CloseButton size="xs" onClick={() => updateFilters({ status: null })} aria-label="Remove status filter" />}
+            >
+              Status: {filters.status}
+            </Badge>
+          )}
+          {filters.timeRange !== DEFAULT_TIME_RANGE && (
+            <Badge
+              variant="light"
+              rightSection={<CloseButton size="xs" onClick={() => updateFilters({ timeRange: DEFAULT_TIME_RANGE })} aria-label="Remove time range filter" />}
+            >
+              Time range: {TIME_RANGE_OPTIONS.find((opt) => opt.value === filters.timeRange)?.label ?? filters.timeRange}
+            </Badge>
+          )}
+          {filters.kind && (
+            <Badge
+              variant="light"
+              rightSection={<CloseButton size="xs" onClick={() => updateFilters({ kind: null })} aria-label="Remove kind filter" />}
+            >
+              Kind: {filters.kind}
+            </Badge>
+          )}
         </Group>
         <Text fz={12} c="dimmed">
           Showing {runs.length} of {total} runs loaded
