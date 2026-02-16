@@ -4,7 +4,6 @@ import { useNavigate, useParams } from 'react-router-dom'
 import {
   Box,
   Button,
-  Container,
   Group,
   NumberInput,
   Select,
@@ -19,7 +18,6 @@ import {
   Title,
   ActionIcon,
   Badge,
-  Divider,
   Loader,
   Paper,
   Code,
@@ -27,6 +25,7 @@ import {
   Tooltip,
   Modal,
   Accordion,
+  Collapse,
 } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconCopy } from '@tabler/icons-react'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
@@ -46,7 +45,24 @@ function parseJsonErrorDetails(errorMessage: string | null): { line?: number; co
   if (!match) return {}
   const pos = Number(match[1])
   if (Number.isNaN(pos) || pos < 0) return {}
-  return { line: 1, column: pos + 1 }
+  return { line: undefined, column: pos + 1 }
+}
+
+function lineColumnFromPosition(source: string, position: number): { line?: number; column?: number } {
+  if (!source || Number.isNaN(position) || position < 0) return {}
+  let line = 1
+  let col = 1
+  const end = Math.min(position, source.length)
+  for (let i = 0; i < end; i++) {
+    const ch = source[i]
+    if (ch === '\n') {
+      line += 1
+      col = 1
+    } else {
+      col += 1
+    }
+  }
+  return { line, column: col }
 }
 
 function normalizeResources(raw: any[]): any[] {
@@ -559,6 +575,7 @@ export default function PolicyDetailPage() {
   const [bulkModalOpen, setBulkModalOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<string | null>('builder')
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('')
+  const [isMetaCollapsed, setIsMetaCollapsed] = useState(false)
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -1192,7 +1209,15 @@ export default function PolicyDetailPage() {
       })
   })()
 
-  const jsonErrorDetails = parseJsonErrorDetails(jsonError)
+  const jsonErrorDetails = (() => {
+    const parsed = parseJsonErrorDetails(jsonError)
+    if (parsed.line || !jsonError || parsed.column == null) return parsed
+    const fromSource = lineColumnFromPosition(documentText, parsed.column - 1)
+    return {
+      line: fromSource.line,
+      column: fromSource.column,
+    }
+  })()
 
   const formatJson = () => {
     try {
@@ -1220,10 +1245,22 @@ export default function PolicyDetailPage() {
   }
 
   return (
-    <Container size="xl">
-      <Title order={2} mb="md">
-        {isNew ? 'New policy' : 'Policy'}
-      </Title>
+    <Stack gap="md">
+      <Paper withBorder p="lg" radius="lg">
+        <Group justify="space-between" align="flex-start" wrap="wrap">
+          <Stack gap={4}>
+            <Title order={2}>{isNew ? 'New policy' : 'Edit policy'}</Title>
+            <Text size="sm" c="dimmed">
+              Build resources, assign targets, and verify JSON for this baseline.
+            </Text>
+          </Stack>
+          {!isNew ? (
+            <Badge variant="light" color={isActive ? 'green' : 'gray'}>
+              {isActive ? 'Active policy' : 'Inactive policy'}
+            </Badge>
+          ) : null}
+        </Group>
+      </Paper>
 
       <Stack gap="md" pb={90}>
         <Paper
@@ -1249,6 +1286,9 @@ export default function PolicyDetailPage() {
               ) : null}
             </Group>
             <Group>
+              <Button variant="light" onClick={() => setIsMetaCollapsed((v) => !v)}>
+                {isMetaCollapsed ? 'Show details' : 'Hide details'}
+              </Button>
               <Button variant="default" onClick={() => nav('/policies')}>
                 Back
               </Button>
@@ -1259,19 +1299,23 @@ export default function PolicyDetailPage() {
           </Group>
         </Paper>
 
-        <Stack gap="xs">
-          <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
-          <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
-          <Group align="flex-end">
-            <TextInput
-              label="Schema version"
-              style={{ maxWidth: 160 }}
-              value={schemaVersion}
-              onChange={(e) => setSchemaVersion(e.currentTarget.value)}
-            />
-            <Switch label="Active" checked={isActive} onChange={(e) => setIsActive(e.currentTarget.checked)} />
-          </Group>
-        </Stack>
+        <Collapse in={!isMetaCollapsed}>
+          <Paper withBorder p="md" radius="md">
+            <Stack gap="xs">
+              <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
+              <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
+              <Group align="flex-end">
+                <TextInput
+                  label="Schema version"
+                  style={{ maxWidth: 160 }}
+                  value={schemaVersion}
+                  onChange={(e) => setSchemaVersion(e.currentTarget.value)}
+                />
+                <Switch label="Active" checked={isActive} onChange={(e) => setIsActive(e.currentTarget.checked)} />
+              </Group>
+            </Stack>
+          </Paper>
+        </Collapse>
 
         <Tabs
           value={activeTab}
@@ -1846,6 +1890,6 @@ export default function PolicyDetailPage() {
             : null
         }
       />
-    </Container>
+    </Stack>
   )
 }
