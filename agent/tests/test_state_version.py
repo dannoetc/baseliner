@@ -44,3 +44,32 @@ def test_load_falls_back_to_normalized_stored_version(monkeypatch, tmp_path: Pat
     loaded.save(tmp_path)
     saved = json.loads(state_file.read_text(encoding="utf-8-sig"))
     assert saved["agent_version"] == "0.2.2"
+
+
+def test_load_recovers_from_corrupt_state_with_backup(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    backup_file = tmp_path / "state.json.bak"
+
+    state_file.write_bytes(b"\x00\x00\x00\x00")
+    backup_file.write_text(json.dumps({"device_id": "dev-123"}), encoding="utf-8")
+
+    loaded = state_module.AgentState.load(tmp_path)
+
+    assert loaded.device_id == "dev-123"
+    assert loaded.state_file_status == "recovered"
+    assert loaded.state_file_last_recovery_source == "backup"
+    assert loaded.state_file_last_error is not None
+    assert any(tmp_path.glob("state.json.bad-*"))
+
+
+def test_load_resets_on_corrupt_state_without_backup(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    state_file.write_bytes(b"\x00\x00\x00\x00")
+
+    loaded = state_module.AgentState.load(tmp_path)
+
+    assert loaded.device_id is None
+    assert loaded.state_file_status == "reset"
+    assert loaded.state_file_last_recovery_source is None
+    assert loaded.state_file_last_error is not None
+    assert any(tmp_path.glob("state.json.bad-*"))

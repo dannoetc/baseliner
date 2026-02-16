@@ -119,6 +119,13 @@ def build_health(state_dir: str | Path, state: AgentState | None = None) -> dict
             "last_reported_policy_hash": st.last_reported_policy_hash,
             "last_policy_hash_legacy": st.last_policy_hash,
         },
+        "state_file": {
+            "status": st.state_file_status,
+            "last_recovery_at": _to_utc_iso(st.state_file_last_recovery_at),
+            "last_recovery_source": st.state_file_last_recovery_source,
+            "last_error": st.state_file_last_error,
+            "last_corrupt_path": st.state_file_last_corrupt_path,
+        },
         "observed_state_hash": st.last_observed_state_hash,
         "queue": _queue_stats(state_dir),
         "logging": _latest_run_log(state_dir),

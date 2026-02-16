@@ -79,6 +79,7 @@ Default path: `%ProgramData%\Baseliner\`
 - `state.json` (device_id, device_key, last_policy_hash, etc.)
 - `device_token.dpapi` (DPAPI-encrypted device bearer token)
 - `queue\*.json` (queued reports if the server is unreachable)
+If `state.json` is corrupted, the agent renames it to `state.json.bad-<timestamp>`, restores from `state.json.bak` when available, or resets to defaults if no backup exists.
 
 ## Notes
 - DPAPI encryption uses the *current Windows user context*. For a service later,
@@ -158,6 +159,8 @@ The agent emits structured, low-noise events to the Windows Application Event Lo
 | 1001     | Information | Agent service stopped |
 | 1100     | Information | Device enrollment succeeded |
 | 1101     | Error       | Device enrollment failed |
+| 1600     | Warning     | State file corrupted; recovered from backup |
+| 1601     | Error       | State file corrupted; reset to defaults |
 | 1200     | Information | Policy fetch succeeded |
 | 1201     | Error       | Policy fetch failed |
 | 1300     | Information | Policy run succeeded (includes item counts, duration, queue depth) |

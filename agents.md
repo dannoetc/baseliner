@@ -106,6 +106,18 @@ Cause:
 Fix:
 Prevention (optional):
 
+State file corruption prevents agent start
+Symptom:
+BaselinerAgent service starts then stops immediately; run-loop log shows "Expecting value: line 1 column 1 (char 0)".
+Cause:
+C:\\ProgramData\\Baseliner\\state.json became corrupted (often NUL bytes after abrupt shutdown).
+Fix:
+Rename the corrupt state file and restart the service:
+Rename-Item "C:\\ProgramData\\Baseliner\\state.json" "state.json.bad-<date>"
+Start-Service BaselinerAgent
+Prevention (optional):
+Agent now writes state atomically, keeps a backup, and auto-recovers from corrupt state on load (emits Event Log warning).
+
 When to update this file
 Update agents.md when:
 

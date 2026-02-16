@@ -14,6 +14,8 @@ Event Taxonomy:
 - 1400: Report submitted
 - 1401: Report submit failed/queued
 - 1500: Heartbeat (optional, default off)
+- 1600: State file corrupted; recovered from backup
+- 1601: State file corrupted; reset to defaults
 
 Usage:
     from baseliner_agent.windows_eventlog import emit_info, emit_warning, emit_error

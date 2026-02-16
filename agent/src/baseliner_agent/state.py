@@ -4,7 +4,9 @@ import base64
 import importlib.metadata
 import json
 import os
+import shutil
 from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .security.dpapi import protect_bytes, unprotect_bytes
@@ -30,6 +32,71 @@ def normalize_version(v: str | None) -> str | None:
     if v is None:
         return None
     return v.removesuffix("-dev").strip()
+
+
+def _utcnow_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _parse_state_text(text: str) -> dict:
+    raw = (text or "").strip()
+    if not raw:
+        return {}
+    data = json.loads(raw)
+    return data if isinstance(data, dict) else {}
+
+
+def _read_state_file(path: Path) -> dict:
+    return _parse_state_text(path.read_text(encoding="utf-8-sig"))
+
+
+def _quarantine_corrupt_state(path: Path) -> Path | None:
+    try:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        bad_path = path.with_name(f"{path.name}.bad-{ts}")
+        path.replace(bad_path)
+        return bad_path
+    except Exception:
+        return None
+
+
+def _maybe_backup_state(path: Path, backup_path: Path) -> None:
+    if not path.exists():
+        return
+    try:
+        _read_state_file(path)
+    except Exception:
+        return
+    try:
+        shutil.copyfile(path, backup_path)
+    except Exception:
+        return
+
+
+def _emit_state_recovery_event(
+    *,
+    status: str,
+    error: str | None,
+    corrupt_path: Path | None,
+    recovery_source: str | None,
+) -> None:
+    if os.name != "nt":
+        return
+    try:
+        from . import windows_eventlog
+
+        data = {
+            "status": status,
+            "error": error,
+            "corrupt_path": str(corrupt_path) if corrupt_path else None,
+            "recovery_source": recovery_source,
+        }
+        if status == "recovered":
+            windows_eventlog.emit_warning(1600, "State file corrupted; recovered from backup", data)
+        elif status == "reset":
+            windows_eventlog.emit_error(1601, "State file corrupted; reset to defaults", data)
+    except Exception:
+        return
 
 
 @dataclass
@@ -85,6 +152,13 @@ class AgentState:
     # New code should prefer last_applied_policy_hash / last_reported_policy_hash.
     last_policy_hash: str | None = None
 
+    # State file health metadata (best-effort).
+    state_file_status: str | None = None  # ok/missing/recovered/reset
+    state_file_last_recovery_at: str | None = None
+    state_file_last_recovery_source: str | None = None
+    state_file_last_error: str | None = None
+    state_file_last_corrupt_path: str | None = None
+
     agent_version: str = "0.2.4"
 
     @staticmethod
@@ -95,9 +169,37 @@ class AgentState:
             st = AgentState()
             installed = get_installed_agent_version()
             st.agent_version = installed or normalize_version(st.agent_version) or st.agent_version
+            st.state_file_status = "missing"
             return st
 
-        data = json.loads(path.read_text(encoding="utf-8-sig") or "{}")
+        data: dict = {}
+        state_file_status = "ok"
+        state_file_error: str | None = None
+        state_file_recovered_at: str | None = None
+        state_file_recovery_source: str | None = None
+        state_file_corrupt_path: Path | None = None
+
+        try:
+            data = _read_state_file(path)
+        except Exception as e:
+            state_file_error = str(e)
+            state_file_corrupt_path = _quarantine_corrupt_state(path)
+            backup_path = path.with_suffix(path.suffix + ".bak")
+            try:
+                data = _read_state_file(backup_path)
+                state_file_status = "recovered"
+                state_file_recovery_source = "backup"
+            except Exception:
+                data = {}
+                state_file_status = "reset"
+            state_file_recovered_at = _utcnow_iso()
+            _emit_state_recovery_event(
+                status=state_file_status,
+                error=state_file_error,
+                corrupt_path=state_file_corrupt_path,
+                recovery_source=state_file_recovery_source,
+            )
+
         st = AgentState()
         st.device_id = data.get("device_id")
         st.device_key = data.get("device_key")
@@ -125,6 +227,12 @@ class AgentState:
         st.last_run_exit = data.get("last_run_exit")
         st.last_server_url = data.get("last_server_url")
 
+        # State file health (stored for historical diagnostics)
+        st.state_file_last_recovery_at = data.get("state_file_last_recovery_at")
+        st.state_file_last_recovery_source = data.get("state_file_last_recovery_source")
+        st.state_file_last_error = data.get("state_file_last_error")
+        st.state_file_last_corrupt_path = data.get("state_file_last_corrupt_path")
+
         # Scheduler metadata (all optional)
         try:
             v = data.get("apply_interval_seconds")
@@ -141,6 +249,17 @@ class AgentState:
 
         # Legacy field
         st.last_policy_hash = data.get("last_policy_hash")
+
+        # Set current file health (do not discard historical fields)
+        st.state_file_status = state_file_status
+        if state_file_status in {"recovered", "reset"}:
+            st.state_file_last_recovery_at = state_file_recovered_at or st.state_file_last_recovery_at
+            st.state_file_last_recovery_source = (
+                state_file_recovery_source or st.state_file_last_recovery_source
+            )
+            st.state_file_last_error = state_file_error or st.state_file_last_error
+            if state_file_corrupt_path is not None:
+                st.state_file_last_corrupt_path = str(state_file_corrupt_path)
 
         # Backfill: older state.json only had last_policy_hash. Treat it as both applied+reported.
         if st.last_policy_hash and not st.last_applied_policy_hash:
@@ -164,6 +283,7 @@ class AgentState:
         sd = Path(state_dir)
         _ensure_dir(sd)
         path = sd / "state.json"
+        backup_path = path.with_suffix(path.suffix + ".bak")
 
         # Keep legacy alias in sync on write.
         self.last_policy_hash = (
@@ -177,10 +297,13 @@ class AgentState:
         )
 
         payload = asdict(self)
-        path.write_text(
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(
             json.dumps(payload, indent=2, sort_keys=True),
             encoding="utf-8-sig",
         )
+        _maybe_backup_state(path, backup_path)
+        tmp.replace(path)
 
     @staticmethod
     def _token_path(state_dir: str | Path) -> Path:
