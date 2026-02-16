@@ -41,6 +41,7 @@ import { usePinnedIds } from '../lib/pins'
 import CodeEditor from '../components/CodeEditor'
 import ScriptLibraryEditorModal from '../components/scriptLibrary/ScriptLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
+import QueryStateCard from '../components/states/QueryStateCard'
 
 type ScopeFilter = 'local' | 'global' | 'all'
 
@@ -273,6 +274,18 @@ export default function ScriptLibraryPage() {
     )
   })
 
+
+  if (listQuery.isError) {
+    return (
+      <QueryStateCard
+        title="Unable to load scripts"
+        message="We couldn't load scripts right now. Retry to try again."
+        onRetry={() => listQuery.refetch()}
+        technicalDetails={listQuery.error}
+      />
+    )
+  }
+
   return (
     <Stack gap="md">
       <LibraryHeader
@@ -305,7 +318,7 @@ export default function ScriptLibraryPage() {
             <Table>
               <Table.Thead><Table.Tr><Table.Th></Table.Th><Table.Th>Name</Table.Th><Table.Th>Language</Table.Th></Table.Tr></Table.Thead>
               <Table.Tbody>
-                {listQuery.isLoading ? <Table.Tr><Table.Td colSpan={3}><Loader size="sm" /></Table.Td></Table.Tr> : rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed" ta="center">No scripts found</Text></Table.Td></Table.Tr>}
+                {listQuery.isLoading ? <Table.Tr><Table.Td colSpan={3}><Loader size="sm" /></Table.Td></Table.Tr> : rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed" ta="center">No items match current filters.</Text></Table.Td></Table.Tr>}
               </Table.Tbody>
             </Table>
           </ScrollArea>

@@ -15,6 +15,7 @@ import {
   Title
 } from '@mantine/core'
 import { api } from '../lib/api'
+import QueryStateCard from '../components/states/QueryStateCard'
 
 type SortValue = 'updated_desc' | 'updated_asc' | 'name_asc' | 'name_desc'
 
@@ -47,9 +48,6 @@ export default function PoliciesPage() {
     queryKey: ['policies'],
     queryFn: () => api.listPolicies({ limit: 200, offset: 0, include_inactive: true })
   })
-
-  if (q.isLoading) return <Text>Loading…</Text>
-  if (q.isError) return <pre>{JSON.stringify(q.error, null, 2)}</pre>
 
   const items: Record<string, any>[] = q.data?.items || []
   const supportsAssignedFilter = hasAssignmentData(items)
@@ -87,6 +85,18 @@ export default function PoliciesPage() {
         }
       })
   }, [items, search, activeOnly, assignedOnly, sortBy, supportsAssignedFilter])
+
+  if (q.isLoading) return <Text>Loading…</Text>
+  if (q.isError) {
+    return (
+      <QueryStateCard
+        title="Unable to load policies"
+        message="We couldn't load policies right now. Retry to try again."
+        onRetry={() => q.refetch()}
+        technicalDetails={q.error}
+      />
+    )
+  }
 
   return (
     <Card withBorder radius="lg" padding="md">
@@ -151,6 +161,15 @@ export default function PoliciesPage() {
           </Table.Tr>
         </Table.Thead>
         <Table.Tbody>
+          {!filteredItems.length ? (
+            <Table.Tr>
+              <Table.Td colSpan={7}>
+                <Text c="dimmed" ta="center">
+                  No items match current filters.
+                </Text>
+              </Table.Td>
+            </Table.Tr>
+          ) : null}
           {filteredItems.map((p) => {
             const assignmentCount = getAssignmentCount(p)
             const lastRunStatus = p.last_run_status ?? p.last_status ?? p.latest_run_status ?? 'Unknown'

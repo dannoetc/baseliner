@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ActionIcon,
-  Alert,
   Button,
   Group,
   Loader,
@@ -10,13 +9,12 @@ import {
   Table,
   Text,
   TextInput,
-  Code,
-  ScrollArea
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useSearchParams } from 'react-router-dom'
 import { IconArrowsMaximize } from '@tabler/icons-react'
 import { listAuditEvents, type AuditEvent } from '../../lib/api'
+import QueryStateCard from '../../components/states/QueryStateCard'
 
 export default function AuditTab() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -172,13 +170,20 @@ export default function AuditTab() {
         />
       </Group>
 
-      {error && <Alert color="red">{error}</Alert>}
+      {error ? (
+        <QueryStateCard
+          title="Unable to load audit events"
+          message={`${error} Retry to try again.`}
+          onRetry={() => loadAudit()}
+          technicalDetails={error}
+        />
+      ) : null}
       {loading && !items.length && (
         <Group justify="center" py="md">
           <Loader />
         </Group>
       )}
-      {!loading && !items.length && <Text c="dimmed">No audit events found.</Text>}
+      {!loading && !items.length && <Text c="dimmed">No items match current filters.</Text>}
 
       {items.length > 0 && (
         <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
@@ -207,7 +212,7 @@ export default function AuditTab() {
                 <Table.Td>{event.request_path ?? '—'}</Table.Td>
                 <Table.Td>
                   <Text fz={12} lineClamp={2} style={{ maxWidth: 200 }}>
-                    {JSON.stringify(event.data)}
+                    Technical details available
                   </Text>
                 </Table.Td>
                 <Table.Td>
@@ -230,18 +235,16 @@ export default function AuditTab() {
       <Modal opened={!!expanded} onClose={() => setExpanded(null)} title="Audit Event" size="lg">
         {expanded && (
           <Stack gap="xs">
-            <Text fw={600}>{expanded.action}</Text>
-            <Text fz={12} c="dimmed">
-              {expanded.actor_type}:{expanded.actor_id} • {new Date(expanded.ts).toLocaleString()}
-            </Text>
+            <QueryStateCard
+              title={expanded.action}
+              message={`${expanded.actor_type}:${expanded.actor_id} • ${new Date(expanded.ts).toLocaleString()}`}
+              technicalDetails={expanded.data}
+            />
             <Group justify="flex-end">
               <Button variant="light" onClick={handleCopyJson}>
                 Copy JSON
               </Button>
             </Group>
-            <ScrollArea h={320}>
-              <Code block>{JSON.stringify(expanded.data, null, 2)}</Code>
-            </ScrollArea>
           </Stack>
         )}
       </Modal>

@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   ActionIcon,
-  Alert,
   Badge,
   Button,
   Group,
@@ -20,6 +19,7 @@ import { notifications } from '@mantine/notifications'
 import { listRunsWithFilters, type RunSummary } from '../../lib/api'
 import RunDetailModal from './RunDetailModal'
 import { useDeviceMap } from './useDeviceMap'
+import QueryStateCard from '../../components/states/QueryStateCard'
 
 const STATUS_COLORS: Record<string, string> = {
   succeeded: 'green',
@@ -237,14 +237,21 @@ export default function RunReportsTab() {
         </Text>
       </Stack>
 
-      {error && <Alert color="red">{error}</Alert>}
+      {error ? (
+        <QueryStateCard
+          title="Unable to load runs"
+          message={`${error} Retry to try again.`}
+          onRetry={() => loadRuns(true)}
+          technicalDetails={error}
+        />
+      ) : null}
       {loading && !runs.length && (
         <Group justify="center" py="md">
           <Loader />
         </Group>
       )}
 
-      {!loading && !runs.length && <Text c="dimmed">No runs found.</Text>}
+      {!loading && !runs.length && <Text c="dimmed">No items match current filters.</Text>}
 
       {runs.length > 0 && (
         <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">

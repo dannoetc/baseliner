@@ -20,6 +20,7 @@ import { showNotification } from '@mantine/notifications'
 import { api, SoftwareLibraryListItem, SoftwareLibraryVersionSummary } from '../lib/api'
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
+import QueryStateCard from '../components/states/QueryStateCard'
 
 type ScopeFilter = 'local' | 'global' | 'all'
 
@@ -146,7 +147,7 @@ export default function SoftwareLibraryPage() {
             <ScrollArea h={520}>
               <Table highlightOnHover>
                 <Table.Thead><Table.Tr><Table.Th>Name</Table.Th><Table.Th>Type</Table.Th><Table.Th>Package</Table.Th></Table.Tr></Table.Thead>
-                <Table.Tbody>{rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed">No items found.</Text></Table.Td></Table.Tr>}</Table.Tbody>
+                <Table.Tbody>{rows.length ? rows : <Table.Tr><Table.Td colSpan={3}><Text c="dimmed" ta="center">No items match current filters.</Text></Table.Td></Table.Tr>}</Table.Tbody>
               </Table>
             </ScrollArea>
           )}
@@ -239,8 +240,19 @@ export default function SoftwareLibraryPage() {
               ))}
             </Table.Tbody>
           </Table>
-          {versionDetailQuery.data?.version ? (
-            <Text size="xs" style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(versionDetailQuery.data.version.definition_json, null, 2)}</Text>
+          {versionDetailQuery.isError ? (
+            <QueryStateCard
+              title="Unable to load version details"
+              message="We couldn't load that version's details. Retry to try again."
+              onRetry={() => versionDetailQuery.refetch()}
+              technicalDetails={versionDetailQuery.error}
+            />
+          ) : versionDetailQuery.data?.version ? (
+            <QueryStateCard
+              title="Technical definition details"
+              message="Expand technical details to inspect the raw version definition JSON."
+              technicalDetails={versionDetailQuery.data.version.definition_json}
+            />
           ) : null}
         </Stack>
       </Modal>
