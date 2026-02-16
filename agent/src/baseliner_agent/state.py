@@ -253,7 +253,9 @@ class AgentState:
         # Set current file health (do not discard historical fields)
         st.state_file_status = state_file_status
         if state_file_status in {"recovered", "reset"}:
-            st.state_file_last_recovery_at = state_file_recovered_at or st.state_file_last_recovery_at
+            st.state_file_last_recovery_at = (
+                state_file_recovered_at or st.state_file_last_recovery_at
+            )
             st.state_file_last_recovery_source = (
                 state_file_recovery_source or st.state_file_last_recovery_source
             )
