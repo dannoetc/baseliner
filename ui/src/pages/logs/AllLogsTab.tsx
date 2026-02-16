@@ -10,6 +10,44 @@ import { useDeviceMap } from './useDeviceMap'
 import QueryStateCard from '../../components/states/QueryStateCard'
 
 const DEFAULT_LIMIT = 100
+const LOG_PRESET_STORAGE_KEY = 'logs.filter.presets.v1'
+
+type LogPresetValues = Pick<LogFilterValues, 'start_ts' | 'end_ts' | 'levels' | 'device_id' | 'q' | 'run_id' | 'run_item_id' | 'correlation_id'>
+
+function getDefaultLogPresets(): Record<string, LogPresetValues> {
+  const now = new Date()
+  const in24h = new Date(now)
+  in24h.setHours(now.getHours() - 24)
+  const mine = new Date(now)
+  mine.setHours(now.getHours() - 6)
+  const toLocal = (d: Date) => {
+    const tzOffsetMs = d.getTimezoneOffset() * 60_000
+    return new Date(d.getTime() - tzOffsetMs).toISOString().slice(0, 16)
+  }
+
+  return {
+    'Last 24h errors': {
+      start_ts: toLocal(in24h),
+      end_ts: toLocal(now),
+      levels: ['error'],
+      device_id: '',
+      q: '',
+      run_id: '',
+      run_item_id: '',
+      correlation_id: '',
+    },
+    'My actor events': {
+      start_ts: toLocal(mine),
+      end_ts: toLocal(now),
+      levels: [],
+      device_id: '',
+      q: 'actor',
+      run_id: '',
+      run_item_id: '',
+      correlation_id: '',
+    },
+  }
+}
 
 function parseLevels(value: string | null): LogLevel[] {
   if (!value) return []
@@ -28,6 +66,17 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
   const [error, setError] = useState<string | null>(null)
   const [detailLog, setDetailLog] = useState<LogEvent | null>(null)
   const [runModalId, setRunModalId] = useState<string | null>(null)
+  const [savedPresets, setSavedPresets] = useState<Record<string, LogPresetValues>>(() => {
+    if (typeof window === 'undefined') return getDefaultLogPresets()
+    try {
+      const raw = window.localStorage.getItem(LOG_PRESET_STORAGE_KEY)
+      if (!raw) return getDefaultLogPresets()
+      const parsed = JSON.parse(raw) as Record<string, LogPresetValues>
+      return { ...getDefaultLogPresets(), ...parsed }
+    } catch {
+      return getDefaultLogPresets()
+    }
+  })
   const { deviceNameById } = useDeviceMap()
 
   const filterValues = useMemo<LogFilterValues>(() => {
@@ -46,6 +95,7 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
   }, [searchParams])
 
   const [debouncedSearch] = useDebouncedValue(filterValues.q, 250)
+  const activePreset = searchParams.get('log_preset') ?? ''
 
   const updateFilters = (next: LogFilterValues) => {
     const params = new URLSearchParams(searchParams)
@@ -63,6 +113,57 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
     } else {
       params.delete('log_live')
     }
+    if (!next.start_ts && !next.end_ts && !next.device_id && !next.q && !next.levels.length && !next.run_id && !next.run_item_id && !next.correlation_id) {
+      params.delete('log_preset')
+    }
+    setSearchParams(params)
+  }
+
+  const applyPreset = (preset: string) => {
+    const selected = savedPresets[preset]
+    if (!selected) return
+    const params = new URLSearchParams(searchParams)
+    params.set('log_start_ts', selected.start_ts)
+    params.set('log_end_ts', selected.end_ts)
+    params.set('log_level', buildLevels(selected.levels))
+    params.set('log_run_id', selected.run_id)
+    params.set('log_run_item_id', selected.run_item_id)
+    params.set('log_device_id', selected.device_id)
+    params.set('log_correlation_id', selected.correlation_id)
+    params.set('log_q', selected.q)
+    params.set('log_limit', String(filterValues.limit))
+    params.delete('log_live')
+    params.set('log_preset', preset)
+    setSearchParams(params)
+  }
+
+  const savePreset = (name: string) => {
+    const nextPreset: LogPresetValues = {
+      start_ts: filterValues.start_ts,
+      end_ts: filterValues.end_ts,
+      levels: filterValues.levels,
+      device_id: filterValues.device_id,
+      q: filterValues.q,
+      run_id: filterValues.run_id,
+      run_item_id: filterValues.run_item_id,
+      correlation_id: filterValues.correlation_id,
+    }
+    const next = { ...savedPresets, [name]: nextPreset }
+    setSavedPresets(next)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(LOG_PRESET_STORAGE_KEY, JSON.stringify(next))
+    }
+    const params = new URLSearchParams(searchParams)
+    params.set('log_start_ts', filterValues.start_ts)
+    params.set('log_end_ts', filterValues.end_ts)
+    params.set('log_level', buildLevels(filterValues.levels))
+    params.set('log_run_id', filterValues.run_id)
+    params.set('log_run_item_id', filterValues.run_item_id)
+    params.set('log_device_id', filterValues.device_id)
+    params.set('log_correlation_id', filterValues.correlation_id)
+    params.set('log_q', filterValues.q)
+    params.set('log_limit', String(filterValues.limit))
+    params.set('log_preset', name)
     setSearchParams(params)
   }
 
@@ -209,7 +310,16 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
 
   return (
     <Stack gap="md">
-      <LogFilters value={filterValues} onChange={updateFilters} runIdOptions={runIdOptions} deviceIdOptions={deviceIdOptions} />
+      <LogFilters
+        value={filterValues}
+        onChange={updateFilters}
+        activePreset={activePreset}
+        presetOptions={Object.keys(savedPresets)}
+        onApplyPreset={applyPreset}
+        onSavePreset={savePreset}
+        runIdOptions={runIdOptions}
+        deviceIdOptions={deviceIdOptions}
+      />
 
       {error ? (
         <QueryStateCard
