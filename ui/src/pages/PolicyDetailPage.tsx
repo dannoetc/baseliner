@@ -22,12 +22,13 @@ import {
   Divider,
   Loader,
   Paper,
-  Collapse,
   Code,
   SimpleGrid,
   Tooltip,
+  Modal,
+  Accordion,
 } from '@mantine/core'
-import { IconChevronDown, IconChevronUp } from '@tabler/icons-react'
+import { IconChevronDown, IconChevronUp, IconCopy } from '@tabler/icons-react'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
@@ -37,6 +38,15 @@ import { displayResourceType, resourceTypeOptions } from '../lib/resourceDisplay
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
+}
+
+function parseJsonErrorDetails(errorMessage: string | null): { line?: number; column?: number } {
+  if (!errorMessage) return {}
+  const match = /position\s+(\d+)/i.exec(errorMessage)
+  if (!match) return {}
+  const pos = Number(match[1])
+  if (Number.isNaN(pos) || pos < 0) return {}
+  return { line: 1, column: pos + 1 }
 }
 
 function normalizeResources(raw: any[]): any[] {
@@ -316,7 +326,6 @@ export default function PolicyDetailPage() {
 
   const [newTargetType, setNewTargetType] = useState<'device' | 'group' | 'tag'>('device')
   const [newTargetValue, setNewTargetValue] = useState<string>('')
-  const [bulkMode, setBulkMode] = useState<boolean>(false)
   const [bulkText, setBulkText] = useState<string>('')
   const [targetsFilter, setTargetsFilter] = useState<string>('')
 
@@ -546,9 +555,26 @@ export default function PolicyDetailPage() {
   const [resourceType, setResourceType] = useState<string | null>(null)
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false)
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null)
+  const [resourceFilter, setResourceFilter] = useState('')
+  const [bulkModalOpen, setBulkModalOpen] = useState(false)
+  const [activeTab, setActiveTab] = useState<string | null>('builder')
+  const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('')
   const resourceCounter = useRef(1)
 
   useEffect(() => {
+    if (isNew) {
+      const blankDoc = { resources: [] }
+      setLastSavedSnapshot(
+        JSON.stringify({
+          name: '',
+          description: '',
+          schemaVersion: '1',
+          isActive: true,
+          document: blankDoc,
+        })
+      )
+      return
+    }
     if (!q.data) return
     const doc = (q.data.document as PolicyDocument) ?? { resources: [] }
     const normalizedDoc = {
@@ -563,7 +589,16 @@ export default function PolicyDetailPage() {
     setDocumentText(pretty(normalizedDoc))
     setJsonError(null)
     resourceCounter.current = (normalizedDoc.resources?.length || 0) + 1
-  }, [q.data])
+    setLastSavedSnapshot(
+      JSON.stringify({
+        name: q.data.name || '',
+        description: q.data.description || '',
+        schemaVersion: q.data.schema_version || '1',
+        isActive: !!q.data.is_active,
+        document: normalizedDoc,
+      })
+    )
+  }, [isNew, q.data])
 
   const parsedDoc = useMemo(() => {
     if (jsonError) return { ok: false as const, error: jsonError }
@@ -571,6 +606,20 @@ export default function PolicyDetailPage() {
   }, [documentValue, jsonError])
 
   const resources = useMemo(() => documentValue.resources ?? [], [documentValue.resources])
+
+  const currentSnapshot = useMemo(
+    () =>
+      JSON.stringify({
+        name,
+        description,
+        schemaVersion,
+        isActive,
+        document: documentValue,
+      }),
+    [name, description, schemaVersion, isActive, documentValue]
+  )
+
+  const hasUnsavedChanges = currentSnapshot !== lastSavedSnapshot
 
   useEffect(() => {
     if (resources.length === 0) {
@@ -680,6 +729,15 @@ export default function PolicyDetailPage() {
       setSelectedResourceId(nextSelected)
     }
     syncDocument({ ...documentValue, resources: next })
+  }
+
+  const duplicateResource = (resourceId: string) => {
+    const source = resources.find((resource) => resource.resource_id === resourceId)
+    if (!source) return
+    const duplicateId = nextResourceId(source.type || 'resource')
+    const duplicated = { ...(source as any), resource_id: duplicateId }
+    syncDocument({ ...documentValue, resources: [...resources, duplicated] })
+    setSelectedResourceId(duplicateId)
   }
 
   const updateResource = (
@@ -811,6 +869,7 @@ export default function PolicyDetailPage() {
     },
     onSuccess: (resp) => {
       setStatus('Saved')
+      setLastSavedSnapshot(currentSnapshot)
       const id = resp?.policy?.id
       if (id) nav(`/policies/${id}`)
     },
@@ -1118,13 +1177,88 @@ export default function PolicyDetailPage() {
     return renderScript(resource as ScriptResource)
   }
 
+  const filteredResources = (() => {
+    const filterValue = resourceFilter.trim().toLowerCase()
+    if (!filterValue) {
+      return resources.map((resource, index) => ({ resource, index }))
+    }
+    return resources
+      .map((resource, index) => ({ resource, index }))
+      .filter(({ resource }) => {
+        const type = String(resource.type || '').toLowerCase()
+        const id = String(resource.resource_id || '').toLowerCase()
+        const subtitle = resourceSubtitle(resource as any).toLowerCase()
+        return type.includes(filterValue) || id.includes(filterValue) || subtitle.includes(filterValue)
+      })
+  })()
+
+  const jsonErrorDetails = parseJsonErrorDetails(jsonError)
+
+  const formatJson = () => {
+    try {
+      const parsed = JSON.parse(documentText || '{}') as PolicyDocument
+      const normalized = {
+        ...parsed,
+        resources: normalizeResources(Array.isArray(parsed.resources) ? parsed.resources : [])
+      }
+      setDocumentValue(normalized)
+      setDocumentText(pretty(normalized))
+      setJsonError(null)
+    } catch (e: any) {
+      setJsonError(e?.message || 'Invalid JSON')
+    }
+  }
+
+  const revertToLastValid = () => {
+    setDocumentText(pretty(documentValue))
+    setJsonError(null)
+  }
+
+  const applyBuilderStateToJson = () => {
+    setDocumentText(pretty(documentValue))
+    setJsonError(null)
+  }
+
   return (
     <Container size="xl">
       <Title order={2} mb="md">
         {isNew ? 'New policy' : 'Policy'}
       </Title>
 
-      <Stack gap="md">
+      <Stack gap="md" pb={90}>
+        <Paper
+          withBorder
+          p="sm"
+          radius="md"
+          style={{
+            position: 'sticky',
+            top: 8,
+            zIndex: 20,
+            background: 'var(--mantine-color-body)'
+          }}
+        >
+          <Group justify="space-between" align="center" wrap="wrap">
+            <Group gap="xs" wrap="wrap">
+              <Badge color={hasUnsavedChanges ? 'yellow' : 'teal'} variant="light">
+                {hasUnsavedChanges ? 'Unsaved changes' : 'All changes saved'}
+              </Badge>
+              {status ? (
+                <Text size="sm" c={status.toLowerCase().includes('error') ? 'red' : 'dimmed'}>
+                  {status}
+                </Text>
+              ) : null}
+            </Group>
+            <Group>
+              <Button variant="default" onClick={() => nav('/policies')}>
+                Back
+              </Button>
+              <Button disabled={m.isPending || !parsedDoc.ok || !hasUnsavedChanges} onClick={() => m.mutate()}>
+                {m.isPending ? 'Saving…' : 'Save policy'}
+              </Button>
+            </Group>
+          </Group>
+        </Paper>
+
         <Stack gap="xs">
           <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
           <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
@@ -1139,7 +1273,19 @@ export default function PolicyDetailPage() {
           </Group>
         </Stack>
 
-        <Tabs defaultValue="builder">
+        <Tabs
+          value={activeTab}
+          onChange={(value) => {
+            if (!value) return
+            if (activeTab === 'json' && value !== 'json' && jsonError) {
+              const confirmed = window.confirm(
+                'JSON is currently invalid. Leave JSON tab and keep using the last valid builder state?'
+              )
+              if (!confirmed) return
+            }
+            setActiveTab(value)
+          }}
+        >
           <Tabs.List>
             <Tabs.Tab value="builder">Builder</Tabs.Tab>
             <Tabs.Tab value="targets">Targets</Tabs.Tab>
@@ -1148,7 +1294,7 @@ export default function PolicyDetailPage() {
 
           <Tabs.Panel value="builder" pt="md">
             <Stack gap="md">
-              <Group align="flex-end">
+              <Group align="flex-end" wrap="wrap">
                 <Select
                   label="Resource type"
                   placeholder="Choose type"
@@ -1161,7 +1307,7 @@ export default function PolicyDetailPage() {
                   Add resource
                 </Button>
                 <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
-                  Add from library…
+                  Add resource from library…
                 </Button>
                 <Button variant="default" onClick={() => nav('/library?tab=software')}>
                   Manage library
@@ -1206,8 +1352,8 @@ export default function PolicyDetailPage() {
                 </Group>
               </Paper>
 
-              <Group align="stretch" gap="md" wrap="nowrap">
-                <Box style={{ flex: '0 0 44%', minWidth: 360, maxHeight: '70vh', overflowY: 'auto' }}>
+              <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+                <Box style={{ minWidth: 0, maxHeight: '70vh', overflowY: 'auto' }}>
                   <Paper withBorder p="md" radius="md">
                     <Stack gap="sm">
                       <Group justify="space-between" align="center">
@@ -1216,11 +1362,28 @@ export default function PolicyDetailPage() {
                           {resources.length} item{resources.length === 1 ? '' : 's'}
                         </Text>
                       </Group>
+                      <TextInput
+                        placeholder="Filter resources…"
+                        value={resourceFilter}
+                        onChange={(e) => setResourceFilter(e.currentTarget.value)}
+                      />
                       {resources.length === 0 ? (
-                        <Text c="dimmed">No resources added yet.</Text>
+                        <Stack gap="xs">
+                          <Text c="dimmed">No resources added yet.</Text>
+                          <Group>
+                            <Button size="xs" onClick={() => setResourceType('winget.package')}>
+                              Start with package
+                            </Button>
+                            <Button size="xs" variant="outline" onClick={() => setLibraryPickerOpen(true)}>
+                              Add from library
+                            </Button>
+                          </Group>
+                        </Stack>
+                      ) : filteredResources.length === 0 ? (
+                        <Text c="dimmed">No resources match that filter.</Text>
                       ) : (
                         <Stack gap="xs">
-                          {resources.map((resource, index) => {
+                          {filteredResources.map(({ resource, index }) => {
                             const resourceId = resource.resource_id || ''
                             const isSelected = resource.resource_id === selectedResourceId
                             return (
@@ -1274,6 +1437,17 @@ export default function PolicyDetailPage() {
                                     >
                                       <IconChevronDown size={16} />
                                     </ActionIcon>
+                                    <ActionIcon
+                                      variant="subtle"
+                                      onClick={(e) => {
+                                        e.stopPropagation()
+                                        if (!resourceId) return
+                                        duplicateResource(resourceId)
+                                      }}
+                                      aria-label="Duplicate resource"
+                                    >
+                                      <IconCopy size={16} />
+                                    </ActionIcon>
                                     <Button
                                       variant="subtle"
                                       color="red"
@@ -1297,7 +1471,7 @@ export default function PolicyDetailPage() {
                   </Paper>
                 </Box>
 
-                <Box style={{ flex: '1 1 56%', minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                <Box style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
                   <Paper withBorder p="md" radius="md" style={{ flex: 1 }}>
                     <Stack gap="sm">
                       <Group justify="space-between" align="center">
@@ -1318,7 +1492,7 @@ export default function PolicyDetailPage() {
                     </Stack>
                   </Paper>
                 </Box>
-              </Group>
+              </SimpleGrid>
             </Stack>
           </Tabs.Panel>
 
@@ -1327,10 +1501,7 @@ export default function PolicyDetailPage() {
               <Group justify="space-between" align="flex-end">
                 <Stack gap={2}>
                   <Title order={3}>Targets</Title>
-                  <Text size="sm" c="dimmed">
-                    Define which devices and groups this policy should apply to. Target types are intentionally flexible so
-                    we can add Entra, PSA, and RMM target sources later without changing how policies are authored.
-                  </Text>
+                  <Text size="sm" c="dimmed">Assign devices and groups now; use advanced dynamic groups below.</Text>
                 </Stack>
               </Group>
               {status ? (
@@ -1354,21 +1525,15 @@ export default function PolicyDetailPage() {
                       <Stack gap="sm">
                         <Group justify="space-between" align="center">
                           <Text fw={600}>Target editor</Text>
-                          <Switch
-                            size="sm"
-                            checked={bulkMode}
-                            onChange={(e) => setBulkMode(e.currentTarget.checked)}
-                            label="Bulk add"
-                          />
+                          <Button size="xs" variant="light" onClick={() => setBulkModalOpen(true)}>
+                            Bulk add
+                          </Button>
                         </Group>
 
                         <Text size="sm" c="dimmed">
-                          Targets define where this policy applies. Today you can target by <b>device</b> or <b>group</b>
-                          (and optionally tags). The model is intentionally generic so we can plug in Entra, PSA and RMM
-                          providers later without changing the UX.
+                          Add device/group targets for immediate rollout. Use bulk add for large imports.
                         </Text>
 
-                        <Collapse in={!bulkMode}>
                           <Group align="flex-end" wrap="wrap">
                             <SegmentedControl
                               value={newTargetType}
@@ -1423,53 +1588,6 @@ export default function PolicyDetailPage() {
                               Add
                             </Button>
                           </Group>
-                        </Collapse>
-
-                        <Collapse in={bulkMode}>
-                          <Stack gap="xs">
-                            <Text size="sm" fw={600}>
-                              Bulk add targets
-                            </Text>
-                            <Text size="sm" c="dimmed">
-                              Paste one value per line. Type prefixes are optional. Examples:
-                            </Text>
-                            <Code block>
-                              device:&lt;device_id&gt;
-                              {'\n'}group:&lt;group_id&gt;
-                              {'\n'}tag:site=denver
-                            </Code>
-                            <Textarea
-                              minRows={6}
-                              placeholder="device:...
-
-group:...
-
-tag:..."
-                              value={bulkText}
-                              onChange={(e) => setBulkText(e.currentTarget.value)}
-                            />
-                            <Group justify="flex-end">
-                              <Button
-                                variant="light"
-                                onClick={() => setBulkText('')}
-                                disabled={!bulkText || bulkAddTargets.isPending}
-                              >
-                                Clear
-                              </Button>
-                              <Button
-                                onClick={() => bulkAddTargets.mutate()}
-                                disabled={!bulkText || bulkAddTargets.isPending}
-                              >
-                                Add {bulkTargetsParsed.length || ''} targets
-                              </Button>
-                            </Group>
-                            {bulkAddTargets.isError ? (
-                              <Text size="sm" c="red">
-                                {String((bulkAddTargets.error as any)?.message || bulkAddTargets.error)}
-                              </Text>
-                            ) : null}
-                          </Stack>
-                        </Collapse>
 
                         {addTarget.isError ? (
                           <Text size="sm" c="red">
@@ -1518,27 +1636,6 @@ tag:..."
                           </Box>
                         </SimpleGrid>
 
-                        <Divider />
-
-                        <Text size="sm" c="dimmed">
-                          <b>How targeting works</b>
-                        </Text>
-                        <Text size="sm" c="dimmed">
-                          A policy with no targets is effectively disabled. Device and group targets are resolved on the
-                          server side. Tags are treated as a lightweight attribute filter (future-safe for external
-                          providers).
-                        </Text>
-
-                        <Divider />
-
-                        <Text size="sm" c="dimmed">
-                          <b>Future providers</b> (coming soon)
-                        </Text>
-                        <Group gap="xs" wrap="wrap">
-                          <Badge variant="light">Entra groups</Badge>
-                          <Badge variant="light">PSA sites</Badge>
-                          <Badge variant="light">RMM device filters</Badge>
-                        </Group>
 
                         {targetsSummary.total === 0 ? (
                           <Text size="sm" c="yellow">
@@ -1622,6 +1719,19 @@ tag:..."
                   </Paper>
 
                   <DynamicGroupsPanel policyId={policyId} />
+                  <Paper withBorder p="md" radius="md">
+                    <Accordion>
+                      <Accordion.Item value="targeting-help">
+                        <Accordion.Control>How targeting works</Accordion.Control>
+                        <Accordion.Panel>
+                          <Text size="sm" c="dimmed">
+                            A policy with no targets is effectively disabled. Device and group targets are resolved server
+                            side. Tag targets are supported for lightweight filtering.
+                          </Text>
+                        </Accordion.Panel>
+                      </Accordion.Item>
+                    </Accordion>
+                  </Paper>
                 </>
               )}
             </Stack>
@@ -1629,6 +1739,22 @@ tag:..."
 
           <Tabs.Panel value="json" pt="md">
             <Stack gap="sm">
+              <Group justify="space-between" align="center" wrap="wrap">
+                <Group gap="xs">
+                  <Button size="xs" variant="light" onClick={formatJson}>
+                    Format JSON
+                  </Button>
+                  <Button size="xs" variant="outline" onClick={revertToLastValid}>
+                    Revert to last valid
+                  </Button>
+                  <Button size="xs" variant="default" onClick={applyBuilderStateToJson}>
+                    Apply builder state
+                  </Button>
+                </Group>
+                <Badge color={jsonError ? 'yellow' : 'teal'} variant="light">
+                  {jsonError ? 'JSON invalid: builder uses last valid state' : 'JSON and builder in sync'}
+                </Badge>
+              </Group>
               <Textarea
                 autosize
                 minRows={14}
@@ -1639,14 +1765,61 @@ tag:..."
               {jsonError ? (
                 <Text c="red" size="sm">
                   JSON parse error: {jsonError}
+                  {jsonErrorDetails.line && jsonErrorDetails.column
+                    ? ` (line ${jsonErrorDetails.line}, column ${jsonErrorDetails.column})`
+                    : ''}
                 </Text>
               ) : null}
             </Stack>
           </Tabs.Panel>
         </Tabs>
 
+        <Modal
+          opened={bulkModalOpen}
+          onClose={() => setBulkModalOpen(false)}
+          title="Bulk add targets"
+          centered
+          size="lg"
+        >
+          <Stack gap="xs">
+            <Text size="sm" c="dimmed">
+              Paste one target per line. Prefixes are optional.
+            </Text>
+            <Code block>
+              device:&lt;device_id&gt;
+              {'\n'}group:&lt;group_id&gt;
+              {'\n'}tag:site=denver
+            </Code>
+            <Textarea
+              minRows={8}
+              placeholder="device:...\n\ngroup:...\n\ntag:..."
+              value={bulkText}
+              onChange={(e) => setBulkText(e.currentTarget.value)}
+            />
+            <Group justify="flex-end">
+              <Button variant="light" onClick={() => setBulkText('')} disabled={!bulkText || bulkAddTargets.isPending}>
+                Clear
+              </Button>
+              <Button
+                onClick={() => {
+                  bulkAddTargets.mutate()
+                  setBulkModalOpen(false)
+                }}
+                disabled={!bulkText || bulkAddTargets.isPending}
+              >
+                Add {bulkTargetsParsed.length || ''} targets
+              </Button>
+            </Group>
+            {bulkAddTargets.isError ? (
+              <Text size="sm" c="red">
+                {String((bulkAddTargets.error as any)?.message || bulkAddTargets.error)}
+              </Text>
+            ) : null}
+          </Stack>
+        </Modal>
+
         <Group>
-          <Button disabled={m.isPending || !parsedDoc.ok} onClick={() => m.mutate()}>
+          <Button disabled={m.isPending || !parsedDoc.ok || !hasUnsavedChanges} onClick={() => m.mutate()}>
             {m.isPending ? 'Saving…' : 'Save'}
           </Button>
           <Button variant="default" onClick={() => nav('/policies')}>
