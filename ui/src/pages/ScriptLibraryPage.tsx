@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Anchor,
   ActionIcon,
   Badge,
   Button,
@@ -10,6 +11,7 @@ import {
   Modal,
   ScrollArea,
   SegmentedControl,
+  SimpleGrid,
   Stack,
   Table,
   Text,
@@ -29,7 +31,7 @@ import {
 } from '@tabler/icons-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { showNotification } from '@mantine/notifications'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   api,
   ScriptLibraryItemDetail,
@@ -264,9 +266,8 @@ export default function ScriptLibraryPage() {
           <Text fw={600}>{it.name}</Text>
           <Group gap={6} mt={4}>
             {scopeBadge(it.scope)}
-            <Badge variant="light">{it.support_tier}</Badge>
             {it.deprecated ? <Badge color="red">Deprecated</Badge> : null}
-            {it.upstream_has_updates ? <Badge color="orange">Upstream updates</Badge> : null}
+            {!it.deprecated ? <Badge variant="light">{it.upstream_has_updates ? 'Updates available' : 'Up-to-date'}</Badge> : null}
           </Group>
         </Table.Td>
         <Table.Td w={140}><Badge variant="outline">{it.language}</Badge></Table.Td>
@@ -312,8 +313,8 @@ export default function ScriptLibraryPage() {
         <Checkbox label="Show deprecated" checked={showDeprecated} onChange={(e) => setShowDeprecated(e.currentTarget.checked)} />
       </Group>
 
-      <Group align="flex-start" wrap="nowrap">
-        <Card withBorder radius="md" style={{ flex: 1, minWidth: 520 }}>
+      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+        <Card withBorder radius="md">
           <ScrollArea h={580}>
             <Table>
               <Table.Thead><Table.Tr><Table.Th></Table.Th><Table.Th>Name</Table.Th><Table.Th>Language</Table.Th></Table.Tr></Table.Thead>
@@ -324,7 +325,7 @@ export default function ScriptLibraryPage() {
           </ScrollArea>
         </Card>
 
-        <Card withBorder radius="md" style={{ width: 560 }}>
+        <Card withBorder radius="md">
           {selectedItem ? (
             <Stack gap="sm">
               <LibraryDetailHeader
@@ -346,30 +347,57 @@ export default function ScriptLibraryPage() {
               />
 
               <Group>
+                <Badge color={selectedItem.deprecated ? 'red' : 'green'}>{selectedItem.deprecated ? 'Deprecated' : 'Active'}</Badge>
                 {scopeBadge(selectedItem.scope)}
-                <Badge variant="light">{selectedItem.support_tier}</Badge>
-                {selectedItem.deprecated ? <Badge color="red">Deprecated</Badge> : null}
                 {selectedItem.upstream_has_updates ? <Badge color="orange">Updates available</Badge> : <Badge color="green">Up-to-date</Badge>}
               </Group>
 
-              <Group gap="xs">
-                <Text size="sm">ID: {selectedItem.id}</Text>
+              <Group gap="xs" c="dimmed">
+                <Text size="xs">ID: {selectedItem.id}</Text>
                 <ActionIcon variant="subtle" onClick={() => copyText('Script ID', selectedItem.id)}><IconCopy size={14} /></ActionIcon>
-                <Text size="sm">SHA: {selectedItem.sha256}</Text>
+                <Text size="xs">SHA: {selectedItem.sha256}</Text>
                 <ActionIcon variant="subtle" onClick={() => copyText('SHA256', selectedItem.sha256)}><IconCopy size={14} /></ActionIcon>
               </Group>
 
-              {selectedItem.origin_item_id ? (
-                <Text size="sm" c="dimmed">Forked from {selectedItem.origin_item_id} @ {selectedItem.origin_version_id ?? 'unknown'}</Text>
-              ) : null}
+              <Stack gap={2}>
+                <Text size="xs" fw={600} c="dimmed">Details</Text>
+                <Text size="sm">Support tier: {selectedItem.support_tier}</Text>
+                <Text size="sm">Language: {selectedItem.language || '—'}</Text>
+                {selectedItem.origin_item_id ? (
+                  <Text size="sm" c="dimmed">Forked from {selectedItem.origin_item_id} @ {selectedItem.origin_version_id ?? 'unknown'}</Text>
+                ) : null}
+              </Stack>
 
               <Text size="sm" fw={600}>Where used</Text>
               {whereUsedQuery.isLoading ? <Loader size="sm" /> : (
-                <Stack gap={4}>
-                  {(whereUsedQuery.data?.items ?? []).length ? (whereUsedQuery.data?.items ?? []).map((ref) => (
-                    <Text key={`${ref.policy_id}-${ref.reference_type}`} size="sm">{ref.policy_name} ({ref.policy_id}) · {ref.reference_type}{ref.referenced_version_id ? ` · ${ref.referenced_version_id}` : ''}</Text>
-                  )) : <Text size="sm" c="dimmed">No policies reference this script.</Text>}
-                </Stack>
+                (whereUsedQuery.data?.items ?? []).length ? (
+                  <Table striped withTableBorder withColumnBorders>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Policy</Table.Th>
+                        <Table.Th>Reference</Table.Th>
+                        <Table.Th>Version</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(whereUsedQuery.data?.items ?? []).map((ref, idx) => (
+                        <Table.Tr key={`${ref.policy_id || 'policy'}-${ref.reference_type}-${idx}`}>
+                          <Table.Td>
+                            {ref.policy_id ? (
+                              <Anchor size="sm" component={Link} to={`/policies/${ref.policy_id}`}>
+                                {ref.policy_name}
+                              </Anchor>
+                            ) : (
+                              <Text size="sm">{ref.policy_name}</Text>
+                            )}
+                          </Table.Td>
+                          <Table.Td><Text size="sm">{ref.reference_type}</Text></Table.Td>
+                          <Table.Td><Text size="sm">{ref.referenced_version_id || 'Latest'}</Text></Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                ) : <Text size="sm" c="dimmed">No policies reference this script.</Text>
               )}
 
               <Text size="sm" fw={600}>Latest published content</Text>
@@ -379,7 +407,7 @@ export default function ScriptLibraryPage() {
             <Text c="dimmed">Select a script to view details.</Text>
           )}
         </Card>
-      </Group>
+      </SimpleGrid>
 
       <ScriptLibraryEditorModal opened={createOpened} onClose={createHandlers.close} initialScope="local" onSaved={async () => { await qc.invalidateQueries({ queryKey: ['scriptLibrary'] }) }} />
 
