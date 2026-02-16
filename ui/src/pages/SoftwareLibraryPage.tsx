@@ -16,6 +16,7 @@ import {
   Table,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core'
 import { IconArrowBackUp, IconCopy, IconGitBranch, IconPencil, IconStack2 } from '@tabler/icons-react'
 import { showNotification } from '@mantine/notifications'
@@ -167,9 +168,23 @@ export default function SoftwareLibraryPage() {
                       <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Local)`); setCloneOpen(true) }}>Clone to Local</Button>
                     ) : (
                       <>
-                        <ActionIcon onClick={() => { setEditorItem(selectedItem); setEditorOpen(true) }}><IconPencil size={16} /></ActionIcon>
-                        <ActionIcon onClick={() => setVersionsOpen(true)}><IconStack2 size={16} /></ActionIcon>
-                        {selectedItem.upstream_has_updates ? <ActionIcon color="orange" onClick={() => rebaseMutation.mutate()}><IconArrowBackUp size={16} /></ActionIcon> : null}
+                        <Tooltip label="Edit draft">
+                          <ActionIcon aria-label="Edit draft" onClick={() => { setEditorItem(selectedItem); setEditorOpen(true) }}>
+                            <IconPencil size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                        <Tooltip label="Versions">
+                          <ActionIcon aria-label="Versions" onClick={() => setVersionsOpen(true)}>
+                            <IconStack2 size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                        {selectedItem.upstream_has_updates ? (
+                          <Tooltip label="Rebase from upstream">
+                            <ActionIcon aria-label="Rebase from upstream" color="orange" onClick={() => rebaseMutation.mutate()}>
+                              <IconArrowBackUp size={16} />
+                            </ActionIcon>
+                          </Tooltip>
+                        ) : null}
                       </>
                     )}
                   </Group>
@@ -187,15 +202,22 @@ export default function SoftwareLibraryPage() {
 
                 <Group gap={4} c="dimmed" align="center">
                   <Text size="xs">ID: {detailQuery.data.item.id}</Text>
-                  <ActionIcon variant="subtle" size="xs" onClick={() => navigator.clipboard?.writeText(detailQuery.data!.item.id)}><IconCopy size={12} /></ActionIcon>
+                  <Tooltip label="Copy software ID">
+                    <ActionIcon aria-label="Copy software ID" variant="subtle" size="xs" onClick={() => navigator.clipboard?.writeText(detailQuery.data!.item.id)}>
+                      <IconCopy size={12} />
+                    </ActionIcon>
+                  </Tooltip>
                   <Text size="xs">SHA: {detailQuery.data.item.definition_sha256 || detailQuery.data.item.latest_published_version?.definition_sha256 || '—'}</Text>
-                  <ActionIcon
-                    variant="subtle"
-                    size="xs"
-                    onClick={() => navigator.clipboard?.writeText(detailQuery.data!.item.definition_sha256 || detailQuery.data!.item.latest_published_version?.definition_sha256 || '')}
-                  >
-                    <IconCopy size={12} />
-                  </ActionIcon>
+                  <Tooltip label="Copy definition SHA">
+                    <ActionIcon
+                      aria-label="Copy definition SHA"
+                      variant="subtle"
+                      size="xs"
+                      onClick={() => navigator.clipboard?.writeText(detailQuery.data!.item.definition_sha256 || detailQuery.data!.item.latest_published_version?.definition_sha256 || '')}
+                    >
+                      <IconCopy size={12} />
+                    </ActionIcon>
+                  </Tooltip>
                 </Group>
 
                 <Stack gap={2}>
