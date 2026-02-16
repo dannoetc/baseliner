@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Accordion,
   ActionIcon,
   Button,
   Group,
   Loader,
   Modal,
+  Select,
   Stack,
   Table,
   Text,
@@ -16,6 +18,73 @@ import { IconArrowsMaximize } from '@tabler/icons-react'
 import { listAuditEvents, type AuditEvent } from '../../lib/api'
 import QueryStateCard from '../../components/states/QueryStateCard'
 
+const AUDIT_PRESET_STORAGE_KEY = 'audit.filter.presets.v1'
+
+type AuditFilters = {
+  start_ts: string
+  end_ts: string
+  actor_type: string
+  actor_id: string
+  action: string
+  target_type: string
+  target_id: string
+  q: string
+  limit: number
+}
+
+type AuditPresetValues = Pick<AuditFilters, 'start_ts' | 'end_ts' | 'actor_type' | 'actor_id' | 'action' | 'target_type' | 'target_id' | 'q'>
+
+function toDatetimeLocal(value: Date) {
+  const tzOffsetMs = value.getTimezoneOffset() * 60_000
+  return new Date(value.getTime() - tzOffsetMs).toISOString().slice(0, 16)
+}
+
+function getDefaultAuditPresets(): Record<string, AuditPresetValues> {
+  const now = new Date()
+  const in24h = new Date(now)
+  in24h.setHours(now.getHours() - 24)
+  const in6h = new Date(now)
+  in6h.setHours(now.getHours() - 6)
+  return {
+    'Last 24h errors': {
+      start_ts: toDatetimeLocal(in24h),
+      end_ts: toDatetimeLocal(now),
+      actor_type: '',
+      actor_id: '',
+      action: 'error',
+      target_type: '',
+      target_id: '',
+      q: '',
+    },
+    'My actor events': {
+      start_ts: toDatetimeLocal(in6h),
+      end_ts: toDatetimeLocal(now),
+      actor_type: '',
+      actor_id: 'me',
+      action: '',
+      target_type: '',
+      target_id: '',
+      q: '',
+    },
+  }
+}
+
+function inferRangePreset(startTs: string, endTs: string) {
+  if (!startTs || !endTs) return 'custom'
+  const start = new Date(startTs).getTime()
+  const end = new Date(endTs).getTime()
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 'custom'
+  const windowMs = end - start
+  const now = Date.now()
+  const nearNow = Math.abs(now - end) < 2 * 60_000
+  if (!nearNow) return 'custom'
+  if (Math.abs(windowMs - 15 * 60_000) < 2 * 60_000) return '15m'
+  if (Math.abs(windowMs - 60 * 60_000) < 2 * 60_000) return '1h'
+  if (Math.abs(windowMs - 24 * 60 * 60_000) < 2 * 60_000) return '24h'
+  if (Math.abs(windowMs - 7 * 24 * 60 * 60_000) < 2 * 60_000) return '7d'
+  return 'custom'
+}
+
 export default function AuditTab() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [items, setItems] = useState<AuditEvent[]>([])
@@ -23,8 +92,20 @@ export default function AuditTab() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [expanded, setExpanded] = useState<AuditEvent | null>(null)
+  const [newPresetName, setNewPresetName] = useState('')
+  const [savedPresets, setSavedPresets] = useState<Record<string, AuditPresetValues>>(() => {
+    if (typeof window === 'undefined') return getDefaultAuditPresets()
+    try {
+      const raw = window.localStorage.getItem(AUDIT_PRESET_STORAGE_KEY)
+      if (!raw) return getDefaultAuditPresets()
+      const parsed = JSON.parse(raw) as Record<string, AuditPresetValues>
+      return { ...getDefaultAuditPresets(), ...parsed }
+    } catch {
+      return getDefaultAuditPresets()
+    }
+  })
 
-  const filters = useMemo(() => {
+  const filters = useMemo<AuditFilters>(() => {
     return {
       start_ts: searchParams.get('audit_start_ts') ?? '',
       end_ts: searchParams.get('audit_end_ts') ?? '',
@@ -34,9 +115,11 @@ export default function AuditTab() {
       target_type: searchParams.get('audit_target_type') ?? '',
       target_id: searchParams.get('audit_target_id') ?? '',
       q: searchParams.get('audit_q') ?? '',
-      limit: Number(searchParams.get('audit_limit') ?? 100)
+      limit: Number(searchParams.get('audit_limit') ?? 100),
     }
   }, [searchParams])
+  const activePreset = searchParams.get('audit_preset') ?? ''
+  const rangePreset = useMemo(() => inferRangePreset(filters.start_ts, filters.end_ts), [filters.start_ts, filters.end_ts])
 
   const updateFilters = (patch: Partial<typeof filters>) => {
     const next = new URLSearchParams(searchParams)
@@ -51,6 +134,68 @@ export default function AuditTab() {
     next.set('audit_q', merged.q)
     next.set('audit_limit', String(merged.limit))
     setSearchParams(next)
+  }
+
+  const applyRangePreset = (preset: string | null) => {
+    if (!preset || preset === 'custom') return
+    const now = new Date()
+    const start = new Date(now)
+    if (preset === '15m') start.setMinutes(now.getMinutes() - 15)
+    if (preset === '1h') start.setHours(now.getHours() - 1)
+    if (preset === '24h') start.setHours(now.getHours() - 24)
+    if (preset === '7d') start.setDate(now.getDate() - 7)
+    updateFilters({ start_ts: toDatetimeLocal(start), end_ts: toDatetimeLocal(now) })
+  }
+
+  const applySavedPreset = (preset: string | null) => {
+    if (!preset) return
+    const selected = savedPresets[preset]
+    if (!selected) return
+    const next = new URLSearchParams(searchParams)
+    next.set('audit_start_ts', selected.start_ts)
+    next.set('audit_end_ts', selected.end_ts)
+    next.set('audit_actor_type', selected.actor_type)
+    next.set('audit_actor_id', selected.actor_id)
+    next.set('audit_action', selected.action)
+    next.set('audit_target_type', selected.target_type)
+    next.set('audit_target_id', selected.target_id)
+    next.set('audit_q', selected.q)
+    next.set('audit_limit', String(filters.limit))
+    next.set('audit_preset', preset)
+    setSearchParams(next)
+  }
+
+  const saveCurrentPreset = () => {
+    const name = newPresetName.trim()
+    if (!name) return
+    const nextPreset: AuditPresetValues = {
+      start_ts: filters.start_ts,
+      end_ts: filters.end_ts,
+      actor_type: filters.actor_type,
+      actor_id: filters.actor_id,
+      action: filters.action,
+      target_type: filters.target_type,
+      target_id: filters.target_id,
+      q: filters.q,
+    }
+    const next = { ...savedPresets, [name]: nextPreset }
+    setSavedPresets(next)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(AUDIT_PRESET_STORAGE_KEY, JSON.stringify(next))
+    }
+    const params = new URLSearchParams(searchParams)
+    params.set('audit_start_ts', filters.start_ts)
+    params.set('audit_end_ts', filters.end_ts)
+    params.set('audit_actor_type', filters.actor_type)
+    params.set('audit_actor_id', filters.actor_id)
+    params.set('audit_action', filters.action)
+    params.set('audit_target_type', filters.target_type)
+    params.set('audit_target_id', filters.target_id)
+    params.set('audit_q', filters.q)
+    params.set('audit_limit', String(filters.limit))
+    params.set('audit_preset', name)
+    setSearchParams(params)
+    setNewPresetName('')
   }
 
   const [debouncedAction] = useDebouncedValue(filters.action, 300)
@@ -116,52 +261,92 @@ export default function AuditTab() {
   return (
     <Stack gap="md">
       <Group grow>
-        <TextInput
-          label="Start time"
-          type="datetime-local"
-          value={filters.start_ts}
-          onChange={(e) => updateFilters({ start_ts: e.currentTarget.value })}
+        <Select
+          label="Time range preset"
+          value={rangePreset}
+          onChange={applyRangePreset}
+          data={[
+            { value: 'custom', label: 'Custom range' },
+            { value: '15m', label: 'Last 15 minutes' },
+            { value: '1h', label: 'Last hour' },
+            { value: '24h', label: 'Last 24 hours' },
+            { value: '7d', label: 'Last 7 days' },
+          ]}
+        />
+        <Select
+          label="Saved preset"
+          value={activePreset || null}
+          data={Object.keys(savedPresets).map((preset) => ({ value: preset, label: preset }))}
+          onChange={applySavedPreset}
+          clearable
+          placeholder="Choose a preset"
         />
         <TextInput
-          label="End time"
-          type="datetime-local"
-          value={filters.end_ts}
-          onChange={(e) => updateFilters({ end_ts: e.currentTarget.value })}
+          label="Save current as"
+          value={newPresetName}
+          onChange={(e) => setNewPresetName(e.currentTarget.value)}
+          placeholder="Preset name"
         />
-        <TextInput
-          label="Actor type"
-          value={filters.actor_type}
-          onChange={(e) => updateFilters({ actor_type: e.currentTarget.value })}
-        />
-        <TextInput
-          label="Actor ID"
-          value={filters.actor_id}
-          onChange={(e) => updateFilters({ actor_id: e.currentTarget.value })}
-        />
+        <Button variant="light" onClick={saveCurrentPreset} disabled={!newPresetName.trim()}>
+          Save preset
+        </Button>
       </Group>
       <Group grow>
         <TextInput
-          label="Action"
+          label="Search"
+          value={filters.q}
+          onChange={(e) => updateFilters({ q: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Action / status"
           value={filters.action}
           onChange={(e) => updateFilters({ action: e.currentTarget.value })}
         />
       </Group>
       <Group grow>
         <TextInput
+          label="Actor type"
+          value={filters.actor_type}
+          onChange={(e) => updateFilters({ actor_type: e.currentTarget.value })}
+        />
+        <TextInput
           label="Target type"
           value={filters.target_type}
           onChange={(e) => updateFilters({ target_type: e.currentTarget.value })}
         />
-        <TextInput
-          label="Target ID"
-          value={filters.target_id}
-          onChange={(e) => updateFilters({ target_id: e.currentTarget.value })}
-        />
-        <TextInput
-          label="Search"
-          value={filters.q}
-          onChange={(e) => updateFilters({ q: e.currentTarget.value })}
-        />
+      </Group>
+      <Accordion variant="contained">
+        <Accordion.Item value="advanced-audit-filters">
+          <Accordion.Control>Advanced filters</Accordion.Control>
+          <Accordion.Panel>
+            <Group grow>
+              <TextInput
+                label="Start time"
+                type="datetime-local"
+                value={filters.start_ts}
+                onChange={(e) => updateFilters({ start_ts: e.currentTarget.value })}
+              />
+              <TextInput
+                label="End time"
+                type="datetime-local"
+                value={filters.end_ts}
+                onChange={(e) => updateFilters({ end_ts: e.currentTarget.value })}
+              />
+              <TextInput
+                label="Actor ID"
+                value={filters.actor_id}
+                onChange={(e) => updateFilters({ actor_id: e.currentTarget.value })}
+              />
+              <TextInput
+                label="Target ID"
+                value={filters.target_id}
+                onChange={(e) => updateFilters({ target_id: e.currentTarget.value })}
+              />
+            </Group>
+          </Accordion.Panel>
+        </Accordion.Item>
+      </Accordion>
+      <Group grow>
         <TextInput
           label="Limit"
           value={String(filters.limit)}
