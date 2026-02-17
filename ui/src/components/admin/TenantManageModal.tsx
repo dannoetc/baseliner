@@ -11,15 +11,15 @@ import { formatDateTime, splitCsv } from "./utils";
 
 /**
  * README: Tenant management modal with health/devices, membership, tenant keys, and tenant-specific OIDC settings.
- * Dependencies: tenant id from parent, tenant summary query for header metadata, and multiple tenant admin APIs.
+ * Dependencies: tenant id + tenant summary from parent and multiple tenant admin APIs.
  */
-export default function TenantManageModal({ tenantId }: { tenantId: string }) {
-  const tenantsQ = useQuery({
-    queryKey: ["admin", "tenants"],
-    queryFn: adminApi.listTenants,
-    staleTime: 15_000,
-  });
-  const tenant = (tenantsQ.data ?? []).find((t) => t.id === tenantId);
+export default function TenantManageModal({
+  tenantId,
+  tenant,
+}: {
+  tenantId: string;
+  tenant: adminApi.TenantSummary | null;
+}) {
 
   return (
     <Stack gap="md">

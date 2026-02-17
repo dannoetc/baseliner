@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Alert, Box, Code, Group, Loader, Modal, Tabs, Text } from "@mantine/core";
+import { Alert, Box, Code, Group, Loader, Modal, Stack, Tabs, Text } from "@mantine/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { loadSession, saveSession } from "../lib/auth";
 import * as adminApi from "../lib/adminApi";
@@ -36,6 +36,8 @@ export default function AdminDashboardPage() {
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(session?.tenantId ?? null);
   const [manageTenantId, setManageTenantId] = useState<string | null>(null);
 
+  const refreshTenants = () => queryClient.invalidateQueries({ queryKey: ["admin", "tenants"] });
+
   useEffect(() => {
     if (!session || !selectedTenantId || session.tenantId === selectedTenantId) return;
     saveSession({ ...session, tenantId: selectedTenantId });
@@ -54,6 +56,11 @@ export default function AdminDashboardPage() {
         label: `${t.name} (${t.id.slice(0, 8)}…)`,
       })),
     [tenantsQ.data]
+  );
+
+  const managedTenant = useMemo(
+    () => (tenantsQ.data ?? []).find((tenant) => tenant.id === manageTenantId) ?? null,
+    [manageTenantId, tenantsQ.data]
   );
 
   if (!session?.adminKey) {
@@ -101,7 +108,7 @@ export default function AdminDashboardPage() {
 
   return (
     <Box p="lg">
-      <div>
+      <Stack gap="md">
         <AdminHeader
           adminKeyId={whoamiQ.data?.admin_key?.id}
           tenantOptions={tenantOptions}
@@ -109,7 +116,7 @@ export default function AdminDashboardPage() {
           tenantsLoading={tenantsQ.isLoading}
           tenantsError={tenantsQ.isError}
           onSelectTenant={setSelectedTenantId}
-          onRefreshTenants={() => queryClient.invalidateQueries({ queryKey: ["admin", "tenants"] })}
+          onRefreshTenants={refreshTenants}
         />
 
         {tenantsQ.isError && (
@@ -140,8 +147,9 @@ export default function AdminDashboardPage() {
           <Tabs.Panel value="tenants" pt="md">
             <TenantsPanel
               tenants={tenantsQ.data ?? []}
-              onManage={(tenantId) => setManageTenantId(tenantId)}
-              onSelect={(tenantId) => setSelectedTenantId(tenantId)}
+              onManage={setManageTenantId}
+              onSelect={setSelectedTenantId}
+              onTenantsChanged={refreshTenants}
             />
           </Tabs.Panel>
 
@@ -171,7 +179,7 @@ export default function AdminDashboardPage() {
         </Tabs>
 
         <Modal opened={!!manageTenantId} onClose={() => setManageTenantId(null)} size="xl" title="Manage tenant" centered>
-          {manageTenantId ? <TenantManageModal tenantId={manageTenantId} /> : null}
+          {manageTenantId ? <TenantManageModal tenantId={manageTenantId} tenant={managedTenant} /> : null}
         </Modal>
       </div>
     </Box>

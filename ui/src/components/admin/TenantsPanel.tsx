@@ -1,31 +1,32 @@
 import { useState } from "react";
 import { Alert, Button, Code, Group, Paper, Stack, Switch, Table, Text, TextInput, Title } from "@mantine/core";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import * as adminApi from "../../lib/adminApi";
 import ConfirmDangerModal from "./ConfirmDangerModal";
 import { formatDateTime } from "./utils";
 
 /**
  * README: Manages tenant creation and tenant activation/context selection list.
- * Dependencies: tenant summaries from parent and query invalidation through react-query.
+ * Dependencies: tenant summaries plus parent refresh callback for tenant query invalidation.
  */
 export default function TenantsPanel({
   tenants,
   onManage,
   onSelect,
+  onTenantsChanged,
 }: {
   tenants: adminApi.TenantSummary[];
   onManage: (tenantId: string) => void;
   onSelect: (tenantId: string) => void;
+  onTenantsChanged: () => Promise<unknown> | unknown;
 }) {
-  const queryClient = useQueryClient();
   const [newTenantName, setNewTenantName] = useState("");
 
   const createTenantM = useMutation({
     mutationFn: () => adminApi.createTenant(newTenantName.trim()),
     onSuccess: async () => {
       setNewTenantName("");
-      await queryClient.invalidateQueries({ queryKey: ["admin", "tenants"] });
+      await onTenantsChanged();
     },
   });
 
@@ -70,7 +71,7 @@ export default function TenantsPanel({
           </Table.Thead>
           <Table.Tbody>
             {tenants.map((t) => (
-              <TenantRow key={t.id} tenant={t} onManage={onManage} onSelect={onSelect} />
+              <TenantRow key={t.id} tenant={t} onManage={onManage} onSelect={onSelect} onTenantsChanged={onTenantsChanged} />
             ))}
           </Table.Tbody>
         </Table>
@@ -83,17 +84,18 @@ function TenantRow({
   tenant,
   onManage,
   onSelect,
+  onTenantsChanged,
 }: {
   tenant: adminApi.TenantSummary;
   onManage: (tenantId: string) => void;
   onSelect: (tenantId: string) => void;
+  onTenantsChanged: () => Promise<unknown> | unknown;
 }) {
-  const queryClient = useQueryClient();
   const [pendingActive, setPendingActive] = useState<boolean | null>(null);
   const toggleActiveM = useMutation({
     mutationFn: (isActive: boolean) => adminApi.updateTenant(tenant.id, { is_active: isActive }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["admin", "tenants"] });
+      await onTenantsChanged();
     },
   });
 
