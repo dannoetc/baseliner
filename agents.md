@@ -118,6 +118,21 @@ Start-Service BaselinerAgent
 Prevention (optional):
 Agent now writes state atomically, keeps a backup, and auto-recovers from corrupt state on load (emits Event Log warning).
 
+Postgres enum/type ordering breaks Alembic upgrades
+Symptom:
+`alembic upgrade head` fails with errors like `type "...supporttier" does not exist`, `invalid input value for enum ...: "local"`, or enum/text cast/type mismatch while backfilling.
+Cause:
+Migration steps used enum-backed columns/values before creating the enum type (or enum value), and one migration used `VARCHAR(36)` for FK columns targeting UUID PKs.
+Fix:
+For Postgres migrations:
+- create enum types before first `add_column` use when needed
+- add new enum values in an `autocommit_block()` before any UPDATE that uses the value
+- drop/recreate conflicting check constraints around value rewrites
+- cast enum literals explicitly in SQL backfills (`'value'::enumtype`) where needed
+- use `sa.UUID().with_variant(sa.String(36), "sqlite")` for UUID FK/PK compatibility
+Prevention (optional):
+Always validate `alembic upgrade head` on a fresh Postgres database and on a DB at a realistic pre-migration revision (branch/merge point), not only on an already-upgraded local DB.
+
 When to update this file
 Update agents.md when:
 

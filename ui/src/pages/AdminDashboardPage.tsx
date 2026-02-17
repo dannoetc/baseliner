@@ -120,12 +120,12 @@ export default function AdminDashboardPage() {
         />
 
         {tenantsQ.isError && (
-          <Alert title="Failed to load tenants" color="red">
+          <Alert mt="md" title="Failed to load tenants" color="red">
             {adminApi.formatAdminError(tenantsQ.error)}
           </Alert>
         )}
 
-        <Tabs defaultValue="tenants" keepMounted={false}>
+        <Tabs mt="md" defaultValue="tenants" keepMounted={false}>
           <Tabs.List>
             <Tabs.Tab value="tenants">Tenants</Tabs.Tab>
             <Tabs.Tab value="globalOidc">Global OIDC</Tabs.Tab>
@@ -181,7 +181,7 @@ export default function AdminDashboardPage() {
         <Modal opened={!!manageTenantId} onClose={() => setManageTenantId(null)} size="xl" title="Manage tenant" centered>
           {manageTenantId ? <TenantManageModal tenantId={manageTenantId} tenant={managedTenant} /> : null}
         </Modal>
-      </Stack>
+      </div>
     </Box>
   );
 }
