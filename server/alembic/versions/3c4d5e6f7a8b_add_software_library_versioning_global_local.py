@@ -37,7 +37,10 @@ def _definition_from_row(row: dict) -> dict:
                 "extra_install_args": None,
                 "allow_prerelease": False,
             },
-            "detection": {"mode": "winget", "expected_package_id": row.get("winget_id")},
+            "detection": {
+                "mode": "winget",
+                "expected_package_id": row.get("winget_id"),
+            },
             "remediation": {"auto_update": True, "allow_downgrade": False},
             "scripts": {
                 "pre_install_script_id": str(row.get("pre_install_script_id"))
@@ -60,13 +63,27 @@ def _definition_from_row(row: dict) -> dict:
 
 
 def _sha(definition: dict) -> str:
-    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    canonical = json.dumps(
+        definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def upgrade() -> None:
     bind = op.get_bind()
     dialect = bind.dialect.name
+    UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
+
+    if dialect == "postgresql":
+        # Existing installs use softwarelibraryscope (global|tenant). Add
+        # "local" before rewriting data and relax the legacy scope check.
+        with op.get_context().autocommit_block():
+            op.execute(
+                "ALTER TYPE softwarelibraryscope ADD VALUE IF NOT EXISTS 'local'"
+            )
+        op.execute(
+            "ALTER TABLE software_library_items DROP CONSTRAINT IF EXISTS ck_software_library_items_scope_tenant"
+        )
 
     software_support_tier = sa.Enum(
         "supported", "community", "local", name="softwarelibrarysupporttier"
@@ -76,25 +93,27 @@ def upgrade() -> None:
     )
     if dialect != "sqlite":
         software_support_tier.create(bind, checkfirst=True)
-        software_version_status.create(bind, checkfirst=True)
 
     op.add_column(
-        "software_library_items", sa.Column("support_tier", software_support_tier, nullable=True)
+        "software_library_items",
+        sa.Column("support_tier", software_support_tier, nullable=True),
     )
     op.add_column(
-        "software_library_items", sa.Column("origin_item_id", sa.String(length=36), nullable=True)
+        "software_library_items", sa.Column("origin_item_id", UUID_COL, nullable=True)
     )
     op.add_column(
         "software_library_items",
-        sa.Column("origin_version_id", sa.String(length=36), nullable=True),
+        sa.Column("origin_version_id", UUID_COL, nullable=True),
     )
     op.add_column(
         "software_library_items",
-        sa.Column("latest_published_version_id", sa.String(length=36), nullable=True),
+        sa.Column("latest_published_version_id", UUID_COL, nullable=True),
     )
     op.add_column(
         "software_library_items",
-        sa.Column("deprecated", sa.Boolean(), nullable=False, server_default=sa.false()),
+        sa.Column(
+            "deprecated", sa.Boolean(), nullable=False, server_default=sa.false()
+        ),
     )
     op.add_column(
         "software_library_items",
@@ -102,14 +121,19 @@ def upgrade() -> None:
     )
 
     op.execute("UPDATE software_library_items SET scope='local' WHERE scope='tenant'")
-    op.execute(
-        "UPDATE software_library_items SET support_tier = CASE WHEN scope='global' THEN 'supported' ELSE 'local' END"
-    )
+    if dialect == "postgresql":
+        op.execute(
+            "UPDATE software_library_items SET support_tier = CASE WHEN scope='global' THEN 'supported'::softwarelibrarysupporttier ELSE 'local'::softwarelibrarysupporttier END"
+        )
+    else:
+        op.execute(
+            "UPDATE software_library_items SET support_tier = CASE WHEN scope='global' THEN 'supported' ELSE 'local' END"
+        )
 
     op.create_table(
         "software_library_versions",
-        sa.Column("id", sa.String(length=36), primary_key=True),
-        sa.Column("software_item_id", sa.String(length=36), nullable=False),
+        sa.Column("id", UUID_COL, primary_key=True),
+        sa.Column("software_item_id", UUID_COL, nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_by", sa.String(length=128), nullable=True),
         sa.Column("status", software_version_status, nullable=False),
@@ -127,7 +151,9 @@ def upgrade() -> None:
         ["software_item_id"],
     )
 
-    items = bind.execute(sa.text("SELECT * FROM software_library_items")).mappings().all()
+    items = (
+        bind.execute(sa.text("SELECT * FROM software_library_items")).mappings().all()
+    )
     now = datetime.now(timezone.utc)
     for row in items:
         definition = _definition_from_row(row)
@@ -183,8 +209,18 @@ def upgrade() -> None:
             ondelete="SET NULL",
         )
 
+    if dialect == "postgresql":
+        op.create_check_constraint(
+            "ck_software_library_items_scope_tenant",
+            "software_library_items",
+            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'local' AND tenant_id IS NOT NULL) OR (scope='tenant' AND tenant_id IS NOT NULL))",
+        )
+
 
 def downgrade() -> None:
+    bind = op.get_bind()
+    dialect = bind.dialect.name
+
     with op.batch_alter_table("software_library_items") as batch_op:
         for fk in [
             "fk_software_library_origin_item",
@@ -196,7 +232,9 @@ def downgrade() -> None:
             except Exception:
                 pass
 
-    op.drop_index("ix_software_library_versions_item_id", table_name="software_library_versions")
+    op.drop_index(
+        "ix_software_library_versions_item_id", table_name="software_library_versions"
+    )
     op.drop_table("software_library_versions")
 
     op.drop_column("software_library_items", "deprecated_at")
@@ -206,7 +244,21 @@ def downgrade() -> None:
     op.drop_column("software_library_items", "origin_item_id")
     op.drop_column("software_library_items", "support_tier")
 
-    bind = op.get_bind()
-    if bind.dialect.name != "sqlite":
+    if dialect == "postgresql":
+        op.execute(
+            "UPDATE software_library_items SET scope='tenant' WHERE scope='local'"
+        )
+        op.drop_constraint(
+            "ck_software_library_items_scope_tenant",
+            "software_library_items",
+            type_="check",
+        )
+        op.create_check_constraint(
+            "ck_software_library_items_scope_tenant",
+            "software_library_items",
+            "((scope = 'global' AND tenant_id IS NULL) OR (scope = 'tenant' AND tenant_id IS NOT NULL))",
+        )
+
+    if dialect != "sqlite":
         sa.Enum(name="softwareversionstatus").drop(bind, checkfirst=True)
         sa.Enum(name="softwarelibrarysupporttier").drop(bind, checkfirst=True)
