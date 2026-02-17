@@ -23,9 +23,7 @@ def upgrade() -> None:
     bind = op.get_bind()
     dialect = bind.dialect.name
     UUID_COL = sa.UUID().with_variant(sa.String(36), "sqlite")
-    ts_default = (
-        sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
-    )
+    ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
     false_default = sa.text("0") if dialect == "sqlite" else sa.text("false")
 
     if dialect == "postgresql":
@@ -41,12 +39,8 @@ def upgrade() -> None:
 
     op.execute("UPDATE script_library_items SET scope='local' WHERE scope='tenant'")
 
-    support_enum = sa.Enum(
-        "supported", "community", "local", name="scriptlibrarysupporttier"
-    )
-    status_enum = sa.Enum(
-        "draft", "published", "deprecated", name="scriptversionstatus"
-    )
+    support_enum = sa.Enum("supported", "community", "local", name="scriptlibrarysupporttier")
+    status_enum = sa.Enum("draft", "published", "deprecated", name="scriptversionstatus")
     if dialect != "sqlite":
         support_enum.create(bind, checkfirst=True)
 
@@ -56,16 +50,10 @@ def upgrade() -> None:
     )
     op.add_column(
         "script_library_items",
-        sa.Column(
-            "deprecated", sa.Boolean(), nullable=False, server_default=false_default
-        ),
+        sa.Column("deprecated", sa.Boolean(), nullable=False, server_default=false_default),
     )
-    op.add_column(
-        "script_library_items", sa.Column("origin_item_id", UUID_COL, nullable=True)
-    )
-    op.add_column(
-        "script_library_items", sa.Column("origin_version_id", UUID_COL, nullable=True)
-    )
+    op.add_column("script_library_items", sa.Column("origin_item_id", UUID_COL, nullable=True))
+    op.add_column("script_library_items", sa.Column("origin_version_id", UUID_COL, nullable=True))
     op.add_column(
         "script_library_items",
         sa.Column("latest_published_version_id", UUID_COL, nullable=True),
@@ -160,9 +148,7 @@ def upgrade() -> None:
             },
         )
         bind.execute(
-            sa.text(
-                "UPDATE script_library_items SET latest_published_version_id=:v WHERE id=:i"
-            ),
+            sa.text("UPDATE script_library_items SET latest_published_version_id=:v WHERE id=:i"),
             {"v": vid, "i": str(item_id)},
         )
 
@@ -216,9 +202,7 @@ def downgrade() -> None:
             "script_library_items",
             type_="foreignkey",
         )
-    op.drop_index(
-        "ix_script_library_versions_status", table_name="script_library_versions"
-    )
+    op.drop_index("ix_script_library_versions_status", table_name="script_library_versions")
     op.drop_index(
         "ix_script_library_versions_script_item_id",
         table_name="script_library_versions",
@@ -233,9 +217,9 @@ def downgrade() -> None:
 
     op.execute("UPDATE script_library_items SET scope='tenant' WHERE scope='local'")
     if bind.dialect.name == "postgresql":
-        sa.Enum(
-            "supported", "community", "local", name="scriptlibrarysupporttier"
-        ).drop(bind, checkfirst=True)
+        sa.Enum("supported", "community", "local", name="scriptlibrarysupporttier").drop(
+            bind, checkfirst=True
+        )
         sa.Enum("draft", "published", "deprecated", name="scriptversionstatus").drop(
             bind, checkfirst=True
         )

@@ -63,9 +63,7 @@ def _definition_from_row(row: dict) -> dict:
 
 
 def _sha(definition: dict) -> str:
-    canonical = json.dumps(
-        definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-    )
+    canonical = json.dumps(definition, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
@@ -78,9 +76,7 @@ def upgrade() -> None:
         # Existing installs use softwarelibraryscope (global|tenant). Add
         # "local" before rewriting data and relax the legacy scope check.
         with op.get_context().autocommit_block():
-            op.execute(
-                "ALTER TYPE softwarelibraryscope ADD VALUE IF NOT EXISTS 'local'"
-            )
+            op.execute("ALTER TYPE softwarelibraryscope ADD VALUE IF NOT EXISTS 'local'")
         op.execute(
             "ALTER TABLE software_library_items DROP CONSTRAINT IF EXISTS ck_software_library_items_scope_tenant"
         )
@@ -98,9 +94,7 @@ def upgrade() -> None:
         "software_library_items",
         sa.Column("support_tier", software_support_tier, nullable=True),
     )
-    op.add_column(
-        "software_library_items", sa.Column("origin_item_id", UUID_COL, nullable=True)
-    )
+    op.add_column("software_library_items", sa.Column("origin_item_id", UUID_COL, nullable=True))
     op.add_column(
         "software_library_items",
         sa.Column("origin_version_id", UUID_COL, nullable=True),
@@ -111,9 +105,7 @@ def upgrade() -> None:
     )
     op.add_column(
         "software_library_items",
-        sa.Column(
-            "deprecated", sa.Boolean(), nullable=False, server_default=sa.false()
-        ),
+        sa.Column("deprecated", sa.Boolean(), nullable=False, server_default=sa.false()),
     )
     op.add_column(
         "software_library_items",
@@ -151,9 +143,7 @@ def upgrade() -> None:
         ["software_item_id"],
     )
 
-    items = (
-        bind.execute(sa.text("SELECT * FROM software_library_items")).mappings().all()
-    )
+    items = bind.execute(sa.text("SELECT * FROM software_library_items")).mappings().all()
     now = datetime.now(timezone.utc)
     for row in items:
         definition = _definition_from_row(row)
@@ -232,9 +222,7 @@ def downgrade() -> None:
             except Exception:
                 pass
 
-    op.drop_index(
-        "ix_software_library_versions_item_id", table_name="software_library_versions"
-    )
+    op.drop_index("ix_software_library_versions_item_id", table_name="software_library_versions")
     op.drop_table("software_library_versions")
 
     op.drop_column("software_library_items", "deprecated_at")
@@ -245,9 +233,7 @@ def downgrade() -> None:
     op.drop_column("software_library_items", "support_tier")
 
     if dialect == "postgresql":
-        op.execute(
-            "UPDATE software_library_items SET scope='tenant' WHERE scope='local'"
-        )
+        op.execute("UPDATE software_library_items SET scope='tenant' WHERE scope='local'")
         op.drop_constraint(
             "ck_software_library_items_scope_tenant",
             "software_library_items",
