@@ -23,12 +23,18 @@ def cp_app(tmp_path: Path):
         database_url=db_url,
         cors_origins=("http://localhost:5174",),
         api_tokens_enabled=False,
+        placement_policy="binpack",
+        placement_headroom_slots=0,
+        node_stale_heartbeat_seconds=300,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
     app.state.cp_state = ControlPlaneState.from_database(
         app.state.cp_db,
         provisioning=ProvisioningExecutor.default(),
+        placement_policy=app.state.settings.placement_policy,
+        placement_headroom_slots=app.state.settings.placement_headroom_slots,
+        node_stale_heartbeat_seconds=app.state.settings.node_stale_heartbeat_seconds,
     )
     return app
 

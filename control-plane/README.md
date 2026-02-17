@@ -26,6 +26,13 @@ CONTROL_DATABASE_URL=postgresql+psycopg://baseliner:baseliner@localhost:5432/bas
   alembic -c alembic.ini upgrade head
 ```
 
+Seed deterministic local/dev fixtures:
+
+```bash
+cd control-plane
+python -m baseliner_control_plane.seed --reset
+```
+
 ## Auth
 
 All non-health endpoints require:
@@ -36,6 +43,10 @@ X-Control-Admin-Key: <CONTROL_ADMIN_KEY>
 
 Default key in dev is `change-me-control`.
 
+Metrics endpoint:
+
+- `GET /metrics` (Prometheus text format, no auth)
+
 ## New control endpoints (v0.1)
 
 - Nodes:
@@ -45,6 +56,7 @@ Default key in dev is `change-me-control`.
   - `POST /nodes/{node_id}/drain`
   - `POST /nodes/{node_id}/activate`
   - `POST /nodes/{node_id}/decommission`
+  - `POST /nodes/{node_id}/heartbeat`
 - Provisioning:
   - `POST /instances/provision`
   - `GET /instances/{instance_id}/placement`
@@ -74,6 +86,24 @@ Move orchestration hook:
 
 - `CONTROL_MOVE_HOOK=none` (default)
 - `CONTROL_MOVE_HOOK=drain-source` to mark source node as `draining` after successful cross-node moves.
+
+Placement and node-health controls:
+
+- `CONTROL_PLACEMENT_POLICY=binpack|spread` (default: `binpack`)
+- `CONTROL_PLACEMENT_HEADROOM_SLOTS=0` keeps N free instance slots per node.
+- `CONTROL_NODE_STALE_HEARTBEAT_SECONDS=300` marks `active`/`draining` nodes `offline` when heartbeat is stale.
+
+`POST /nodes/{node_id}/heartbeat` can include capacity snapshot fields:
+
+- `cpuAllocatableMillicores`, `cpuUsedMillicores`
+- `memoryAllocatableMb`, `memoryUsedMb`
+- `diskAllocatableGb`, `diskUsedGb`
+- `instanceCount`
+
+Node list/detail responses expose:
+
+- `latestCapacity` on each node summary
+- `capacitySnapshots` (latest 20) on node detail
 
 ## UI integration
 

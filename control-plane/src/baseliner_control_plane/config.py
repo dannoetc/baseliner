@@ -14,6 +14,9 @@ class Settings:
     database_url: str
     cors_origins: tuple[str, ...]
     api_tokens_enabled: bool
+    placement_policy: str
+    placement_headroom_slots: int
+    node_stale_heartbeat_seconds: int
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -37,4 +40,11 @@ def load_settings() -> Settings:
         database_url=os.getenv("CONTROL_DATABASE_URL", "sqlite:///./control-plane.db"),
         cors_origins=origins,
         api_tokens_enabled=_as_bool(os.getenv("CONTROL_API_TOKENS", "false")),
+        placement_policy=os.getenv("CONTROL_PLACEMENT_POLICY", "binpack"),
+        placement_headroom_slots=max(
+            0, int(os.getenv("CONTROL_PLACEMENT_HEADROOM_SLOTS", "0") or "0")
+        ),
+        node_stale_heartbeat_seconds=max(
+            30, int(os.getenv("CONTROL_NODE_STALE_HEARTBEAT_SECONDS", "300") or "300")
+        ),
     )

@@ -28,8 +28,8 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 2. Persistence hardening
 - [x] Introduce Alembic for `control-plane` schema migrations.
 - [x] Replace `Base.metadata.create_all` bootstrap with migration-driven startup in compose startup command.
-- [ ] Add seed CLI (`python -m baseliner_control_plane.seed`) for deterministic local/dev data.
-- [ ] Add DB indexes for common filters (`instance_id`, `timestamp`, `channel`, `sync_status`).
+- [x] Add seed CLI (`python -m baseliner_control_plane.seed`) for deterministic local/dev data.
+- [x] Add DB indexes for common filters (`instance_id`, `timestamp`, `channel`, `sync_status`).
 
 3. Control actions integration
 - [ ] Add adapter client(s) from control-plane to Baseliner server/admin APIs.
@@ -44,16 +44,16 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 
 5. Operations and reliability
 - [x] Add control-plane tests (API contract + persistence behaviors).
-- [ ] Add `/metrics` and baseline Prometheus counters.
-- [ ] Update deploy docs for backup/restore of control-plane tables.
-- [ ] Add CI target to run control-plane lint/tests/build in PRs.
+- [x] Add `/metrics` and baseline Prometheus counters.
+- [x] Update deploy docs for backup/restore of control-plane tables.
+- [x] Add CI target to run control-plane lint/tests/build in PRs.
 
 6. Node management (single-node bootstrap to multi-node growth)
 - [x] Add tables/models for `cp_nodes`, `cp_node_events`, `cp_instance_placements`.
 - [x] Implement node API set: list, detail, register, drain, activate, decommission.
-- [ ] Add placement policy (start with simple binpack/spread and reserve headroom).
-- [ ] Track per-node capacity snapshots (CPU, memory, disk allocatable).
-- [ ] Define node health checks and stale heartbeat thresholds.
+- [x] Add placement policy (start with simple binpack/spread and reserve headroom).
+- [x] Track per-node capacity snapshots (CPU, memory, disk allocatable).
+- [x] Define node health checks and stale heartbeat thresholds.
 
 7. Instance provisioning orchestration (primary product outcome)
 - [x] Add `POST /instances/provision` contract with request validation:

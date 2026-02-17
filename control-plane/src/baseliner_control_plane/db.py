@@ -21,9 +21,9 @@ class CPInstance(Base):
     region: Mapped[str] = mapped_column(String(64), nullable=False)
     health: Mapped[str] = mapped_column(String(32), nullable=False)
     last_heartbeat: Mapped[str] = mapped_column(String(64), nullable=False)
-    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     last_revision: Mapped[str] = mapped_column(String(128), nullable=False)
-    sync_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    sync_status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     tenant_url: Mapped[str] = mapped_column(String(512), nullable=False, unique=True)
     metrics_json: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
@@ -47,7 +47,7 @@ class CPFeedRevision(Base):
     __tablename__ = "cp_feed_revisions"
 
     revision: Mapped[str] = mapped_column(String(128), primary_key=True)
-    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     published_at: Mapped[str] = mapped_column(String(64), nullable=False)
     notes: Mapped[str] = mapped_column(String(2048), nullable=False)
     scripts_count: Mapped[int] = mapped_column(nullable=False)
@@ -65,9 +65,9 @@ class CPAuditEvent(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     actor: Mapped[str] = mapped_column(String(256), nullable=False)
     action: Mapped[str] = mapped_column(String(128), nullable=False)
-    instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     instance_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     metadata_json: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
 
 
@@ -95,10 +95,10 @@ class CPActivity(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     type: Mapped[str] = mapped_column(String(64), nullable=False)
     message: Mapped[str] = mapped_column(String(512), nullable=False)
-    timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
-    instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     revision: Mapped[str | None] = mapped_column(String(128), nullable=True)
-    channel: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    channel: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
 
 
 class CPNode(Base):
@@ -130,9 +130,24 @@ class CPInstancePlacement(Base):
     __tablename__ = "cp_instance_placements"
 
     instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     assigned_at: Mapped[str] = mapped_column(String(64), nullable=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="assigned")
+
+
+class CPNodeCapacitySnapshot(Base):
+    __tablename__ = "cp_node_capacity_snapshots"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    cpu_allocatable_millicores: Mapped[int] = mapped_column(nullable=False)
+    cpu_used_millicores: Mapped[int] = mapped_column(nullable=False)
+    memory_allocatable_mb: Mapped[int] = mapped_column(nullable=False)
+    memory_used_mb: Mapped[int] = mapped_column(nullable=False)
+    disk_allocatable_gb: Mapped[int] = mapped_column(nullable=False)
+    disk_used_gb: Mapped[int] = mapped_column(nullable=False)
+    instance_count: Mapped[int] = mapped_column(nullable=False)
 
 
 class CPProvisioningJob(Base):
@@ -205,6 +220,15 @@ class ControlPlaneDatabase:
                     )
                 )
             connection.commit()
+
+    def clear_control_plane_data(self) -> None:
+        inspector = inspect(self.engine)
+        table_names = [name for name in inspector.get_table_names() if name.startswith("cp_")]
+        if not table_names:
+            return
+        with self.engine.begin() as connection:
+            for table_name in table_names:
+                connection.execute(text(f"DELETE FROM {table_name}"))
 
     @contextmanager
     def session(self) -> Iterator[Session]:

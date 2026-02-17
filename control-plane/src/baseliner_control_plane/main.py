@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
@@ -22,6 +22,7 @@ from .models import (
     MoveInstancePayload,
     NodeActionPayload,
     NodeDetail,
+    NodeHeartbeatPayload,
     NodeSummary,
     PaginatedAudit,
     PaginatedInstances,
@@ -53,7 +54,11 @@ def create_app() -> FastAPI:
     app.state.cp_db = ControlPlaneDatabase(app.state.settings.database_url)
     app.state.cp_db.create_schema()
     app.state.cp_state = ControlPlaneState.from_database(
-        app.state.cp_db, provisioning=ProvisioningExecutor.default()
+        app.state.cp_db,
+        provisioning=ProvisioningExecutor.default(),
+        placement_policy=app.state.settings.placement_policy,
+        placement_headroom_slots=app.state.settings.placement_headroom_slots,
+        node_stale_heartbeat_seconds=app.state.settings.node_stale_heartbeat_seconds,
     )
 
     app.add_middleware(
@@ -81,6 +86,14 @@ def readyz(request: Request) -> dict[str, str]:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database unavailable"
         )
     return {"status": "ready"}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(state: ControlPlaneState = Depends(_state_dep)) -> Response:
+    return Response(
+        content=state.prometheus_metrics(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
 
 
 @app.get(
@@ -261,6 +274,31 @@ def decommission_node(
 ) -> dict[str, str]:
     state.decommission_node(node_id=node_id, reason=payload.reason)
     return {"status": "updated"}
+
+
+@app.post(
+    "/nodes/{node_id}/heartbeat",
+    dependencies=[Depends(require_admin_key)],
+    response_model=NodeDetail,
+)
+def heartbeat_node(
+    node_id: str,
+    payload: NodeHeartbeatPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> NodeDetail:
+    node = state.heartbeat_node(
+        node_id=node_id,
+        cpu_allocatable_millicores=payload.cpuAllocatableMillicores,
+        cpu_used_millicores=payload.cpuUsedMillicores,
+        memory_allocatable_mb=payload.memoryAllocatableMb,
+        memory_used_mb=payload.memoryUsedMb,
+        disk_allocatable_gb=payload.diskAllocatableGb,
+        disk_used_gb=payload.diskUsedGb,
+        instance_count=payload.instanceCount,
+    )
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="node not found")
+    return node
 
 
 @app.get("/library/{item_type}", dependencies=[Depends(require_admin_key)])

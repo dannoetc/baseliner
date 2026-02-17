@@ -197,10 +197,12 @@ class NodeSummary(BaseModel):
     maxInstances: int
     currentInstances: int
     lastHeartbeat: str
+    latestCapacity: "NodeCapacitySnapshot | None" = None
 
 
 class NodeDetail(NodeSummary):
     labels: dict[str, str] = Field(default_factory=dict)
+    capacitySnapshots: list["NodeCapacitySnapshot"] = Field(default_factory=list)
 
 
 class RegisterNodePayload(BaseModel):
@@ -213,6 +215,29 @@ class RegisterNodePayload(BaseModel):
 
 class NodeActionPayload(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
+
+
+class NodeCapacitySnapshot(BaseModel):
+    id: str
+    nodeId: str
+    timestamp: str
+    cpuAllocatableMillicores: int
+    cpuUsedMillicores: int
+    memoryAllocatableMb: int
+    memoryUsedMb: int
+    diskAllocatableGb: int
+    diskUsedGb: int
+    instanceCount: int
+
+
+class NodeHeartbeatPayload(BaseModel):
+    cpuAllocatableMillicores: int | None = Field(default=None, ge=0)
+    cpuUsedMillicores: int | None = Field(default=None, ge=0)
+    memoryAllocatableMb: int | None = Field(default=None, ge=0)
+    memoryUsedMb: int | None = Field(default=None, ge=0)
+    diskAllocatableGb: int | None = Field(default=None, ge=0)
+    diskUsedGb: int | None = Field(default=None, ge=0)
+    instanceCount: int | None = Field(default=None, ge=0)
 
 
 class InstancePlacement(BaseModel):

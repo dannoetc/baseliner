@@ -7,7 +7,7 @@ from threading import Lock
 from typing import TypeVar
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .db import (
     ControlPlaneDatabase,
@@ -19,6 +19,7 @@ from .db import (
     CPInstancePlacement,
     CPLibraryItem,
     CPNode,
+    CPNodeCapacitySnapshot,
     CPNodeEvent,
     CPProvisioningJob,
     CPProvisioningJobStep,
@@ -40,6 +41,7 @@ from .models import (
     InstanceSummary,
     LibraryItem,
     LibraryVersion,
+    NodeCapacitySnapshot,
     NodeDetail,
     NodeSummary,
     PaginatedProvisioningJobs,
@@ -55,6 +57,11 @@ def _now() -> str:
     return datetime.now(tz=UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
+def _parse_timestamp(ts: str) -> datetime:
+    normalized = ts[:-1] + "+00:00" if ts.endswith("Z") else ts
+    return datetime.fromisoformat(normalized)
+
+
 T = TypeVar("T")
 
 
@@ -64,17 +71,42 @@ def _paginate(items: list[T], page: int, page_size: int) -> tuple[list[T], int]:
     return items[start : start + page_size], total
 
 
+def _prom_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
+def _prom_sample(metric: str, value: float | int, labels: dict[str, str] | None = None) -> str:
+    if not labels:
+        return f"{metric} {value}"
+    label_text = ",".join(f'{key}="{_prom_escape(text)}"' for key, text in sorted(labels.items()))
+    return f"{metric}{{{label_text}}} {value}"
+
+
 @dataclass
 class ControlPlaneState:
     db: ControlPlaneDatabase
     provisioning: ProvisioningExecutor
+    placement_policy: str = "binpack"
+    placement_headroom_slots: int = 0
+    node_stale_heartbeat_seconds: int = 300
     lock: Lock = field(default_factory=Lock)
 
     @classmethod
     def from_database(
-        cls, db: ControlPlaneDatabase, provisioning: ProvisioningExecutor
+        cls,
+        db: ControlPlaneDatabase,
+        provisioning: ProvisioningExecutor,
+        placement_policy: str = "binpack",
+        placement_headroom_slots: int = 0,
+        node_stale_heartbeat_seconds: int = 300,
     ) -> "ControlPlaneState":
-        state = cls(db=db, provisioning=provisioning)
+        state = cls(
+            db=db,
+            provisioning=provisioning,
+            placement_policy=placement_policy.strip().lower(),
+            placement_headroom_slots=max(0, placement_headroom_slots),
+            node_stale_heartbeat_seconds=max(30, node_stale_heartbeat_seconds),
+        )
         state.seed_if_empty()
         return state
 
@@ -96,6 +128,20 @@ class ControlPlaneState:
                             current_instances=len(instances),
                             last_heartbeat=_now(),
                             labels_json={"role": "bootstrap", "provider": "local"},
+                        )
+                    )
+                    session.add(
+                        CPNodeCapacitySnapshot(
+                            id=str(uuid4()),
+                            node_id="node-001",
+                            timestamp=_now(),
+                            cpu_allocatable_millicores=4000,
+                            cpu_used_millicores=min(len(instances) * 300, 4000),
+                            memory_allocatable_mb=8192,
+                            memory_used_mb=min(len(instances) * 256, 8192),
+                            disk_allocatable_gb=200,
+                            disk_used_gb=min(len(instances) * 8, 200),
+                            instance_count=len(instances),
                         )
                     )
                     for instance in instances:
@@ -280,6 +326,20 @@ class ControlPlaneState:
                     labels_json={"role": "bootstrap", "provider": "local"},
                 )
             )
+            session.add(
+                CPNodeCapacitySnapshot(
+                    id=str(uuid4()),
+                    node_id="node-001",
+                    timestamp=_now(),
+                    cpu_allocatable_millicores=4000,
+                    cpu_used_millicores=min(len(instances) * 300, 4000),
+                    memory_allocatable_mb=8192,
+                    memory_used_mb=min(len(instances) * 256, 8192),
+                    disk_allocatable_gb=200,
+                    disk_used_gb=min(len(instances) * 8, 200),
+                    instance_count=len(instances),
+                )
+            )
             for instance in instances:
                 session.add(
                     CPInstancePlacement(
@@ -377,7 +437,7 @@ class ControlPlaneState:
                     "metadata_json": {"reason": "Maintenance window"},
                 },
             ]:
-                session.add(CPAuditEvent(**event))
+                session.add(CPAuditEvent(**event))  # type: ignore[arg-type]
 
             for user in [
                 {
@@ -487,7 +547,34 @@ class ControlPlaneState:
             downloadUrl=row.download_url,
         )
 
-    def _node_summary(self, row: CPNode) -> NodeSummary:
+    @staticmethod
+    def _capacity_snapshot(row: CPNodeCapacitySnapshot) -> NodeCapacitySnapshot:
+        return NodeCapacitySnapshot(
+            id=row.id,
+            nodeId=row.node_id,
+            timestamp=row.timestamp,
+            cpuAllocatableMillicores=row.cpu_allocatable_millicores,
+            cpuUsedMillicores=row.cpu_used_millicores,
+            memoryAllocatableMb=row.memory_allocatable_mb,
+            memoryUsedMb=row.memory_used_mb,
+            diskAllocatableGb=row.disk_allocatable_gb,
+            diskUsedGb=row.disk_used_gb,
+            instanceCount=row.instance_count,
+        )
+
+    def _latest_capacity_snapshot(self, session, node_id: str) -> NodeCapacitySnapshot | None:
+        row = session.scalars(
+            select(CPNodeCapacitySnapshot)
+            .where(CPNodeCapacitySnapshot.node_id == node_id)
+            .order_by(CPNodeCapacitySnapshot.timestamp.desc())
+        ).first()
+        if row is None:
+            return None
+        return self._capacity_snapshot(row)
+
+    def _node_summary(
+        self, row: CPNode, latest_capacity: NodeCapacitySnapshot | None
+    ) -> NodeSummary:
         return NodeSummary(
             id=row.id,
             name=row.name,
@@ -497,10 +584,52 @@ class ControlPlaneState:
             maxInstances=row.max_instances,
             currentInstances=row.current_instances,
             lastHeartbeat=row.last_heartbeat,
+            latestCapacity=latest_capacity,
         )
 
-    def _node_detail(self, row: CPNode) -> NodeDetail:
-        return NodeDetail(**self._node_summary(row).model_dump(), labels=dict(row.labels_json))
+    def _node_detail(self, session, row: CPNode) -> NodeDetail:
+        latest = self._latest_capacity_snapshot(session, row.id)
+        snapshots = session.scalars(
+            select(CPNodeCapacitySnapshot)
+            .where(CPNodeCapacitySnapshot.node_id == row.id)
+            .order_by(CPNodeCapacitySnapshot.timestamp.desc())
+            .limit(20)
+        ).all()
+        return NodeDetail(
+            **self._node_summary(row, latest_capacity=latest).model_dump(),
+            labels=dict(row.labels_json),
+            capacitySnapshots=[self._capacity_snapshot(item) for item in snapshots],
+        )
+
+    def _node_is_stale(self, row: CPNode, now: datetime) -> bool:
+        if row.status in {"decommissioned", "offline"}:
+            return False
+        try:
+            heartbeat_at = _parse_timestamp(row.last_heartbeat)
+        except ValueError:
+            return True
+        age_seconds = (now - heartbeat_at).total_seconds()
+        return age_seconds >= self.node_stale_heartbeat_seconds
+
+    def _refresh_stale_node_statuses(self, session) -> None:
+        now = datetime.now(tz=UTC)
+        for row in session.scalars(select(CPNode)).all():
+            if self._node_is_stale(row, now):
+                row.status = "offline"
+                session.add(
+                    CPNodeEvent(
+                        id=str(uuid4()),
+                        node_id=row.id,
+                        action="offline",
+                        reason=(f"heartbeat stale (>{self.node_stale_heartbeat_seconds}s)"),
+                        timestamp=_now(),
+                        metadata_json={"last_heartbeat": row.last_heartbeat},
+                    )
+                )
+
+    def _has_schedulable_capacity(self, row: CPNode) -> bool:
+        post_assign = row.current_instances + 1
+        return post_assign <= max(0, row.max_instances - self.placement_headroom_slots)
 
     def _provisioning_job(self, row: CPProvisioningJob) -> ProvisioningJob:
         return ProvisioningJob(
@@ -945,18 +1074,23 @@ class ControlPlaneState:
 
     def list_nodes(self) -> list[NodeSummary]:
         with self.db.session() as session:
+            self._refresh_stale_node_statuses(session)
             rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
-        return [self._node_summary(row) for row in rows]
+            latest_by_node = {
+                row.id: self._latest_capacity_snapshot(session, row.id) for row in rows
+            }
+        return [self._node_summary(row, latest_capacity=latest_by_node.get(row.id)) for row in rows]
 
     def get_node(self, node_id: str) -> NodeDetail:
         with self.db.session() as session:
+            self._refresh_stale_node_statuses(session)
             row = session.get(CPNode, node_id)
             if row is None:
                 fallback = session.scalars(select(CPNode).order_by(CPNode.name.asc())).first()
                 if fallback is None:
                     raise LookupError("node not found")
-                return self._node_detail(fallback)
-            return self._node_detail(row)
+                return self._node_detail(session, fallback)
+            return self._node_detail(session, row)
 
     def register_node(
         self, name: str, address: str, region: str, max_instances: int, labels: dict[str, str]
@@ -985,11 +1119,12 @@ class ControlPlaneState:
                         metadata_json={"address": address},
                     )
                 )
-                return self._node_detail(node)
+                return self._node_detail(session, node)
 
     def _set_node_status(self, node_id: str, status: str, reason: str) -> None:
         with self.lock:
             with self.db.session() as session:
+                self._refresh_stale_node_statuses(session)
                 node = session.get(CPNode, node_id)
                 if node is None:
                     return
@@ -1015,6 +1150,83 @@ class ControlPlaneState:
     def decommission_node(self, node_id: str, reason: str) -> None:
         self._set_node_status(node_id, "decommissioned", reason)
 
+    def heartbeat_node(
+        self,
+        node_id: str,
+        cpu_allocatable_millicores: int | None,
+        cpu_used_millicores: int | None,
+        memory_allocatable_mb: int | None,
+        memory_used_mb: int | None,
+        disk_allocatable_gb: int | None,
+        disk_used_gb: int | None,
+        instance_count: int | None,
+    ) -> NodeDetail | None:
+        with self.lock:
+            with self.db.session() as session:
+                self._refresh_stale_node_statuses(session)
+                node = session.get(CPNode, node_id)
+                if node is None:
+                    return None
+                node.last_heartbeat = _now()
+                if node.status == "offline":
+                    node.status = "active"
+                    session.add(
+                        CPNodeEvent(
+                            id=str(uuid4()),
+                            node_id=node.id,
+                            action="active",
+                            reason="heartbeat recovered",
+                            timestamp=_now(),
+                            metadata_json=None,
+                        )
+                    )
+
+                if instance_count is not None:
+                    node.current_instances = min(node.max_instances, max(0, instance_count))
+
+                has_capacity = all(
+                    value is not None
+                    for value in (
+                        cpu_allocatable_millicores,
+                        cpu_used_millicores,
+                        memory_allocatable_mb,
+                        memory_used_mb,
+                        disk_allocatable_gb,
+                        disk_used_gb,
+                        instance_count,
+                    )
+                )
+                if has_capacity:
+                    session.add(
+                        CPNodeCapacitySnapshot(
+                            id=str(uuid4()),
+                            node_id=node.id,
+                            timestamp=_now(),
+                            cpu_allocatable_millicores=int(cpu_allocatable_millicores or 0),
+                            cpu_used_millicores=int(cpu_used_millicores or 0),
+                            memory_allocatable_mb=int(memory_allocatable_mb or 0),
+                            memory_used_mb=int(memory_used_mb or 0),
+                            disk_allocatable_gb=int(disk_allocatable_gb or 0),
+                            disk_used_gb=int(disk_used_gb or 0),
+                            instance_count=int(instance_count or 0),
+                        )
+                    )
+
+                session.add(
+                    CPNodeEvent(
+                        id=str(uuid4()),
+                        node_id=node.id,
+                        action="heartbeat",
+                        reason="node heartbeat",
+                        timestamp=_now(),
+                        metadata_json={
+                            "capacity_snapshot": "yes" if has_capacity else "no",
+                            "instance_count": str(node.current_instances),
+                        },
+                    )
+                )
+                return self._node_detail(session, node)
+
     def get_instance_placement(self, instance_id: str) -> InstancePlacement | None:
         with self.db.session() as session:
             row = session.get(CPInstancePlacement, instance_id)
@@ -1029,31 +1241,42 @@ class ControlPlaneState:
 
     def _pick_node(self, region: str, preferred_node_id: str | None) -> CPNode | None:
         with self.db.session() as session:
+            self._refresh_stale_node_statuses(session)
             if preferred_node_id:
                 preferred = session.get(CPNode, preferred_node_id)
                 if (
                     preferred
                     and preferred.status == "active"
-                    and preferred.current_instances < preferred.max_instances
+                    and self._has_schedulable_capacity(preferred)
                 ):
                     return preferred
 
-            regional = session.scalars(
-                select(CPNode)
-                .where(CPNode.status == "active")
-                .where(CPNode.region == region)
-                .order_by(CPNode.current_instances.asc(), CPNode.name.asc())
-            ).first()
-            if regional and regional.current_instances < regional.max_instances:
-                return regional
+            policy = (
+                self.placement_policy
+                if self.placement_policy in {"binpack", "spread"}
+                else "binpack"
+            )
+            sort_key = (
+                (lambda row: (-row.current_instances, row.name))
+                if policy == "binpack"
+                else (lambda row: (row.current_instances, row.name))
+            )
 
-            any_active = session.scalars(
-                select(CPNode)
-                .where(CPNode.status == "active")
-                .order_by(CPNode.current_instances.asc())
-            ).first()
-            if any_active and any_active.current_instances < any_active.max_instances:
-                return any_active
+            regional_nodes = session.scalars(
+                select(CPNode).where(CPNode.status == "active").where(CPNode.region == region)
+            ).all()
+            regional_candidates = [
+                row for row in regional_nodes if self._has_schedulable_capacity(row)
+            ]
+            if regional_candidates:
+                regional_candidates.sort(key=sort_key)
+                return regional_candidates[0]
+
+            any_nodes = session.scalars(select(CPNode).where(CPNode.status == "active")).all()
+            any_candidates = [row for row in any_nodes if self._has_schedulable_capacity(row)]
+            if any_candidates:
+                any_candidates.sort(key=sort_key)
+                return any_candidates[0]
             return None
 
     def move_instance(
@@ -1061,6 +1284,7 @@ class ControlPlaneState:
     ) -> InstancePlacement | None:
         with self.lock:
             with self.db.session() as session:
+                self._refresh_stale_node_statuses(session)
                 instance = session.get(CPInstance, instance_id)
                 target = session.get(CPNode, target_node_id)
                 placement = session.get(CPInstancePlacement, instance_id)
@@ -1068,10 +1292,10 @@ class ControlPlaneState:
                     return None
                 if target.status != "active":
                     raise ValueError("target node is not active")
-                if target.current_instances >= target.max_instances and (
+                if not self._has_schedulable_capacity(target) and (
                     placement is None or placement.node_id != target.id
                 ):
-                    raise ValueError("target node is at capacity")
+                    raise ValueError("target node has no schedulable capacity")
 
                 previous_node_id = placement.node_id if placement is not None else None
                 if placement is None:
@@ -1158,6 +1382,7 @@ class ControlPlaneState:
             }
 
             with self.db.session() as session:
+                self._refresh_stale_node_statuses(session)
                 existing = session.scalars(
                     select(CPInstance).where(CPInstance.slug == slug)
                 ).first()
@@ -1428,6 +1653,143 @@ class ControlPlaneState:
             )
             for row in rows
         ]
+
+    def prometheus_metrics(self) -> str:
+        with self.db.session() as session:
+            instances_total = session.scalar(select(func.count()).select_from(CPInstance)) or 0
+            nodes = session.scalars(select(CPNode)).all()
+            node_counts = dict(
+                session.execute(select(CPNode.status, func.count()).group_by(CPNode.status)).all()
+            )
+            job_counts = dict(
+                session.execute(
+                    select(CPProvisioningJob.status, func.count()).group_by(
+                        CPProvisioningJob.status
+                    )
+                ).all()
+            )
+            snapshots = session.scalars(
+                select(CPNodeCapacitySnapshot).order_by(
+                    CPNodeCapacitySnapshot.node_id.asc(),
+                    CPNodeCapacitySnapshot.timestamp.desc(),
+                )
+            ).all()
+
+        latest_by_node: dict[str, CPNodeCapacitySnapshot] = {}
+        for snap in snapshots:
+            if snap.node_id not in latest_by_node:
+                latest_by_node[snap.node_id] = snap
+
+        now = datetime.now(tz=UTC)
+        lines = [
+            "# HELP baseliner_control_plane_instances_total Total managed Baseliner instances.",
+            "# TYPE baseliner_control_plane_instances_total gauge",
+            _prom_sample("baseliner_control_plane_instances_total", instances_total),
+            "# HELP baseliner_control_plane_nodes_total Total control-plane nodes by status.",
+            "# TYPE baseliner_control_plane_nodes_total gauge",
+        ]
+        for status_name in ("active", "draining", "offline", "decommissioned"):
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_nodes_total",
+                    int(node_counts.get(status_name, 0)),
+                    labels={"status": status_name},
+                )
+            )
+
+        lines.extend(
+            [
+                "# HELP baseliner_control_plane_provisioning_jobs_total Provisioning jobs by status.",
+                "# TYPE baseliner_control_plane_provisioning_jobs_total gauge",
+            ]
+        )
+        for status_name in ("pending", "running", "failed", "succeeded"):
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_provisioning_jobs_total",
+                    int(job_counts.get(status_name, 0)),
+                    labels={"status": status_name},
+                )
+            )
+
+        lines.extend(
+            [
+                "# HELP baseliner_control_plane_node_stale Heartbeat staleness for nodes (1 stale, 0 healthy).",
+                "# TYPE baseliner_control_plane_node_stale gauge",
+            ]
+        )
+        for node in sorted(nodes, key=lambda item: item.id):
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_stale",
+                    1 if self._node_is_stale(node, now) else 0,
+                    labels={"node_id": node.id, "name": node.name},
+                )
+            )
+
+        lines.extend(
+            [
+                "# HELP baseliner_control_plane_node_cpu_allocatable_millicores Latest allocatable CPU per node.",
+                "# TYPE baseliner_control_plane_node_cpu_allocatable_millicores gauge",
+            ]
+        )
+        for node in sorted(nodes, key=lambda item: item.id):
+            snap = latest_by_node.get(node.id)
+            if snap is None:
+                continue
+            labels = {"node_id": node.id, "name": node.name}
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_cpu_allocatable_millicores",
+                    snap.cpu_allocatable_millicores,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_cpu_used_millicores",
+                    snap.cpu_used_millicores,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_memory_allocatable_mb",
+                    snap.memory_allocatable_mb,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_memory_used_mb",
+                    snap.memory_used_mb,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_disk_allocatable_gb",
+                    snap.disk_allocatable_gb,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_disk_used_gb",
+                    snap.disk_used_gb,
+                    labels=labels,
+                )
+            )
+            lines.append(
+                _prom_sample(
+                    "baseliner_control_plane_node_instance_count",
+                    snap.instance_count,
+                    labels=labels,
+                )
+            )
+
+        lines.append("")
+        return "\n".join(lines)
 
     def settings(self, app_name: str, environment: str, region: str, version: str) -> SettingsInfo:
         return SettingsInfo(

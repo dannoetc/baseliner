@@ -182,6 +182,12 @@ export default function NodesPage() {
                     </Table.Td>
                     <Table.Td>
                       {node.currentInstances}/{node.maxInstances}
+                      {node.latestCapacity ? (
+                        <Text size="xs" c="dimmed">
+                          CPU {node.latestCapacity.cpuUsedMillicores}/{node.latestCapacity.cpuAllocatableMillicores}m
+                          {' · '}RAM {node.latestCapacity.memoryUsedMb}/{node.latestCapacity.memoryAllocatableMb}MB
+                        </Text>
+                      ) : null}
                     </Table.Td>
                     <Table.Td>
                       <Group gap={6}>

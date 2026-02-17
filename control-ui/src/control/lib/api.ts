@@ -130,6 +130,19 @@ export type SettingsInfo = {
 
 export type NodeStatus = 'active' | 'draining' | 'offline' | 'decommissioned'
 
+export type NodeCapacitySnapshot = {
+  id: string
+  nodeId: string
+  timestamp: string
+  cpuAllocatableMillicores: number
+  cpuUsedMillicores: number
+  memoryAllocatableMb: number
+  memoryUsedMb: number
+  diskAllocatableGb: number
+  diskUsedGb: number
+  instanceCount: number
+}
+
 export type NodeSummary = {
   id: string
   name: string
@@ -139,10 +152,12 @@ export type NodeSummary = {
   maxInstances: number
   currentInstances: number
   lastHeartbeat: string
+  latestCapacity?: NodeCapacitySnapshot | null
 }
 
 export type NodeDetail = NodeSummary & {
   labels: Record<string, string>
+  capacitySnapshots: NodeCapacitySnapshot[]
 }
 
 export type InstancePlacement = {
@@ -638,7 +653,7 @@ export const controlApi = {
   async getNode(nodeId: string): Promise<NodeDetail> {
     if (!CONTROL_API_ENABLED) {
       const node = mockNodes.find((item) => item.id === nodeId) ?? mockNodes[0]
-      return { ...node, labels: { provider: 'local', role: 'bootstrap' } }
+      return { ...node, labels: { provider: 'local', role: 'bootstrap' }, capacitySnapshots: [] }
     }
     return requestJson(`/nodes/${nodeId}`)
   },
@@ -660,7 +675,9 @@ export const controlApi = {
         maxInstances: payload.maxInstances,
         currentInstances: 0,
         lastHeartbeat: new Date().toISOString(),
+        latestCapacity: null,
         labels: payload.labels ?? {},
+        capacitySnapshots: [],
       }
       mockNodes.unshift(node)
       return node

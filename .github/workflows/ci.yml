@@ -26,6 +26,7 @@ jobs:
           cache-dependency-path: |
             server/requirements.txt
             agent/requirements.txt
+            control-plane/requirements.txt
             pyproject.toml
 
       - name: Install base tooling
@@ -41,6 +42,11 @@ jobs:
         run: |
           pip install -r agent/requirements.txt
           pip install -e ./agent
+
+      - name: Install control-plane deps + package
+        run: |
+          pip install -r control-plane/requirements.txt
+          pip install -e ./control-plane
 
       # Optional: if you have a shared package that is installable, install it too.
       - name: Install shared package (if present)
@@ -74,7 +80,7 @@ jobs:
 
       - name: MyPy
         run: |
-          python -m mypy --config-file pyproject.toml server agent
+          python -m mypy --config-file pyproject.toml server agent control-plane
 
       - name: Server tests
         working-directory: server
@@ -83,6 +89,13 @@ jobs:
       - name: Agent tests
         working-directory: agent
         run: pytest -q
+
+      - name: Control-plane tests
+        working-directory: control-plane
+        run: pytest -q
+
+      - name: Control-plane package build
+        run: pip wheel --no-deps ./control-plane -w /tmp/wheels
 
       - name: Alembic SQLite smoke
         working-directory: server

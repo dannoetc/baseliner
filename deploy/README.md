@@ -52,6 +52,13 @@ Examples:
 
 ./deploy/drill_restore.sh backups/baseliner-20240101-1200.sql
 ```
+
+Backup scope note:
+
+- The dump includes both server tables and control-plane tables (`cp_*`) when both apps share the
+  same Postgres database (default compose setup).
+- During restore, stop both writers before loading a dump:
+  `docker compose stop api control-plane`.
 ## Verification steps
 - Confirm deployment config does not publish internal ports in deploy mode:
   ```bash
