@@ -635,6 +635,14 @@ export const api = {
     )
   },
 
+  listDeviceGroupMemberships: (tenantId: string, groupId: string, params: Record<string, any> = {}) => {
+    if (!tenantId) throw new Error('tenantId is required')
+    if (!groupId) throw new Error('groupId is required')
+    return apiFetch<any>(
+      `/api/v1/admin/tenants/${tenantId}/device-groups/${groupId}/memberships${buildQueryString(params)}`
+    )
+  },
+
   upsertDeviceGroupAssignment: (tenantId: string, groupId: string, payload: any) => {
     if (!tenantId) throw new Error('tenantId is required')
     if (!groupId) throw new Error('groupId is required')
