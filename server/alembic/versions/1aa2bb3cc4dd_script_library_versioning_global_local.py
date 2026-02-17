@@ -26,6 +26,16 @@ def upgrade() -> None:
     ts_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
     false_default = sa.text("0") if dialect == "sqlite" else sa.text("false")
 
+    dropped_scope_check = False
+    if dialect == "postgresql":
+        # Existing rows still use the original enum + check constraint from
+        # 7df5c3b2a8e4 (global|tenant). Introduce "local" before rewriting data.
+        op.execute("ALTER TYPE scriptlibraryscope ADD VALUE IF NOT EXISTS 'local'")
+        op.execute(
+            "ALTER TABLE script_library_items DROP CONSTRAINT IF EXISTS ck_script_library_items_scope_tenant"
+        )
+        dropped_scope_check = True
+
     op.execute("UPDATE script_library_items SET scope='local' WHERE scope='tenant'")
 
     support_enum = sa.Enum("supported", "community", "local", name="scriptlibrarysupporttier")
@@ -139,9 +149,10 @@ def upgrade() -> None:
             "((scope = 'local') OR (origin_item_id IS NULL AND origin_version_id IS NULL))",
         )
 
-        op.execute(
-            "ALTER TABLE script_library_items DROP CONSTRAINT ck_script_library_items_scope_tenant"
-        ) if dialect == "postgresql" else None
+        if dialect == "postgresql" and not dropped_scope_check:
+            op.execute(
+                "ALTER TABLE script_library_items DROP CONSTRAINT IF EXISTS ck_script_library_items_scope_tenant"
+            )
         op.create_check_constraint(
             "ck_script_library_items_scope_tenant",
             "script_library_items",
