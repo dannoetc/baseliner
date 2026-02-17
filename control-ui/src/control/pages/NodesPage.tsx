@@ -1,0 +1,379 @@
+import {
+  Badge,
+  Button,
+  Card,
+  Group,
+  Modal,
+  Select,
+  Stack,
+  Table,
+  Text,
+  TextInput,
+} from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
+import { notifications } from '@mantine/notifications'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import CompactTable from '../components/CompactTable'
+import PageHeader from '../components/PageHeader'
+import { EmptyState, ErrorState, LoadingState } from '../components/States'
+import { controlApi } from '../lib/api'
+
+function statusColor(status: string) {
+  if (status === 'active') return 'green'
+  if (status === 'draining') return 'yellow'
+  if (status === 'decommissioned') return 'gray'
+  return 'red'
+}
+
+export default function NodesPage() {
+  const queryClient = useQueryClient()
+  const [registerOpen, registerModal] = useDisclosure(false)
+  const [provisionOpen, provisionModal] = useDisclosure(false)
+  const [nodeActionReason, setNodeActionReason] = useState('Operator requested status change')
+
+  const [formName, setFormName] = useState('')
+  const [formAddress, setFormAddress] = useState('')
+  const [formRegion, setFormRegion] = useState('us-east')
+  const [formMaxInstances, setFormMaxInstances] = useState('50')
+  const [slug, setSlug] = useState('')
+  const [customer, setCustomer] = useState('')
+  const [provisionRegion, setProvisionRegion] = useState('us-east')
+  const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
+
+  const nodesQuery = useQuery({
+    queryKey: ['control', 'nodes'],
+    queryFn: controlApi.getNodes,
+  })
+
+  const jobsQuery = useQuery({
+    queryKey: ['control', 'provisioning-jobs'],
+    queryFn: () => controlApi.getProvisioningJobs(1, 25),
+    refetchInterval: 5000,
+  })
+  const jobStepsQuery = useQuery({
+    queryKey: ['control', 'provisioning-job-steps', selectedJobId],
+    queryFn: () => controlApi.getProvisioningJobSteps(selectedJobId ?? ''),
+    enabled: Boolean(selectedJobId),
+    refetchInterval: 3000,
+  })
+
+  const refresh = async () => {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['control', 'nodes'] }),
+      queryClient.invalidateQueries({ queryKey: ['control', 'provisioning-jobs'] }),
+    ])
+  }
+
+  const handleRegister = async () => {
+    await controlApi.registerNode({
+      name: formName,
+      address: formAddress,
+      region: formRegion,
+      maxInstances: Math.max(1, Number(formMaxInstances) || 1),
+      labels: { provider: 'manual' },
+    })
+    notifications.show({ title: 'Node registered', message: formName })
+    setFormName('')
+    setFormAddress('')
+    setFormRegion('us-east')
+    setFormMaxInstances('50')
+    registerModal.close()
+    await refresh()
+  }
+
+  const handleNodeAction = async (
+    nodeId: string,
+    action: 'drain' | 'activate' | 'decommission'
+  ) => {
+    await controlApi.updateNodeState(nodeId, action, nodeActionReason)
+    notifications.show({ title: 'Node updated', message: `${nodeId} -> ${action}` })
+    await refresh()
+  }
+
+  const handleRetry = async (jobId: string) => {
+    await controlApi.retryProvisioningJob(jobId)
+    notifications.show({ title: 'Retry started', message: jobId })
+    setSelectedJobId(jobId)
+    await refresh()
+  }
+
+  const handleProvision = async () => {
+    const job = await controlApi.provisionInstance({
+      slug,
+      customer,
+      environment: 'prod',
+      region: provisionRegion,
+      channel: 'stable',
+      preferredNodeId: preferredNodeId ?? undefined,
+      dryRun: true,
+    })
+    notifications.show({ title: 'Provision submitted', message: `${job.id} (${job.status})` })
+    setSelectedJobId(job.id)
+    provisionModal.close()
+    setSlug('')
+    setCustomer('')
+    setPreferredNodeId(null)
+    await refresh()
+  }
+
+  if (nodesQuery.isLoading || jobsQuery.isLoading) return <LoadingState message="Loading nodes and jobs..." />
+  if (nodesQuery.isError || jobsQuery.isError) return <ErrorState message="Unable to load node control data." />
+
+  const nodes = nodesQuery.data ?? []
+  const jobs = jobsQuery.data?.items ?? []
+
+  return (
+    <Stack gap="md">
+      <PageHeader
+        title="Nodes & Provisioning"
+        description="Cluster node lifecycle and instance provisioning jobs."
+        rightSection={
+          <Group>
+            <Button variant="light" onClick={provisionModal.open}>
+              Provision instance
+            </Button>
+            <Button onClick={registerModal.open}>Register node</Button>
+          </Group>
+        }
+      />
+
+      <Card padding="md">
+        <Stack gap="sm">
+          <Group>
+            <TextInput
+              label="Action reason"
+              value={nodeActionReason}
+              onChange={(event) => setNodeActionReason(event.currentTarget.value)}
+              style={{ minWidth: 420 }}
+            />
+            <Button variant="light" onClick={refresh} mt={24}>
+              Refresh
+            </Button>
+          </Group>
+          {nodes.length === 0 ? (
+            <EmptyState message="No nodes registered." />
+          ) : (
+            <CompactTable>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Node</Table.Th>
+                  <Table.Th>Address</Table.Th>
+                  <Table.Th>Region</Table.Th>
+                  <Table.Th>Status</Table.Th>
+                  <Table.Th>Capacity</Table.Th>
+                  <Table.Th>Actions</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {nodes.map((node) => (
+                  <Table.Tr key={node.id}>
+                    <Table.Td>
+                      <Text fw={600}>{node.name}</Text>
+                      <Text size="xs" c="dimmed">
+                        {node.id}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>{node.address}</Table.Td>
+                    <Table.Td>{node.region}</Table.Td>
+                    <Table.Td>
+                      <Badge color={statusColor(node.status)}>{node.status}</Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      {node.currentInstances}/{node.maxInstances}
+                    </Table.Td>
+                    <Table.Td>
+                      <Group gap={6}>
+                        <Button size="xs" variant="light" onClick={() => handleNodeAction(node.id, 'activate')}>
+                          Activate
+                        </Button>
+                        <Button size="xs" variant="light" color="yellow" onClick={() => handleNodeAction(node.id, 'drain')}>
+                          Drain
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="red"
+                          onClick={() => handleNodeAction(node.id, 'decommission')}
+                        >
+                          Decommission
+                        </Button>
+                      </Group>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </CompactTable>
+          )}
+        </Stack>
+      </Card>
+
+      <Card padding="md">
+        <Text fw={600} mb="sm">
+          Provisioning jobs
+        </Text>
+        {jobs.length === 0 ? (
+          <EmptyState message="No provisioning jobs yet." />
+        ) : (
+          <CompactTable>
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Job</Table.Th>
+                <Table.Th>Slug</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th>Node</Table.Th>
+                <Table.Th>Instance</Table.Th>
+                <Table.Th>Created</Table.Th>
+                <Table.Th>Actions</Table.Th>
+              </Table.Tr>
+            </Table.Thead>
+            <Table.Tbody>
+              {jobs.map((job) => (
+                <Table.Tr key={job.id}>
+                  <Table.Td>{job.id}</Table.Td>
+                  <Table.Td>{job.slug}</Table.Td>
+                  <Table.Td>
+                    <Badge color={job.status === 'succeeded' ? 'green' : job.status === 'failed' ? 'red' : 'blue'}>
+                      {job.status}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>{job.nodeId ?? '-'}</Table.Td>
+                  <Table.Td>{job.instanceId ?? '-'}</Table.Td>
+                  <Table.Td>{new Date(job.createdAt).toLocaleString()}</Table.Td>
+                  <Table.Td>
+                    <Group gap={6}>
+                      <Button size="xs" variant="light" onClick={() => setSelectedJobId(job.id)}>
+                        View steps
+                      </Button>
+                      <Button size="xs" variant="light" disabled={job.status !== 'failed'} onClick={() => handleRetry(job.id)}>
+                        Retry
+                      </Button>
+                    </Group>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </CompactTable>
+        )}
+      </Card>
+
+      <Card padding="md">
+        <Group justify="space-between" mb="sm">
+          <Text fw={600}>Provisioning job steps</Text>
+          <Text size="xs" c="dimmed">
+            {selectedJobId ? `job: ${selectedJobId}` : 'select a job'}
+          </Text>
+        </Group>
+        {!selectedJobId ? (
+          <EmptyState message="Select a provisioning job to view live steps." />
+        ) : jobStepsQuery.isLoading ? (
+          <LoadingState message="Loading step events..." />
+        ) : (jobStepsQuery.data ?? []).length === 0 ? (
+          <EmptyState message="No step events yet for this job." />
+        ) : (
+          <Stack gap="xs">
+            {(jobStepsQuery.data ?? []).map((step) => (
+              <Group key={step.id} justify="space-between" align="flex-start">
+                <Stack gap={2}>
+                  <Group gap={8}>
+                    <Badge
+                      size="xs"
+                      color={step.status === 'ok' ? 'green' : step.status === 'error' ? 'red' : 'blue'}
+                    >
+                      {step.status}
+                    </Badge>
+                    <Text size="sm" fw={600}>
+                      {step.name}
+                    </Text>
+                  </Group>
+                  <Text size="sm">{step.message}</Text>
+                </Stack>
+                <Text size="xs" c="dimmed">
+                  {new Date(step.timestamp).toLocaleString()}
+                </Text>
+              </Group>
+            ))}
+          </Stack>
+        )}
+      </Card>
+
+      <Modal opened={registerOpen} onClose={registerModal.close} title="Register node">
+        <Stack>
+          <TextInput label="Node name" value={formName} onChange={(event) => setFormName(event.currentTarget.value)} required />
+          <TextInput
+            label="Address"
+            value={formAddress}
+            onChange={(event) => setFormAddress(event.currentTarget.value)}
+            placeholder="10.0.0.25"
+            required
+          />
+          <Select
+            label="Region"
+            data={['us-east', 'us-west', 'eu-west']}
+            value={formRegion}
+            onChange={(value) => setFormRegion(value ?? 'us-east')}
+          />
+          <TextInput
+            label="Max instances"
+            value={formMaxInstances}
+            onChange={(event) => setFormMaxInstances(event.currentTarget.value)}
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={registerModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleRegister} disabled={!formName.trim() || !formAddress.trim()}>
+              Register
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={provisionOpen} onClose={provisionModal.close} title="Provision instance">
+        <Stack>
+          <TextInput
+            label="Customer name"
+            value={customer}
+            onChange={(event) => setCustomer(event.currentTarget.value)}
+            required
+          />
+          <TextInput
+            label="Slug"
+            value={slug}
+            onChange={(event) => setSlug(event.currentTarget.value.toLowerCase())}
+            placeholder="acme"
+            required
+          />
+          <Select
+            label="Region"
+            data={['us-east', 'us-west', 'eu-west']}
+            value={provisionRegion}
+            onChange={(value) => setProvisionRegion(value ?? 'us-east')}
+          />
+          <Select
+            label="Preferred node"
+            data={nodes.map((node) => ({
+              value: node.id,
+              label: `${node.name} (${node.region})`,
+            }))}
+            value={preferredNodeId}
+            onChange={setPreferredNodeId}
+            clearable
+          />
+          <Text size="xs" c="dimmed">
+            Dry-run mode enabled from UI currently.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="light" onClick={provisionModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleProvision} disabled={!slug.trim() || !customer.trim()}>
+              Start
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+    </Stack>
+  )
+}

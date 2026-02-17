@@ -36,6 +36,7 @@ docker compose up --build
 
 This starts **db** (Postgres) + **api** (FastAPI), runs Alembic migrations on startup, and exposes:
 - API: `http://localhost:8000`
+- Control Plane API: `http://localhost:8100`
 - UI: `http://localhost:8080`
 - DB: `localhost:5432`
 
@@ -46,6 +47,24 @@ In dev, log in with the `BASELINER_ADMIN_KEY` value from `docker-compose.yml` (d
 Windows convenience wrapper:
 ```powershell
 .\tools\dev-scripts\Dev-Up.ps1
+```
+
+### Control UI + Control Plane
+
+The standalone control-plane backend is in `control-plane/`.
+
+- Control-plane API (docker compose): `http://localhost:8100`
+- Control UI dev app: `control-ui/`
+
+Run control-ui against the live control-plane API:
+
+```bash
+cd control-ui
+npm install
+VITE_CONTROL_API_ENABLED=true \
+VITE_CONTROL_API_BASE_URL=http://localhost:8100 \
+VITE_CONTROL_API_KEY=change-me-control \
+npm run dev
 ```
 
 ---

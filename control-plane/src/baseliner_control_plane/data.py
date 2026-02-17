@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Lock
@@ -9,14 +10,19 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from .db import (
+    ControlPlaneDatabase,
     CPActivity,
     CPApiToken,
     CPAuditEvent,
     CPFeedRevision,
     CPInstance,
+    CPInstancePlacement,
     CPLibraryItem,
+    CPNode,
+    CPNodeEvent,
+    CPProvisioningJob,
+    CPProvisioningJobStep,
     CPUser,
-    ControlPlaneDatabase,
 )
 from .models import (
     ActivityItem,
@@ -30,12 +36,19 @@ from .models import (
     InstanceEvent,
     InstanceFeedStatus,
     InstanceMetrics,
+    InstancePlacement,
     InstanceSummary,
     LibraryItem,
     LibraryVersion,
+    NodeDetail,
+    NodeSummary,
+    PaginatedProvisioningJobs,
+    ProvisioningJob,
+    ProvisioningJobStep,
     SettingsInfo,
     UserAccount,
 )
+from .provisioning import ProvisioningExecutor
 
 
 def _now() -> str:
@@ -54,18 +67,46 @@ def _paginate(items: list[T], page: int, page_size: int) -> tuple[list[T], int]:
 @dataclass
 class ControlPlaneState:
     db: ControlPlaneDatabase
+    provisioning: ProvisioningExecutor
     lock: Lock = field(default_factory=Lock)
 
     @classmethod
-    def from_database(cls, db: ControlPlaneDatabase) -> "ControlPlaneState":
-        state = cls(db=db)
+    def from_database(
+        cls, db: ControlPlaneDatabase, provisioning: ProvisioningExecutor
+    ) -> "ControlPlaneState":
+        state = cls(db=db, provisioning=provisioning)
         state.seed_if_empty()
         return state
 
     def seed_if_empty(self) -> None:
         with self.db.session() as session:
             has_instances = session.scalar(select(CPInstance.id).limit(1)) is not None
+            has_nodes = session.scalar(select(CPNode.id).limit(1)) is not None
             if has_instances:
+                if not has_nodes:
+                    instances = session.scalars(select(CPInstance)).all()
+                    session.add(
+                        CPNode(
+                            id="node-001",
+                            name="bootstrap-node",
+                            address="127.0.0.1",
+                            region="us-east",
+                            status="active",
+                            max_instances=50,
+                            current_instances=len(instances),
+                            last_heartbeat=_now(),
+                            labels_json={"role": "bootstrap", "provider": "local"},
+                        )
+                    )
+                    for instance in instances:
+                        session.add(
+                            CPInstancePlacement(
+                                instance_id=instance.id,
+                                node_id="node-001",
+                                assigned_at=_now(),
+                                status="assigned",
+                            )
+                        )
                 return
 
             versions = [
@@ -196,7 +237,12 @@ class ControlPlaneState:
                         sync_status=instance["syncStatus"],
                         frozen=instance["frozen"],
                         tenant_url=instance["tenantUrl"],
-                        metrics_json={"devices": 1240, "policies": 38, "runs24h": 512, "failures24h": 9},
+                        metrics_json={
+                            "devices": 1240,
+                            "policies": 38,
+                            "runs24h": 512,
+                            "failures24h": 9,
+                        },
                         recent_events_json=[
                             {
                                 "id": f"evt-{instance['id']}-1",
@@ -220,6 +266,39 @@ class ControlPlaneState:
                         },
                     )
                 )
+
+            session.add(
+                CPNode(
+                    id="node-001",
+                    name="bootstrap-node",
+                    address="127.0.0.1",
+                    region="us-east",
+                    status="active",
+                    max_instances=50,
+                    current_instances=len(instances),
+                    last_heartbeat=_now(),
+                    labels_json={"role": "bootstrap", "provider": "local"},
+                )
+            )
+            for instance in instances:
+                session.add(
+                    CPInstancePlacement(
+                        instance_id=instance["id"],
+                        node_id="node-001",
+                        assigned_at=_now(),
+                        status="assigned",
+                    )
+                )
+            session.add(
+                CPNodeEvent(
+                    id=str(uuid4()),
+                    node_id="node-001",
+                    action="register",
+                    reason="seeded bootstrap node",
+                    timestamp=_now(),
+                    metadata_json={"source": "seed"},
+                )
+            )
 
             scripts = [item for item in library_items if item["type"] == "script"]
             software = [item for item in library_items if item["type"] == "software"]
@@ -408,6 +487,68 @@ class ControlPlaneState:
             downloadUrl=row.download_url,
         )
 
+    def _node_summary(self, row: CPNode) -> NodeSummary:
+        return NodeSummary(
+            id=row.id,
+            name=row.name,
+            address=row.address,
+            region=row.region,
+            status=row.status,
+            maxInstances=row.max_instances,
+            currentInstances=row.current_instances,
+            lastHeartbeat=row.last_heartbeat,
+        )
+
+    def _node_detail(self, row: CPNode) -> NodeDetail:
+        return NodeDetail(**self._node_summary(row).model_dump(), labels=dict(row.labels_json))
+
+    def _provisioning_job(self, row: CPProvisioningJob) -> ProvisioningJob:
+        return ProvisioningJob(
+            id=row.id,
+            slug=row.slug,
+            status=row.status,
+            createdAt=row.created_at,
+            startedAt=row.started_at,
+            finishedAt=row.finished_at,
+            nodeId=row.node_id,
+            instanceId=row.instance_id,
+            tenantUrl=row.tenant_url,
+            dryRun=row.dry_run,
+            logs=list(row.logs_json),
+            error=row.error,
+        )
+
+    @staticmethod
+    def _persist_job_steps(session, job_id: str, steps: list[dict[str, str]]) -> None:
+        for ordinal, step in enumerate(steps, start=1):
+            session.add(
+                CPProvisioningJobStep(
+                    id=str(uuid4()),
+                    job_id=job_id,
+                    ordinal=ordinal,
+                    name=step.get("name", "unknown"),
+                    status=step.get("status", "running"),
+                    message=step.get("message", ""),
+                    timestamp=step.get("timestamp", _now()),
+                )
+            )
+
+    @staticmethod
+    def _format_steps(steps: list[dict[str, str]] | None) -> list[str]:
+        if not steps:
+            return []
+        lines: list[str] = []
+        for step in steps:
+            lines.append(
+                "STEP|name={name}|status={status}|ts={timestamp}|msg={message}".format(
+                    name=step.get("name", "unknown"),
+                    status=step.get("status", "unknown"),
+                    timestamp=step.get("timestamp", ""),
+                    message=step.get("message", ""),
+                )
+            )
+        return lines
+
     def dashboard_metrics(self) -> DashboardMetrics:
         with self.db.session() as session:
             items = session.scalars(select(CPInstance)).all()
@@ -493,7 +634,9 @@ class ControlPlaneState:
         page_size: int,
     ) -> tuple[list[InstanceSummary], int]:
         with self.db.session() as session:
-            items = [self._instance_summary(row) for row in session.scalars(select(CPInstance)).all()]
+            items = [
+                self._instance_summary(row) for row in session.scalars(select(CPInstance)).all()
+            ]
 
         if search:
             q = search.lower()
@@ -618,7 +761,9 @@ class ControlPlaneState:
 
     def library(self, item_type: str) -> list[LibraryItem]:
         with self.db.session() as session:
-            rows = session.scalars(select(CPLibraryItem).where(CPLibraryItem.type == item_type)).all()
+            rows = session.scalars(
+                select(CPLibraryItem).where(CPLibraryItem.type == item_type)
+            ).all()
         return [self._library_item(row) for row in rows]
 
     def library_detail(self, item_type: str, item_id: str) -> LibraryItem:
@@ -628,7 +773,9 @@ class ControlPlaneState:
                 return self._library_item(row)
 
             fallback = session.scalars(
-                select(CPLibraryItem).where(CPLibraryItem.type == item_type).order_by(CPLibraryItem.id.asc())
+                select(CPLibraryItem)
+                .where(CPLibraryItem.type == item_type)
+                .order_by(CPLibraryItem.id.asc())
             ).first()
             if fallback is None:
                 raise LookupError("library item not found")
@@ -659,21 +806,31 @@ class ControlPlaneState:
             row = session.get(CPFeedRevision, revision)
             if row is not None and row.channel == channel:
                 return self._revision_detail(row)
-            fallback = session.scalars(select(CPFeedRevision).order_by(CPFeedRevision.published_at.desc())).first()
+            fallback = session.scalars(
+                select(CPFeedRevision).order_by(CPFeedRevision.published_at.desc())
+            ).first()
             if fallback is None:
                 raise LookupError("revision not found")
             return self._revision_detail(fallback)
 
-    def create_revision(self, channel: str, notes: str, scripts_count: int, software_count: int) -> str:
+    def create_revision(
+        self, channel: str, notes: str, scripts_count: int, software_count: int
+    ) -> str:
         with self.lock:
             revision = f"draft-{datetime.now(tz=UTC).strftime('%Y%m%d-%H%M%S')}"
             with self.db.session() as session:
-                scripts = [self._library_item(row).model_dump() for row in session.scalars(
-                    select(CPLibraryItem).where(CPLibraryItem.type == "script")
-                ).all()]
-                software = [self._library_item(row).model_dump() for row in session.scalars(
-                    select(CPLibraryItem).where(CPLibraryItem.type == "software")
-                ).all()]
+                scripts = [
+                    self._library_item(row).model_dump()
+                    for row in session.scalars(
+                        select(CPLibraryItem).where(CPLibraryItem.type == "script")
+                    ).all()
+                ]
+                software = [
+                    self._library_item(row).model_dump()
+                    for row in session.scalars(
+                        select(CPLibraryItem).where(CPLibraryItem.type == "software")
+                    ).all()
+                ]
                 session.add(
                     CPFeedRevision(
                         revision=revision,
@@ -732,7 +889,9 @@ class ControlPlaneState:
         page_size: int,
     ) -> tuple[list[AuditEntry], int]:
         with self.db.session() as session:
-            rows = session.scalars(select(CPAuditEvent).order_by(CPAuditEvent.timestamp.desc())).all()
+            rows = session.scalars(
+                select(CPAuditEvent).order_by(CPAuditEvent.timestamp.desc())
+            ).all()
 
         items = [
             AuditEntry(
@@ -783,6 +942,492 @@ class ControlPlaneState:
                     return
                 user.role = role
                 user.last_active = _now()
+
+    def list_nodes(self) -> list[NodeSummary]:
+        with self.db.session() as session:
+            rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
+        return [self._node_summary(row) for row in rows]
+
+    def get_node(self, node_id: str) -> NodeDetail:
+        with self.db.session() as session:
+            row = session.get(CPNode, node_id)
+            if row is None:
+                fallback = session.scalars(select(CPNode).order_by(CPNode.name.asc())).first()
+                if fallback is None:
+                    raise LookupError("node not found")
+                return self._node_detail(fallback)
+            return self._node_detail(row)
+
+    def register_node(
+        self, name: str, address: str, region: str, max_instances: int, labels: dict[str, str]
+    ) -> NodeDetail:
+        with self.lock:
+            with self.db.session() as session:
+                node = CPNode(
+                    id=f"node-{uuid4().hex[:8]}",
+                    name=name,
+                    address=address,
+                    region=region,
+                    status="active",
+                    max_instances=max_instances,
+                    current_instances=0,
+                    last_heartbeat=_now(),
+                    labels_json=labels,
+                )
+                session.add(node)
+                session.add(
+                    CPNodeEvent(
+                        id=str(uuid4()),
+                        node_id=node.id,
+                        action="register",
+                        reason="registered by operator",
+                        timestamp=_now(),
+                        metadata_json={"address": address},
+                    )
+                )
+                return self._node_detail(node)
+
+    def _set_node_status(self, node_id: str, status: str, reason: str) -> None:
+        with self.lock:
+            with self.db.session() as session:
+                node = session.get(CPNode, node_id)
+                if node is None:
+                    return
+                node.status = status
+                node.last_heartbeat = _now()
+                session.add(
+                    CPNodeEvent(
+                        id=str(uuid4()),
+                        node_id=node.id,
+                        action=status,
+                        reason=reason,
+                        timestamp=_now(),
+                        metadata_json=None,
+                    )
+                )
+
+    def drain_node(self, node_id: str, reason: str) -> None:
+        self._set_node_status(node_id, "draining", reason)
+
+    def activate_node(self, node_id: str, reason: str) -> None:
+        self._set_node_status(node_id, "active", reason)
+
+    def decommission_node(self, node_id: str, reason: str) -> None:
+        self._set_node_status(node_id, "decommissioned", reason)
+
+    def get_instance_placement(self, instance_id: str) -> InstancePlacement | None:
+        with self.db.session() as session:
+            row = session.get(CPInstancePlacement, instance_id)
+            if row is None:
+                return None
+            return InstancePlacement(
+                instanceId=row.instance_id,
+                nodeId=row.node_id,
+                assignedAt=row.assigned_at,
+                status=row.status,  # type: ignore[arg-type]
+            )
+
+    def _pick_node(self, region: str, preferred_node_id: str | None) -> CPNode | None:
+        with self.db.session() as session:
+            if preferred_node_id:
+                preferred = session.get(CPNode, preferred_node_id)
+                if (
+                    preferred
+                    and preferred.status == "active"
+                    and preferred.current_instances < preferred.max_instances
+                ):
+                    return preferred
+
+            regional = session.scalars(
+                select(CPNode)
+                .where(CPNode.status == "active")
+                .where(CPNode.region == region)
+                .order_by(CPNode.current_instances.asc(), CPNode.name.asc())
+            ).first()
+            if regional and regional.current_instances < regional.max_instances:
+                return regional
+
+            any_active = session.scalars(
+                select(CPNode)
+                .where(CPNode.status == "active")
+                .order_by(CPNode.current_instances.asc())
+            ).first()
+            if any_active and any_active.current_instances < any_active.max_instances:
+                return any_active
+            return None
+
+    def move_instance(
+        self, instance_id: str, target_node_id: str, reason: str
+    ) -> InstancePlacement | None:
+        with self.lock:
+            with self.db.session() as session:
+                instance = session.get(CPInstance, instance_id)
+                target = session.get(CPNode, target_node_id)
+                placement = session.get(CPInstancePlacement, instance_id)
+                if instance is None or target is None:
+                    return None
+                if target.status != "active":
+                    raise ValueError("target node is not active")
+                if target.current_instances >= target.max_instances and (
+                    placement is None or placement.node_id != target.id
+                ):
+                    raise ValueError("target node is at capacity")
+
+                previous_node_id = placement.node_id if placement is not None else None
+                if placement is None:
+                    placement = CPInstancePlacement(
+                        instance_id=instance_id,
+                        node_id=target.id,
+                        assigned_at=_now(),
+                        status="assigned",
+                    )
+                    session.add(placement)
+                else:
+                    placement.node_id = target.id
+                    placement.status = "assigned"
+                    placement.assigned_at = _now()
+
+                if previous_node_id and previous_node_id != target.id:
+                    previous = session.get(CPNode, previous_node_id)
+                    if previous is not None and previous.current_instances > 0:
+                        previous.current_instances -= 1
+                        move_hook = os.getenv("CONTROL_MOVE_HOOK", "none").strip().lower()
+                        if move_hook == "drain-source" and previous.status == "active":
+                            previous.status = "draining"
+                            session.add(
+                                CPNodeEvent(
+                                    id=str(uuid4()),
+                                    node_id=previous.id,
+                                    action="draining",
+                                    reason=f"move hook drain-source for instance {instance_id}",
+                                    timestamp=_now(),
+                                    metadata_json={"instance_id": instance_id},
+                                )
+                            )
+                if previous_node_id != target.id:
+                    target.current_instances += 1
+
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor="operator@local",
+                        action="instance.move",
+                        instance_id=instance_id,
+                        instance_name=instance.customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "from_node_id": previous_node_id or "",
+                            "to_node_id": target.id,
+                            "reason": reason,
+                        },
+                    )
+                )
+
+                return InstancePlacement(
+                    instanceId=placement.instance_id,
+                    nodeId=placement.node_id,
+                    assignedAt=placement.assigned_at,
+                    status=placement.status,  # type: ignore[arg-type]
+                )
+
+    def provision_instance(
+        self,
+        slug: str,
+        customer: str,
+        environment: str,
+        region: str,
+        channel: str,
+        preferred_node_id: str | None,
+        base_domain: str,
+        dry_run: bool,
+    ) -> ProvisioningJob:
+        with self.lock:
+            job_id = f"job-{uuid4().hex[:10]}"
+            created_at = _now()
+            tenant_url = f"https://{slug}.{base_domain}"
+            instance_id = f"inst-{uuid4().hex[:8]}"
+            request_data: dict[str, str | bool | None] = {
+                "slug": slug,
+                "customer": customer,
+                "environment": environment,
+                "region": region,
+                "channel": channel,
+                "preferred_node_id": preferred_node_id,
+                "base_domain": base_domain,
+                "dry_run": dry_run,
+            }
+
+            with self.db.session() as session:
+                existing = session.scalars(
+                    select(CPInstance).where(CPInstance.slug == slug)
+                ).first()
+                if existing is not None:
+                    steps = [
+                        {
+                            "name": "validate",
+                            "status": "error",
+                            "message": f"instance slug '{slug}' already exists",
+                            "timestamp": _now(),
+                        }
+                    ]
+                    job = CPProvisioningJob(
+                        id=job_id,
+                        slug=slug,
+                        status="failed",
+                        created_at=created_at,
+                        started_at=created_at,
+                        finished_at=_now(),
+                        node_id=None,
+                        instance_id=None,
+                        tenant_url=None,
+                        dry_run=dry_run,
+                        logs_json=self._format_steps(steps),
+                        request_json=request_data,
+                        error=f"instance slug '{slug}' already exists",
+                    )
+                    session.add(job)
+                    self._persist_job_steps(session, job.id, steps)
+                    return self._provisioning_job(job)
+
+                node = self._pick_node(region=region, preferred_node_id=preferred_node_id)
+                if node is None:
+                    steps = [
+                        {
+                            "name": "schedule",
+                            "status": "error",
+                            "message": "no active nodes with available capacity",
+                            "timestamp": _now(),
+                        }
+                    ]
+                    job = CPProvisioningJob(
+                        id=job_id,
+                        slug=slug,
+                        status="failed",
+                        created_at=created_at,
+                        started_at=created_at,
+                        finished_at=_now(),
+                        node_id=None,
+                        instance_id=None,
+                        tenant_url=None,
+                        dry_run=dry_run,
+                        logs_json=self._format_steps(steps),
+                        request_json=request_data,
+                        error="no active nodes with available capacity",
+                    )
+                    session.add(job)
+                    self._persist_job_steps(session, job.id, steps)
+                    return self._provisioning_job(job)
+
+                job = CPProvisioningJob(
+                    id=job_id,
+                    slug=slug,
+                    status="running",
+                    created_at=created_at,
+                    started_at=_now(),
+                    finished_at=None,
+                    node_id=node.id,
+                    instance_id=None,
+                    tenant_url=tenant_url,
+                    dry_run=dry_run,
+                    request_json=request_data,
+                    logs_json=self._format_steps(
+                        [
+                            {
+                                "name": "schedule",
+                                "status": "ok",
+                                "message": f"selected node {node.id}",
+                                "timestamp": _now(),
+                            },
+                            {
+                                "name": "schedule",
+                                "status": "ok",
+                                "message": f"tenant_url={tenant_url}",
+                                "timestamp": _now(),
+                            },
+                        ]
+                    ),
+                    error=None,
+                )
+                session.add(job)
+                self._persist_job_steps(
+                    session,
+                    job.id,
+                    [
+                        {
+                            "name": "schedule",
+                            "status": "ok",
+                            "message": f"selected node {node.id}",
+                            "timestamp": _now(),
+                        },
+                        {
+                            "name": "schedule",
+                            "status": "ok",
+                            "message": f"tenant_url={tenant_url}",
+                            "timestamp": _now(),
+                        },
+                    ],
+                )
+
+            result = self.provisioning.provision(slug=slug, base_url=tenant_url, dry_run=dry_run)
+            output_lines = [line for line in result.output.splitlines() if line.strip()]
+            cmd_line = " ".join(result.command)
+            logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
+
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is None:
+                    raise LookupError("provisioning job disappeared")
+                if result.ok:
+                    session.add(
+                        CPInstance(
+                            id=instance_id,
+                            slug=slug,
+                            customer=customer,
+                            environment=environment,
+                            region=region,
+                            health="healthy",
+                            last_heartbeat=_now(),
+                            channel=channel,
+                            last_revision="",
+                            sync_status="pending",
+                            frozen=False,
+                            tenant_url=tenant_url,
+                            metrics_json={
+                                "devices": 0,
+                                "policies": 0,
+                                "runs24h": 0,
+                                "failures24h": 0,
+                            },
+                            recent_events_json=[
+                                {
+                                    "id": str(uuid4()),
+                                    "message": "Provisioned instance",
+                                    "timestamp": _now(),
+                                    "type": "heartbeat",
+                                }
+                            ],
+                            feed_status_json={
+                                "lastCheckedAt": _now(),
+                                "lastAppliedRevision": "",
+                                "lastError": None,
+                            },
+                        )
+                    )
+                    session.add(
+                        CPInstancePlacement(
+                            instance_id=instance_id,
+                            node_id=job.node_id or "unknown",
+                            assigned_at=_now(),
+                            status="assigned",
+                        )
+                    )
+                    node = session.get(CPNode, job.node_id or "")
+                    if node is not None:
+                        node.current_instances += 1
+
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor="operator@local",
+                            action="instance.provision",
+                            instance_id=instance_id,
+                            instance_name=customer,
+                            timestamp=_now(),
+                            metadata_json={
+                                "slug": slug,
+                                "node_id": job.node_id or "",
+                                "dry_run": str(dry_run).lower(),
+                            },
+                        )
+                    )
+                    session.add(
+                        CPActivity(
+                            id=str(uuid4()),
+                            type="instance_sync",
+                            message=f"{customer} provisioned on {job.node_id}",
+                            timestamp=_now(),
+                            instance_id=instance_id,
+                            revision=None,
+                            channel=None,
+                        )
+                    )
+
+                    job.status = "succeeded"
+                    job.instance_id = instance_id
+                    job.finished_at = _now()
+                    job.logs_json = logs
+                    job.error = None
+                    self._persist_job_steps(session, job.id, result.steps or [])
+                else:
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.logs_json = logs
+                    job.error = result.error or "unknown provisioning error"
+                    self._persist_job_steps(session, job.id, result.steps or [])
+                return self._provisioning_job(job)
+
+    def retry_provisioning_job(self, job_id: str) -> ProvisioningJob:
+        with self.db.session() as session:
+            job = session.get(CPProvisioningJob, job_id)
+            if job is None:
+                raise LookupError("provisioning job not found")
+            if job.status != "failed":
+                return self._provisioning_job(job)
+            payload = dict(job.request_json)
+
+        return self.provision_instance(
+            slug=str(payload.get("slug", "")),
+            customer=str(payload.get("customer", "Unknown Customer")),
+            environment=str(payload.get("environment", "prod")),
+            region=str(payload.get("region", "us-east")),
+            channel=str(payload.get("channel", "stable")),
+            preferred_node_id=(
+                str(payload["preferred_node_id"]) if payload.get("preferred_node_id") else None
+            ),
+            base_domain=str(payload.get("base_domain", "baseliner.online")),
+            dry_run=bool(payload.get("dry_run", False)),
+        )
+
+    def list_provisioning_jobs(self, page: int, page_size: int) -> PaginatedProvisioningJobs:
+        with self.db.session() as session:
+            rows = session.scalars(
+                select(CPProvisioningJob).order_by(CPProvisioningJob.created_at.desc())
+            ).all()
+        items = [self._provisioning_job(row) for row in rows]
+        page_items, total = _paginate(items, page=page, page_size=page_size)
+        return PaginatedProvisioningJobs(items=page_items, total=total)
+
+    def get_provisioning_job(self, job_id: str) -> ProvisioningJob:
+        with self.db.session() as session:
+            row = session.get(CPProvisioningJob, job_id)
+            if row is None:
+                fallback = session.scalars(
+                    select(CPProvisioningJob).order_by(CPProvisioningJob.created_at.desc())
+                ).first()
+                if fallback is None:
+                    raise LookupError("provisioning job not found")
+                return self._provisioning_job(fallback)
+            return self._provisioning_job(row)
+
+    def get_provisioning_job_steps(self, job_id: str) -> list[ProvisioningJobStep]:
+        with self.db.session() as session:
+            rows = session.scalars(
+                select(CPProvisioningJobStep)
+                .where(CPProvisioningJobStep.job_id == job_id)
+                .order_by(CPProvisioningJobStep.ordinal.asc())
+            ).all()
+        return [
+            ProvisioningJobStep(
+                id=row.id,
+                jobId=row.job_id,
+                ordinal=row.ordinal,
+                name=row.name,
+                status=row.status,  # type: ignore[arg-type]
+                message=row.message,
+                timestamp=row.timestamp,
+            )
+            for row in rows
+        ]
 
     def settings(self, app_name: str, environment: str, region: str, version: str) -> SettingsInfo:
         return SettingsInfo(

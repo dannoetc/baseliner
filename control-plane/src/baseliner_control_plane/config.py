@@ -10,6 +10,7 @@ class Settings:
     app_name: str
     environment: str
     region: str
+    base_domain: str
     database_url: str
     cors_origins: tuple[str, ...]
     api_tokens_enabled: bool
@@ -32,6 +33,7 @@ def load_settings() -> Settings:
         app_name=os.getenv("CONTROL_APP_NAME", "Baseliner Control Plane"),
         environment=os.getenv("CONTROL_ENVIRONMENT", "production"),
         region=os.getenv("CONTROL_REGION", "us-east-1"),
+        base_domain=os.getenv("CONTROL_BASE_DOMAIN", "baseliner.online"),
         database_url=os.getenv("CONTROL_DATABASE_URL", "sqlite:///./control-plane.db"),
         cors_origins=origins,
         api_tokens_enabled=_as_bool(os.getenv("CONTROL_API_TOKENS", "false")),

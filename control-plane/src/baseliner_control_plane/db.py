@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from sqlalchemy import JSON, Boolean, String, create_engine, text
+from sqlalchemy import JSON, Boolean, String, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 
@@ -15,7 +15,7 @@ class CPInstance(Base):
     __tablename__ = "cp_instances"
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    slug: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     customer: Mapped[str] = mapped_column(String(256), nullable=False)
     environment: Mapped[str] = mapped_column(String(64), nullable=False)
     region: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -25,7 +25,7 @@ class CPInstance(Base):
     last_revision: Mapped[str] = mapped_column(String(128), nullable=False)
     sync_status: Mapped[str] = mapped_column(String(32), nullable=False)
     frozen: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    tenant_url: Mapped[str] = mapped_column(String(512), nullable=False)
+    tenant_url: Mapped[str] = mapped_column(String(512), nullable=False, unique=True)
     metrics_json: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
     recent_events_json: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False)
     feed_status_json: Mapped[dict[str, str | None]] = mapped_column(JSON, nullable=False)
@@ -101,13 +101,110 @@ class CPActivity(Base):
     channel: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
+class CPNode(Base):
+    __tablename__ = "cp_nodes"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    address: Mapped[str] = mapped_column(String(256), nullable=False, unique=True)
+    region: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    max_instances: Mapped[int] = mapped_column(nullable=False, default=50)
+    current_instances: Mapped[int] = mapped_column(nullable=False, default=0)
+    last_heartbeat: Mapped[str] = mapped_column(String(64), nullable=False)
+    labels_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False)
+
+
+class CPNodeEvent(Base):
+    __tablename__ = "cp_node_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+
+
+class CPInstancePlacement(Base):
+    __tablename__ = "cp_instance_placements"
+
+    instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    assigned_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="assigned")
+
+
+class CPProvisioningJob(Base):
+    __tablename__ = "cp_provisioning_jobs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    started_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    finished_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tenant_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    dry_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    request_json: Mapped[dict[str, str | bool | None]] = mapped_column(JSON, nullable=False)
+    logs_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    error: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+
+
+class CPProvisioningJobStep(Base):
+    __tablename__ = "cp_provisioning_job_steps"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    job_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    ordinal: Mapped[int] = mapped_column(nullable=False)
+    name: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    message: Mapped[str] = mapped_column(String(2048), nullable=False)
+    timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class ControlPlaneDatabase:
     def __init__(self, database_url: str) -> None:
-        self.engine = create_engine(database_url, pool_pre_ping=True)
+        connect_args: dict[str, object] = {}
+        if database_url.startswith("sqlite:"):
+            # TestClient and worker threads access the same DB handle in tests/dev.
+            connect_args["check_same_thread"] = False
+        self.engine = create_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
         self._session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
 
     def create_schema(self) -> None:
         Base.metadata.create_all(self.engine)
+        self._ensure_backfill_columns()
+
+    def _ensure_backfill_columns(self) -> None:
+        inspector = inspect(self.engine)
+        table_names = set(inspector.get_table_names())
+        if "cp_provisioning_jobs" not in table_names:
+            return
+        column_names = {col["name"] for col in inspector.get_columns("cp_provisioning_jobs")}
+        if "request_json" in column_names:
+            return
+
+        dialect = self.engine.dialect.name
+        with self.engine.connect() as connection:
+            if dialect == "postgresql":
+                connection.execute(
+                    text(
+                        "ALTER TABLE cp_provisioning_jobs "
+                        "ADD COLUMN IF NOT EXISTS request_json JSON NOT NULL DEFAULT '{}'::json"
+                    )
+                )
+            else:
+                # sqlite and others
+                connection.execute(
+                    text(
+                        "ALTER TABLE cp_provisioning_jobs "
+                        "ADD COLUMN request_json JSON NOT NULL DEFAULT '{}'"
+                    )
+                )
+            connection.commit()
 
     @contextmanager
     def session(self) -> Iterator[Session]:

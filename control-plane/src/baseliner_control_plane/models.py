@@ -182,3 +182,86 @@ class ApiTokenInfo(BaseModel):
     id: str
     label: str
     createdAt: str
+
+
+NodeStatus = Literal["active", "draining", "offline", "decommissioned"]
+ProvisioningStatus = Literal["pending", "running", "failed", "succeeded"]
+
+
+class NodeSummary(BaseModel):
+    id: str
+    name: str
+    address: str
+    region: str
+    status: NodeStatus
+    maxInstances: int
+    currentInstances: int
+    lastHeartbeat: str
+
+
+class NodeDetail(NodeSummary):
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
+class RegisterNodePayload(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    address: str = Field(min_length=3, max_length=256)
+    region: str = Field(min_length=2, max_length=64)
+    maxInstances: int = Field(default=50, ge=1, le=5000)
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
+class NodeActionPayload(BaseModel):
+    reason: str = Field(min_length=1, max_length=512)
+
+
+class InstancePlacement(BaseModel):
+    instanceId: str
+    nodeId: str
+    assignedAt: str
+    status: Literal["assigned", "moving"]
+
+
+class MoveInstancePayload(BaseModel):
+    targetNodeId: str = Field(min_length=4, max_length=64)
+    reason: str = Field(min_length=1, max_length=512)
+
+
+class ProvisionInstancePayload(BaseModel):
+    slug: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{2,62}$")
+    customer: str = Field(min_length=1, max_length=256)
+    environment: str = Field(min_length=2, max_length=64)
+    region: str = Field(min_length=2, max_length=64)
+    channel: FeedChannel = "stable"
+    preferredNodeId: str | None = None
+    dryRun: bool = False
+
+
+class ProvisioningJob(BaseModel):
+    id: str
+    slug: str
+    status: ProvisioningStatus
+    createdAt: str
+    startedAt: str | None = None
+    finishedAt: str | None = None
+    nodeId: str | None = None
+    instanceId: str | None = None
+    tenantUrl: str | None = None
+    dryRun: bool
+    logs: list[str] = Field(default_factory=list)
+    error: str | None = None
+
+
+class PaginatedProvisioningJobs(BaseModel):
+    items: list[ProvisioningJob]
+    total: int
+
+
+class ProvisioningJobStep(BaseModel):
+    id: str
+    jobId: str
+    ordinal: int
+    name: str
+    status: Literal["running", "ok", "error"]
+    message: str
+    timestamp: str

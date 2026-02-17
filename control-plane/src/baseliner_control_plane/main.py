@@ -6,8 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import __version__
 from .auth import require_admin_key
 from .config import Settings, load_settings
-from .db import ControlPlaneDatabase
 from .data import ControlPlaneState
+from .db import ControlPlaneDatabase
 from .models import (
     ActivityItem,
     AlertItem,
@@ -17,15 +17,26 @@ from .models import (
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
+    InstancePlacement,
     InviteUserPayload,
+    MoveInstancePayload,
+    NodeActionPayload,
+    NodeDetail,
+    NodeSummary,
     PaginatedAudit,
     PaginatedInstances,
+    PaginatedProvisioningJobs,
+    ProvisioningJob,
+    ProvisioningJobStep,
+    ProvisionInstancePayload,
+    RegisterNodePayload,
     RevisionCreated,
     SettingsInfo,
     SyncRequest,
     UpdateRolePayload,
     UserAccount,
 )
+from .provisioning import ProvisioningExecutor
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -36,19 +47,26 @@ def _state_dep(request: Request) -> ControlPlaneState:
     return request.app.state.cp_state
 
 
-app = FastAPI(title="Baseliner Control Plane", version=__version__)
-app.state.settings = load_settings()
-app.state.cp_db = ControlPlaneDatabase(app.state.settings.database_url)
-app.state.cp_db.create_schema()
-app.state.cp_state = ControlPlaneState.from_database(app.state.cp_db)
+def create_app() -> FastAPI:
+    app = FastAPI(title="Baseliner Control Plane", version=__version__)
+    app.state.settings = load_settings()
+    app.state.cp_db = ControlPlaneDatabase(app.state.settings.database_url)
+    app.state.cp_db.create_schema()
+    app.state.cp_state = ControlPlaneState.from_database(
+        app.state.cp_db, provisioning=ProvisioningExecutor.default()
+    )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(app.state.settings.cors_origins),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(app.state.settings.cors_origins),
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    return app
+
+
+app = create_app()
 
 
 @app.get("/healthz")
@@ -59,21 +77,31 @@ def healthz() -> dict[str, str]:
 @app.get("/readyz")
 def readyz(request: Request) -> dict[str, str]:
     if not request.app.state.cp_db.ping():
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database unavailable")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="database unavailable"
+        )
     return {"status": "ready"}
 
 
-@app.get("/dashboard/metrics", dependencies=[Depends(require_admin_key)], response_model=DashboardMetrics)
+@app.get(
+    "/dashboard/metrics", dependencies=[Depends(require_admin_key)], response_model=DashboardMetrics
+)
 def dashboard_metrics(state: ControlPlaneState = Depends(_state_dep)) -> DashboardMetrics:
     return state.dashboard_metrics()
 
 
-@app.get("/dashboard/alerts", dependencies=[Depends(require_admin_key)], response_model=list[AlertItem])
+@app.get(
+    "/dashboard/alerts", dependencies=[Depends(require_admin_key)], response_model=list[AlertItem]
+)
 def dashboard_alerts(state: ControlPlaneState = Depends(_state_dep)) -> list[AlertItem]:
     return state.dashboard_alerts()
 
 
-@app.get("/dashboard/activity", dependencies=[Depends(require_admin_key)], response_model=list[ActivityItem])
+@app.get(
+    "/dashboard/activity",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[ActivityItem],
+)
 def dashboard_activity(state: ControlPlaneState = Depends(_state_dep)) -> list[ActivityItem]:
     return state.activities
 
@@ -109,6 +137,69 @@ def get_instance(instance_id: str, state: ControlPlaneState = Depends(_state_dep
     return state.get_instance(instance_id)
 
 
+@app.get(
+    "/instances/{instance_id}/placement",
+    dependencies=[Depends(require_admin_key)],
+    response_model=InstancePlacement,
+)
+def get_instance_placement(
+    instance_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> InstancePlacement:
+    placement = state.get_instance_placement(instance_id)
+    if placement is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="instance placement not found"
+        )
+    return placement
+
+
+@app.post(
+    "/instances/{instance_id}/move",
+    dependencies=[Depends(require_admin_key)],
+    response_model=InstancePlacement,
+)
+def move_instance(
+    instance_id: str,
+    payload: MoveInstancePayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> InstancePlacement:
+    try:
+        placement = state.move_instance(
+            instance_id=instance_id,
+            target_node_id=payload.targetNodeId,
+            reason=payload.reason,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if placement is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="instance or node not found"
+        )
+    return placement
+
+
+@app.post(
+    "/instances/provision",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningJob,
+)
+def provision_instance(
+    payload: ProvisionInstancePayload,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> ProvisioningJob:
+    return state.provision_instance(
+        slug=payload.slug,
+        customer=payload.customer,
+        environment=payload.environment,
+        region=payload.region,
+        channel=payload.channel,
+        preferred_node_id=payload.preferredNodeId,
+        base_domain=settings.base_domain,
+        dry_run=payload.dryRun,
+    )
+
+
 @app.post("/instances/{instance_id}/sync", dependencies=[Depends(require_admin_key)])
 def trigger_sync(
     instance_id: str, payload: SyncRequest, state: ControlPlaneState = Depends(_state_dep)
@@ -125,18 +216,71 @@ def set_freeze(
     return {"status": "updated"}
 
 
+@app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])
+def get_nodes(state: ControlPlaneState = Depends(_state_dep)) -> list[NodeSummary]:
+    return state.list_nodes()
+
+
+@app.get("/nodes/{node_id}", dependencies=[Depends(require_admin_key)], response_model=NodeDetail)
+def get_node(node_id: str, state: ControlPlaneState = Depends(_state_dep)) -> NodeDetail:
+    return state.get_node(node_id)
+
+
+@app.post("/nodes/register", dependencies=[Depends(require_admin_key)], response_model=NodeDetail)
+def register_node(
+    payload: RegisterNodePayload, state: ControlPlaneState = Depends(_state_dep)
+) -> NodeDetail:
+    return state.register_node(
+        name=payload.name,
+        address=payload.address,
+        region=payload.region,
+        max_instances=payload.maxInstances,
+        labels=payload.labels,
+    )
+
+
+@app.post("/nodes/{node_id}/drain", dependencies=[Depends(require_admin_key)])
+def drain_node(
+    node_id: str, payload: NodeActionPayload, state: ControlPlaneState = Depends(_state_dep)
+) -> dict[str, str]:
+    state.drain_node(node_id=node_id, reason=payload.reason)
+    return {"status": "updated"}
+
+
+@app.post("/nodes/{node_id}/activate", dependencies=[Depends(require_admin_key)])
+def activate_node(
+    node_id: str, payload: NodeActionPayload, state: ControlPlaneState = Depends(_state_dep)
+) -> dict[str, str]:
+    state.activate_node(node_id=node_id, reason=payload.reason)
+    return {"status": "updated"}
+
+
+@app.post("/nodes/{node_id}/decommission", dependencies=[Depends(require_admin_key)])
+def decommission_node(
+    node_id: str, payload: NodeActionPayload, state: ControlPlaneState = Depends(_state_dep)
+) -> dict[str, str]:
+    state.decommission_node(node_id=node_id, reason=payload.reason)
+    return {"status": "updated"}
+
+
 @app.get("/library/{item_type}", dependencies=[Depends(require_admin_key)])
 def get_library(item_type: str, state: ControlPlaneState = Depends(_state_dep)):
     return state.library(item_type)
 
 
 @app.get("/library/{item_type}/{item_id}", dependencies=[Depends(require_admin_key)])
-def get_library_detail(item_type: str, item_id: str, state: ControlPlaneState = Depends(_state_dep)):
+def get_library_detail(
+    item_type: str, item_id: str, state: ControlPlaneState = Depends(_state_dep)
+):
     return state.library_detail(item_type, item_id)
 
 
-@app.get("/feed/revisions", dependencies=[Depends(require_admin_key)], response_model=list[FeedRevision])
-def get_revisions(channel: str | None = None, state: ControlPlaneState = Depends(_state_dep)) -> list[FeedRevision]:
+@app.get(
+    "/feed/revisions", dependencies=[Depends(require_admin_key)], response_model=list[FeedRevision]
+)
+def get_revisions(
+    channel: str | None = None, state: ControlPlaneState = Depends(_state_dep)
+) -> list[FeedRevision]:
     return state.revisions(channel)
 
 
@@ -169,7 +313,9 @@ def create_revision(
 
 
 @app.post("/feed/revisions/{revision}/publish", dependencies=[Depends(require_admin_key)])
-def publish_revision(revision: str, state: ControlPlaneState = Depends(_state_dep)) -> dict[str, str]:
+def publish_revision(
+    revision: str, state: ControlPlaneState = Depends(_state_dep)
+) -> dict[str, str]:
     state.publish_revision(revision)
     return {"status": "published"}
 
@@ -191,6 +337,53 @@ def get_audit(
         page_size=pageSize,
     )
     return PaginatedAudit(items=items, total=total)
+
+
+@app.get(
+    "/provisioning/jobs",
+    dependencies=[Depends(require_admin_key)],
+    response_model=PaginatedProvisioningJobs,
+)
+def get_provisioning_jobs(
+    page: int = 1,
+    pageSize: int = 20,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> PaginatedProvisioningJobs:
+    return state.list_provisioning_jobs(page=page, page_size=pageSize)
+
+
+@app.get(
+    "/provisioning/jobs/{job_id}",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningJob,
+)
+def get_provisioning_job(
+    job_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> ProvisioningJob:
+    return state.get_provisioning_job(job_id)
+
+
+@app.get(
+    "/provisioning/jobs/{job_id}/steps",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[ProvisioningJobStep],
+)
+def get_provisioning_job_steps(
+    job_id: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[ProvisioningJobStep]:
+    return state.get_provisioning_job_steps(job_id)
+
+
+@app.post(
+    "/provisioning/jobs/{job_id}/retry",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningJob,
+)
+def retry_provisioning_job(
+    job_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> ProvisioningJob:
+    return state.retry_provisioning_job(job_id)
 
 
 @app.get("/users", dependencies=[Depends(require_admin_key)], response_model=list[UserAccount])

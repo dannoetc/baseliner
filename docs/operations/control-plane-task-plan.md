@@ -10,9 +10,11 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 - [x] DB-backed persistence baseline implemented (SQLAlchemy tables + startup seeding).
 - [x] `/readyz` now verifies DB connectivity before returning ready.
 - [ ] `control-ui` full browser-flow validation against live API is still pending.
-- [ ] DB migrations workflow (Alembic) for `control-plane` is not yet added.
+- [x] DB migrations workflow (Alembic) added for `control-plane`.
 - [ ] Node inventory/lifecycle APIs are not implemented yet.
 - [ ] Instance provisioning workflow is not implemented yet.
+- [x] Node inventory/lifecycle API baseline implemented (`/nodes`, register, drain/activate/decommission).
+- [x] Instance provisioning job baseline implemented (`POST /instances/provision`, `/provisioning/jobs`).
 
 ## Activation backlog (execution order)
 
@@ -24,8 +26,8 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 - [ ] Capture and fix any response-shape mismatch discovered in browser behavior.
 
 2. Persistence hardening
-- [ ] Introduce Alembic for `control-plane` schema migrations.
-- [ ] Replace `Base.metadata.create_all` bootstrap with migration-driven startup.
+- [x] Introduce Alembic for `control-plane` schema migrations.
+- [x] Replace `Base.metadata.create_all` bootstrap with migration-driven startup in compose startup command.
 - [ ] Add seed CLI (`python -m baseliner_control_plane.seed`) for deterministic local/dev data.
 - [ ] Add DB indexes for common filters (`instance_id`, `timestamp`, `channel`, `sync_status`).
 
@@ -41,26 +43,28 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 - [ ] Add API token issue/revoke endpoints if `CONTROL_API_TOKENS=true`.
 
 5. Operations and reliability
-- [ ] Add control-plane tests (API contract + persistence behaviors).
+- [x] Add control-plane tests (API contract + persistence behaviors).
 - [ ] Add `/metrics` and baseline Prometheus counters.
 - [ ] Update deploy docs for backup/restore of control-plane tables.
 - [ ] Add CI target to run control-plane lint/tests/build in PRs.
 
 6. Node management (single-node bootstrap to multi-node growth)
-- [ ] Add tables/models for `cp_nodes`, `cp_node_events`, `cp_instance_placements`.
-- [ ] Implement node API set: list, detail, register, drain, activate, decommission.
+- [x] Add tables/models for `cp_nodes`, `cp_node_events`, `cp_instance_placements`.
+- [x] Implement node API set: list, detail, register, drain, activate, decommission.
 - [ ] Add placement policy (start with simple binpack/spread and reserve headroom).
 - [ ] Track per-node capacity snapshots (CPU, memory, disk allocatable).
 - [ ] Define node health checks and stale heartbeat thresholds.
 
 7. Instance provisioning orchestration (primary product outcome)
-- [ ] Add `POST /instances/provision` contract with request validation:
-- [ ] `slug`, `environment`, `region`, plan, optional preferred node.
-- [ ] Enforce slug and URL uniqueness (`<slug>.baseliner.online` baseline).
-- [ ] Add `cp_provisioning_jobs` with step-level logs and status transitions.
-- [ ] Build script-backed executor adapter to `tools/instance-ops/provision.sh`.
-- [ ] Persist job output, audit actions, and instance placement after completion.
-- [ ] Add retry and rollback behavior for failed provisioning jobs.
+- [x] Add `POST /instances/provision` contract with request validation:
+- [x] `slug`, `environment`, `region`, plan, optional preferred node.
+- [x] Enforce slug and URL uniqueness (`<slug>.baseliner.online` baseline).
+- [x] Add `cp_provisioning_jobs` with step-level logs and status transitions.
+- [x] Add `cp_provisioning_job_steps` and live polling endpoint (`GET /provisioning/jobs/{job_id}/steps`).
+- [x] Build script-backed executor adapter to `tools/instance-ops/provision.sh`.
+- [x] Persist job output, audit actions, and instance placement after completion.
+- [x] Add retry endpoint baseline for failed provisioning jobs (`POST /provisioning/jobs/{job_id}/retry`).
+- [x] Add rollback hook baseline for failed real provisioning runs (`CONTROL_PROVISION_ROLLBACK_HOOK`).
 
 8. DNS and ingress integration
 - [ ] Add DNS provider abstraction (manual mode first, automated provider next).

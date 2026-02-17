@@ -78,16 +78,20 @@ services:
       CONTROL_APP_NAME: ${CONTROL_APP_NAME:-Baseliner Control Plane}
       CONTROL_ENVIRONMENT: ${CONTROL_ENVIRONMENT:-production}
       CONTROL_REGION: ${CONTROL_REGION:-us-east-1}
+      CONTROL_BASE_DOMAIN: ${CONTROL_BASE_DOMAIN:-baseliner.online}
       CONTROL_DATABASE_URL: ${CONTROL_DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
       CONTROL_CORS_ORIGINS: ${CONTROL_CORS_ORIGINS:-http://localhost:5174}
       CONTROL_API_TOKENS: ${CONTROL_API_TOKENS:-false}
+      CONTROL_PROVISION_DRY_RUN_MODE: ${CONTROL_PROVISION_DRY_RUN_MODE:-simulate}
+      CONTROL_PROVISION_ROLLBACK_HOOK: ${CONTROL_PROVISION_ROLLBACK_HOOK:-none}
+      CONTROL_MOVE_HOOK: ${CONTROL_MOVE_HOOK:-none}
       PYTHONPATH: /app/control-plane/src
     ports:
       - "8100:8100"
     working_dir: /app/control-plane
     volumes:
       - ./control-plane:/app/control-plane
-    command: [ "uvicorn", "baseliner_control_plane.main:app", "--reload", "--host", "0.0.0.0", "--port", "8100" ]
+    command: [ "bash", "-lc", "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --reload --host 0.0.0.0 --port 8100" ]
 
   ui:
     build:

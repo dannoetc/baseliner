@@ -128,14 +128,68 @@ export type SettingsInfo = {
   controlPlaneVersion: string
 }
 
+export type NodeStatus = 'active' | 'draining' | 'offline' | 'decommissioned'
+
+export type NodeSummary = {
+  id: string
+  name: string
+  address: string
+  region: string
+  status: NodeStatus
+  maxInstances: number
+  currentInstances: number
+  lastHeartbeat: string
+}
+
+export type NodeDetail = NodeSummary & {
+  labels: Record<string, string>
+}
+
+export type InstancePlacement = {
+  instanceId: string
+  nodeId: string
+  assignedAt: string
+  status: 'assigned' | 'moving'
+}
+
+export type ProvisioningJob = {
+  id: string
+  slug: string
+  status: 'pending' | 'running' | 'failed' | 'succeeded'
+  createdAt: string
+  startedAt?: string | null
+  finishedAt?: string | null
+  nodeId?: string | null
+  instanceId?: string | null
+  tenantUrl?: string | null
+  dryRun: boolean
+  logs: string[]
+  error?: string | null
+}
+
+export type ProvisioningJobStep = {
+  id: string
+  jobId: string
+  ordinal: number
+  name: string
+  status: 'running' | 'ok' | 'error'
+  message: string
+  timestamp: string
+}
+
 const CONTROL_API_BASE_URL =
   import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
 const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
+const CONTROL_API_KEY = import.meta.env.VITE_CONTROL_API_KEY?.toString().trim() ?? ''
 
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (CONTROL_API_KEY.length > 0) {
+    headers['X-Control-Admin-Key'] = CONTROL_API_KEY
+  }
   const response = await fetch(`${CONTROL_API_BASE_URL}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     ...options,
   })
   if (!response.ok) {
@@ -350,6 +404,28 @@ const mockSettings: SettingsInfo = {
   controlPlaneVersion: 'v1.0.0',
 }
 
+const mockNodes: NodeSummary[] = [
+  {
+    id: 'node-001',
+    name: 'bootstrap-node',
+    address: '127.0.0.1',
+    region: 'us-east',
+    status: 'active',
+    maxInstances: 50,
+    currentInstances: 3,
+    lastHeartbeat: '2026-02-17T20:00:00Z',
+  },
+]
+
+const mockPlacements: Record<string, InstancePlacement> = {
+  'inst-001': { instanceId: 'inst-001', nodeId: 'node-001', assignedAt: '2026-02-17T20:00:00Z', status: 'assigned' },
+  'inst-002': { instanceId: 'inst-002', nodeId: 'node-001', assignedAt: '2026-02-17T20:00:00Z', status: 'assigned' },
+  'inst-003': { instanceId: 'inst-003', nodeId: 'node-001', assignedAt: '2026-02-17T20:00:00Z', status: 'assigned' },
+}
+
+const mockProvisioningJobs: ProvisioningJob[] = []
+const mockProvisioningJobSteps: Record<string, ProvisioningJobStep[]> = {}
+
 export const controlApi = {
   isEnabled: CONTROL_API_ENABLED,
   apiTokensEnabled: API_TOKEN_FEATURE,
@@ -488,6 +564,32 @@ export const controlApi = {
     return requestJson(`/instances/${instanceId}`)
   },
 
+  async getInstancePlacement(instanceId: string): Promise<InstancePlacement | null> {
+    if (!CONTROL_API_ENABLED) return mockPlacements[instanceId] ?? null
+    try {
+      return await requestJson(`/instances/${instanceId}/placement`)
+    } catch {
+      return null
+    }
+  },
+
+  async moveInstance(instanceId: string, targetNodeId: string, reason: string): Promise<InstancePlacement> {
+    if (!CONTROL_API_ENABLED) {
+      const placement = {
+        instanceId,
+        nodeId: targetNodeId,
+        assignedAt: new Date().toISOString(),
+        status: 'assigned' as const,
+      }
+      mockPlacements[instanceId] = placement
+      return placement
+    }
+    return requestJson(`/instances/${instanceId}/move`, {
+      method: 'POST',
+      body: JSON.stringify({ targetNodeId, reason }),
+    })
+  },
+
   async triggerSync(instanceId: string, reason: string, force?: boolean): Promise<void> {
     if (!CONTROL_API_ENABLED) return
     try {
@@ -526,6 +628,59 @@ export const controlApi = {
       return mockLibraryItems.find((item) => item.id === itemId) ?? mockLibraryItems[0]
     }
     return requestJson(`/library/${type}/${itemId}`)
+  },
+
+  async getNodes(): Promise<NodeSummary[]> {
+    if (!CONTROL_API_ENABLED) return mockNodes
+    return requestJson('/nodes')
+  },
+
+  async getNode(nodeId: string): Promise<NodeDetail> {
+    if (!CONTROL_API_ENABLED) {
+      const node = mockNodes.find((item) => item.id === nodeId) ?? mockNodes[0]
+      return { ...node, labels: { provider: 'local', role: 'bootstrap' } }
+    }
+    return requestJson(`/nodes/${nodeId}`)
+  },
+
+  async registerNode(payload: {
+    name: string
+    address: string
+    region: string
+    maxInstances: number
+    labels?: Record<string, string>
+  }): Promise<NodeDetail> {
+    if (!CONTROL_API_ENABLED) {
+      const node: NodeDetail = {
+        id: `node-${Math.random().toString(16).slice(2, 10)}`,
+        name: payload.name,
+        address: payload.address,
+        region: payload.region,
+        status: 'active',
+        maxInstances: payload.maxInstances,
+        currentInstances: 0,
+        lastHeartbeat: new Date().toISOString(),
+        labels: payload.labels ?? {},
+      }
+      mockNodes.unshift(node)
+      return node
+    }
+    return requestJson('/nodes/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async updateNodeState(
+    nodeId: string,
+    action: 'drain' | 'activate' | 'decommission',
+    reason: string
+  ): Promise<void> {
+    if (!CONTROL_API_ENABLED) return
+    await requestJson(`/nodes/${nodeId}/${action}`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    })
   },
 
   async getRevisions(channel?: FeedChannel): Promise<FeedRevision[]> {
@@ -595,7 +750,98 @@ export const controlApi = {
       const pageSize = filters?.pageSize ?? 10
       return paginate(items, page, pageSize)
     }
-    return requestJson('/audit')
+    const params = new URLSearchParams()
+    if (filters?.search) params.set('search', filters.search)
+    if (filters?.action) params.set('action', filters.action)
+    if (filters?.instance) params.set('instance', filters.instance)
+    if (filters?.page) params.set('page', filters.page.toString())
+    if (filters?.pageSize) params.set('pageSize', filters.pageSize.toString())
+    return requestJson(`/audit?${params.toString()}`)
+  },
+
+  async provisionInstance(payload: {
+    slug: string
+    customer: string
+    environment: string
+    region: string
+    channel?: FeedChannel
+    preferredNodeId?: string
+    dryRun?: boolean
+  }): Promise<ProvisioningJob> {
+    if (!CONTROL_API_ENABLED) {
+      const instanceId = `inst-${Math.random().toString(16).slice(2, 10)}`
+      const job: ProvisioningJob = {
+        id: `job-${Math.random().toString(16).slice(2, 10)}`,
+        slug: payload.slug,
+        status: 'succeeded',
+        createdAt: new Date().toISOString(),
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        nodeId: payload.preferredNodeId ?? mockNodes[0]?.id ?? 'node-001',
+        instanceId,
+        tenantUrl: `https://${payload.slug}.baseliner.online`,
+        dryRun: Boolean(payload.dryRun),
+        logs: ['mock provisioning complete'],
+      }
+      mockProvisioningJobs.unshift(job)
+      mockProvisioningJobSteps[job.id] = [
+        {
+          id: `step-${Math.random().toString(16).slice(2, 10)}`,
+          jobId: job.id,
+          ordinal: 1,
+          name: 'schedule',
+          status: 'ok',
+          message: `selected node ${job.nodeId}`,
+          timestamp: new Date().toISOString(),
+        },
+        {
+          id: `step-${Math.random().toString(16).slice(2, 10)}`,
+          jobId: job.id,
+          ordinal: 2,
+          name: 'dry_run',
+          status: 'ok',
+          message: 'simulated provisioning dry-run',
+          timestamp: new Date().toISOString(),
+        },
+      ]
+      mockPlacements[instanceId] = {
+        instanceId,
+        nodeId: job.nodeId ?? 'node-001',
+        assignedAt: new Date().toISOString(),
+        status: 'assigned',
+      }
+      return job
+    }
+    return requestJson('/instances/provision', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...payload,
+        channel: payload.channel ?? 'stable',
+        dryRun: payload.dryRun ?? false,
+      }),
+    })
+  },
+
+  async getProvisioningJobs(page = 1, pageSize = 20): Promise<{ items: ProvisioningJob[]; total: number }> {
+    if (!CONTROL_API_ENABLED) return paginate(mockProvisioningJobs, page, pageSize)
+    return requestJson(`/provisioning/jobs?page=${page}&pageSize=${pageSize}`)
+  },
+
+  async getProvisioningJob(jobId: string): Promise<ProvisioningJob> {
+    if (!CONTROL_API_ENABLED) return mockProvisioningJobs.find((item) => item.id === jobId) ?? mockProvisioningJobs[0]
+    return requestJson(`/provisioning/jobs/${jobId}`)
+  },
+
+  async getProvisioningJobSteps(jobId: string): Promise<ProvisioningJobStep[]> {
+    if (!CONTROL_API_ENABLED) return mockProvisioningJobSteps[jobId] ?? []
+    return requestJson(`/provisioning/jobs/${jobId}/steps`)
+  },
+
+  async retryProvisioningJob(jobId: string): Promise<ProvisioningJob> {
+    if (!CONTROL_API_ENABLED) {
+      return mockProvisioningJobs.find((item) => item.id === jobId) ?? mockProvisioningJobs[0]
+    }
+    return requestJson(`/provisioning/jobs/${jobId}/retry`, { method: 'POST' })
   },
 
   async getUsers(): Promise<UserAccount[]> {

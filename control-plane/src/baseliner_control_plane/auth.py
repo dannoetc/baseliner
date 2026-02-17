@@ -9,9 +9,7 @@ def _settings_dep(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def require_admin_key(
-    request: Request, settings: Settings = Depends(_settings_dep)
-) -> None:
+def require_admin_key(request: Request, settings: Settings = Depends(_settings_dep)) -> None:
     key = request.headers.get("X-Control-Admin-Key")
     if not key or key != settings.control_admin_key:
         raise HTTPException(

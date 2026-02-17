@@ -6,6 +6,7 @@ import {
   Divider,
   Group,
   Modal,
+  Select,
   SimpleGrid,
   Stack,
   Tabs,
@@ -27,13 +28,25 @@ export default function InstanceDetailPage() {
   const { instanceId } = useParams()
   const [syncModalOpen, syncModal] = useDisclosure(false)
   const [freezeModalOpen, freezeModal] = useDisclosure(false)
+  const [moveModalOpen, moveModal] = useDisclosure(false)
   const [syncReason, setSyncReason] = useState('')
   const [freezeReason, setFreezeReason] = useState('')
+  const [moveReason, setMoveReason] = useState('Rebalance capacity')
+  const [targetNodeId, setTargetNodeId] = useState<string | null>(null)
 
   const query = useQuery({
     queryKey: ['control', 'instances', instanceId],
     queryFn: () => controlApi.getInstanceDetail(instanceId ?? ''),
     enabled: Boolean(instanceId),
+  })
+  const placementQuery = useQuery({
+    queryKey: ['control', 'instances', instanceId, 'placement'],
+    queryFn: () => controlApi.getInstancePlacement(instanceId ?? ''),
+    enabled: Boolean(instanceId),
+  })
+  const nodesQuery = useQuery({
+    queryKey: ['control', 'nodes'],
+    queryFn: controlApi.getNodes,
   })
 
   if (query.isLoading) return <LoadingState message="Loading instance..." />
@@ -56,6 +69,13 @@ export default function InstanceDetailPage() {
     })
     freezeModal.close()
     setFreezeReason('')
+  }
+
+  const handleMove = async () => {
+    if (!targetNodeId) return
+    await controlApi.moveInstance(instance.id, targetNodeId, moveReason || 'Operator move')
+    notifications.show({ title: 'Instance moved', message: `${instance.customer} moved to ${targetNodeId}` })
+    moveModal.close()
   }
 
   return (
@@ -85,6 +105,9 @@ export default function InstanceDetailPage() {
             >
               {instance.frozen ? 'Unfreeze' : 'Freeze'}
             </Button>
+            <Button variant="light" onClick={moveModal.open}>
+              Move Node
+            </Button>
           </Group>
         }
       />
@@ -101,6 +124,9 @@ export default function InstanceDetailPage() {
             Last heartbeat: {new Date(instance.lastHeartbeat).toLocaleString()}
           </Text>
         </Group>
+        <Text size="xs" c="dimmed" mt="sm">
+          Node placement: {placementQuery.data?.nodeId ?? 'unassigned'}
+        </Text>
       </Card>
 
       <Tabs defaultValue="overview">
@@ -254,6 +280,37 @@ export default function InstanceDetailPage() {
             </Button>
             <Button onClick={handleFreeze} disabled={!freezeReason.trim()}>
               {instance.frozen ? 'Unfreeze' : 'Freeze'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={moveModalOpen} onClose={moveModal.close} title="Move instance">
+        <Stack>
+          <Text size="sm" c="dimmed">
+            Move {instance.customer} to another active node.
+          </Text>
+          <Select
+            label="Target node"
+            placeholder="Select node"
+            data={(nodesQuery.data ?? []).map((node) => ({
+              value: node.id,
+              label: `${node.name} (${node.region}) ${node.currentInstances}/${node.maxInstances}`,
+            }))}
+            value={targetNodeId}
+            onChange={setTargetNodeId}
+          />
+          <Textarea
+            label="Reason"
+            value={moveReason}
+            onChange={(event) => setMoveReason(event.currentTarget.value)}
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={moveModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleMove} disabled={!targetNodeId || !moveReason.trim()}>
+              Move
             </Button>
           </Group>
         </Stack>

@@ -11,6 +11,7 @@ import FeedRevisionDetailPage from './pages/FeedRevisionDetailPage'
 import AuditPage from './pages/AuditPage'
 import UsersPage from './pages/UsersPage'
 import SettingsPage from './pages/SettingsPage'
+import NodesPage from './pages/NodesPage'
 
 export default function ControlApp() {
   return (
@@ -27,6 +28,7 @@ export default function ControlApp() {
         <Route path="feed/revisions/:channel/:revision" element={<FeedRevisionDetailPage />} />
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={<UsersPage />} />
+        <Route path="nodes" element={<NodesPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
