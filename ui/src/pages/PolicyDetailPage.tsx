@@ -26,6 +26,7 @@ import {
   Modal,
   Accordion,
   Collapse,
+  Menu,
 } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconCopy } from '@tabler/icons-react'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
@@ -195,6 +196,26 @@ const dedupeTargets = (targets: PolicyTarget[]): PolicyTarget[] => {
   })
 }
 
+const normalizeToken = (value: string): string => String(value || '').trim().toLowerCase()
+
+const extractParentheticalToken = (value: string): string | null => {
+  const m = /\(([^)]+)\)\s*$/.exec(String(value || ''))
+  if (!m) return null
+  const token = normalizeToken(m[1] || '')
+  return token || null
+}
+
+const targetTokens = (target: PolicyTarget): string[] => {
+  const out = new Set<string>()
+  const idToken = normalizeToken(String(target.id || ''))
+  const valueToken = normalizeToken(String(target.target_value || ''))
+  const tailToken = extractParentheticalToken(String(target.target_value || ''))
+  if (idToken) out.add(idToken)
+  if (valueToken) out.add(valueToken)
+  if (tailToken) out.add(tailToken)
+  return Array.from(out)
+}
+
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
   const nav = useNavigate()
@@ -254,6 +275,10 @@ export default function PolicyDetailPage() {
       typeof apiAny.listDeviceGroups === 'function' &&
       typeof apiAny.listDeviceGroupAssignments === 'function'
 
+    const canListGroupMemberships =
+      !!session?.tenantId &&
+      typeof apiAny.listDeviceGroupMemberships === 'function'
+
     if (!hasGroupTargets) {
       return { targets: [], unavailableReason: 'Targets unavailable (no assignment endpoints)' }
     }
@@ -275,6 +300,27 @@ export default function PolicyDetailPage() {
         const groupAssignments = await Promise.all(
           groups.map((group) => apiAny.listDeviceGroupAssignments(session?.tenantId, group.group_id))
         )
+        const groupMembersByGroupId = new Map<string, Set<string>>()
+
+        if (canListGroupMemberships) {
+          await Promise.all(
+            groups.map(async (group) => {
+              try {
+                const memberships = await apiAny.listDeviceGroupMemberships(session?.tenantId, group.group_id)
+                const rows = (Array.isArray(memberships) ? memberships : memberships?.items ?? memberships?.memberships ?? []) as any[]
+                const ids = new Set(
+                  rows
+                    .map((item) => String(item?.device_key || item?.device_id || '').trim())
+                    .filter(Boolean)
+                )
+                groupMembersByGroupId.set(group.group_id, ids)
+              } catch {
+                groupMembersByGroupId.set(group.group_id, new Set<string>())
+              }
+            })
+          )
+        }
+
         groupAssignments.forEach((resp, index) => {
           const group = groups[index]
           const assignments = Array.isArray(resp) ? resp : resp?.assignments ?? resp?.items ?? []
@@ -286,6 +332,17 @@ export default function PolicyDetailPage() {
                 target_type: 'group',
                 target_value: group?.name ? `${group.name} (${group.group_id})` : group.group_id
               })
+
+              const memberIds = groupMembersByGroupId.get(group.group_id)
+              if (memberIds && memberIds.size > 0) {
+                for (const memberId of memberIds) {
+                  targets.push({
+                    id: `derived:${group.group_id}:${memberId}`,
+                    target_type: 'group_device',
+                    target_value: memberId,
+                  })
+                }
+              }
             })
         })
       } catch (err) {
@@ -382,12 +439,39 @@ export default function PolicyDetailPage() {
     [policyTargetsQuery.data]
   )
 
+  const groupCoverageDeviceTokens = useMemo(() => {
+    const set = new Set<string>()
+    for (const target of dedupedTargets) {
+      if (String(target.target_type || '').toLowerCase() !== 'group_device') continue
+      for (const token of targetTokens(target)) {
+        if (token) set.add(token)
+      }
+    }
+    return set
+  }, [dedupedTargets])
+
+  const displayTargets = useMemo(() => {
+    return dedupedTargets.filter((target) => String(target.target_type || '').toLowerCase() !== 'group_device')
+  }, [dedupedTargets])
+
   const targetsUnavailable =
     policyTargetsQuery.data?.unavailableReason ||
     (policyTargetsQuery.isError ? 'Targets unavailable (failed to load targets)' : undefined)
 
+  const dedupedDeviceTargets = useMemo(() => {
+    const deviceTargets = displayTargets.filter((target) => {
+      const tt = String(target.target_type || '').toLowerCase()
+      return tt === 'device' || tt === 'device_id'
+    })
+    const explicitOnly = deviceTargets.filter((target) => {
+      const tokens = targetTokens(target)
+      return !tokens.some((token) => groupCoverageDeviceTokens.has(token))
+    })
+    return explicitOnly
+  }, [displayTargets, groupCoverageDeviceTokens])
+
   const targetsSummary = useMemo(() => {
-    const all = dedupedTargets
+    const all = displayTargets
     let devices = 0
     let groups = 0
     let tags = 0
@@ -397,11 +481,17 @@ export default function PolicyDetailPage() {
       else if (tt === 'group' || tt === 'group_id') groups += 1
       else tags += 1
     }
-    return { total: all.length, devices, groups, tags }
-  }, [dedupedTargets])
+    return {
+      total: groups + tags + dedupedDeviceTargets.length,
+      devices: dedupedDeviceTargets.length,
+      groups,
+      tags,
+      directDevicesCoveredByGroups: Math.max(0, devices - dedupedDeviceTargets.length)
+    }
+  }, [displayTargets, dedupedDeviceTargets])
 
   const targetsPreview = useMemo(() => {
-    const all = dedupedTargets
+    const all = displayTargets
     return all.slice(0, 3).map((t) => {
       const type = String(t.target_type || '').toLowerCase()
       return {
@@ -409,10 +499,14 @@ export default function PolicyDetailPage() {
         label: `${type || 'target'}: ${t.target_value}`
       }
     })
-  }, [dedupedTargets])
+  }, [displayTargets])
 
   const filteredTargets = useMemo(() => {
-    const all = dedupedTargets
+    const nonDeviceTargets = displayTargets.filter((target) => {
+      const tt = String(target.target_type || '').toLowerCase()
+      return tt !== 'device' && tt !== 'device_id'
+    })
+    const all = [...nonDeviceTargets, ...dedupedDeviceTargets]
     const f = targetsFilter.trim().toLowerCase()
     if (!f) return all
     return all.filter((t) => {
@@ -420,7 +514,7 @@ export default function PolicyDetailPage() {
       const tv = String(t.target_value || '').toLowerCase()
       return tt.includes(f) || tv.includes(f)
     })
-  }, [dedupedTargets, targetsFilter])
+  }, [displayTargets, dedupedDeviceTargets, targetsFilter])
 
 
   const addTarget = useMutation({
@@ -1338,25 +1432,34 @@ export default function PolicyDetailPage() {
 
           <Tabs.Panel value="builder" pt="md">
             <Stack gap="md">
-              <Group align="flex-end" wrap="wrap">
-                <Select
-                  label="Resource type"
-                  placeholder="Choose type"
-                  data={resourceTypeOptions()}
-                  value={resourceType}
-                  onChange={setResourceType}
-                  maw={260}
-                />
-                <Button onClick={addResource} disabled={!resourceType}>
-                  Add resource
-                </Button>
-                <Button variant="outline" onClick={() => setLibraryPickerOpen(true)}>
-                  Add resource from library…
-                </Button>
-                <Button variant="default" onClick={() => nav('/library?tab=software')}>
-                  Manage library
-                </Button>
-              </Group>
+              <Paper withBorder p="md" radius="md">
+                <Group justify="space-between" align="flex-end" wrap="wrap">
+                  <Select
+                    label="New resource type"
+                    placeholder="Choose type"
+                    data={resourceTypeOptions()}
+                    value={resourceType}
+                    onChange={setResourceType}
+                    maw={280}
+                  />
+                  <Menu withinPortal position="bottom-end">
+                    <Menu.Target>
+                      <Button>Add item</Button>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Item onClick={addResource} disabled={!resourceType}>
+                        Add selected resource type
+                      </Menu.Item>
+                      <Menu.Item onClick={() => setLibraryPickerOpen(true)}>
+                        Add from library…
+                      </Menu.Item>
+                      <Menu.Item onClick={() => nav('/library?tab=software')}>
+                        Manage library
+                      </Menu.Item>
+                    </Menu.Dropdown>
+                  </Menu>
+                </Group>
+              </Paper>
 
               {jsonError ? (
                 <Text c="red" size="sm">
@@ -1377,7 +1480,7 @@ export default function PolicyDetailPage() {
                     ) : (
                       <Text size="sm" c="dimmed">
                         {targetsSummary.total
-                          ? `Targets: ${targetsSummary.devices} devices • ${targetsSummary.groups} groups • ${targetsSummary.tags} tags`
+                          ? `Targets: ${targetsSummary.devices} direct devices • ${targetsSummary.groups} groups • ${targetsSummary.tags} tags`
                           : 'Targets: none yet'}
                       </Text>
                     )}
@@ -1662,7 +1765,7 @@ export default function PolicyDetailPage() {
                           </Box>
                           <Box>
                             <Text size="xs" c="dimmed">
-                              Devices
+                              Direct devices
                             </Text>
                             <Text fw={700}>{targetsSummary.devices}</Text>
                           </Box>
@@ -1684,6 +1787,13 @@ export default function PolicyDetailPage() {
                         {targetsSummary.total === 0 ? (
                           <Text size="sm" c="yellow">
                             No targets yet — add at least one target before expecting devices to receive this policy.
+                          </Text>
+                        ) : null}
+
+                        {targetsSummary.directDevicesCoveredByGroups > 0 ? (
+                          <Text size="sm" c="dimmed">
+                            {targetsSummary.directDevicesCoveredByGroups} individually targeted device
+                            {targetsSummary.directDevicesCoveredByGroups === 1 ? '' : 's'} already covered by a targeted group are hidden.
                           </Text>
                         ) : null}
                       </Stack>
