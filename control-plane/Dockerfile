@@ -1,0 +1,21 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app/control-plane/src
+
+WORKDIR /app/control-plane
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends bash ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY control-plane/ /app/control-plane/
+
+RUN python -m pip install --upgrade pip \
+    && pip install -r requirements.txt \
+    && pip install -e .
+
+EXPOSE 8100
+
+CMD ["uvicorn", "baseliner_control_plane.main:app", "--host", "0.0.0.0", "--port", "8100"]

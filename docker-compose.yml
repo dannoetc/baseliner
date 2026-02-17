@@ -65,6 +65,30 @@ services:
       - ./server:/app/server
     command: [ "bash", "-lc", "alembic upgrade head && uvicorn baseliner_server.main:app --reload --host 0.0.0.0 --port 8000" ]
 
+  control-plane:
+    build:
+      context: .
+      dockerfile: control-plane/Dockerfile
+    container_name: baseliner-control-plane
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      CONTROL_ADMIN_KEY: ${CONTROL_ADMIN_KEY:-change-me-control}
+      CONTROL_APP_NAME: ${CONTROL_APP_NAME:-Baseliner Control Plane}
+      CONTROL_ENVIRONMENT: ${CONTROL_ENVIRONMENT:-production}
+      CONTROL_REGION: ${CONTROL_REGION:-us-east-1}
+      CONTROL_DATABASE_URL: ${CONTROL_DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
+      CONTROL_CORS_ORIGINS: ${CONTROL_CORS_ORIGINS:-http://localhost:5174}
+      CONTROL_API_TOKENS: ${CONTROL_API_TOKENS:-false}
+      PYTHONPATH: /app/control-plane/src
+    ports:
+      - "8100:8100"
+    working_dir: /app/control-plane
+    volumes:
+      - ./control-plane:/app/control-plane
+    command: [ "uvicorn", "baseliner_control_plane.main:app", "--reload", "--host", "0.0.0.0", "--port", "8100" ]
+
   ui:
     build:
       context: .
