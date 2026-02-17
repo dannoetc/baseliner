@@ -181,7 +181,7 @@ export default function AdminDashboardPage() {
         <Modal opened={!!manageTenantId} onClose={() => setManageTenantId(null)} size="xl" title="Manage tenant" centered>
           {manageTenantId ? <TenantManageModal tenantId={manageTenantId} tenant={managedTenant} /> : null}
         </Modal>
-      </div>
+      </Stack>
     </Box>
   );
 }
