@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -106,6 +106,29 @@ describe('PolicyDetailPage library integration', () => {
       expect(textarea?.value).toContain('"type": "software.library_item"')
       expect(textarea?.value).toContain('"ensure": "present"')
       expect(textarea?.value).toContain(libraryItem.id)
+    })
+  })
+
+  test('JSON tab shows recovery actions for invalid JSON', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+
+    renderPage()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'JSON' }))
+    const jsonPanel = screen.getByRole('tabpanel', { name: 'JSON' })
+    const textarea = within(jsonPanel)
+      .getAllByRole('textbox')
+      .find((el) => el.tagName.toLowerCase() === 'textarea') as HTMLTextAreaElement
+
+    fireEvent.change(textarea, { target: { value: '{"resources": [' } })
+
+    await waitFor(() => {
+      expect(screen.getByText(/JSON parse error/i)).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /format json/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /revert to last valid/i })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: /apply builder state/i })).toBeInTheDocument()
     })
   })
 })
