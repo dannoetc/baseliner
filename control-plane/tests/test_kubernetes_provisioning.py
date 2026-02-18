@@ -68,3 +68,27 @@ def test_kubernetes_backend_requires_database_template(monkeypatch) -> None:
     assert result.ok is False
     assert result.error is not None
     assert "CONTROL_K8S_DATABASE_URL_TEMPLATE" in result.error
+
+
+def test_kubernetes_backend_destroy_deletes_namespace(monkeypatch, tmp_path: Path) -> None:
+    kubectl_stdout = tmp_path / "kubectl.stdout"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        '#!/usr/bin/env bash\necho "$@" > "$KUBECTL_STDOUT_FILE"\necho deleted\n'
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_NAMESPACE_PREFIX", "tenant")
+    monkeypatch.setenv("KUBECTL_STDOUT_FILE", str(kubectl_stdout))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.destroy(
+        slug="acme", base_url="https://acme.baseliner.online", keep_data=False
+    )
+
+    assert result.ok is True
+    assert "deleted" in result.output
+    args = kubectl_stdout.read_text()
+    assert "delete namespace tenant-acme" in args

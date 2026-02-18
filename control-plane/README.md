@@ -59,6 +59,7 @@ Metrics endpoint:
   - `POST /nodes/{node_id}/heartbeat`
 - Provisioning:
   - `POST /instances/provision`
+  - `DELETE /instances/{instance_id}`
   - `GET /instances/{instance_id}/placement`
   - `POST /instances/{instance_id}/move`
   - `GET /provisioning/jobs`

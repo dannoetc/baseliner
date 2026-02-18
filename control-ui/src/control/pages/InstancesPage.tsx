@@ -16,7 +16,14 @@ import {
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconDotsVertical, IconExternalLink, IconLock, IconLockOpen, IconRefresh } from '@tabler/icons-react'
+import {
+  IconDotsVertical,
+  IconExternalLink,
+  IconLock,
+  IconLockOpen,
+  IconRefresh,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -48,6 +55,8 @@ export default function InstancesPage() {
   const [syncModalOpen, syncModal] = useDisclosure(false)
   const [syncReason, setSyncReason] = useState('')
   const [syncTarget, setSyncTarget] = useState<InstanceSummary | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<InstanceSummary | null>(null)
+  const [deleteReason, setDeleteReason] = useState('')
 
   const query = useQuery({
     queryKey: ['control', 'instances', search, health, syncStatus, channel, region, page, quickFilter],
@@ -103,6 +112,18 @@ export default function InstancesPage() {
     })
     setFreezeReason('')
     setFreezeModalState(null)
+  }
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return
+    await controlApi.deleteInstance(deleteTarget.id, deleteReason || 'Operator deprovision request')
+    notifications.show({
+      title: 'Instance deprovisioned',
+      message: `${deleteTarget.customer} deleted.`,
+    })
+    setDeleteTarget(null)
+    setDeleteReason('')
+    await query.refetch()
   }
 
   return (
@@ -261,6 +282,14 @@ export default function InstancesPage() {
                           >
                             {instance.frozen ? 'Unfreeze' : 'Freeze'}
                           </Menu.Item>
+                          <Menu.Divider />
+                          <Menu.Item
+                            color="red"
+                            leftSection={<IconTrash size={16} />}
+                            onClick={() => setDeleteTarget(instance)}
+                          >
+                            Deprovision
+                          </Menu.Item>
                         </Menu.Dropdown>
                       </Menu>
                     </Table.Td>
@@ -326,6 +355,37 @@ export default function InstancesPage() {
             </Button>
             <Button onClick={handleFreeze} disabled={!freezeReason.trim()}>
               {freezeModalState?.frozen ? 'Freeze' : 'Unfreeze'}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal
+        opened={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        title="Deprovision instance"
+      >
+        <Stack>
+          <Text size="sm" c="dimmed">
+            This removes the tenant deployment and control-plane record for{' '}
+            <Text span fw={600}>
+              {deleteTarget?.customer}
+            </Text>
+            .
+          </Text>
+          <Textarea
+            label="Reason"
+            placeholder="Reason required"
+            value={deleteReason}
+            onChange={(event) => setDeleteReason(event.currentTarget.value)}
+            required
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button color="red" onClick={handleDelete} disabled={!deleteReason.trim()}>
+              Deprovision
             </Button>
           </Group>
         </Stack>

@@ -157,6 +157,18 @@ class FreezeRequest(BaseModel):
     reason: str = Field(min_length=1)
 
 
+class DeleteInstancePayload(BaseModel):
+    reason: str = Field(min_length=1, max_length=512)
+    keepData: bool = False
+
+
+class DeleteInstanceResult(BaseModel):
+    status: Literal["deleted"]
+    instanceId: str
+    slug: str
+    logs: list[str] = Field(default_factory=list)
+
+
 class CreateRevisionPayload(BaseModel):
     channel: FeedChannel
     notes: str

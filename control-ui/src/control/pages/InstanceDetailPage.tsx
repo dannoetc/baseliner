@@ -15,10 +15,10 @@ import {
 } from '@mantine/core'
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconExternalLink, IconLock, IconRefresh } from '@tabler/icons-react'
+import { IconExternalLink, IconLock, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { ChannelBadge, HealthBadge, SyncBadge } from '../components/Badges'
 import PageHeader from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
@@ -26,12 +26,15 @@ import { controlApi } from '../lib/api'
 
 export default function InstanceDetailPage() {
   const { instanceId } = useParams()
+  const navigate = useNavigate()
   const [syncModalOpen, syncModal] = useDisclosure(false)
   const [freezeModalOpen, freezeModal] = useDisclosure(false)
   const [moveModalOpen, moveModal] = useDisclosure(false)
+  const [deleteModalOpen, deleteModal] = useDisclosure(false)
   const [syncReason, setSyncReason] = useState('')
   const [freezeReason, setFreezeReason] = useState('')
   const [moveReason, setMoveReason] = useState('Rebalance capacity')
+  const [deleteReason, setDeleteReason] = useState('')
   const [targetNodeId, setTargetNodeId] = useState<string | null>(null)
 
   const query = useQuery({
@@ -78,6 +81,20 @@ export default function InstanceDetailPage() {
     moveModal.close()
   }
 
+  const handleDelete = async () => {
+    await controlApi.deleteInstance(
+      instance.id,
+      deleteReason || 'Operator deprovision request',
+      false
+    )
+    notifications.show({
+      title: 'Instance deprovisioned',
+      message: `${instance.customer} deleted.`,
+    })
+    deleteModal.close()
+    navigate('/instances')
+  }
+
   return (
     <Stack gap="md">
       <PageHeader
@@ -107,6 +124,14 @@ export default function InstanceDetailPage() {
             </Button>
             <Button variant="light" onClick={moveModal.open}>
               Move Node
+            </Button>
+            <Button
+              leftSection={<IconTrash size={16} />}
+              variant="light"
+              color="red"
+              onClick={deleteModal.open}
+            >
+              Deprovision
             </Button>
           </Group>
         }
@@ -311,6 +336,30 @@ export default function InstanceDetailPage() {
             </Button>
             <Button onClick={handleMove} disabled={!targetNodeId || !moveReason.trim()}>
               Move
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={deleteModalOpen} onClose={deleteModal.close} title="Deprovision instance">
+        <Stack>
+          <Text size="sm" c="dimmed">
+            This will delete tenant runtime resources and remove this instance from the control
+            plane.
+          </Text>
+          <Textarea
+            label="Reason"
+            placeholder="Reason required"
+            value={deleteReason}
+            onChange={(event) => setDeleteReason(event.currentTarget.value)}
+            required
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={deleteModal.close}>
+              Cancel
+            </Button>
+            <Button color="red" onClick={handleDelete} disabled={!deleteReason.trim()}>
+              Deprovision
             </Button>
           </Group>
         </Stack>

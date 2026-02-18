@@ -7,6 +7,7 @@ from baseliner_control_plane.db import CPNode
 from baseliner_control_plane.main import (
     activate_node,
     decommission_node,
+    delete_instance,
     drain_node,
     get_instance_placement,
     get_node,
@@ -21,12 +22,54 @@ from baseliner_control_plane.main import (
     retry_provisioning_job,
 )
 from baseliner_control_plane.models import (
+    DeleteInstancePayload,
     MoveInstancePayload,
     NodeActionPayload,
     NodeHeartbeatPayload,
     ProvisionInstancePayload,
     RegisterNodePayload,
 )
+from fastapi import HTTPException
+
+
+class _DestroyOkExecutor:
+    def destroy(self, slug: str, base_url: str, keep_data: bool):
+        return type(
+            "DestroyResult",
+            (),
+            {
+                "ok": True,
+                "command": ["mock-destroy", "--slug", slug],
+                "output": "destroyed",
+                "error": None,
+                "steps": [
+                    {
+                        "name": "delete",
+                        "status": "ok",
+                        "message": f"destroyed {slug}",
+                        "timestamp": datetime.now(tz=UTC)
+                        .replace(microsecond=0)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                ],
+            },
+        )()
+
+
+class _DestroyFailExecutor:
+    def destroy(self, slug: str, base_url: str, keep_data: bool):
+        return type(
+            "DestroyResult",
+            (),
+            {
+                "ok": False,
+                "command": ["mock-destroy", "--slug", slug],
+                "output": "",
+                "error": "destroy failed",
+                "steps": [],
+            },
+        )()
 
 
 def test_nodes_register_and_lifecycle(cp_state: ControlPlaneState) -> None:
@@ -331,6 +374,83 @@ def test_stale_heartbeat_marks_node_offline(cp_state: ControlPlaneState) -> None
     nodes = get_nodes(state=cp_state)
     stale = next(item for item in nodes if item.id == node.id)
     assert stale.status == "offline"
+
+
+def test_delete_instance_removes_records_and_decrements_node(
+    cp_state: ControlPlaneState, cp_app
+) -> None:
+    before = get_node(node_id="node-001", state=cp_state).currentInstances
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="delete-me",
+            customer="Delete Me",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.status == "succeeded"
+    assert job.instanceId is not None
+    during = get_node(node_id="node-001", state=cp_state).currentInstances
+    assert during == before + 1
+
+    cp_state.provisioning = _DestroyOkExecutor()  # type: ignore[assignment]
+    deleted = delete_instance(
+        instance_id=job.instanceId,
+        payload=DeleteInstancePayload(reason="cleanup test", keepData=False),
+        state=cp_state,
+    )
+    assert deleted.status == "deleted"
+    assert deleted.instanceId == job.instanceId
+    assert deleted.slug == "delete-me"
+
+    items, _total = cp_state.get_instances(
+        search="delete-me",
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=20,
+    )
+    assert items == []
+    assert cp_state.get_instance_placement(job.instanceId) is None
+    node = get_node(node_id="node-001", state=cp_state)
+    assert node.currentInstances == before
+
+
+def test_delete_instance_raises_on_destroy_failure(cp_state: ControlPlaneState, cp_app) -> None:
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="delete-fail",
+            customer="Delete Fail",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.instanceId is not None
+
+    cp_state.provisioning = _DestroyFailExecutor()  # type: ignore[assignment]
+    try:
+        delete_instance(
+            instance_id=job.instanceId,
+            payload=DeleteInstancePayload(reason="cleanup test", keepData=False),
+            state=cp_state,
+        )
+    except HTTPException as exc:
+        assert exc.status_code == 502
+        assert "destroy failed" in str(exc.detail)
+    else:
+        raise AssertionError("expected delete_instance to fail")
 
 
 def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> None:

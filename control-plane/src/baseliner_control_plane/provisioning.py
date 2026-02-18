@@ -97,6 +97,11 @@ class ProvisioningExecutor:
             return self._provision_kubernetes(slug=slug, base_url=base_url, dry_run=dry_run)
         return self._provision_script(slug=slug, base_url=base_url, dry_run=dry_run)
 
+    def destroy(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
+        if self.backend == "kubernetes":
+            return self._destroy_kubernetes(slug=slug, base_url=base_url, keep_data=keep_data)
+        return self._destroy_script(slug=slug, base_url=base_url, keep_data=keep_data)
+
     def _provision_script(self, slug: str, base_url: str, dry_run: bool) -> ProvisionResult:
         cmd = [str(self.script_path), "--slug", slug, "--base-url", base_url]
         if dry_run:
@@ -190,6 +195,55 @@ class ProvisioningExecutor:
             command=cmd,
             output=output,
             error=error_blob or f"provisioning failed with exit code {proc.returncode}",
+            steps=steps,
+        )
+
+    def _destroy_script(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
+        cmd = [str(self.destroy_script_path), "--slug", slug, "--yes"]
+        if keep_data:
+            cmd.append("--keep-data")
+        steps: list[dict[str, str]] = [
+            self._step("prepare", "ok", f"slug={slug} base_url={base_url} keep_data={keep_data}")
+        ]
+        if not self.destroy_script_path.exists():
+            steps.append(
+                self._step(
+                    "validate", "error", f"missing destroy script: {self.destroy_script_path}"
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=cmd,
+                output="",
+                error=f"destroy script not found: {self.destroy_script_path}",
+                steps=steps,
+            )
+
+        steps.append(self._step("execute_destroy", "running", "running destroy script"))
+        proc: CompletedProcess[str] = run(
+            cmd,
+            cwd=str(self.workdir),
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        output = (proc.stdout or "").strip()
+        if proc.returncode == 0:
+            steps.append(self._step("execute_destroy", "ok", "destroy script completed"))
+            return ProvisionResult(ok=True, command=cmd, output=output, steps=steps)
+        error_blob = (proc.stderr or "").strip()
+        steps.append(
+            self._step(
+                "execute_destroy",
+                "error",
+                error_blob or f"destroy failed with exit code {proc.returncode}",
+            )
+        )
+        return ProvisionResult(
+            ok=False,
+            command=cmd,
+            output=output,
+            error=error_blob or f"destroy failed with exit code {proc.returncode}",
             steps=steps,
         )
 
@@ -290,6 +344,81 @@ class ProvisioningExecutor:
             command=cmd,
             output=output,
             error=error_blob or f"kubernetes apply failed with exit code {proc.returncode}",
+            steps=steps,
+        )
+
+    def _destroy_kubernetes(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
+        namespace = self._namespace_for_slug(slug)
+        cmd = [
+            self.kubectl_path,
+            "delete",
+            "namespace",
+            namespace,
+            "--ignore-not-found=true",
+            "--wait=true",
+        ]
+        steps: list[dict[str, str]] = [
+            self._step(
+                "prepare",
+                "ok",
+                (
+                    "backend=kubernetes "
+                    f"namespace={namespace} slug={slug} base_url={base_url} keep_data={keep_data}"
+                ),
+            )
+        ]
+
+        env = os.environ.copy()
+        temp_kubeconfig_path: str | None = None
+        if self.kubeconfig:
+            if self.api_server:
+                temp_kubeconfig_path = self._rewrite_kubeconfig_server(
+                    kubeconfig_path=self.kubeconfig,
+                    api_server=self.api_server,
+                )
+                env["KUBECONFIG"] = temp_kubeconfig_path
+                steps.append(
+                    self._step(
+                        "kubeconfig",
+                        "ok",
+                        f"using kubeconfig {self.kubeconfig} (server={self.api_server})",
+                    )
+                )
+            else:
+                env["KUBECONFIG"] = self.kubeconfig
+                steps.append(self._step("kubeconfig", "ok", f"using kubeconfig {self.kubeconfig}"))
+
+        steps.append(self._step("delete", "running", "deleting kubernetes namespace"))
+        proc: CompletedProcess[str]
+        try:
+            proc = run(
+                cmd,
+                cwd=str(self.workdir),
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
+            )
+        finally:
+            if temp_kubeconfig_path:
+                Path(temp_kubeconfig_path).unlink(missing_ok=True)
+        output = (proc.stdout or "").strip()
+        if proc.returncode == 0:
+            steps.append(self._step("delete", "ok", "kubernetes namespace deleted"))
+            return ProvisionResult(ok=True, command=cmd, output=output, steps=steps)
+        error_blob = (proc.stderr or "").strip()
+        steps.append(
+            self._step(
+                "delete",
+                "error",
+                error_blob or f"kubernetes delete failed with exit code {proc.returncode}",
+            )
+        )
+        return ProvisionResult(
+            ok=False,
+            command=cmd,
+            output=output,
+            error=error_blob or f"kubernetes delete failed with exit code {proc.returncode}",
             steps=steps,
         )
 

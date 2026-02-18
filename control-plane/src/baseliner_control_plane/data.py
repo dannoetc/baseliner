@@ -890,6 +890,97 @@ class ControlPlaneState:
                     )
                 )
 
+    def delete_instance(self, instance_id: str, reason: str, keep_data: bool) -> dict[str, object]:
+        with self.lock:
+            with self.db.session() as session:
+                instance = session.get(CPInstance, instance_id)
+                if instance is None:
+                    raise LookupError("instance not found")
+                slug = instance.slug
+                customer = instance.customer
+                tenant_url = instance.tenant_url
+
+            result = self.provisioning.destroy(slug=slug, base_url=tenant_url, keep_data=keep_data)
+            output_lines = [line for line in result.output.splitlines() if line.strip()]
+            cmd_line = " ".join(result.command)
+            logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
+            if not result.ok:
+                raise RuntimeError(result.error or "deprovision failed")
+
+            with self.db.session() as session:
+                instance = session.get(CPInstance, instance_id)
+                if instance is None:
+                    return {
+                        "status": "deleted",
+                        "instanceId": instance_id,
+                        "slug": slug,
+                        "logs": logs,
+                    }
+
+                placement = session.get(CPInstancePlacement, instance_id)
+                if placement is not None:
+                    node = session.get(CPNode, placement.node_id)
+                    if node is not None and node.current_instances > 0:
+                        node.current_instances -= 1
+                    session.delete(placement)
+
+                audit_rows = session.scalars(
+                    select(CPAuditEvent).where(CPAuditEvent.instance_id == instance_id)
+                ).all()
+                for row in audit_rows:
+                    session.delete(row)
+
+                activity_rows = session.scalars(
+                    select(CPActivity).where(CPActivity.instance_id == instance_id)
+                ).all()
+                for row in activity_rows:
+                    session.delete(row)
+
+                job_rows = session.scalars(
+                    select(CPProvisioningJob).where(
+                        (CPProvisioningJob.instance_id == instance_id)
+                        | (CPProvisioningJob.slug == instance.slug)
+                    )
+                ).all()
+                for job in job_rows:
+                    step_rows = session.scalars(
+                        select(CPProvisioningJobStep).where(CPProvisioningJobStep.job_id == job.id)
+                    ).all()
+                    for step in step_rows:
+                        session.delete(step)
+                    session.delete(job)
+
+                session.delete(instance)
+
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor="operator@local",
+                        action="instance.deprovision",
+                        instance_id=None,
+                        instance_name=customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "instance_id": instance_id,
+                            "slug": slug,
+                            "reason": reason,
+                            "keep_data": str(keep_data).lower(),
+                        },
+                    )
+                )
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="instance_sync",
+                        message=f"{customer} deprovisioned",
+                        timestamp=_now(),
+                        instance_id=None,
+                        revision=None,
+                        channel=None,
+                    )
+                )
+                return {"status": "deleted", "instanceId": instance_id, "slug": slug, "logs": logs}
+
     def library(self, item_type: str) -> list[LibraryItem]:
         with self.db.session() as session:
             rows = session.scalars(

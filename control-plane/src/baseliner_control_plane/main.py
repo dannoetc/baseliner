@@ -14,6 +14,8 @@ from .models import (
     ApiTokenInfo,
     CreateRevisionPayload,
     DashboardMetrics,
+    DeleteInstancePayload,
+    DeleteInstanceResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
@@ -240,6 +242,27 @@ def set_freeze(
 ) -> dict[str, str]:
     state.set_freeze(instance_id=instance_id, frozen=payload.frozen, reason=payload.reason)
     return {"status": "updated"}
+
+
+@app.delete(
+    "/instances/{instance_id}",
+    dependencies=[Depends(require_admin_key)],
+    response_model=DeleteInstanceResult,
+)
+def delete_instance(
+    instance_id: str,
+    payload: DeleteInstancePayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> DeleteInstanceResult:
+    try:
+        result = state.delete_instance(
+            instance_id=instance_id, reason=payload.reason, keep_data=payload.keepData
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return DeleteInstanceResult(**result)
 
 
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])

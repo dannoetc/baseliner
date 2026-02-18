@@ -631,6 +631,24 @@ export const controlApi = {
     }
   },
 
+  async deleteInstance(instanceId: string, reason: string, keepData = false): Promise<void> {
+    if (!CONTROL_API_ENABLED) {
+      const idx = mockInstances.findIndex((item) => item.id === instanceId)
+      if (idx >= 0) mockInstances.splice(idx, 1)
+      delete mockPlacements[instanceId]
+      return
+    }
+    try {
+      await requestJson(`/instances/${instanceId}`, {
+        method: 'DELETE',
+        body: JSON.stringify({ reason, keepData }),
+      })
+    } catch (error) {
+      notifyError(error, 'Unable to deprovision instance')
+      throw error
+    }
+  },
+
   async getLibraryItems(type: 'software' | 'script'): Promise<LibraryItem[]> {
     if (!CONTROL_API_ENABLED) {
       return mockLibraryItems.filter((item) => item.type === type)
