@@ -39,6 +39,7 @@ class ProvisioningExecutor:
     instance_ui_image_beta: str
     instance_ui_image_pull_policy: str
     instance_ingress_class: str
+    k8s_dry_run_mode: str
     api_server: str | None
     registry_server: str | None
     registry_username: str | None
@@ -75,6 +76,9 @@ class ProvisioningExecutor:
                 "CONTROL_K8S_UI_IMAGE_PULL_POLICY", "IfNotPresent"
             ),
             instance_ingress_class=os.getenv("CONTROL_K8S_INGRESS_CLASS", "nginx"),
+            k8s_dry_run_mode=(
+                os.getenv("CONTROL_K8S_DRY_RUN_MODE", "client").strip().lower() or "client"
+            ),
             api_server=os.getenv("CONTROL_K8S_API_SERVER") or None,
             registry_server=os.getenv("CONTROL_K8S_REGISTRY_SERVER") or None,
             registry_username=os.getenv("CONTROL_K8S_REGISTRY_USERNAME") or None,
@@ -266,7 +270,10 @@ class ProvisioningExecutor:
         api_image, ui_image = self._resolve_images_for_channel(channel)
         cmd = [self.kubectl_path, "apply", "-f", "-"]
         if dry_run:
-            cmd.extend(["--dry-run=server"])
+            dry_run_mode = (
+                self.k8s_dry_run_mode if self.k8s_dry_run_mode in {"client", "server"} else "client"
+            )
+            cmd.extend([f"--dry-run={dry_run_mode}"])
         steps: list[dict[str, str]] = [
             self._step(
                 "prepare",

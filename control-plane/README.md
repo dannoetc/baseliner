@@ -105,6 +105,7 @@ Kubernetes backend config:
 - `CONTROL_K8S_UI_IMAGE_BETA=` (optional override for `channel=beta`)
 - `CONTROL_K8S_UI_IMAGE_PULL_POLICY=IfNotPresent`
 - `CONTROL_K8S_INGRESS_CLASS=nginx`
+- `CONTROL_K8S_DRY_RUN_MODE=client` (`client` recommended; `server` may fail on namespace-first applies)
 - `CONTROL_K8S_API_HOST_PREFIX=api`
 - `CONTROL_K8S_ROUTE_ROOT_TO_API=false` (recommended; routes `<slug>.<domain>` to UI)
 - `CONTROL_K8S_INSTANCE_CORS_EXTRA_ORIGINS=` (optional comma-separated additions for API CORS)

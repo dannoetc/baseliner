@@ -121,3 +121,28 @@ def test_kubernetes_backend_uses_channel_specific_images(monkeypatch, tmp_path: 
     rendered = kubectl_capture.read_text()
     assert '"image": "api:beta"' in rendered
     assert '"image": "ui:beta"' in rendered
+
+
+def test_kubernetes_backend_dry_run_defaults_to_client(monkeypatch, tmp_path: Path) -> None:
+    kubectl_args = tmp_path / "kubectl.args"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        '#!/usr/bin/env bash\necho "$@" > "$KUBECTL_ARGS_FILE"\ncat >/dev/null\necho applied\n'
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("KUBECTL_ARGS_FILE", str(kubectl_args))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="dryrun-acme",
+        base_url="https://dryrun-acme.baseliner.online",
+        dry_run=True,
+        channel="stable",
+    )
+
+    assert result.ok is True
+    assert "--dry-run=client" in kubectl_args.read_text()
