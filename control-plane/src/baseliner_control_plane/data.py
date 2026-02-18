@@ -1583,7 +1583,9 @@ class ControlPlaneState:
                     ],
                 )
 
-            result = self.provisioning.provision(slug=slug, base_url=tenant_url, dry_run=dry_run)
+            result = self.provisioning.provision(
+                slug=slug, base_url=tenant_url, dry_run=dry_run, channel=channel
+            )
             output_lines = [line for line in result.output.splitlines() if line.strip()]
             cmd_line = " ".join(result.command)
             logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]

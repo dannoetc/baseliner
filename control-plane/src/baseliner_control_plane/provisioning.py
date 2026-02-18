@@ -31,8 +31,12 @@ class ProvisioningExecutor:
     kubeconfig: str | None
     instance_namespace_prefix: str
     instance_image: str
+    instance_image_stable: str
+    instance_image_beta: str
     instance_image_pull_policy: str
     instance_ui_image: str
+    instance_ui_image_stable: str
+    instance_ui_image_beta: str
     instance_ui_image_pull_policy: str
     instance_ingress_class: str
     api_server: str | None
@@ -59,10 +63,14 @@ class ProvisioningExecutor:
             instance_image=os.getenv(
                 "CONTROL_K8S_INSTANCE_IMAGE", "ghcr.io/dannoetc/baseliner-api:main"
             ),
+            instance_image_stable=(os.getenv("CONTROL_K8S_INSTANCE_IMAGE_STABLE") or "").strip(),
+            instance_image_beta=(os.getenv("CONTROL_K8S_INSTANCE_IMAGE_BETA") or "").strip(),
             instance_image_pull_policy=os.getenv("CONTROL_K8S_IMAGE_PULL_POLICY", "IfNotPresent"),
             instance_ui_image=os.getenv(
                 "CONTROL_K8S_UI_IMAGE", "ghcr.io/dannoetc/baseliner-ui:main"
             ),
+            instance_ui_image_stable=(os.getenv("CONTROL_K8S_UI_IMAGE_STABLE") or "").strip(),
+            instance_ui_image_beta=(os.getenv("CONTROL_K8S_UI_IMAGE_BETA") or "").strip(),
             instance_ui_image_pull_policy=os.getenv(
                 "CONTROL_K8S_UI_IMAGE_PULL_POLICY", "IfNotPresent"
             ),
@@ -92,9 +100,11 @@ class ProvisioningExecutor:
             .replace("+00:00", "Z"),
         }
 
-    def provision(self, slug: str, base_url: str, dry_run: bool) -> ProvisionResult:
+    def provision(self, slug: str, base_url: str, dry_run: bool, channel: str) -> ProvisionResult:
         if self.backend == "kubernetes":
-            return self._provision_kubernetes(slug=slug, base_url=base_url, dry_run=dry_run)
+            return self._provision_kubernetes(
+                slug=slug, base_url=base_url, dry_run=dry_run, channel=channel
+            )
         return self._provision_script(slug=slug, base_url=base_url, dry_run=dry_run)
 
     def destroy(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
@@ -247,10 +257,13 @@ class ProvisioningExecutor:
             steps=steps,
         )
 
-    def _provision_kubernetes(self, slug: str, base_url: str, dry_run: bool) -> ProvisionResult:
+    def _provision_kubernetes(
+        self, slug: str, base_url: str, dry_run: bool, channel: str
+    ) -> ProvisionResult:
         namespace = self._namespace_for_slug(slug)
         host = base_url.replace("https://", "").replace("http://", "").split("/", 1)[0]
         api_host = f"{self.api_host_prefix}.{host}"
+        api_image, ui_image = self._resolve_images_for_channel(channel)
         cmd = [self.kubectl_path, "apply", "-f", "-"]
         if dry_run:
             cmd.extend(["--dry-run=server"])
@@ -261,7 +274,7 @@ class ProvisioningExecutor:
                 (
                     "backend=kubernetes "
                     f"namespace={namespace} host={host} api_host={api_host} "
-                    f"api_image={self.instance_image} ui_image={self.instance_ui_image}"
+                    f"channel={channel} api_image={api_image} ui_image={ui_image}"
                 ),
             )
         ]
@@ -289,6 +302,8 @@ class ProvisioningExecutor:
             api_host=api_host,
             slug=slug,
             database_url=database_url,
+            api_image=api_image,
+            ui_image=ui_image,
         )
 
         env = os.environ.copy()
@@ -493,7 +508,14 @@ class ProvisioningExecutor:
         return ",".join(origins)
 
     def _render_k8s_manifests(
-        self, namespace: str, host: str, api_host: str, slug: str, database_url: str
+        self,
+        namespace: str,
+        host: str,
+        api_host: str,
+        slug: str,
+        database_url: str,
+        api_image: str,
+        ui_image: str,
     ) -> str:
         app_name = f"baseliner-{slug}"[:63].rstrip("-")
         base_labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/part-of": "baseliner"}
@@ -565,7 +587,7 @@ class ProvisioningExecutor:
                                 "containers": [
                                     {
                                         "name": "api",
-                                        "image": self.instance_image,
+                                        "image": api_image,
                                         "imagePullPolicy": self.instance_image_pull_policy,
                                         "ports": [{"containerPort": 8000, "name": "http"}],
                                         "envFrom": [{"secretRef": {"name": secret_name}}],
@@ -621,7 +643,7 @@ class ProvisioningExecutor:
                                 "containers": [
                                     {
                                         "name": "ui",
-                                        "image": self.instance_ui_image,
+                                        "image": ui_image,
                                         "imagePullPolicy": self.instance_ui_image_pull_policy,
                                         "ports": [{"containerPort": 8080, "name": "http"}],
                                         "env": [
@@ -671,6 +693,20 @@ class ProvisioningExecutor:
             ]
         )
         return "\n---\n".join(json.dumps(resource) for resource in resources) + "\n"
+
+    def _resolve_images_for_channel(self, channel: str) -> tuple[str, str]:
+        normalized = channel.strip().lower()
+        if normalized == "beta":
+            return (
+                self.instance_image_beta or self.instance_image,
+                self.instance_ui_image_beta or self.instance_ui_image,
+            )
+        if normalized == "stable":
+            return (
+                self.instance_image_stable or self.instance_image,
+                self.instance_ui_image_stable or self.instance_ui_image,
+            )
+        return self.instance_image, self.instance_ui_image
 
     def _ingress_rules(  # noqa: PLR0913
         self, host: str, api_host: str, api_service_name: str, ui_service_name: str

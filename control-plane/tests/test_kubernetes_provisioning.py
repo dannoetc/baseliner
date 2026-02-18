@@ -24,7 +24,7 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
 
     executor = ProvisioningExecutor.default()
     result = executor.provision(
-        slug="acme", base_url="https://acme.baseliner.online", dry_run=False
+        slug="acme", base_url="https://acme.baseliner.online", dry_run=False, channel="stable"
     )
 
     assert result.ok is True
@@ -62,7 +62,7 @@ def test_kubernetes_backend_requires_database_template(monkeypatch) -> None:
 
     executor = ProvisioningExecutor.default()
     result = executor.provision(
-        slug="acme", base_url="https://acme.baseliner.online", dry_run=False
+        slug="acme", base_url="https://acme.baseliner.online", dry_run=False, channel="stable"
     )
 
     assert result.ok is False
@@ -92,3 +92,32 @@ def test_kubernetes_backend_destroy_deletes_namespace(monkeypatch, tmp_path: Pat
     assert "deleted" in result.output
     args = kubectl_stdout.read_text()
     assert "delete namespace tenant-acme" in args
+
+
+def test_kubernetes_backend_uses_channel_specific_images(monkeypatch, tmp_path: Path) -> None:
+    kubectl_capture = tmp_path / "kubectl.stdin"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text('#!/usr/bin/env bash\ncat > "$KUBECTL_CAPTURE_FILE"\necho applied\n')
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("CONTROL_K8S_INSTANCE_IMAGE", "api:default")
+    monkeypatch.setenv("CONTROL_K8S_INSTANCE_IMAGE_BETA", "api:beta")
+    monkeypatch.setenv("CONTROL_K8S_UI_IMAGE", "ui:default")
+    monkeypatch.setenv("CONTROL_K8S_UI_IMAGE_BETA", "ui:beta")
+    monkeypatch.setenv("KUBECTL_CAPTURE_FILE", str(kubectl_capture))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="beta-acme",
+        base_url="https://beta-acme.baseliner.online",
+        dry_run=False,
+        channel="beta",
+    )
+
+    assert result.ok is True
+    rendered = kubectl_capture.read_text()
+    assert '"image": "api:beta"' in rendered
+    assert '"image": "ui:beta"' in rendered

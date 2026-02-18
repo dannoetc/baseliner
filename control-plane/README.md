@@ -97,8 +97,12 @@ Kubernetes backend config:
 - `CONTROL_K8S_DATABASE_URL_TEMPLATE=postgresql+psycopg://.../{slug}` (required)
 - `CONTROL_K8S_NAMESPACE_PREFIX=baseliner`
 - `CONTROL_K8S_INSTANCE_IMAGE=ghcr.io/dannoetc/baseliner-api:main`
+- `CONTROL_K8S_INSTANCE_IMAGE_STABLE=` (optional override for `channel=stable`)
+- `CONTROL_K8S_INSTANCE_IMAGE_BETA=` (optional override for `channel=beta`)
 - `CONTROL_K8S_IMAGE_PULL_POLICY=IfNotPresent`
 - `CONTROL_K8S_UI_IMAGE=ghcr.io/dannoetc/baseliner-ui:main`
+- `CONTROL_K8S_UI_IMAGE_STABLE=` (optional override for `channel=stable`)
+- `CONTROL_K8S_UI_IMAGE_BETA=` (optional override for `channel=beta`)
 - `CONTROL_K8S_UI_IMAGE_PULL_POLICY=IfNotPresent`
 - `CONTROL_K8S_INGRESS_CLASS=nginx`
 - `CONTROL_K8S_API_HOST_PREFIX=api`
