@@ -66,6 +66,9 @@ Metrics endpoint:
   - `GET /provisioning/jobs/{job_id}`
   - `GET /provisioning/jobs/{job_id}/steps`
   - `POST /provisioning/jobs/{job_id}/retry`
+- Rollout settings:
+  - `GET /settings/rollout`
+  - `PUT /settings/rollout`
 
 `POST /instances/provision` uses hostname pattern:
 

@@ -34,6 +34,8 @@ from .models import (
     ProvisionInstancePayload,
     RegisterNodePayload,
     RevisionCreated,
+    RolloutConfig,
+    RolloutConfigUpdatePayload,
     SettingsInfo,
     SyncRequest,
     UpdateRolePayload,
@@ -504,3 +506,29 @@ def get_api_tokens(
     if not settings.api_tokens_enabled:
         return []
     return state.api_tokens
+
+
+@app.get(
+    "/settings/rollout",
+    dependencies=[Depends(require_admin_key)],
+    response_model=RolloutConfig,
+)
+def get_rollout_config(state: ControlPlaneState = Depends(_state_dep)) -> RolloutConfig:
+    return state.get_rollout_config()
+
+
+@app.put(
+    "/settings/rollout",
+    dependencies=[Depends(require_admin_key)],
+    response_model=RolloutConfig,
+)
+def update_rollout_config(
+    payload: RolloutConfigUpdatePayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> RolloutConfig:
+    return state.update_rollout_config(
+        stable_api_image=payload.stable.apiImage,
+        stable_ui_image=payload.stable.uiImage,
+        beta_api_image=payload.beta.apiImage,
+        beta_ui_image=payload.beta.uiImage,
+    )

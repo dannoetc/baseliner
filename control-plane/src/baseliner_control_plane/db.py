@@ -180,6 +180,17 @@ class CPProvisioningJobStep(Base):
     timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
 
 
+class CPRolloutConfig(Base):
+    __tablename__ = "cp_rollout_config"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    stable_api_image: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    stable_ui_image: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    beta_api_image: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    beta_ui_image: Mapped[str] = mapped_column(String(512), nullable=False, default="")
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
 class ControlPlaneDatabase:
     def __init__(self, database_url: str) -> None:
         connect_args: dict[str, object] = {}

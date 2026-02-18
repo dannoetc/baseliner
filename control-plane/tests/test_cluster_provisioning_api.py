@@ -72,6 +72,52 @@ class _DestroyFailExecutor:
         )()
 
 
+class _CaptureProvisionExecutor:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def provision(
+        self,
+        slug: str,
+        base_url: str,
+        dry_run: bool,
+        channel: str,
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+    ):
+        self.calls.append(
+            {
+                "slug": slug,
+                "base_url": base_url,
+                "dry_run": dry_run,
+                "channel": channel,
+                "api_image_override": api_image_override,
+                "ui_image_override": ui_image_override,
+            }
+        )
+        return type(
+            "ProvisionResult",
+            (),
+            {
+                "ok": True,
+                "command": ["mock-provision", "--slug", slug],
+                "output": "provisioned",
+                "error": None,
+                "steps": [
+                    {
+                        "name": "prepare",
+                        "status": "ok",
+                        "message": "captured",
+                        "timestamp": datetime.now(tz=UTC)
+                        .replace(microsecond=0)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                ],
+            },
+        )()
+
+
 def test_nodes_register_and_lifecycle(cp_state: ControlPlaneState) -> None:
     baseline = get_nodes(state=cp_state)
     assert len(baseline) >= 1
@@ -451,6 +497,38 @@ def test_delete_instance_raises_on_destroy_failure(cp_state: ControlPlaneState, 
         assert "destroy failed" in str(exc.detail)
     else:
         raise AssertionError("expected delete_instance to fail")
+
+
+def test_rollout_config_overrides_provision_images(cp_state: ControlPlaneState, cp_app) -> None:
+    config = cp_state.update_rollout_config(
+        stable_api_image="api:stable-2026.02",
+        stable_ui_image="ui:stable-2026.02",
+        beta_api_image="api:beta-2026.02",
+        beta_ui_image="ui:beta-2026.02",
+    )
+    assert config.stable.apiImage == "api:stable-2026.02"
+    assert config.beta.uiImage == "ui:beta-2026.02"
+
+    capture = _CaptureProvisionExecutor()
+    cp_state.provisioning = capture  # type: ignore[assignment]
+
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="rollout-override",
+            customer="Rollout Override",
+            environment="prod",
+            region="us-east",
+            channel="beta",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.status == "succeeded"
+    assert len(capture.calls) == 1
+    assert capture.calls[0]["api_image_override"] == "api:beta-2026.02"
+    assert capture.calls[0]["ui_image_override"] == "ui:beta-2026.02"
 
 
 def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> None:

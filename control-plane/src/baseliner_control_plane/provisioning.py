@@ -104,10 +104,23 @@ class ProvisioningExecutor:
             .replace("+00:00", "Z"),
         }
 
-    def provision(self, slug: str, base_url: str, dry_run: bool, channel: str) -> ProvisionResult:
+    def provision(
+        self,
+        slug: str,
+        base_url: str,
+        dry_run: bool,
+        channel: str,
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+    ) -> ProvisionResult:
         if self.backend == "kubernetes":
             return self._provision_kubernetes(
-                slug=slug, base_url=base_url, dry_run=dry_run, channel=channel
+                slug=slug,
+                base_url=base_url,
+                dry_run=dry_run,
+                channel=channel,
+                api_image_override=api_image_override,
+                ui_image_override=ui_image_override,
             )
         return self._provision_script(slug=slug, base_url=base_url, dry_run=dry_run)
 
@@ -262,12 +275,22 @@ class ProvisioningExecutor:
         )
 
     def _provision_kubernetes(
-        self, slug: str, base_url: str, dry_run: bool, channel: str
+        self,
+        slug: str,
+        base_url: str,
+        dry_run: bool,
+        channel: str,
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
     ) -> ProvisionResult:
         namespace = self._namespace_for_slug(slug)
         host = base_url.replace("https://", "").replace("http://", "").split("/", 1)[0]
         api_host = f"{self.api_host_prefix}.{host}"
-        api_image, ui_image = self._resolve_images_for_channel(channel)
+        api_image, ui_image = self._resolve_images_for_channel(
+            channel=channel,
+            api_image_override=api_image_override,
+            ui_image_override=ui_image_override,
+        )
         cmd = [self.kubectl_path, "apply", "-f", "-"]
         if dry_run:
             dry_run_mode = (
@@ -701,7 +724,20 @@ class ProvisioningExecutor:
         )
         return "\n---\n".join(json.dumps(resource) for resource in resources) + "\n"
 
-    def _resolve_images_for_channel(self, channel: str) -> tuple[str, str]:
+    def _resolve_images_for_channel(
+        self,
+        channel: str,
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+    ) -> tuple[str, str]:
+        if api_image_override and ui_image_override:
+            return api_image_override, ui_image_override
+        if api_image_override:
+            default_api, default_ui = self._resolve_images_for_channel(channel=channel)
+            return api_image_override, default_ui
+        if ui_image_override:
+            default_api, default_ui = self._resolve_images_for_channel(channel=channel)
+            return default_api, ui_image_override
         normalized = channel.strip().lower()
         if normalized == "beta":
             return (

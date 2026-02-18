@@ -128,6 +128,17 @@ export type SettingsInfo = {
   controlPlaneVersion: string
 }
 
+export type RolloutImages = {
+  apiImage: string
+  uiImage: string
+}
+
+export type RolloutConfig = {
+  stable: RolloutImages
+  beta: RolloutImages
+  updatedAt: string
+}
+
 export type NodeStatus = 'active' | 'draining' | 'offline' | 'decommissioned'
 
 export type NodeCapacitySnapshot = {
@@ -417,6 +428,12 @@ const mockSettings: SettingsInfo = {
   environment: 'production',
   region: 'us-east-1',
   controlPlaneVersion: 'v1.0.0',
+}
+
+const mockRolloutConfig: RolloutConfig = {
+  stable: { apiImage: 'baseliner-api:local', uiImage: 'baseliner-ui:tenant-v1' },
+  beta: { apiImage: 'baseliner-api:local', uiImage: 'baseliner-ui:tenant-v1' },
+  updatedAt: new Date().toISOString(),
 }
 
 const mockNodes: NodeSummary[] = [
@@ -897,6 +914,24 @@ export const controlApi = {
   async getSettings(): Promise<SettingsInfo> {
     if (!CONTROL_API_ENABLED) return mockSettings
     return requestJson('/settings')
+  },
+
+  async getRolloutConfig(): Promise<RolloutConfig> {
+    if (!CONTROL_API_ENABLED) return mockRolloutConfig
+    return requestJson('/settings/rollout')
+  },
+
+  async updateRolloutConfig(payload: RolloutConfig): Promise<RolloutConfig> {
+    if (!CONTROL_API_ENABLED) {
+      mockRolloutConfig.stable = payload.stable
+      mockRolloutConfig.beta = payload.beta
+      mockRolloutConfig.updatedAt = new Date().toISOString()
+      return mockRolloutConfig
+    }
+    return requestJson('/settings/rollout', {
+      method: 'PUT',
+      body: JSON.stringify({ stable: payload.stable, beta: payload.beta }),
+    })
   },
 
   async getApiTokens(): Promise<null | Array<{ id: string; label: string; createdAt: string }>> {

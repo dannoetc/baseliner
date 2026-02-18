@@ -23,6 +23,7 @@ from .db import (
     CPNodeEvent,
     CPProvisioningJob,
     CPProvisioningJobStep,
+    CPRolloutConfig,
     CPUser,
 )
 from .models import (
@@ -47,6 +48,8 @@ from .models import (
     PaginatedProvisioningJobs,
     ProvisioningJob,
     ProvisioningJobStep,
+    RolloutConfig,
+    RolloutImages,
     SettingsInfo,
     UserAccount,
 )
@@ -679,6 +682,64 @@ class ControlPlaneState:
                 )
             )
         return lines
+
+    def _rollout_config_row(self, session) -> CPRolloutConfig:
+        row = session.get(CPRolloutConfig, "default")
+        if row is not None:
+            return row
+        row = CPRolloutConfig(
+            id="default",
+            stable_api_image=(os.getenv("CONTROL_K8S_INSTANCE_IMAGE_STABLE") or "").strip(),
+            stable_ui_image=(os.getenv("CONTROL_K8S_UI_IMAGE_STABLE") or "").strip(),
+            beta_api_image=(os.getenv("CONTROL_K8S_INSTANCE_IMAGE_BETA") or "").strip(),
+            beta_ui_image=(os.getenv("CONTROL_K8S_UI_IMAGE_BETA") or "").strip(),
+            updated_at=_now(),
+        )
+        session.add(row)
+        return row
+
+    @staticmethod
+    def _rollout_config_model(row: CPRolloutConfig) -> RolloutConfig:
+        return RolloutConfig(
+            stable=RolloutImages(apiImage=row.stable_api_image, uiImage=row.stable_ui_image),
+            beta=RolloutImages(apiImage=row.beta_api_image, uiImage=row.beta_ui_image),
+            updatedAt=row.updated_at,
+        )
+
+    def get_rollout_config(self) -> RolloutConfig:
+        with self.db.session() as session:
+            row = self._rollout_config_row(session)
+            return self._rollout_config_model(row)
+
+    def update_rollout_config(
+        self,
+        stable_api_image: str,
+        stable_ui_image: str,
+        beta_api_image: str,
+        beta_ui_image: str,
+    ) -> RolloutConfig:
+        with self.lock:
+            with self.db.session() as session:
+                row = self._rollout_config_row(session)
+                row.stable_api_image = stable_api_image.strip()
+                row.stable_ui_image = stable_ui_image.strip()
+                row.beta_api_image = beta_api_image.strip()
+                row.beta_ui_image = beta_ui_image.strip()
+                row.updated_at = _now()
+                return self._rollout_config_model(row)
+
+    def _effective_images_for_channel(self, session, channel: str) -> tuple[str | None, str | None]:
+        row = self._rollout_config_row(session)
+        normalized = channel.strip().lower()
+        if normalized == "beta":
+            api = row.beta_api_image or None
+            ui = row.beta_ui_image or None
+            return api, ui
+        if normalized == "stable":
+            api = row.stable_api_image or None
+            ui = row.stable_ui_image or None
+            return api, ui
+        return None, None
 
     def dashboard_metrics(self) -> DashboardMetrics:
         with self.db.session() as session:
@@ -1583,8 +1644,17 @@ class ControlPlaneState:
                     ],
                 )
 
+            with self.db.session() as session:
+                api_image_override, ui_image_override = self._effective_images_for_channel(
+                    session, channel
+                )
             result = self.provisioning.provision(
-                slug=slug, base_url=tenant_url, dry_run=dry_run, channel=channel
+                slug=slug,
+                base_url=tenant_url,
+                dry_run=dry_run,
+                channel=channel,
+                api_image_override=api_image_override,
+                ui_image_override=ui_image_override,
             )
             output_lines = [line for line in result.output.splitlines() if line.strip()]
             cmd_line = " ".join(result.command)

@@ -137,6 +137,22 @@ class SettingsInfo(BaseModel):
     controlPlaneVersion: str
 
 
+class RolloutImages(BaseModel):
+    apiImage: str
+    uiImage: str
+
+
+class RolloutConfig(BaseModel):
+    stable: RolloutImages
+    beta: RolloutImages
+    updatedAt: str
+
+
+class RolloutConfigUpdatePayload(BaseModel):
+    stable: RolloutImages
+    beta: RolloutImages
+
+
 class PaginatedInstances(BaseModel):
     items: list[InstanceSummary]
     total: int
