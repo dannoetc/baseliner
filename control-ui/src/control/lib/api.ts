@@ -605,6 +605,17 @@ export const controlApi = {
     }
   },
 
+  async getInstanceProvisioningJob(instanceId: string): Promise<ProvisioningJob | null> {
+    if (!CONTROL_API_ENABLED) {
+      return mockProvisioningJobs.find((item) => item.instanceId === instanceId) ?? null
+    }
+    try {
+      return await requestJson(`/instances/${instanceId}/provisioning-job`)
+    } catch {
+      return null
+    }
+  },
+
   async moveInstance(instanceId: string, targetNodeId: string, reason: string): Promise<InstancePlacement> {
     if (!CONTROL_API_ENABLED) {
       const placement = {

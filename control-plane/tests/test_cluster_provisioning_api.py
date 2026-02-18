@@ -10,6 +10,7 @@ from baseliner_control_plane.main import (
     delete_instance,
     drain_node,
     get_instance_placement,
+    get_instance_provisioning_job,
     get_node,
     get_nodes,
     get_provisioning_job,
@@ -222,6 +223,28 @@ def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> N
     assert detail.id == retried.id
     steps = get_provisioning_job_steps(job_id=retried.id, state=cp_state)
     assert len(steps) >= 1
+
+
+def test_get_instance_provisioning_job(cp_state: ControlPlaneState, cp_app) -> None:
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="prov-link",
+            customer="Provision Link",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.status == "succeeded"
+    assert job.instanceId is not None
+
+    linked = get_instance_provisioning_job(instance_id=job.instanceId, state=cp_state)
+    assert linked is not None
+    assert linked.id == job.id
 
 
 def test_move_hook_drains_source(cp_state: ControlPlaneState, cp_app, monkeypatch) -> None:

@@ -1,7 +1,9 @@
 import {
+  Alert,
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
   Modal,
   Select,
@@ -13,7 +15,8 @@ import {
 import { useDisclosure } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
@@ -28,18 +31,21 @@ function statusColor(status: string) {
 
 export default function NodesPage() {
   const queryClient = useQueryClient()
+  const [searchParams] = useSearchParams()
   const [registerOpen, registerModal] = useDisclosure(false)
   const [provisionOpen, provisionModal] = useDisclosure(false)
   const [nodeActionReason, setNodeActionReason] = useState('Operator requested status change')
 
   const [formName, setFormName] = useState('')
   const [formAddress, setFormAddress] = useState('')
-  const [formRegion, setFormRegion] = useState('us-east')
+  const [formRegion, setFormRegion] = useState('us-west-sea')
   const [formMaxInstances, setFormMaxInstances] = useState('50')
   const [slug, setSlug] = useState('')
   const [customer, setCustomer] = useState('')
-  const [provisionRegion, setProvisionRegion] = useState('us-east')
+  const [provisionRegion, setProvisionRegion] = useState('us-west-sea')
   const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
+  const [dryRun, setDryRun] = useState(true)
+  const [liveConfirmSlug, setLiveConfirmSlug] = useState('')
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
 
   const nodesQuery = useQuery({
@@ -57,6 +63,10 @@ export default function NodesPage() {
     queryFn: () => controlApi.getProvisioningJobSteps(selectedJobId ?? ''),
     enabled: Boolean(selectedJobId),
     refetchInterval: 3000,
+  })
+  const settingsQuery = useQuery({
+    queryKey: ['control', 'settings'],
+    queryFn: controlApi.getSettings,
   })
 
   const refresh = async () => {
@@ -77,7 +87,7 @@ export default function NodesPage() {
     notifications.show({ title: 'Node registered', message: formName })
     setFormName('')
     setFormAddress('')
-    setFormRegion('us-east')
+    setFormRegion('us-west-sea')
     setFormMaxInstances('50')
     registerModal.close()
     await refresh()
@@ -100,6 +110,14 @@ export default function NodesPage() {
   }
 
   const handleProvision = async () => {
+    if (!dryRun && liveConfirmSlug.trim() !== slug.trim()) {
+      notifications.show({
+        color: 'red',
+        title: 'Live provisioning confirmation required',
+        message: 'Type the exact slug to confirm live provisioning.',
+      })
+      return
+    }
     const job = await controlApi.provisionInstance({
       slug,
       customer,
@@ -107,14 +125,19 @@ export default function NodesPage() {
       region: provisionRegion,
       channel: 'stable',
       preferredNodeId: preferredNodeId ?? undefined,
-      dryRun: true,
+      dryRun,
     })
-    notifications.show({ title: 'Provision submitted', message: `${job.id} (${job.status})` })
+    notifications.show({
+      title: 'Provision submitted',
+      message: `${job.id} (${job.status})${dryRun ? ' [dry-run]' : ' [live]'}`,
+    })
     setSelectedJobId(job.id)
     provisionModal.close()
     setSlug('')
     setCustomer('')
     setPreferredNodeId(null)
+    setDryRun(true)
+    setLiveConfirmSlug('')
     await refresh()
   }
 
@@ -123,6 +146,25 @@ export default function NodesPage() {
 
   const nodes = nodesQuery.data ?? []
   const jobs = jobsQuery.data?.items ?? []
+  const regionOptions = Array.from(
+    new Set([
+      'us-west-sea',
+      settingsQuery.data?.region ?? '',
+      ...nodes.map((node) => node.region),
+      'us-east',
+      'us-west',
+      'eu-west',
+    ])
+  ).filter((item) => item.length > 0)
+  const selectedJobFromQuery = searchParams.get('job')
+
+  useEffect(() => {
+    if (!selectedJobFromQuery) return
+    const exists = jobs.some((job) => job.id === selectedJobFromQuery)
+    if (exists && selectedJobId !== selectedJobFromQuery) {
+      setSelectedJobId(selectedJobFromQuery)
+    }
+  }, [jobs, selectedJobFromQuery, selectedJobId])
 
   return (
     <Stack gap="md">
@@ -316,9 +358,9 @@ export default function NodesPage() {
           />
           <Select
             label="Region"
-            data={['us-east', 'us-west', 'eu-west']}
+            data={regionOptions}
             value={formRegion}
-            onChange={(value) => setFormRegion(value ?? 'us-east')}
+            onChange={(value) => setFormRegion(value ?? 'us-west-sea')}
           />
           <TextInput
             label="Max instances"
@@ -353,9 +395,9 @@ export default function NodesPage() {
           />
           <Select
             label="Region"
-            data={['us-east', 'us-west', 'eu-west']}
+            data={regionOptions}
             value={provisionRegion}
-            onChange={(value) => setProvisionRegion(value ?? 'us-east')}
+            onChange={(value) => setProvisionRegion(value ?? 'us-west-sea')}
           />
           <Select
             label="Preferred node"
@@ -367,14 +409,39 @@ export default function NodesPage() {
             onChange={setPreferredNodeId}
             clearable
           />
+          <Checkbox
+            label="Dry run (do not create live tenant resources)"
+            checked={dryRun}
+            onChange={(event) => setDryRun(event.currentTarget.checked)}
+          />
+          {!dryRun ? (
+            <Stack gap={6}>
+              <Alert color="orange" variant="light">
+                Live provisioning will create Kubernetes resources and DNS-targeted tenant endpoints.
+              </Alert>
+              <TextInput
+                label={`Type slug "${slug || 'tenant-slug'}" to confirm live provisioning`}
+                value={liveConfirmSlug}
+                onChange={(event) => setLiveConfirmSlug(event.currentTarget.value)}
+                placeholder={slug || 'tenant-slug'}
+              />
+            </Stack>
+          ) : null}
           <Text size="xs" c="dimmed">
-            Dry-run mode enabled from UI currently.
+            Default mode is dry-run. Switch off dry-run and confirm slug for a live create.
           </Text>
           <Group justify="flex-end">
             <Button variant="light" onClick={provisionModal.close}>
               Cancel
             </Button>
-            <Button onClick={handleProvision} disabled={!slug.trim() || !customer.trim()}>
+            <Button
+              onClick={handleProvision}
+              disabled={
+                !slug.trim() ||
+                !customer.trim() ||
+                (!dryRun && liveConfirmSlug.trim() !== slug.trim())
+              }
+            >
               Start
             </Button>
           </Group>

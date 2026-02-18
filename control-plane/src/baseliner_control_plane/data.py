@@ -7,7 +7,7 @@ from threading import Lock
 from typing import TypeVar
 from uuid import uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from .db import (
     ControlPlaneDatabase,
@@ -1392,6 +1392,25 @@ class ControlPlaneState:
                 assignedAt=row.assigned_at,
                 status=row.status,  # type: ignore[arg-type]
             )
+
+    def get_instance_provisioning_job(self, instance_id: str) -> ProvisioningJob | None:
+        with self.db.session() as session:
+            instance = session.get(CPInstance, instance_id)
+            if instance is None:
+                return None
+            row = session.scalars(
+                select(CPProvisioningJob)
+                .where(
+                    or_(
+                        CPProvisioningJob.instance_id == instance_id,
+                        CPProvisioningJob.slug == instance.slug,
+                    )
+                )
+                .order_by(CPProvisioningJob.created_at.desc())
+            ).first()
+            if row is None:
+                return None
+            return self._provisioning_job(row)
 
     def _pick_node(self, session, region: str, preferred_node_id: str | None) -> CPNode | None:
         self._refresh_stale_node_statuses(session)

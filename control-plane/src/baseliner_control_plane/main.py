@@ -183,6 +183,17 @@ def get_instance_placement(
     return placement
 
 
+@app.get(
+    "/instances/{instance_id}/provisioning-job",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningJob | None,
+)
+def get_instance_provisioning_job(
+    instance_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> ProvisioningJob | None:
+    return state.get_instance_provisioning_job(instance_id)
+
+
 @app.post(
     "/instances/{instance_id}/move",
     dependencies=[Depends(require_admin_key)],

@@ -19,6 +19,7 @@ import { notifications } from '@mantine/notifications'
 import {
   IconDotsVertical,
   IconExternalLink,
+  IconListDetails,
   IconLock,
   IconLockOpen,
   IconRefresh,
@@ -26,7 +27,7 @@ import {
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { ChannelBadge, HealthBadge, SyncBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
@@ -41,6 +42,7 @@ type FreezeModalState = {
 type QuickFilter = 'all' | 'offline' | 'failed' | 'frozen'
 
 export default function InstancesPage() {
+  const navigate = useNavigate()
   const [search, setSearch] = useState('')
   const [health, setHealth] = useState<InstanceSummary['health'] | null>(null)
   const [syncStatus, setSyncStatus] = useState<InstanceSummary['syncStatus'] | null>(null)
@@ -124,6 +126,19 @@ export default function InstancesPage() {
     setDeleteTarget(null)
     setDeleteReason('')
     await query.refetch()
+  }
+
+  const handleOpenProvisioningJob = async (instance: InstanceSummary) => {
+    const job = await controlApi.getInstanceProvisioningJob(instance.id)
+    if (!job) {
+      notifications.show({
+        color: 'yellow',
+        title: 'No provisioning job',
+        message: `${instance.customer} has no tracked provisioning job.`,
+      })
+      return
+    }
+    navigate(`/nodes?job=${encodeURIComponent(job.id)}`)
   }
 
   return (
@@ -271,6 +286,12 @@ export default function InstancesPage() {
                             }}
                           >
                             Trigger sync
+                          </Menu.Item>
+                          <Menu.Item
+                            leftSection={<IconListDetails size={16} />}
+                            onClick={() => void handleOpenProvisioningJob(instance)}
+                          >
+                            View provisioning job
                           </Menu.Item>
                           <Menu.Item
                             leftSection={

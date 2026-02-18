@@ -18,7 +18,7 @@ import { notifications } from '@mantine/notifications'
 import { IconExternalLink, IconLock, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ChannelBadge, HealthBadge, SyncBadge } from '../components/Badges'
 import PageHeader from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
@@ -50,6 +50,11 @@ export default function InstanceDetailPage() {
   const nodesQuery = useQuery({
     queryKey: ['control', 'nodes'],
     queryFn: controlApi.getNodes,
+  })
+  const provisioningJobQuery = useQuery({
+    queryKey: ['control', 'instances', instanceId, 'provisioning-job'],
+    queryFn: () => controlApi.getInstanceProvisioningJob(instanceId ?? ''),
+    enabled: Boolean(instanceId),
   })
 
   if (query.isLoading) return <LoadingState message="Loading instance..." />
@@ -151,6 +156,16 @@ export default function InstanceDetailPage() {
         </Group>
         <Text size="xs" c="dimmed" mt="sm">
           Node placement: {placementQuery.data?.nodeId ?? 'unassigned'}
+        </Text>
+        <Text size="xs" c="dimmed">
+          Provisioning job:{' '}
+          {provisioningJobQuery.data ? (
+            <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
+              {provisioningJobQuery.data.id} ({provisioningJobQuery.data.status})
+            </Anchor>
+          ) : (
+            'n/a'
+          )}
         </Text>
       </Card>
 
