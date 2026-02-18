@@ -17,6 +17,7 @@ class Settings:
     placement_policy: str
     placement_headroom_slots: int
     node_stale_heartbeat_seconds: int
+    seed_fixtures: bool
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -47,4 +48,5 @@ def load_settings() -> Settings:
         node_stale_heartbeat_seconds=max(
             30, int(os.getenv("CONTROL_NODE_STALE_HEARTBEAT_SECONDS", "300") or "300")
         ),
+        seed_fixtures=_as_bool(os.getenv("CONTROL_SEED_FIXTURES", "false")),
     )

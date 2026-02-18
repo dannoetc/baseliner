@@ -99,6 +99,7 @@ class ControlPlaneState:
         placement_policy: str = "binpack",
         placement_headroom_slots: int = 0,
         node_stale_heartbeat_seconds: int = 300,
+        seed_fixtures: bool = True,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -107,7 +108,8 @@ class ControlPlaneState:
             placement_headroom_slots=max(0, placement_headroom_slots),
             node_stale_heartbeat_seconds=max(30, node_stale_heartbeat_seconds),
         )
-        state.seed_if_empty()
+        if seed_fixtures:
+            state.seed_if_empty()
         return state
 
     def seed_if_empty(self) -> None:
@@ -1239,45 +1241,40 @@ class ControlPlaneState:
                 status=row.status,  # type: ignore[arg-type]
             )
 
-    def _pick_node(self, region: str, preferred_node_id: str | None) -> CPNode | None:
-        with self.db.session() as session:
-            self._refresh_stale_node_statuses(session)
-            if preferred_node_id:
-                preferred = session.get(CPNode, preferred_node_id)
-                if (
-                    preferred
-                    and preferred.status == "active"
-                    and self._has_schedulable_capacity(preferred)
-                ):
-                    return preferred
+    def _pick_node(self, session, region: str, preferred_node_id: str | None) -> CPNode | None:
+        self._refresh_stale_node_statuses(session)
+        if preferred_node_id:
+            preferred = session.get(CPNode, preferred_node_id)
+            if (
+                preferred
+                and preferred.status == "active"
+                and self._has_schedulable_capacity(preferred)
+            ):
+                return preferred
 
-            policy = (
-                self.placement_policy
-                if self.placement_policy in {"binpack", "spread"}
-                else "binpack"
-            )
-            sort_key = (
-                (lambda row: (-row.current_instances, row.name))
-                if policy == "binpack"
-                else (lambda row: (row.current_instances, row.name))
-            )
+        policy = (
+            self.placement_policy if self.placement_policy in {"binpack", "spread"} else "binpack"
+        )
+        sort_key = (
+            (lambda row: (-row.current_instances, row.name))
+            if policy == "binpack"
+            else (lambda row: (row.current_instances, row.name))
+        )
 
-            regional_nodes = session.scalars(
-                select(CPNode).where(CPNode.status == "active").where(CPNode.region == region)
-            ).all()
-            regional_candidates = [
-                row for row in regional_nodes if self._has_schedulable_capacity(row)
-            ]
-            if regional_candidates:
-                regional_candidates.sort(key=sort_key)
-                return regional_candidates[0]
+        regional_nodes = session.scalars(
+            select(CPNode).where(CPNode.status == "active").where(CPNode.region == region)
+        ).all()
+        regional_candidates = [row for row in regional_nodes if self._has_schedulable_capacity(row)]
+        if regional_candidates:
+            regional_candidates.sort(key=sort_key)
+            return regional_candidates[0]
 
-            any_nodes = session.scalars(select(CPNode).where(CPNode.status == "active")).all()
-            any_candidates = [row for row in any_nodes if self._has_schedulable_capacity(row)]
-            if any_candidates:
-                any_candidates.sort(key=sort_key)
-                return any_candidates[0]
-            return None
+        any_nodes = session.scalars(select(CPNode).where(CPNode.status == "active")).all()
+        any_candidates = [row for row in any_nodes if self._has_schedulable_capacity(row)]
+        if any_candidates:
+            any_candidates.sort(key=sort_key)
+            return any_candidates[0]
+        return None
 
     def move_instance(
         self, instance_id: str, target_node_id: str, reason: str
@@ -1414,7 +1411,9 @@ class ControlPlaneState:
                     self._persist_job_steps(session, job.id, steps)
                     return self._provisioning_job(job)
 
-                node = self._pick_node(region=region, preferred_node_id=preferred_node_id)
+                node = self._pick_node(
+                    session=session, region=region, preferred_node_id=preferred_node_id
+                )
                 if node is None:
                     steps = [
                         {

@@ -26,6 +26,7 @@ def cp_app(tmp_path: Path):
         placement_policy="binpack",
         placement_headroom_slots=0,
         node_stale_heartbeat_seconds=300,
+        seed_fixtures=True,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -35,6 +36,7 @@ def cp_app(tmp_path: Path):
         placement_policy=app.state.settings.placement_policy,
         placement_headroom_slots=app.state.settings.placement_headroom_slots,
         node_stale_heartbeat_seconds=app.state.settings.node_stale_heartbeat_seconds,
+        seed_fixtures=app.state.settings.seed_fixtures,
     )
     return app
 

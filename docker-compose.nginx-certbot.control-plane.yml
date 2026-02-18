@@ -1,0 +1,11 @@
+services:
+  nginx:
+    depends_on: !reset
+      - control-plane
+      - control-ui
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      BASELINER_API_UPSTREAM: ${BASELINER_API_UPSTREAM:-control-plane:8100}
+      BASELINER_UI_UPSTREAM: ${BASELINER_UI_UPSTREAM:-control-ui:5174}
+      BASELINER_TENANT_UPSTREAM: ${BASELINER_TENANT_UPSTREAM:-host.docker.internal:31558}

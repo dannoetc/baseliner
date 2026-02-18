@@ -59,6 +59,7 @@ def create_app() -> FastAPI:
         placement_policy=app.state.settings.placement_policy,
         placement_headroom_slots=app.state.settings.placement_headroom_slots,
         node_stale_heartbeat_seconds=app.state.settings.node_stale_heartbeat_seconds,
+        seed_fixtures=app.state.settings.seed_fixtures,
     )
 
     app.add_middleware(
@@ -68,6 +69,18 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def api_prefix_compat(request: Request, call_next):  # type: ignore[return-value]
+        # Accept reverse proxies that forward /api/* without stripping the prefix.
+        scope = request.scope
+        path = scope.get("path", "")
+        if isinstance(path, str) and path.startswith("/api/"):
+            scope["path"] = path[4:] or "/"
+        elif path == "/api":
+            scope["path"] = "/"
+        return await call_next(Request(scope, request.receive))
+
     return app
 
 

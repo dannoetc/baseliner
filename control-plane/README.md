@@ -68,14 +68,52 @@ Metrics endpoint:
 
 `POST /instances/provision` uses hostname pattern:
 
-- `https://<slug>.<CONTROL_BASE_DOMAIN>`
+- `https://<slug>.<CONTROL_BASE_DOMAIN>` (tenant UI ingress host)
+- `https://api.<slug>.<CONTROL_BASE_DOMAIN>` (tenant API ingress host)
 
 For local bootstrap this defaults to `https://<slug>.baseliner.online`.
+
+Fixture seeding:
+
+- `CONTROL_SEED_FIXTURES=false` (default) keeps new databases empty.
+- `CONTROL_SEED_FIXTURES=true` seeds deterministic demo fixtures when DB is empty.
 
 Provisioning dry-run behavior:
 
 - default: simulated success without running `tools/instance-ops/provision.sh`
 - set `CONTROL_PROVISION_DRY_RUN_MODE=script` to execute the script in dry-run mode (`--skip-up`)
+
+Provisioning backend:
+
+- `CONTROL_PROVISION_BACKEND=script` (default): runs `tools/instance-ops/provision.sh`.
+- `CONTROL_PROVISION_BACKEND=kubernetes`: applies namespace/deployment/service/ingress for each slug.
+
+Kubernetes backend config:
+
+- `CONTROL_K8S_KUBECTL_PATH=kubectl`
+- `CONTROL_K8S_KUBECONFIG=/path/to/kubeconfig` (optional)
+- `CONTROL_K8S_API_SERVER=https://<reachable-k8s-api-host>:6443` (optional kubeconfig server override)
+- `CONTROL_K8S_DATABASE_URL_TEMPLATE=postgresql+psycopg://.../{slug}` (required)
+- `CONTROL_K8S_NAMESPACE_PREFIX=baseliner`
+- `CONTROL_K8S_INSTANCE_IMAGE=ghcr.io/dannoetc/baseliner-api:main`
+- `CONTROL_K8S_IMAGE_PULL_POLICY=IfNotPresent`
+- `CONTROL_K8S_UI_IMAGE=ghcr.io/dannoetc/baseliner-ui:main`
+- `CONTROL_K8S_UI_IMAGE_PULL_POLICY=IfNotPresent`
+- `CONTROL_K8S_INGRESS_CLASS=nginx`
+- `CONTROL_K8S_API_HOST_PREFIX=api`
+- `CONTROL_K8S_ROUTE_ROOT_TO_API=false` (recommended; routes `<slug>.<domain>` to UI)
+- `CONTROL_K8S_INSTANCE_CORS_EXTRA_ORIGINS=` (optional comma-separated additions for API CORS)
+- Optional instance secret values:
+  - `CONTROL_K8S_BASELINER_ADMIN_KEY`
+  - `CONTROL_K8S_BASELINER_TOKEN_PEPPER`
+  - `CONTROL_K8S_SERVICE_API_KEY_PEPPER`
+  - `CONTROL_K8S_BASELINER_SESSION_SECRET`
+- Optional registry auth for private images:
+  - `CONTROL_K8S_REGISTRY_SERVER` (example: `ghcr.io`)
+  - `CONTROL_K8S_REGISTRY_USERNAME`
+  - `CONTROL_K8S_REGISTRY_PASSWORD`
+  - `CONTROL_K8S_REGISTRY_EMAIL`
+  - `CONTROL_K8S_IMAGE_PULL_SECRET_NAME` (default auto: `baseliner-regcred` when registry creds set)
 
 Provisioning rollback hook:
 

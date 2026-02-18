@@ -1,0 +1,39 @@
+services:
+  api:
+    profiles: ["standalone"]
+
+  ui:
+    profiles: ["standalone"]
+
+  keycloak:
+    profiles: ["standalone"]
+
+  redis:
+    profiles: ["standalone"]
+
+  control-plane:
+    pull_policy: always
+    ports: !reset []
+    volumes:
+      - /etc/rancher/k3s/k3s.yaml:/etc/rancher/k3s/k3s.yaml:ro
+    command:
+      [
+        "bash",
+        "-lc",
+        "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --host 0.0.0.0 --port 8100",
+      ]
+
+  control-ui:
+    build:
+      context: .
+      dockerfile: control-ui/Dockerfile
+      args:
+        VITE_CONTROL_API_ENABLED: ${VITE_CONTROL_API_ENABLED:-true}
+        VITE_CONTROL_API_BASE_URL: ${VITE_CONTROL_API_BASE_URL:-https://${BASELINER_DOMAIN}}
+        VITE_CONTROL_API_KEY: ${VITE_CONTROL_API_KEY:-}
+        VITE_CONTROL_API_TOKENS: ${VITE_CONTROL_API_TOKENS:-false}
+    image: baseliner-control-ui:${IMAGE_TAG:-main}
+    pull_policy: always
+    depends_on:
+      - control-plane
+    ports: !reset []

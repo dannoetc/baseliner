@@ -1,0 +1,21 @@
+FROM node:20-alpine AS build
+WORKDIR /app
+
+COPY control-ui/package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+
+COPY control-ui/ ./
+
+ARG VITE_CONTROL_API_ENABLED=true
+ARG VITE_CONTROL_API_BASE_URL=
+ARG VITE_CONTROL_API_KEY=
+ARG VITE_CONTROL_API_TOKENS=false
+ENV VITE_CONTROL_API_ENABLED=$VITE_CONTROL_API_ENABLED
+ENV VITE_CONTROL_API_BASE_URL=$VITE_CONTROL_API_BASE_URL
+ENV VITE_CONTROL_API_KEY=$VITE_CONTROL_API_KEY
+ENV VITE_CONTROL_API_TOKENS=$VITE_CONTROL_API_TOKENS
+
+RUN npm run build
+
+EXPOSE 5174
+CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "5174"]

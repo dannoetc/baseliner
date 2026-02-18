@@ -69,6 +69,22 @@ server {
 }
 
 server {
+    listen 80;
+    listen [::]:80;
+    server_name ~^(.+)\.${BASELINER_UI_DOMAIN}$;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
     listen 443 ssl;
     listen [::]:443 ssl;
     http2 on;
@@ -95,19 +111,51 @@ server {
     }
 
     location ^~ /api/ {
-        proxy_pass http://api:8000/;
+        rewrite ^/api/(.*)$ /$1 break;
+        proxy_pass http://${BASELINER_API_UPSTREAM};
     }
 
     location ^~ /docs {
-        proxy_pass http://api:8000;
+        proxy_pass http://${BASELINER_API_UPSTREAM};
     }
 
     location = /openapi.json {
-        proxy_pass http://api:8000;
+        proxy_pass http://${BASELINER_API_UPSTREAM};
     }
 
     location / {
-        proxy_pass http://ui:8080;
+        proxy_pass http://${BASELINER_UI_UPSTREAM};
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ~^(.+)\.${BASELINER_UI_DOMAIN}$;
+
+    ssl_certificate     ${SSL_CERT_PATH};
+    ssl_certificate_key ${SSL_KEY_PATH};
+    ${HSTS_HEADER}
+
+    client_max_body_size 10m;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 120s;
+    proxy_send_timeout 120s;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        proxy_pass http://${BASELINER_TENANT_UPSTREAM};
     }
 }
 
@@ -138,7 +186,7 @@ server {
     }
 
     location / {
-        proxy_pass http://api:8000;
+        proxy_pass http://${BASELINER_API_UPSTREAM};
     }
 }
 
@@ -170,6 +218,6 @@ server {
     }
 
     location / {
-        proxy_pass http://keycloak:8080;
+        proxy_pass http://${KEYCLOAK_UPSTREAM};
     }
 }

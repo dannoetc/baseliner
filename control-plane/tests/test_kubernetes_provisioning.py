@@ -1,0 +1,70 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from baseliner_control_plane.provisioning import ProvisioningExecutor
+
+
+def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> None:
+    kubectl_capture = tmp_path / "kubectl.stdin"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text('#!/usr/bin/env bash\ncat > "$KUBECTL_CAPTURE_FILE"\necho applied\n')
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("CONTROL_K8S_NAMESPACE_PREFIX", "tenant")
+    monkeypatch.setenv("CONTROL_K8S_INGRESS_CLASS", "nginx")
+    monkeypatch.setenv("CONTROL_K8S_UI_IMAGE", "ghcr.io/dannoetc/baseliner-ui:main")
+    monkeypatch.setenv("CONTROL_K8S_API_HOST_PREFIX", "api")
+    monkeypatch.setenv("CONTROL_K8S_ROUTE_ROOT_TO_API", "false")
+    monkeypatch.setenv("KUBECTL_CAPTURE_FILE", str(kubectl_capture))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="acme", base_url="https://acme.baseliner.online", dry_run=False
+    )
+
+    assert result.ok is True
+    assert "applied" in result.output
+    rendered = kubectl_capture.read_text()
+    assert '"kind": "Namespace"' in rendered
+    assert '"name": "tenant-acme"' in rendered
+    assert '"name": "baseliner-acme-ui"' in rendered
+
+    docs = [json.loads(doc) for doc in rendered.strip().split("\n---\n")]
+    ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
+    rules = {rule["host"]: rule["http"]["paths"] for rule in ingress["spec"]["rules"]}
+
+    api_paths = rules["api.acme.baseliner.online"]
+    assert any(path["path"] == "/" for path in api_paths)
+    assert any(
+        path["path"] == "/" and path["backend"]["service"]["name"] == "baseliner-acme-api"
+        for path in api_paths
+    )
+
+    tenant_paths = rules["acme.baseliner.online"]
+    assert any(
+        path["path"] == "/" and path["backend"]["service"]["name"] == "baseliner-acme-ui"
+        for path in tenant_paths
+    )
+    assert any(
+        path["path"] == "/api" and path["backend"]["service"]["name"] == "baseliner-acme-api"
+        for path in tenant_paths
+    )
+
+
+def test_kubernetes_backend_requires_database_template(monkeypatch) -> None:
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.delenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", raising=False)
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="acme", base_url="https://acme.baseliner.online", dry_run=False
+    )
+
+    assert result.ok is False
+    assert result.error is not None
+    assert "CONTROL_K8S_DATABASE_URL_TEMPLATE" in result.error

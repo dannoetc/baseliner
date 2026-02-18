@@ -1,0 +1,16 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: baseliner-control-plane
+spec:
+  rules:
+  - host: control.example.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: baseliner-control-plane
+            port:
+              number: 8100

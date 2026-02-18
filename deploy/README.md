@@ -10,30 +10,37 @@
 - Docker access on the target host (docker compose v2).
 
 ## Deploying
-- Deploy main branch images:
+- Deploy standalone mode (legacy shared API + UI):
   ```bash
-  IMAGE_TAG=main ./deploy_baseliner.sh
+  IMAGE_TAG=main ./deploy_baseliner.sh --mode standalone
+  ```
+- Deploy control-plane mode (control-plane + control-ui; no shared API):
+  ```bash
+  IMAGE_TAG=main ./deploy_baseliner.sh --mode control-plane
   ```
 - Deploy a pinned image tag (e.g., a git SHA build):
   ```bash
-  IMAGE_TAG=sha-xxxxxxx ./deploy_baseliner.sh
+  IMAGE_TAG=sha-xxxxxxx ./deploy_baseliner.sh --mode standalone
   ```
 - Roll back to a prior pinned tag:
   ```bash
-  IMAGE_TAG=sha-previous ./deploy_baseliner.sh
+  IMAGE_TAG=sha-previous ./deploy_baseliner.sh --mode standalone
   ```
 
 ## Checking status and logs
 - Service status:
   ```bash
-  ./deploy_baseliner.sh --status
+  ./deploy_baseliner.sh --mode standalone --status
   ```
-- Tail logs (default service is `api`):
+- Tail logs:
   ```bash
-  ./deploy_baseliner.sh --logs [service]
+  ./deploy_baseliner.sh --mode control-plane --logs [service]
   ```
 
-The deploy script runs database migrations and then polls `http://127.0.0.1:8000/readyz` for up to 60 seconds, failing the deploy (and printing the last 50 lines of API logs) if readiness is not achieved.
+Readiness behavior by mode:
+
+- `standalone`: runs API migrations and checks `http://127.0.0.1:8000/readyz`
+- `control-plane`: runs control-plane migrations and checks `http://127.0.0.1:8100/readyz`
 
 ## Backups
 

@@ -7,57 +7,90 @@ DOCKER_CONFIG="${DOCKER_CONFIG:-${ROOT_DIR}/.docker}"
 
 mkdir -p "${DOCKER_CONFIG}"
 IMAGE_TAG="${IMAGE_TAG:-main}"
+MODE="${DEPLOY_MODE:-standalone}"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
   echo "[ERROR] Missing required env file at ${ENV_FILE}." >&2
   exit 1
 fi
 
-COMPOSE_FILES=(
-  -f "${ROOT_DIR}/docker-compose.yml"
-  -f "${ROOT_DIR}/docker-compose.deploy.yml"
-  -f "${ROOT_DIR}/docker-compose.nginx-certbot.yml"
-)
+# ===== argument parsing =====
+CLEAN_ONLY=0
+REBUILD=0
+WIPE_VOLUMES=0
+STATUS_ONLY=0
+LOGS_ONLY=0
+LOG_SERVICE=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mode)
+      MODE="${2:-}"
+      shift 2
+      ;;
+    --mode=*)
+      MODE="${1#*=}"
+      shift
+      ;;
+    --clean-only) CLEAN_ONLY=1; shift ;;
+    --rebuild) REBUILD=1; shift ;;
+    --wipe-volumes) WIPE_VOLUMES=1; shift ;;
+    --status) STATUS_ONLY=1; shift ;;
+    --logs)
+      LOGS_ONLY=1
+      LOG_SERVICE="${2:-}"
+      if [[ -n "${LOG_SERVICE}" && "${LOG_SERVICE}" != --* ]]; then
+        shift 2
+      else
+        shift
+      fi
+      ;;
+    *)
+      echo "[ERROR] Unknown argument: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "${MODE}" != "standalone" && "${MODE}" != "control-plane" ]]; then
+  echo "[ERROR] Unsupported mode '${MODE}'. Use --mode standalone|control-plane" >&2
+  exit 1
+fi
+
+COMPOSE_FILES=(-f "${ROOT_DIR}/docker-compose.yml" -f "${ROOT_DIR}/docker-compose.deploy.yml")
+if [[ "${MODE}" == "standalone" ]]; then
+  COMPOSE_FILES+=(-f "${ROOT_DIR}/docker-compose.nginx-certbot.yml")
+else
+  COMPOSE_FILES+=(
+    -f "${ROOT_DIR}/docker-compose.control-plane.yml"
+    -f "${ROOT_DIR}/docker-compose.nginx-certbot.yml"
+    -f "${ROOT_DIR}/docker-compose.nginx-certbot.control-plane.yml"
+  )
+fi
 
 compose() {
   DOCKER_CONFIG="${DOCKER_CONFIG}" docker compose --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "$@"
 }
 
-# ===== small helpers / existing behavior for status/logs =====
-if [[ ${1-} == "--status" ]]; then
+# ===== small helpers =====
+default_log_service() {
+  if [[ "${MODE}" == "control-plane" ]]; then
+    echo "control-plane"
+  else
+    echo "api"
+  fi
+}
+
+if [[ "${STATUS_ONLY}" -eq 1 ]]; then
   compose ps
   exit 0
 fi
 
-if [[ ${1-} == "--logs" ]]; then
-  SERVICE="${2:-api}"
+if [[ "${LOGS_ONLY}" -eq 1 ]]; then
+  SERVICE="${LOG_SERVICE:-$(default_log_service)}"
   compose logs --tail 200 -f "${SERVICE}"
   exit 0
 fi
 
-# ===== new: argument parsing for clean / rebuild =====
-CLEAN_ONLY=0
-REBUILD=0
-WIPE_VOLUMES=0
-
-# Support combined flags, e.g. ./deploy_baseliner.sh --rebuild --wipe-volumes
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --clean-only) CLEAN_ONLY=1; shift ;;
-    --rebuild)    REBUILD=1; shift ;;
-    --wipe-volumes) WIPE_VOLUMES=1; shift ;;
-    --status|--logs)
-      # handled above; break so we don't consume them
-      break
-      ;;
-    *) 
-      # unknown/positional; break so main flow can proceed
-      break
-      ;;
-  esac
-done
-
-# ===== new functions for cleaning / rebuilding =====
 clean_images() {
   echo "[INFO] Stopping and removing compose-managed containers and images."
   if [[ "${WIPE_VOLUMES}" -eq 1 ]]; then
@@ -86,75 +119,106 @@ rebuild_images() {
   echo "[OK] Build complete."
 }
 
-# If user just wanted to clean, do it and exit
 if [[ "${CLEAN_ONLY}" -eq 1 && "${REBUILD}" -eq 0 ]]; then
   clean_images
   exit 0
 fi
 
-# If rebuild requested, perform it (and then proceed to start/migrate/readiness below)
 if [[ "${REBUILD}" -eq 1 ]]; then
   rebuild_images
 fi
 
-# ===== existing script flow (pull/start/migrate/readiness) =====
-pull_core_images() {
-  echo "[INFO] Pulling application images (IMAGE_TAG=${IMAGE_TAG})."
-  compose pull api ui keycloak certbot db
+pull_images_for_mode() {
+  echo "[INFO] Pulling images for mode=${MODE} (IMAGE_TAG=${IMAGE_TAG})."
+  if [[ "${MODE}" == "control-plane" ]]; then
+    compose pull --ignore-pull-failures db control-plane control-ui certbot nginx
+  else
+    compose pull --ignore-pull-failures api ui keycloak certbot db nginx
+  fi
 }
 
-pull_nginx_image() {
-  if ! compose pull nginx; then
-    echo "[WARN] Failed to pull baseliner-nginx image; building locally instead."
-    compose build nginx
+build_images_for_mode() {
+  echo "[INFO] Building local images for mode=${MODE}."
+  if [[ "${MODE}" == "control-plane" ]]; then
+    compose build control-plane control-ui nginx
+  else
+    compose build api ui nginx
   fi
 }
 
 run_migrations() {
-  echo "[INFO] Running database migrations."
-  compose exec -T api bash -lc "cd /app/server && alembic upgrade head"
+  if [[ "${MODE}" == "control-plane" ]]; then
+    echo "[INFO] Running control-plane migrations."
+    compose exec -T control-plane bash -lc "cd /app/control-plane && alembic -c alembic.ini upgrade head"
+  else
+    echo "[INFO] Running API migrations."
+    compose exec -T api bash -lc "cd /app/server && alembic upgrade head"
+  fi
 }
 
 wait_for_readiness() {
-  echo "[INFO] Waiting for API readiness (timeout: 60s)."
+  echo "[INFO] Waiting for readiness (mode=${MODE}, timeout: 60s)."
   local deadline=$((SECONDS + 60))
 
   while (( SECONDS < deadline )); do
-    if compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read()" >/dev/null 2>&1; then
-      echo "[OK] API is ready."
-      return 0
+    if [[ "${MODE}" == "control-plane" ]]; then
+      if compose exec -T control-plane python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/readyz', timeout=2).read()" >/dev/null 2>&1; then
+        echo "[OK] Control-plane is ready."
+        return 0
+      fi
+    else
+      if compose exec -T api python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read()" >/dev/null 2>&1; then
+        echo "[OK] API is ready."
+        return 0
+      fi
     fi
     sleep 2
   done
 
-  echo "[ERROR] API failed readiness check within 60s." >&2
-  echo "[INFO] Recent api logs (last 50 lines):"
-  compose logs --tail 50 api || true
+  echo "[ERROR] readiness check failed within 60s." >&2
+  if [[ "${MODE}" == "control-plane" ]]; then
+    echo "[INFO] Recent control-plane logs (last 50 lines):"
+    compose logs --tail 50 control-plane || true
+  else
+    echo "[INFO] Recent api logs (last 50 lines):"
+    compose logs --tail 50 api || true
+  fi
   return 1
 }
 
 print_summary() {
   echo "[SUMMARY] Deployment artifacts"
+  echo "  MODE=${MODE}"
   echo "  IMAGE_TAG=${IMAGE_TAG}"
   echo "  GIT_SHA=${GIT_SHA}"
 
   echo "[SUMMARY] Container status"
   compose ps
 
-  echo "[SUMMARY] API /readyz"
-  if READYZ_OUTPUT=$(compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())" 2>/dev/null); then
-    echo "  readyz: OK"
-    echo "  payload: ${READYZ_OUTPUT}"
+  if [[ "${MODE}" == "control-plane" ]]; then
+    echo "[SUMMARY] Control-plane /readyz"
+    if READYZ_OUTPUT=$(compose exec -T control-plane python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8100/readyz', timeout=2).read().decode())" 2>/dev/null); then
+      echo "  readyz: OK"
+      echo "  payload: ${READYZ_OUTPUT}"
+    else
+      echo "  readyz: FAILED"
+    fi
   else
-    echo "  readyz: FAILED"
+    echo "[SUMMARY] API /readyz"
+    if READYZ_OUTPUT=$(compose exec -T api python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=2).read().decode())" 2>/dev/null); then
+      echo "  readyz: OK"
+      echo "  payload: ${READYZ_OUTPUT}"
+    else
+      echo "  readyz: FAILED"
+    fi
   fi
 }
 
-# If we did a rebuild earlier we already built; otherwise pull as before
 if [[ "${REBUILD}" -eq 0 ]]; then
   echo "[STEP] Pulling images."
-  pull_core_images
-  pull_nginx_image
+  pull_images_for_mode
+  echo "[STEP] Building mode images."
+  build_images_for_mode
 else
   echo "[STEP] Using images built by --rebuild."
 fi
