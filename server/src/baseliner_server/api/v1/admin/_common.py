@@ -22,6 +22,7 @@ from baseliner_server.db.models import (
     PolicyAssignment,
     Tenant,
 )
+from baseliner_server.services.policy_cache import policy_snapshot_cache
 
 
 def _status(v: Any) -> str | None:
@@ -213,9 +214,105 @@ def _invalidate_device_policies(db: Session, device_ids: list[uuid.UUID]) -> Non
     """Mark devices' effective policies as invalidated (stale), so they recalculate on next fetch."""
     if not device_ids:
         return
+    devices = db.execute(select(Device.id, Device.tenant_id).where(Device.id.in_(device_ids))).all()
     now = datetime.now(timezone.utc)
     db.execute(update(Device).where(Device.id.in_(device_ids)).values(policy_invalidated_at=now))
     db.commit()
+    policy_snapshot_cache.invalidate_devices([(row.tenant_id, row.id) for row in devices])
+
+
+def _device_ids_for_policies(
+    db: Session, *, tenant_id: uuid.UUID | None, policy_ids: list[uuid.UUID]
+) -> list[uuid.UUID]:
+    if not policy_ids:
+        return []
+    assignment_stmt = select(PolicyAssignment).where(
+        PolicyAssignment.policy_id.in_(policy_ids),
+        PolicyAssignment.active.is_(True),
+    )
+    if tenant_id is not None:
+        assignment_stmt = assignment_stmt.where(PolicyAssignment.tenant_id == tenant_id)
+
+    assignments = db.scalars(assignment_stmt).all()
+    device_ids: set[uuid.UUID] = set()
+    group_ids: list[uuid.UUID] = []
+    for assignment in assignments:
+        if assignment.device_id is not None:
+            device_ids.add(assignment.device_id)
+        if assignment.group_id is not None:
+            group_ids.append(assignment.group_id)
+
+    if group_ids:
+        membership_stmt = select(DeviceGroupMembership.device_id).where(
+            DeviceGroupMembership.group_id.in_(group_ids),
+            DeviceGroupMembership.matched.is_(True),
+        )
+        if tenant_id is not None:
+            membership_stmt = membership_stmt.where(DeviceGroupMembership.tenant_id == tenant_id)
+        device_ids.update(db.scalars(membership_stmt).all())
+
+    return list(device_ids)
+
+
+def _invalidate_policies_for_script_item(
+    db: Session, *, script_item_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+) -> None:
+    script_id = str(script_item_id)
+    candidate_stmt = select(Policy).where(Policy.is_active.is_(True))
+    if tenant_id is not None:
+        candidate_stmt = candidate_stmt.where(Policy.tenant_id == tenant_id)
+    candidates = db.scalars(candidate_stmt).all()
+
+    policy_ids: list[uuid.UUID] = []
+    for policy in candidates:
+        resources = (policy.document or {}).get("resources") or []
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
+            for key in (
+                "pre_install_ref",
+                "post_install_ref",
+                "detect_ref",
+                "remediate_ref",
+                "uninstall_ref",
+            ):
+                ref = resource.get(key)
+                if isinstance(ref, dict) and str(ref.get("id") or "") == script_id:
+                    policy_ids.append(policy.id)
+                    break
+            else:
+                continue
+            break
+
+    _invalidate_device_policies(
+        db, _device_ids_for_policies(db, tenant_id=tenant_id, policy_ids=policy_ids)
+    )
+
+
+def _invalidate_policies_for_software_item(
+    db: Session, *, software_item_id: uuid.UUID, tenant_id: uuid.UUID | None = None
+) -> None:
+    target = str(software_item_id)
+    candidate_stmt = select(Policy).where(Policy.is_active.is_(True))
+    if tenant_id is not None:
+        candidate_stmt = candidate_stmt.where(Policy.tenant_id == tenant_id)
+    candidates = db.scalars(candidate_stmt).all()
+
+    policy_ids: list[uuid.UUID] = []
+    for policy in candidates:
+        resources = (policy.document or {}).get("resources") or []
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
+            if str(resource.get("type") or "").strip().lower() != "software.library_item":
+                continue
+            if str(resource.get("id") or "") == target:
+                policy_ids.append(policy.id)
+                break
+
+    _invalidate_device_policies(
+        db, _device_ids_for_policies(db, tenant_id=tenant_id, policy_ids=policy_ids)
+    )
 
 
 def _device_group_memberships(

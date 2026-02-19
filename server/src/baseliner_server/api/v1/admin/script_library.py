@@ -47,6 +47,8 @@ from baseliner_server.services.script_library import (
     script_sha256,
 )
 
+from ._common import _invalidate_policies_for_script_item
+
 router = APIRouter(tags=["admin"])
 
 
@@ -517,6 +519,7 @@ def publish_script_version(
     db.add(v)
     db.add(item)
     db.commit()
+    _invalidate_policies_for_script_item(db, script_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     db.refresh(v)
     return ScriptVersionPublishResponse(
@@ -544,6 +547,7 @@ def set_latest_script(
     item.sha256 = v.content_sha256
     db.add(item)
     db.commit()
+    _invalidate_policies_for_script_item(db, script_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     return ScriptLibraryItemResponse(item=_script_item_detail(item))
 
@@ -611,6 +615,7 @@ def deprecate_script(
     item.deprecated = True
     db.add(item)
     db.commit()
+    _invalidate_policies_for_script_item(db, script_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     return ScriptLibraryItemResponse(item=_script_item_detail(item))
 

@@ -64,6 +64,7 @@ from baseliner_server.services.script_library import validate_policy_script_libr
 from ._common import (
     _admin_scope_for_principal,
     _device_group_memberships,
+    _device_ids_for_policies,
     _get_device_group_or_404,
     _get_policy_or_404,
     _get_tenant_or_404,
@@ -833,6 +834,10 @@ def upsert_policy(
     )
 
     db.commit()
+    affected_device_ids = _device_ids_for_policies(
+        db, tenant_id=tenant.id, policy_ids=[uuid.UUID(policy_id)]
+    )
+    _invalidate_device_policies(db, affected_device_ids)
     return UpsertPolicyResponse(policy_id=policy_id, name=payload.name, is_active=payload.is_active)
 
 
