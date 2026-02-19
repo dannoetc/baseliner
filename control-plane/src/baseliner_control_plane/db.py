@@ -135,6 +135,27 @@ class CPInstancePlacement(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="assigned")
 
 
+class CPInstanceDatabase(Base):
+    __tablename__ = "cp_instance_databases"
+
+    instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    database_name: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    database_user: Mapped[str] = mapped_column(String(128), nullable=False)
+    database_host: Mapped[str] = mapped_column(String(256), nullable=False)
+    database_port: Mapped[int | None] = mapped_column(nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="unknown")
+    last_checked_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(nullable=True)
+    num_backends: Mapped[int | None] = mapped_column(nullable=True)
+    xact_commit: Mapped[int | None] = mapped_column(nullable=True)
+    xact_rollback: Mapped[int | None] = mapped_column(nullable=True)
+    blks_read: Mapped[int | None] = mapped_column(nullable=True)
+    blks_hit: Mapped[int | None] = mapped_column(nullable=True)
+    deadlocks: Mapped[int | None] = mapped_column(nullable=True)
+    stats_reset: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+
 class CPNodeCapacitySnapshot(Base):
     __tablename__ = "cp_node_capacity_snapshots"
 

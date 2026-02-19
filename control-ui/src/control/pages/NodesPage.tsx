@@ -42,7 +42,13 @@ export default function NodesPage() {
   const [formMaxInstances, setFormMaxInstances] = useState('50')
   const [slug, setSlug] = useState('')
   const [customer, setCustomer] = useState('')
+  const [provisionEnvironment, setProvisionEnvironment] = useState('prod')
   const [provisionRegion, setProvisionRegion] = useState('us-west-sea')
+  const [provisionChannel, setProvisionChannel] = useState<'stable' | 'beta'>('stable')
+  const [provisionProfile, setProvisionProfile] = useState('standard')
+  const [apiImageOverride, setApiImageOverride] = useState('')
+  const [uiImageOverride, setUiImageOverride] = useState('')
+  const [approvalRef, setApprovalRef] = useState('')
   const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState(true)
   const [liveConfirmSlug, setLiveConfirmSlug] = useState('')
@@ -64,10 +70,30 @@ export default function NodesPage() {
     enabled: Boolean(selectedJobId),
     refetchInterval: 3000,
   })
+  const preflightQuery = useQuery({
+    queryKey: ['control', 'provision-preflight', provisionRegion, preferredNodeId],
+    queryFn: () =>
+      controlApi.getProvisionPreflight({
+        region: provisionRegion,
+        preferredNodeId: preferredNodeId ?? undefined,
+      }),
+    enabled: provisionOpen,
+    refetchInterval: 5000,
+  })
   const settingsQuery = useQuery({
     queryKey: ['control', 'settings'],
     queryFn: controlApi.getSettings,
   })
+  const selectedJobFromQuery = searchParams.get('job')
+  const jobs = jobsQuery.data?.items ?? []
+
+  useEffect(() => {
+    if (!selectedJobFromQuery) return
+    const exists = jobs.some((job) => job.id === selectedJobFromQuery)
+    if (exists && selectedJobId !== selectedJobFromQuery) {
+      setSelectedJobId(selectedJobFromQuery)
+    }
+  }, [jobs, selectedJobFromQuery, selectedJobId])
 
   const refresh = async () => {
     await Promise.all([
@@ -121,9 +147,13 @@ export default function NodesPage() {
     const job = await controlApi.provisionInstance({
       slug,
       customer,
-      environment: 'prod',
+      environment: provisionEnvironment,
       region: provisionRegion,
-      channel: 'stable',
+      channel: provisionChannel,
+      profile: provisionProfile,
+      apiImageOverride: apiImageOverride.trim() || undefined,
+      uiImageOverride: uiImageOverride.trim() || undefined,
+      approvalRef: approvalRef.trim() || undefined,
       preferredNodeId: preferredNodeId ?? undefined,
       dryRun,
     })
@@ -135,6 +165,12 @@ export default function NodesPage() {
     provisionModal.close()
     setSlug('')
     setCustomer('')
+    setProvisionEnvironment('prod')
+    setProvisionChannel('stable')
+    setProvisionProfile('standard')
+    setApiImageOverride('')
+    setUiImageOverride('')
+    setApprovalRef('')
     setPreferredNodeId(null)
     setDryRun(true)
     setLiveConfirmSlug('')
@@ -145,7 +181,6 @@ export default function NodesPage() {
   if (nodesQuery.isError || jobsQuery.isError) return <ErrorState message="Unable to load node control data." />
 
   const nodes = nodesQuery.data ?? []
-  const jobs = jobsQuery.data?.items ?? []
   const regionOptions = Array.from(
     new Set([
       'us-west-sea',
@@ -156,15 +191,6 @@ export default function NodesPage() {
       'eu-west',
     ])
   ).filter((item) => item.length > 0)
-  const selectedJobFromQuery = searchParams.get('job')
-
-  useEffect(() => {
-    if (!selectedJobFromQuery) return
-    const exists = jobs.some((job) => job.id === selectedJobFromQuery)
-    if (exists && selectedJobId !== selectedJobFromQuery) {
-      setSelectedJobId(selectedJobFromQuery)
-    }
-  }, [jobs, selectedJobFromQuery, selectedJobId])
 
   return (
     <Stack gap="md">
@@ -270,6 +296,7 @@ export default function NodesPage() {
                 <Table.Th>Job</Table.Th>
                 <Table.Th>Slug</Table.Th>
                 <Table.Th>Status</Table.Th>
+                <Table.Th>Profile</Table.Th>
                 <Table.Th>Node</Table.Th>
                 <Table.Th>Instance</Table.Th>
                 <Table.Th>Created</Table.Th>
@@ -286,6 +313,7 @@ export default function NodesPage() {
                       {job.status}
                     </Badge>
                   </Table.Td>
+                  <Table.Td>{job.profile}</Table.Td>
                   <Table.Td>{job.nodeId ?? '-'}</Table.Td>
                   <Table.Td>{job.instanceId ?? '-'}</Table.Td>
                   <Table.Td>{new Date(job.createdAt).toLocaleString()}</Table.Td>
@@ -394,10 +422,53 @@ export default function NodesPage() {
             required
           />
           <Select
+            label="Environment"
+            data={[
+              { value: 'prod', label: 'prod' },
+              { value: 'staging', label: 'staging' },
+              { value: 'dev', label: 'dev' },
+            ]}
+            value={provisionEnvironment}
+            onChange={(value) => setProvisionEnvironment(value ?? 'prod')}
+          />
+          <Select
             label="Region"
             data={regionOptions}
             value={provisionRegion}
             onChange={(value) => setProvisionRegion(value ?? 'us-west-sea')}
+          />
+          <Select
+            label="Channel"
+            data={[
+              { value: 'stable', label: 'stable' },
+              { value: 'beta', label: 'beta' },
+            ]}
+            value={provisionChannel}
+            onChange={(value) =>
+              setProvisionChannel((value as 'stable' | 'beta' | null) ?? 'stable')
+            }
+          />
+          <Select
+            label="Provisioning profile"
+            data={[
+              { value: 'standard', label: 'standard - balanced default' },
+              { value: 'high-memory', label: 'high-memory - larger memory limits' },
+              { value: 'high-throughput', label: 'high-throughput - extra replicas' },
+            ]}
+            value={provisionProfile}
+            onChange={(value) => setProvisionProfile(value ?? 'standard')}
+          />
+          <TextInput
+            label="API image override (optional)"
+            placeholder="ghcr.io/dannoetc/baseliner-api:tenant-v2"
+            value={apiImageOverride}
+            onChange={(event) => setApiImageOverride(event.currentTarget.value)}
+          />
+          <TextInput
+            label="UI image override (optional)"
+            placeholder="ghcr.io/dannoetc/baseliner-ui:tenant-v2"
+            value={uiImageOverride}
+            onChange={(event) => setUiImageOverride(event.currentTarget.value)}
           />
           <Select
             label="Preferred node"
@@ -409,6 +480,22 @@ export default function NodesPage() {
             onChange={setPreferredNodeId}
             clearable
           />
+          {preflightQuery.isLoading ? (
+            <Alert color="blue" variant="light">
+              Checking scheduler capacity...
+            </Alert>
+          ) : preflightQuery.data ? (
+            <Alert color={preflightQuery.data.schedulable ? 'green' : 'red'} variant="light">
+              {preflightQuery.data.schedulable
+                ? `Schedulable: selected node ${preflightQuery.data.selectedNodeId}`
+                : 'No schedulable target for current region/preferences.'}
+              {preflightQuery.data.reasons.length > 0 ? (
+                <Text size="xs" mt={6}>
+                  {preflightQuery.data.reasons.join(' | ')}
+                </Text>
+              ) : null}
+            </Alert>
+          ) : null}
           <Checkbox
             label="Dry run (do not create live tenant resources)"
             checked={dryRun}
@@ -425,6 +512,12 @@ export default function NodesPage() {
                 onChange={(event) => setLiveConfirmSlug(event.currentTarget.value)}
                 placeholder={slug || 'tenant-slug'}
               />
+              <TextInput
+                label="Approval reference (required for live runs)"
+                placeholder="CAB-2026-0218-01"
+                value={approvalRef}
+                onChange={(event) => setApprovalRef(event.currentTarget.value)}
+              />
             </Stack>
           ) : null}
           <Text size="xs" c="dimmed">
@@ -439,7 +532,9 @@ export default function NodesPage() {
               disabled={
                 !slug.trim() ||
                 !customer.trim() ||
-                (!dryRun && liveConfirmSlug.trim() !== slug.trim())
+                !preflightQuery.data?.schedulable ||
+                (!dryRun &&
+                  (liveConfirmSlug.trim() !== slug.trim() || approvalRef.trim().length === 0))
               }
             >
               Start

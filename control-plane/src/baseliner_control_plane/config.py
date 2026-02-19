@@ -18,6 +18,9 @@ class Settings:
     placement_headroom_slots: int
     node_stale_heartbeat_seconds: int
     seed_fixtures: bool
+    provision_async_enabled: bool
+    provision_running_timeout_seconds: int
+    provision_reaper_interval_seconds: int
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -49,4 +52,11 @@ def load_settings() -> Settings:
             30, int(os.getenv("CONTROL_NODE_STALE_HEARTBEAT_SECONDS", "300") or "300")
         ),
         seed_fixtures=_as_bool(os.getenv("CONTROL_SEED_FIXTURES", "false")),
+        provision_async_enabled=_as_bool(os.getenv("CONTROL_PROVISION_ASYNC_ENABLED", "true")),
+        provision_running_timeout_seconds=max(
+            60, int(os.getenv("CONTROL_PROVISION_RUNNING_TIMEOUT_SECONDS", "1800") or "1800")
+        ),
+        provision_reaper_interval_seconds=max(
+            1, int(os.getenv("CONTROL_PROVISION_REAPER_INTERVAL_SECONDS", "10") or "10")
+        ),
     )

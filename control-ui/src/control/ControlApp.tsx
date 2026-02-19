@@ -12,6 +12,7 @@ import AuditPage from './pages/AuditPage'
 import UsersPage from './pages/UsersPage'
 import SettingsPage from './pages/SettingsPage'
 import NodesPage from './pages/NodesPage'
+import DatabasePage from './pages/DatabasePage'
 
 export default function ControlApp() {
   return (
@@ -29,6 +30,7 @@ export default function ControlApp() {
         <Route path="audit" element={<AuditPage />} />
         <Route path="users" element={<UsersPage />} />
         <Route path="nodes" element={<NodesPage />} />
+        <Route path="database" element={<DatabasePage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -13,6 +13,37 @@ export type DashboardMetrics = {
   syncFailures24h: number
 }
 
+export type DatabaseOverview = {
+  totalDatabases: number
+  healthyDatabases: number
+  degradedDatabases: number
+  offlineDatabases: number
+  unknownDatabases: number
+  totalSizeBytes: number
+  checkedAt: string
+}
+
+export type InstanceDatabaseStats = {
+  instanceId: string
+  slug: string
+  databaseName: string
+  databaseUser: string
+  databaseHost: string
+  databasePort?: number | null
+  status: 'healthy' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt?: string | null
+  lastError?: string | null
+  sizeBytes?: number | null
+  numBackends?: number | null
+  xactCommit?: number | null
+  xactRollback?: number | null
+  blksRead?: number | null
+  blksHit?: number | null
+  deadlocks?: number | null
+  statsReset?: string | null
+  cacheHitRatio?: number | null
+}
+
 export type AlertItem = {
   id: string
   severity: 'info' | 'warning' | 'critical'
@@ -181,6 +212,7 @@ export type InstancePlacement = {
 export type ProvisioningJob = {
   id: string
   slug: string
+  profile: string
   status: 'pending' | 'running' | 'failed' | 'succeeded'
   createdAt: string
   startedAt?: string | null
@@ -201,6 +233,26 @@ export type ProvisioningJobStep = {
   status: 'running' | 'ok' | 'error'
   message: string
   timestamp: string
+}
+
+export type ProvisionPreflightNode = {
+  id: string
+  name: string
+  region: string
+  status: NodeStatus
+  currentInstances: number
+  maxInstances: number
+  schedulable: boolean
+  reason?: string | null
+}
+
+export type ProvisionPreflightResult = {
+  region: string
+  preferredNodeId?: string | null
+  selectedNodeId?: string | null
+  schedulable: boolean
+  reasons: string[]
+  nodes: ProvisionPreflightNode[]
 }
 
 const CONTROL_API_BASE_URL =
@@ -436,6 +488,47 @@ const mockRolloutConfig: RolloutConfig = {
   updatedAt: new Date().toISOString(),
 }
 
+const mockDatabaseOverview: DatabaseOverview = {
+  totalDatabases: 3,
+  healthyDatabases: 2,
+  degradedDatabases: 1,
+  offlineDatabases: 0,
+  unknownDatabases: 0,
+  totalSizeBytes: 3_200_000_000,
+  checkedAt: new Date().toISOString(),
+}
+
+const mockDatabaseInstances: InstanceDatabaseStats[] = [
+  {
+    instanceId: 'inst-001',
+    slug: 'northwind',
+    databaseName: 'baseliner_northwind',
+    databaseUser: 'baseliner',
+    databaseHost: 'postgres.db.svc.cluster.local',
+    databasePort: 5432,
+    status: 'healthy',
+    lastCheckedAt: new Date().toISOString(),
+    lastError: null,
+    sizeBytes: 980_000_000,
+    numBackends: 4,
+    cacheHitRatio: 0.97,
+  },
+  {
+    instanceId: 'inst-002',
+    slug: 'fabrikam',
+    databaseName: 'baseliner_fabrikam',
+    databaseUser: 'baseliner',
+    databaseHost: 'postgres.db.svc.cluster.local',
+    databasePort: 5432,
+    status: 'degraded',
+    lastCheckedAt: new Date().toISOString(),
+    lastError: 'high rollback rate',
+    sizeBytes: 1_450_000_000,
+    numBackends: 8,
+    cacheHitRatio: 0.89,
+  },
+]
+
 const mockNodes: NodeSummary[] = [
   {
     id: 'node-001',
@@ -473,6 +566,20 @@ export const controlApi = {
       }
     }
     return requestJson('/dashboard/metrics')
+  },
+
+  async getDashboardDatabase(refresh = true): Promise<DatabaseOverview> {
+    if (!CONTROL_API_ENABLED) {
+      return mockDatabaseOverview
+    }
+    return requestJson(`/dashboard/database?refresh=${refresh ? 'true' : 'false'}`)
+  },
+
+  async getDatabaseInstances(refresh = true): Promise<InstanceDatabaseStats[]> {
+    if (!CONTROL_API_ENABLED) {
+      return mockDatabaseInstances
+    }
+    return requestJson(`/database/instances?refresh=${refresh ? 'true' : 'false'}`)
   },
 
   async getDashboardAlerts(): Promise<AlertItem[]> {
@@ -828,6 +935,10 @@ export const controlApi = {
     environment: string
     region: string
     channel?: FeedChannel
+    profile?: string
+    apiImageOverride?: string
+    uiImageOverride?: string
+    approvalRef?: string
     preferredNodeId?: string
     dryRun?: boolean
   }): Promise<ProvisioningJob> {
@@ -836,6 +947,8 @@ export const controlApi = {
       const job: ProvisioningJob = {
         id: `job-${Math.random().toString(16).slice(2, 10)}`,
         slug: payload.slug,
+        profile: payload.profile ?? 'standard',
+        // mock path: keep requested deployment knobs in returned job logs
         status: 'succeeded',
         createdAt: new Date().toISOString(),
         startedAt: new Date().toISOString(),
@@ -880,8 +993,51 @@ export const controlApi = {
       body: JSON.stringify({
         ...payload,
         channel: payload.channel ?? 'stable',
+        profile: payload.profile ?? 'standard',
+        apiImageOverride: payload.apiImageOverride?.trim() || undefined,
+        uiImageOverride: payload.uiImageOverride?.trim() || undefined,
+        approvalRef: payload.approvalRef?.trim() || undefined,
         dryRun: payload.dryRun ?? false,
       }),
+    })
+  },
+
+  async getProvisionPreflight(payload: {
+    region: string
+    preferredNodeId?: string
+  }): Promise<ProvisionPreflightResult> {
+    if (!CONTROL_API_ENABLED) {
+      const nodes = mockNodes.map((node) => {
+        const schedulable = node.status === 'active' && node.currentInstances < node.maxInstances
+        return {
+          id: node.id,
+          name: node.name,
+          region: node.region,
+          status: node.status,
+          currentInstances: node.currentInstances,
+          maxInstances: node.maxInstances,
+          schedulable,
+          reason: schedulable ? null : 'node unavailable or at capacity',
+        }
+      })
+      const selected = nodes.find(
+        (node) =>
+          node.schedulable &&
+          node.region === payload.region &&
+          (!payload.preferredNodeId || node.id === payload.preferredNodeId)
+      )
+      return {
+        region: payload.region,
+        preferredNodeId: payload.preferredNodeId ?? null,
+        selectedNodeId: selected?.id ?? null,
+        schedulable: Boolean(selected),
+        reasons: selected ? [] : ['no schedulable nodes matched the selected region/preferences'],
+        nodes,
+      }
+    }
+    return requestJson('/instances/preflight', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     })
   },
 

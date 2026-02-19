@@ -3,13 +3,31 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from baseliner_control_plane.provisioning import ProvisioningExecutor
+
+
+@pytest.fixture(autouse=True)
+def _disable_db_provision(monkeypatch) -> None:
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_PROVISION", "false")
 
 
 def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> None:
     kubectl_capture = tmp_path / "kubectl.stdin"
     kubectl_script = tmp_path / "kubectl"
-    kubectl_script.write_text('#!/usr/bin/env bash\ncat > "$KUBECTL_CAPTURE_FILE"\necho applied\n')
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        '  cat > "$KUBECTL_CAPTURE_FILE"\n'
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
     kubectl_script.chmod(0o755)
 
     monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
@@ -38,7 +56,7 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
     ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
     rules = {rule["host"]: rule["http"]["paths"] for rule in ingress["spec"]["rules"]}
 
-    api_paths = rules["api.acme.baseliner.online"]
+    api_paths = rules["api-acme.baseliner.online"]
     assert any(path["path"] == "/" for path in api_paths)
     assert any(
         path["path"] == "/" and path["backend"]["service"]["name"] == "baseliner-acme-api"
@@ -97,7 +115,19 @@ def test_kubernetes_backend_destroy_deletes_namespace(monkeypatch, tmp_path: Pat
 def test_kubernetes_backend_uses_channel_specific_images(monkeypatch, tmp_path: Path) -> None:
     kubectl_capture = tmp_path / "kubectl.stdin"
     kubectl_script = tmp_path / "kubectl"
-    kubectl_script.write_text('#!/usr/bin/env bash\ncat > "$KUBECTL_CAPTURE_FILE"\necho applied\n')
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        '  cat > "$KUBECTL_CAPTURE_FILE"\n'
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
     kubectl_script.chmod(0o755)
 
     monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
@@ -146,3 +176,81 @@ def test_kubernetes_backend_dry_run_defaults_to_client(monkeypatch, tmp_path: Pa
 
     assert result.ok is True
     assert "--dry-run=client" in kubectl_args.read_text()
+
+
+def test_kubernetes_backend_verifies_rollout(monkeypatch, tmp_path: Path) -> None:
+    kubectl_args = tmp_path / "kubectl.args"
+    kubectl_capture = tmp_path / "kubectl.stdin"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo "$@" >> "$KUBECTL_ARGS_FILE"\n'
+        'if [ "$1" = "apply" ]; then\n'
+        '  cat > "$KUBECTL_CAPTURE_FILE"\n'
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("KUBECTL_ARGS_FILE", str(kubectl_args))
+    monkeypatch.setenv("KUBECTL_CAPTURE_FILE", str(kubectl_capture))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="verify-acme",
+        base_url="https://verify-acme.baseliner.online",
+        dry_run=False,
+        channel="stable",
+    )
+
+    assert result.ok is True
+    args = kubectl_args.read_text()
+    assert "rollout status deployment/baseliner-verify-acme-api" in args
+    assert "rollout status deployment/baseliner-verify-acme-ui" in args
+
+
+def test_kubernetes_backend_fails_when_rollout_fails(monkeypatch, tmp_path: Path) -> None:
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        "  cat >/dev/null\n"
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  if echo "$@" | grep -q "baseliner-failroll-ui"; then\n'
+        '    echo "ui rollout failed" >&2\n'
+        "    exit 1\n"
+        "  fi\n"
+        '  echo "api rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="failroll",
+        base_url="https://failroll.baseliner.online",
+        dry_run=False,
+        channel="stable",
+    )
+
+    assert result.ok is False
+    assert result.error is not None
+    assert "ui rollout failed" in result.error

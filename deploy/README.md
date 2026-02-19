@@ -5,6 +5,11 @@
   - `BASELINER_UI_DOMAIN`
   - `BASELINER_DOMAIN`
   - `CERTBOT_EMAIL`
+  - Optional Cloudflare DNS-01 mode:
+    - `CERTBOT_DNS_PROVIDER=cloudflare`
+    - `CERTBOT_WILDCARD_ENABLED=true`
+    - `CERTBOT_DNS_PROPAGATION_SECONDS=60`
+    - `CLOUDFLARE_API_TOKEN=<token with Zone:DNS Edit for baseliner.online>`
   - Secrets (e.g., `BASELINER_ADMIN_KEY`, `BASELINER_TOKEN_PEPPER`, database credentials)
   - Rate limiting (e.g., `RATE_LIMIT_BACKEND=redis`, `RATE_LIMIT_REDIS_URL=redis://redis:6379/0`)
 - Docker access on the target host (docker compose v2).

@@ -48,6 +48,14 @@ export default function DashboardPage() {
     queryKey: ['control', 'dashboard', 'alerts'],
     queryFn: controlApi.getDashboardAlerts,
   })
+  const databaseOverviewQuery = useQuery({
+    queryKey: ['control', 'dashboard', 'database-overview'],
+    queryFn: () => controlApi.getDashboardDatabase(true),
+  })
+  const databaseInstancesQuery = useQuery({
+    queryKey: ['control', 'dashboard', 'database-instances'],
+    queryFn: () => controlApi.getDatabaseInstances(false),
+  })
   const activityQuery = useQuery({
     queryKey: ['control', 'dashboard', 'activity'],
     queryFn: controlApi.getDashboardActivity,
@@ -69,6 +77,16 @@ export default function DashboardPage() {
     syncFailures24h: 0,
   }
   const alerts = alertsQuery.data ?? []
+  const databaseOverview = databaseOverviewQuery.data ?? {
+    totalDatabases: 0,
+    healthyDatabases: 0,
+    degradedDatabases: 0,
+    offlineDatabases: 0,
+    unknownDatabases: 0,
+    totalSizeBytes: 0,
+    checkedAt: new Date().toISOString(),
+  }
+  const databaseInstances = databaseInstancesQuery.data ?? []
   const activity = activityQuery.data ?? []
   const instances = instancesQuery.data?.items ?? []
   const latestStable = revisionsQuery.data?.[0]?.revision ?? 'unknown'
@@ -100,6 +118,8 @@ export default function DashboardPage() {
   if (
     metricsQuery.isLoading ||
     alertsQuery.isLoading ||
+    databaseOverviewQuery.isLoading ||
+    databaseInstancesQuery.isLoading ||
     activityQuery.isLoading ||
     instancesQuery.isLoading ||
     revisionsQuery.isLoading
@@ -110,6 +130,8 @@ export default function DashboardPage() {
   if (
     metricsQuery.isError ||
     alertsQuery.isError ||
+    databaseOverviewQuery.isError ||
+    databaseInstancesQuery.isError ||
     activityQuery.isError ||
     instancesQuery.isError ||
     revisionsQuery.isError
@@ -120,6 +142,8 @@ export default function DashboardPage() {
   if (
     !metricsQuery.data ||
     !alertsQuery.data ||
+    !databaseOverviewQuery.data ||
+    !databaseInstancesQuery.data ||
     !activityQuery.data ||
     !instancesQuery.data ||
     !revisionsQuery.data
@@ -138,6 +162,7 @@ export default function DashboardPage() {
           { label: 'Offline', value: metrics.offlineInstances },
           { label: 'Out-of-date', value: metrics.outOfDateFeed },
           { label: 'Sync failed (24h)', value: metrics.syncFailures24h },
+          { label: 'DB Healthy', value: databaseOverview.healthyDatabases },
         ]}
       />
 
@@ -251,6 +276,52 @@ export default function DashboardPage() {
               >
                 View Instances (Out-of-date)
               </Button>
+            </Stack>
+          </Card>
+
+          <Card padding="md">
+            <Stack gap="sm">
+              <Group justify="space-between">
+                <Text fw={600}>Databases</Text>
+                <Badge variant="light" color="gray">
+                  {new Date(databaseOverview.checkedAt).toLocaleTimeString()}
+                </Badge>
+              </Group>
+              <Stack gap={4}>
+                <Text size="sm">Total: {databaseOverview.totalDatabases}</Text>
+                <Text size="sm">Healthy: {databaseOverview.healthyDatabases}</Text>
+                <Text size="sm">Degraded: {databaseOverview.degradedDatabases}</Text>
+                <Text size="sm">Offline: {databaseOverview.offlineDatabases}</Text>
+              </Stack>
+              <Text size="xs" c="dimmed">
+                {(databaseOverview.totalSizeBytes / (1024 ** 3)).toFixed(2)} GiB total
+              </Text>
+              {databaseInstances.slice(0, 3).map((item) => (
+                <Group key={item.instanceId} justify="space-between" align="flex-start">
+                  <Stack gap={0}>
+                    <Text size="sm" fw={600}>
+                      {item.slug}
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      {item.databaseName}
+                    </Text>
+                  </Stack>
+                  <Badge
+                    color={
+                      item.status === 'healthy'
+                        ? 'green'
+                        : item.status === 'degraded'
+                          ? 'yellow'
+                          : item.status === 'offline'
+                            ? 'red'
+                            : 'gray'
+                    }
+                    variant="light"
+                  >
+                    {item.status}
+                  </Badge>
+                </Group>
+              ))}
             </Stack>
           </Card>
 

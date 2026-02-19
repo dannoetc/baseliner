@@ -14,11 +14,13 @@ from .models import (
     ApiTokenInfo,
     CreateRevisionPayload,
     DashboardMetrics,
+    DatabaseOverview,
     DeleteInstancePayload,
     DeleteInstanceResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
+    InstanceDatabaseStats,
     InstancePlacement,
     InviteUserPayload,
     MoveInstancePayload,
@@ -32,6 +34,8 @@ from .models import (
     ProvisioningJob,
     ProvisioningJobStep,
     ProvisionInstancePayload,
+    ProvisionPreflightPayload,
+    ProvisionPreflightResult,
     RegisterNodePayload,
     RevisionCreated,
     RolloutConfig,
@@ -64,6 +68,9 @@ def create_app() -> FastAPI:
         placement_headroom_slots=app.state.settings.placement_headroom_slots,
         node_stale_heartbeat_seconds=app.state.settings.node_stale_heartbeat_seconds,
         seed_fixtures=app.state.settings.seed_fixtures,
+        provision_async_enabled=app.state.settings.provision_async_enabled,
+        provision_running_timeout_seconds=app.state.settings.provision_running_timeout_seconds,
+        provision_reaper_interval_seconds=app.state.settings.provision_reaper_interval_seconds,
     )
 
     app.add_middleware(
@@ -89,6 +96,11 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+@app.on_event("shutdown")
+def shutdown_event() -> None:
+    app.state.cp_state.shutdown()
 
 
 @app.get("/healthz")
@@ -134,6 +146,28 @@ def dashboard_alerts(state: ControlPlaneState = Depends(_state_dep)) -> list[Ale
 )
 def dashboard_activity(state: ControlPlaneState = Depends(_state_dep)) -> list[ActivityItem]:
     return state.activities
+
+
+@app.get(
+    "/dashboard/database",
+    dependencies=[Depends(require_admin_key)],
+    response_model=DatabaseOverview,
+)
+def dashboard_database(
+    refresh: bool = True, state: ControlPlaneState = Depends(_state_dep)
+) -> DatabaseOverview:
+    return state.database_overview(refresh=refresh)
+
+
+@app.get(
+    "/database/instances",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[InstanceDatabaseStats],
+)
+def database_instances(
+    refresh: bool = True, state: ControlPlaneState = Depends(_state_dep)
+) -> list[InstanceDatabaseStats]:
+    return state.list_instance_databases(refresh=refresh)
 
 
 @app.get("/instances", dependencies=[Depends(require_admin_key)], response_model=PaginatedInstances)
@@ -220,6 +254,21 @@ def move_instance(
 
 
 @app.post(
+    "/instances/preflight",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisionPreflightResult,
+)
+def provision_preflight(
+    payload: ProvisionPreflightPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> ProvisionPreflightResult:
+    return state.provision_preflight(
+        region=payload.region,
+        preferred_node_id=payload.preferredNodeId,
+    )
+
+
+@app.post(
     "/instances/provision",
     dependencies=[Depends(require_admin_key)],
     response_model=ProvisioningJob,
@@ -229,16 +278,23 @@ def provision_instance(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> ProvisioningJob:
-    return state.provision_instance(
-        slug=payload.slug,
-        customer=payload.customer,
-        environment=payload.environment,
-        region=payload.region,
-        channel=payload.channel,
-        preferred_node_id=payload.preferredNodeId,
-        base_domain=settings.base_domain,
-        dry_run=payload.dryRun,
-    )
+    try:
+        return state.provision_instance(
+            slug=payload.slug,
+            customer=payload.customer,
+            environment=payload.environment,
+            region=payload.region,
+            channel=payload.channel,
+            profile=payload.profile,
+            api_image_override=payload.apiImageOverride,
+            ui_image_override=payload.uiImageOverride,
+            approval_ref=payload.approvalRef,
+            preferred_node_id=payload.preferredNodeId,
+            base_domain=settings.base_domain,
+            dry_run=payload.dryRun,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @app.post("/instances/{instance_id}/sync", dependencies=[Depends(require_admin_key)])
@@ -292,13 +348,16 @@ def get_node(node_id: str, state: ControlPlaneState = Depends(_state_dep)) -> No
 def register_node(
     payload: RegisterNodePayload, state: ControlPlaneState = Depends(_state_dep)
 ) -> NodeDetail:
-    return state.register_node(
-        name=payload.name,
-        address=payload.address,
-        region=payload.region,
-        max_instances=payload.maxInstances,
-        labels=payload.labels,
-    )
+    try:
+        return state.register_node(
+            name=payload.name,
+            address=payload.address,
+            region=payload.region,
+            max_instances=payload.maxInstances,
+            labels=payload.labels,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
 @app.post("/nodes/{node_id}/drain", dependencies=[Depends(require_admin_key)])

@@ -9,7 +9,12 @@ from pathlib import Path
 from re import sub
 from subprocess import CompletedProcess, run
 from tempfile import NamedTemporaryFile
+from time import sleep
 from typing import cast
+
+import psycopg
+from psycopg import sql
+from sqlalchemy.engine import make_url
 
 
 @dataclass(frozen=True)
@@ -19,6 +24,69 @@ class ProvisionResult:
     output: str
     error: str | None = None
     steps: list[dict[str, str]] | None = None
+    database: dict[str, str | int | None] | None = None
+
+
+@dataclass(frozen=True)
+class ProvisioningProfile:
+    name: str
+    description: str
+    api_replicas: int
+    ui_replicas: int
+    api_cpu_request: str
+    api_memory_request: str
+    api_cpu_limit: str
+    api_memory_limit: str
+    ui_cpu_request: str
+    ui_memory_request: str
+    ui_cpu_limit: str
+    ui_memory_limit: str
+
+
+PROVISIONING_PROFILES: dict[str, ProvisioningProfile] = {
+    "standard": ProvisioningProfile(
+        name="Standard",
+        description="Balanced footprint for default customer tenants.",
+        api_replicas=1,
+        ui_replicas=1,
+        api_cpu_request="250m",
+        api_memory_request="512Mi",
+        api_cpu_limit="750m",
+        api_memory_limit="1Gi",
+        ui_cpu_request="100m",
+        ui_memory_request="128Mi",
+        ui_cpu_limit="300m",
+        ui_memory_limit="256Mi",
+    ),
+    "high-memory": ProvisioningProfile(
+        name="High Memory",
+        description="Higher memory for large policy/device inventories.",
+        api_replicas=1,
+        ui_replicas=1,
+        api_cpu_request="500m",
+        api_memory_request="1Gi",
+        api_cpu_limit="1500m",
+        api_memory_limit="2Gi",
+        ui_cpu_request="150m",
+        ui_memory_request="256Mi",
+        ui_cpu_limit="500m",
+        ui_memory_limit="512Mi",
+    ),
+    "high-throughput": ProvisioningProfile(
+        name="High Throughput",
+        description="Scaled replicas for heavier concurrent traffic.",
+        api_replicas=2,
+        ui_replicas=2,
+        api_cpu_request="500m",
+        api_memory_request="768Mi",
+        api_cpu_limit="1500m",
+        api_memory_limit="1536Mi",
+        ui_cpu_request="150m",
+        ui_memory_request="256Mi",
+        ui_cpu_limit="500m",
+        ui_memory_limit="512Mi",
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -48,6 +116,14 @@ class ProvisioningExecutor:
     image_pull_secret_name: str | None
     api_host_prefix: str
     route_root_to_api: bool
+    verify_rollout_timeout_seconds: int
+    verify_endpoints: bool
+    verify_endpoint_retries: int
+    verify_endpoint_delay_seconds: int
+    database_admin_url: str | None
+    database_provision_enabled: bool
+    database_rollback_on_failure: bool
+    database_connect_timeout_seconds: int
 
     @classmethod
     def default(cls) -> "ProvisioningExecutor":
@@ -90,6 +166,35 @@ class ProvisioningExecutor:
                 os.getenv("CONTROL_K8S_ROUTE_ROOT_TO_API", "true").strip().lower()
                 in {"1", "true", "yes", "on"}
             ),
+            verify_rollout_timeout_seconds=max(
+                10, int(os.getenv("CONTROL_K8S_VERIFY_ROLLOUT_TIMEOUT_SECONDS", "180") or "180")
+            ),
+            verify_endpoints=(
+                os.getenv("CONTROL_K8S_VERIFY_ENDPOINTS", "false").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            verify_endpoint_retries=max(
+                1, int(os.getenv("CONTROL_K8S_VERIFY_ENDPOINT_RETRIES", "12") or "12")
+            ),
+            verify_endpoint_delay_seconds=max(
+                1, int(os.getenv("CONTROL_K8S_VERIFY_ENDPOINT_DELAY_SECONDS", "5") or "5")
+            ),
+            database_admin_url=(
+                os.getenv("CONTROL_K8S_DATABASE_ADMIN_URL")
+                or os.getenv("CONTROL_DATABASE_URL")
+                or None
+            ),
+            database_provision_enabled=(
+                os.getenv("CONTROL_K8S_DATABASE_PROVISION", "true").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            database_rollback_on_failure=(
+                os.getenv("CONTROL_K8S_DATABASE_ROLLBACK_ON_FAILURE", "true").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            database_connect_timeout_seconds=max(
+                2, int(os.getenv("CONTROL_K8S_DATABASE_CONNECT_TIMEOUT_SECONDS", "8") or "8")
+            ),
         )
 
     @staticmethod
@@ -110,6 +215,7 @@ class ProvisioningExecutor:
         base_url: str,
         dry_run: bool,
         channel: str,
+        profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
     ) -> ProvisionResult:
@@ -119,6 +225,7 @@ class ProvisioningExecutor:
                 base_url=base_url,
                 dry_run=dry_run,
                 channel=channel,
+                profile=profile,
                 api_image_override=api_image_override,
                 ui_image_override=ui_image_override,
             )
@@ -280,12 +387,13 @@ class ProvisioningExecutor:
         base_url: str,
         dry_run: bool,
         channel: str,
+        profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
     ) -> ProvisionResult:
         namespace = self._namespace_for_slug(slug)
         host = base_url.replace("https://", "").replace("http://", "").split("/", 1)[0]
-        api_host = f"{self.api_host_prefix}.{host}"
+        api_host = self._api_host_for_slug(slug=slug, tenant_host=host)
         api_image, ui_image = self._resolve_images_for_channel(
             channel=channel,
             api_image_override=api_image_override,
@@ -304,7 +412,8 @@ class ProvisioningExecutor:
                 (
                     "backend=kubernetes "
                     f"namespace={namespace} host={host} api_host={api_host} "
-                    f"channel={channel} api_image={api_image} ui_image={ui_image}"
+                    f"channel={channel} profile={profile} "
+                    f"api_image={api_image} ui_image={ui_image}"
                 ),
             )
         ]
@@ -325,16 +434,74 @@ class ProvisioningExecutor:
                 error="CONTROL_K8S_DATABASE_URL_TEMPLATE is required for kubernetes backend",
                 steps=steps,
             )
+        database_target = self._database_target_from_url(database_url)
+        if database_target is None:
+            steps.append(
+                self._step(
+                    "database_validate",
+                    "error",
+                    "database URL must include host and database name",
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=cmd,
+                output="",
+                error="invalid tenant DATABASE_URL target for provisioning",
+                steps=steps,
+            )
+
+        created_database = False
+        created_role = False
+        if dry_run:
+            steps.append(
+                self._step(
+                    "database_provision",
+                    "ok",
+                    (
+                        "dry-run: skipped database create "
+                        f"database={database_target['database_name']} user={database_target['database_user']}"
+                    ),
+                )
+            )
+        elif self.database_provision_enabled:
+            db_result = self._ensure_postgres_database(
+                tenant_database_url=database_url, database_target=database_target
+            )
+            created_database = db_result["created_database"]
+            created_role = db_result["created_role"]
+            steps.extend(db_result["steps"])
+            if not db_result["ok"]:
+                return ProvisionResult(
+                    ok=False,
+                    command=cmd,
+                    output="",
+                    error=db_result["error"],
+                    steps=steps,
+                    database=database_target,
+                )
+        else:
+            steps.append(
+                self._step(
+                    "database_provision",
+                    "ok",
+                    "database provisioning disabled (CONTROL_K8S_DATABASE_PROVISION=false)",
+                )
+            )
 
         rendered = self._render_k8s_manifests(
             namespace=namespace,
             host=host,
             api_host=api_host,
             slug=slug,
+            profile=profile,
             database_url=database_url,
             api_image=api_image,
             ui_image=ui_image,
         )
+        app_name = f"baseliner-{slug}"[:63].rstrip("-")
+        api_deployment_name = f"{app_name}-api"
+        ui_deployment_name = f"{app_name}-ui"
 
         env = os.environ.copy()
         temp_kubeconfig_path: str | None = None
@@ -368,27 +535,227 @@ class ProvisioningExecutor:
                 input=rendered,
                 env=env,
             )
+            output = (proc.stdout or "").strip()
+            if proc.returncode == 0:
+                steps.append(self._step("apply", "ok", "kubernetes resources applied"))
+                if not dry_run:
+                    verify = self._verify_kubernetes_release(
+                        namespace=namespace,
+                        api_deployment_name=api_deployment_name,
+                        ui_deployment_name=ui_deployment_name,
+                        host=host,
+                        api_host=api_host,
+                        env=env,
+                    )
+                    steps.extend(verify.steps or [])
+                    verify_output = (verify.output or "").strip()
+                    if verify_output:
+                        output = "\n".join([line for line in [output, verify_output] if line])
+                    if not verify.ok:
+                        if self.database_rollback_on_failure and created_database:
+                            rollback = self._rollback_postgres_database(
+                                tenant_database_url=database_url,
+                                database_target=database_target,
+                                drop_role=created_role,
+                            )
+                            steps.extend(rollback["steps"])
+                        return ProvisionResult(
+                            ok=False,
+                            command=verify.command,
+                            output=output,
+                            error=verify.error or "kubernetes post-apply verification failed",
+                            steps=steps,
+                            database=database_target,
+                        )
+                return ProvisionResult(
+                    ok=True,
+                    command=cmd,
+                    output=output,
+                    steps=steps,
+                    database=database_target,
+                )
+
+            error_blob = (proc.stderr or "").strip()
+            steps.append(
+                self._step(
+                    "apply",
+                    "error",
+                    error_blob or f"kubernetes apply failed with exit code {proc.returncode}",
+                )
+            )
+            if self.database_rollback_on_failure and created_database:
+                rollback = self._rollback_postgres_database(
+                    tenant_database_url=database_url,
+                    database_target=database_target,
+                    drop_role=created_role,
+                )
+                steps.extend(rollback["steps"])
+            return ProvisionResult(
+                ok=False,
+                command=cmd,
+                output=output,
+                error=error_blob or f"kubernetes apply failed with exit code {proc.returncode}",
+                steps=steps,
+                database=database_target,
+            )
         finally:
             if temp_kubeconfig_path:
                 Path(temp_kubeconfig_path).unlink(missing_ok=True)
-        output = (proc.stdout or "").strip()
-        if proc.returncode == 0:
-            steps.append(self._step("apply", "ok", "kubernetes resources applied"))
-            return ProvisionResult(ok=True, command=cmd, output=output, steps=steps)
 
-        error_blob = (proc.stderr or "").strip()
-        steps.append(
-            self._step(
-                "apply",
-                "error",
-                error_blob or f"kubernetes apply failed with exit code {proc.returncode}",
-            )
+    def _verify_kubernetes_release(  # noqa: PLR0913
+        self,
+        namespace: str,
+        api_deployment_name: str,
+        ui_deployment_name: str,
+        host: str,
+        api_host: str,
+        env: dict[str, str],
+    ) -> ProvisionResult:
+        steps: list[dict[str, str]] = []
+        output_lines: list[str] = []
+
+        steps.append(self._step("verify_rollout", "running", "waiting for api deployment rollout"))
+        api_rollout_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{api_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
+        api_rollout = run(
+            api_rollout_cmd,
+            cwd=str(self.workdir),
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
         )
+        if api_rollout.stdout.strip():
+            output_lines.append(api_rollout.stdout.strip())
+        if api_rollout.returncode != 0:
+            error_blob = (api_rollout.stderr or "").strip()
+            steps.append(
+                self._step(
+                    "verify_rollout",
+                    "error",
+                    error_blob or f"api rollout failed with exit code {api_rollout.returncode}",
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=api_rollout_cmd,
+                output="\n".join(output_lines),
+                error=error_blob or f"api rollout failed with exit code {api_rollout.returncode}",
+                steps=steps,
+            )
+
+        steps.append(self._step("verify_rollout", "ok", "api deployment is available"))
+        steps.append(self._step("verify_rollout", "running", "waiting for ui deployment rollout"))
+        ui_rollout_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{ui_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
+        ui_rollout = run(
+            ui_rollout_cmd,
+            cwd=str(self.workdir),
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        if ui_rollout.stdout.strip():
+            output_lines.append(ui_rollout.stdout.strip())
+        if ui_rollout.returncode != 0:
+            error_blob = (ui_rollout.stderr or "").strip()
+            steps.append(
+                self._step(
+                    "verify_rollout",
+                    "error",
+                    error_blob or f"ui rollout failed with exit code {ui_rollout.returncode}",
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=ui_rollout_cmd,
+                output="\n".join(output_lines),
+                error=error_blob or f"ui rollout failed with exit code {ui_rollout.returncode}",
+                steps=steps,
+            )
+        steps.append(self._step("verify_rollout", "ok", "ui deployment is available"))
+
+        if not self.verify_endpoints:
+            steps.append(
+                self._step(
+                    "verify_endpoints",
+                    "ok",
+                    "skipped endpoint checks (CONTROL_K8S_VERIFY_ENDPOINTS=false)",
+                )
+            )
+            return ProvisionResult(
+                ok=True,
+                command=ui_rollout_cmd,
+                output="\n".join(output_lines),
+                steps=steps,
+            )
+
+        endpoint_targets = [
+            (f"https://{api_host}/readyz", "api readyz"),
+            (f"https://{host}/", "tenant ui root"),
+        ]
+        for target, label in endpoint_targets:
+            attempt = 0
+            while attempt < self.verify_endpoint_retries:
+                attempt += 1
+                curl_cmd = ["curl", "-skf", "--max-time", "10", target]
+                curl_run = run(
+                    curl_cmd,
+                    cwd=str(self.workdir),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    env=env,
+                )
+                if curl_run.returncode == 0:
+                    if curl_run.stdout.strip():
+                        output_lines.append(curl_run.stdout.strip())
+                    steps.append(
+                        self._step(
+                            "verify_endpoints",
+                            "ok",
+                            f"{label} reachable (attempt {attempt})",
+                        )
+                    )
+                    break
+                if attempt < self.verify_endpoint_retries:
+                    sleep(self.verify_endpoint_delay_seconds)
+                    continue
+                err = (curl_run.stderr or "").strip()
+                steps.append(
+                    self._step(
+                        "verify_endpoints",
+                        "error",
+                        f"{label} check failed after {attempt} attempts: {err or 'curl failed'}",
+                    )
+                )
+                return ProvisionResult(
+                    ok=False,
+                    command=curl_cmd,
+                    output="\n".join(output_lines),
+                    error=f"{label} endpoint verification failed",
+                    steps=steps,
+                )
+
         return ProvisionResult(
-            ok=False,
-            command=cmd,
-            output=output,
-            error=error_blob or f"kubernetes apply failed with exit code {proc.returncode}",
+            ok=True,
+            command=ui_rollout_cmd,
+            output="\n".join(output_lines),
             steps=steps,
         )
 
@@ -471,11 +838,212 @@ class ProvisioningExecutor:
         clean = sub(r"[^a-z0-9-]", "-", slug.lower()).strip("-")
         return f"{self.instance_namespace_prefix}-{clean}"[:63].rstrip("-")
 
+    def _api_host_for_slug(self, slug: str, tenant_host: str) -> str:
+        if tenant_host.startswith(f"{slug}."):
+            base_domain = tenant_host[len(slug) + 1 :]
+        else:
+            base_domain = tenant_host.split(".", 1)[1] if "." in tenant_host else tenant_host
+        return f"{self.api_host_prefix}-{slug}.{base_domain}"
+
     def _database_url_for_slug(self, slug: str) -> str:
         template = os.getenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "").strip()
-        if not template:
+        if not template or "{slug}" not in template:
             return ""
         return template.replace("{slug}", slug)
+
+    @staticmethod
+    def _normalize_postgres_dsn(dsn: str) -> str:
+        return dsn.replace("postgresql+psycopg://", "postgresql://", 1)
+
+    def _database_target_from_url(self, database_url: str) -> dict[str, str | int | None] | None:
+        try:
+            parsed = make_url(database_url)
+        except Exception:
+            return None
+        if not parsed.host or not parsed.database:
+            return None
+        default_user = (os.getenv("CONTROL_K8S_DATABASE_DEFAULT_USER") or "baseliner").strip()
+        default_password = (os.getenv("CONTROL_K8S_DATABASE_DEFAULT_PASSWORD") or "").strip()
+        return {
+            "database_name": parsed.database,
+            "database_user": parsed.username or default_user,
+            "database_password": (
+                str(parsed.password) if parsed.password is not None else default_password
+            ),
+            "database_host": parsed.host,
+            "database_port": parsed.port,
+        }
+
+    def _ensure_postgres_database(
+        self, tenant_database_url: str, database_target: dict[str, str | int | None]
+    ) -> dict[str, object]:
+        steps: list[dict[str, str]] = []
+        admin_dsn = self._resolved_database_admin_dsn(tenant_database_url=tenant_database_url)
+        if not admin_dsn:
+            steps.append(
+                self._step(
+                    "database_provision",
+                    "error",
+                    "missing CONTROL_K8S_DATABASE_ADMIN_URL for tenant database provisioning",
+                )
+            )
+            return {
+                "ok": False,
+                "error": "CONTROL_K8S_DATABASE_ADMIN_URL is required for live tenant database provisioning",
+                "steps": steps,
+                "created_database": False,
+                "created_role": False,
+            }
+
+        db_name = str(database_target["database_name"])
+        db_user = str(database_target["database_user"])
+        db_password = str(database_target["database_password"])
+        created_role = False
+        created_database = False
+        steps.append(
+            self._step(
+                "database_provision",
+                "running",
+                f"ensuring database={db_name} user={db_user}",
+            )
+        )
+        try:
+            with psycopg.connect(
+                admin_dsn, connect_timeout=self.database_connect_timeout_seconds
+            ) as conn:
+                conn.autocommit = True
+                with conn.cursor() as cur:
+                    cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (db_user,))
+                    role_exists = cur.fetchone() is not None
+                    if not role_exists:
+                        if db_password:
+                            cur.execute(
+                                sql.SQL("CREATE ROLE {} WITH LOGIN PASSWORD %s").format(
+                                    sql.Identifier(db_user)
+                                ),
+                                (db_password,),
+                            )
+                        else:
+                            cur.execute(
+                                sql.SQL("CREATE ROLE {} WITH LOGIN").format(sql.Identifier(db_user))
+                            )
+                        created_role = True
+
+                    cur.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db_name,))
+                    db_exists = cur.fetchone() is not None
+                    if not db_exists:
+                        cur.execute(
+                            sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                                sql.Identifier(db_name), sql.Identifier(db_user)
+                            )
+                        )
+                        created_database = True
+                    else:
+                        cur.execute(
+                            sql.SQL("GRANT ALL PRIVILEGES ON DATABASE {} TO {}").format(
+                                sql.Identifier(db_name), sql.Identifier(db_user)
+                            )
+                        )
+            steps.append(
+                self._step(
+                    "database_provision",
+                    "ok",
+                    (
+                        f"database ready database={db_name} user={db_user} "
+                        f"created_database={str(created_database).lower()} "
+                        f"created_role={str(created_role).lower()}"
+                    ),
+                )
+            )
+            return {
+                "ok": True,
+                "error": None,
+                "steps": steps,
+                "created_database": created_database,
+                "created_role": created_role,
+            }
+        except Exception as exc:
+            steps.append(
+                self._step("database_provision", "error", f"database provision failed: {exc}")
+            )
+            return {
+                "ok": False,
+                "error": f"tenant database provisioning failed: {exc}",
+                "steps": steps,
+                "created_database": created_database,
+                "created_role": created_role,
+            }
+
+    def _rollback_postgres_database(
+        self,
+        tenant_database_url: str,
+        database_target: dict[str, str | int | None],
+        drop_role: bool,
+    ) -> dict[str, object]:
+        steps: list[dict[str, str]] = []
+        admin_dsn = self._resolved_database_admin_dsn(tenant_database_url=tenant_database_url)
+        if not admin_dsn:
+            return {"steps": steps}
+        db_name = str(database_target["database_name"])
+        db_user = str(database_target["database_user"])
+        steps.append(
+            self._step(
+                "database_rollback",
+                "running",
+                f"rolling back database={db_name} drop_role={str(drop_role).lower()}",
+            )
+        )
+        try:
+            with psycopg.connect(
+                admin_dsn, connect_timeout=self.database_connect_timeout_seconds
+            ) as conn:
+                conn.autocommit = True
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = %s",
+                        (db_name,),
+                    )
+                    cur.execute(
+                        sql.SQL("DROP DATABASE IF EXISTS {}").format(sql.Identifier(db_name))
+                    )
+                    if drop_role:
+                        cur.execute(
+                            sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(db_user))
+                        )
+            steps.append(self._step("database_rollback", "ok", "database rollback completed"))
+            return {"steps": steps}
+        except Exception as exc:
+            steps.append(
+                self._step("database_rollback", "error", f"database rollback failed: {exc}")
+            )
+            return {"steps": steps}
+
+    def _resolved_database_admin_dsn(self, tenant_database_url: str) -> str | None:
+        if self.database_admin_url:
+            return self._normalize_postgres_dsn(self.database_admin_url)
+        try:
+            parsed = make_url(tenant_database_url)
+        except Exception:
+            return None
+        if not parsed.host:
+            return None
+        admin_db = (os.getenv("CONTROL_K8S_DATABASE_ADMIN_DB") or "postgres").strip() or "postgres"
+        admin_user = (
+            os.getenv("CONTROL_K8S_DATABASE_ADMIN_USER")
+            or parsed.username
+            or (os.getenv("CONTROL_K8S_DATABASE_DEFAULT_USER") or "").strip()
+        )
+        admin_password = os.getenv("CONTROL_K8S_DATABASE_ADMIN_PASSWORD") or (
+            str(parsed.password) if parsed.password is not None else ""
+        )
+        if not admin_user:
+            return None
+        admin_url = parsed.set(
+            username=admin_user,
+            password=admin_password,
+            database=admin_db,
+        ).render_as_string(hide_password=False)
+        return self._normalize_postgres_dsn(admin_url)
 
     def _rewrite_kubeconfig_server(self, kubeconfig_path: str, api_server: str) -> str:
         source = Path(kubeconfig_path)
@@ -543,6 +1111,7 @@ class ProvisioningExecutor:
         host: str,
         api_host: str,
         slug: str,
+        profile: str,
         database_url: str,
         api_image: str,
         ui_image: str,
@@ -552,6 +1121,7 @@ class ProvisioningExecutor:
         api_labels = {**base_labels, "app.kubernetes.io/component": "api"}
         ui_labels = {**base_labels, "app.kubernetes.io/component": "ui"}
         env_vars = self._instance_env(slug=slug, database_url=database_url, host=host)
+        profile_spec = self._resolve_profile(profile)
         secret_name = f"{app_name}-env"
         api_service_name = f"{app_name}-api"
         api_deployment_name = f"{app_name}-api"
@@ -604,7 +1174,7 @@ class ProvisioningExecutor:
                         "labels": api_labels,
                     },
                     "spec": {
-                        "replicas": 1,
+                        "replicas": profile_spec.api_replicas,
                         "selector": {"matchLabels": api_labels},
                         "template": {
                             "metadata": {"labels": api_labels},
@@ -630,6 +1200,16 @@ class ProvisioningExecutor:
                                             "httpGet": {"path": "/healthz", "port": "http"},
                                             "initialDelaySeconds": 10,
                                             "periodSeconds": 15,
+                                        },
+                                        "resources": {
+                                            "requests": {
+                                                "cpu": profile_spec.api_cpu_request,
+                                                "memory": profile_spec.api_memory_request,
+                                            },
+                                            "limits": {
+                                                "cpu": profile_spec.api_cpu_limit,
+                                                "memory": profile_spec.api_memory_limit,
+                                            },
                                         },
                                     }
                                 ],
@@ -660,7 +1240,7 @@ class ProvisioningExecutor:
                         "labels": ui_labels,
                     },
                     "spec": {
-                        "replicas": 1,
+                        "replicas": profile_spec.ui_replicas,
                         "selector": {"matchLabels": ui_labels},
                         "template": {
                             "metadata": {"labels": ui_labels},
@@ -682,6 +1262,16 @@ class ProvisioningExecutor:
                                                 "value": f"https://{api_host}",
                                             }
                                         ],
+                                        "resources": {
+                                            "requests": {
+                                                "cpu": profile_spec.ui_cpu_request,
+                                                "memory": profile_spec.ui_memory_request,
+                                            },
+                                            "limits": {
+                                                "cpu": profile_spec.ui_cpu_limit,
+                                                "memory": profile_spec.ui_memory_limit,
+                                            },
+                                        },
                                     }
                                 ],
                             },
@@ -723,6 +1313,10 @@ class ProvisioningExecutor:
             ]
         )
         return "\n---\n".join(json.dumps(resource) for resource in resources) + "\n"
+
+    def _resolve_profile(self, profile: str) -> ProvisioningProfile:
+        normalized = profile.strip().lower()
+        return PROVISIONING_PROFILES.get(normalized, PROVISIONING_PROFILES["standard"])
 
     def _resolve_images_for_channel(
         self,

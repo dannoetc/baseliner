@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from time import sleep, time
 
 from baseliner_control_plane.data import ControlPlaneState
-from baseliner_control_plane.db import CPNode
+from baseliner_control_plane.db import CPInstanceDatabase, CPNode, CPProvisioningJob
 from baseliner_control_plane.main import (
     activate_node,
+    dashboard_database,
+    database_instances,
     decommission_node,
     delete_instance,
     drain_node,
@@ -19,6 +22,7 @@ from baseliner_control_plane.main import (
     heartbeat_node,
     move_instance,
     provision_instance,
+    provision_preflight,
     register_node,
     retry_provisioning_job,
 )
@@ -28,9 +32,11 @@ from baseliner_control_plane.models import (
     NodeActionPayload,
     NodeHeartbeatPayload,
     ProvisionInstancePayload,
+    ProvisionPreflightPayload,
     RegisterNodePayload,
 )
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 class _DestroyOkExecutor:
@@ -83,6 +89,7 @@ class _CaptureProvisionExecutor:
         base_url: str,
         dry_run: bool,
         channel: str,
+        profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
     ):
@@ -92,6 +99,7 @@ class _CaptureProvisionExecutor:
                 "base_url": base_url,
                 "dry_run": dry_run,
                 "channel": channel,
+                "profile": profile,
                 "api_image_override": api_image_override,
                 "ui_image_override": ui_image_override,
             }
@@ -117,6 +125,29 @@ class _CaptureProvisionExecutor:
                 ],
             },
         )()
+
+
+class _SlowCaptureProvisionExecutor(_CaptureProvisionExecutor):
+    def provision(
+        self,
+        slug: str,
+        base_url: str,
+        dry_run: bool,
+        channel: str,
+        profile: str = "standard",
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+    ):
+        sleep(0.2)
+        return super().provision(
+            slug=slug,
+            base_url=base_url,
+            dry_run=dry_run,
+            channel=channel,
+            profile=profile,
+            api_image_override=api_image_override,
+            ui_image_override=ui_image_override,
+        )
 
 
 def test_nodes_register_and_lifecycle(cp_state: ControlPlaneState) -> None:
@@ -552,6 +583,74 @@ def test_rollout_config_overrides_provision_images(cp_state: ControlPlaneState, 
     assert len(capture.calls) == 1
     assert capture.calls[0]["api_image_override"] == "api:beta-2026.02"
     assert capture.calls[0]["ui_image_override"] == "ui:beta-2026.02"
+    assert capture.calls[0]["profile"] == "standard"
+
+
+def test_provision_profile_passed_to_executor(cp_state: ControlPlaneState, cp_app) -> None:
+    capture = _CaptureProvisionExecutor()
+    cp_state.provisioning = capture  # type: ignore[assignment]
+
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="profile-test",
+            customer="Profile Test",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="high-memory",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.status == "succeeded"
+    assert job.profile == "high-memory"
+    assert len(capture.calls) == 1
+    assert capture.calls[0]["profile"] == "high-memory"
+
+
+def test_provision_instance_request_overrides_images(cp_state: ControlPlaneState, cp_app) -> None:
+    capture = _CaptureProvisionExecutor()
+    cp_state.provisioning = capture  # type: ignore[assignment]
+
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="override-images",
+            customer="Override Images",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="standard",
+            apiImageOverride="api:manual-override",
+            uiImageOverride="ui:manual-override",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.status == "succeeded"
+    assert len(capture.calls) == 1
+    assert capture.calls[0]["api_image_override"] == "api:manual-override"
+    assert capture.calls[0]["ui_image_override"] == "ui:manual-override"
+
+
+def test_live_provision_requires_approval_ref() -> None:
+    try:
+        ProvisionInstancePayload(
+            slug="live-no-approval",
+            customer="Live No Approval",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="standard",
+            dryRun=False,
+        )
+    except ValidationError as exc:
+        assert "approvalRef is required for live provisioning" in str(exc)
+    else:
+        raise AssertionError("expected ValidationError for missing approvalRef on live run")
 
 
 def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> None:
@@ -585,3 +684,175 @@ def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> Non
     assert detail.latestCapacity.cpuAllocatableMillicores == 8000
     assert len(detail.capacitySnapshots) >= 1
     assert detail.capacitySnapshots[0].instanceCount == 6
+
+
+def test_provision_preflight_reports_schedulable_node(cp_state: ControlPlaneState) -> None:
+    activate_node(
+        node_id="node-001",
+        payload=NodeActionPayload(reason="preflight active"),
+        state=cp_state,
+    )
+    preflight = provision_preflight(
+        payload=ProvisionPreflightPayload(region="us-east"),
+        state=cp_state,
+    )
+    assert preflight.schedulable is True
+    assert preflight.selectedNodeId is not None
+
+
+def test_provision_preflight_reports_unschedulable(cp_state: ControlPlaneState) -> None:
+    drain_node(
+        node_id="node-001",
+        payload=NodeActionPayload(reason="preflight unschedulable"),
+        state=cp_state,
+    )
+    preflight = provision_preflight(
+        payload=ProvisionPreflightPayload(region="us-east"),
+        state=cp_state,
+    )
+    assert preflight.schedulable is False
+    assert any("no active" in reason for reason in preflight.reasons)
+
+
+def test_database_endpoints_return_bound_databases(cp_state: ControlPlaneState, cp_app) -> None:
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="db-endpoints",
+            customer="DB Endpoints",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.instanceId is not None
+
+    with cp_state.db.session() as session:
+        row = session.get(CPInstanceDatabase, job.instanceId)
+        if row is None:
+            row = CPInstanceDatabase(
+                instance_id=job.instanceId,
+                database_name="tenant_db_endpoints",
+                database_user="tenant_db_user",
+                database_host="postgres.internal",
+                database_port=5432,
+                status="healthy",
+                last_checked_at="2026-02-19T00:00:00Z",
+                last_error=None,
+                size_bytes=1024,
+                num_backends=2,
+                xact_commit=100,
+                xact_rollback=1,
+                blks_read=50,
+                blks_hit=150,
+                deadlocks=0,
+                stats_reset="2026-02-19T00:00:00Z",
+            )
+            session.add(row)
+        else:
+            row.database_name = "tenant_db_endpoints"
+            row.database_user = "tenant_db_user"
+            row.database_host = "postgres.internal"
+            row.database_port = 5432
+            row.status = "healthy"
+            row.last_checked_at = "2026-02-19T00:00:00Z"
+            row.last_error = None
+            row.size_bytes = 1024
+            row.num_backends = 2
+            row.xact_commit = 100
+            row.xact_rollback = 1
+            row.blks_read = 50
+            row.blks_hit = 150
+            row.deadlocks = 0
+            row.stats_reset = "2026-02-19T00:00:00Z"
+
+    entries = database_instances(refresh=False, state=cp_state)
+    assert len(entries) >= 1
+    mine = next(item for item in entries if item.instanceId == job.instanceId)
+    assert mine.databaseName == "tenant_db_endpoints"
+    assert mine.status == "healthy"
+    assert mine.cacheHitRatio == 0.75
+
+    overview = dashboard_database(refresh=False, state=cp_state)
+    assert overview.totalDatabases >= 1
+    assert overview.healthyDatabases >= 1
+    assert overview.totalSizeBytes >= 1024
+
+
+def test_live_provision_enqueues_and_worker_completes(cp_state: ControlPlaneState, cp_app) -> None:
+    capture = _SlowCaptureProvisionExecutor()
+    cp_state.provisioning = capture  # type: ignore[assignment]
+    cp_state.provision_async_enabled = True
+    cp_state.start_worker()
+    try:
+        queued = provision_instance(
+            payload=ProvisionInstancePayload(
+                slug="async-live",
+                customer="Async Live",
+                environment="prod",
+                region="us-east",
+                channel="stable",
+                profile="standard",
+                preferredNodeId="node-001",
+                dryRun=False,
+                approvalRef="TEST-ASYNC-001",
+            ),
+            settings=cp_app.state.settings,
+            state=cp_state,
+        )
+        assert queued.status == "pending"
+
+        deadline = time() + 5
+        latest = queued
+        while time() < deadline:
+            latest = get_provisioning_job(job_id=queued.id, state=cp_state)
+            if latest.status in {"succeeded", "failed"}:
+                break
+            sleep(0.1)
+        assert latest.status == "succeeded"
+        assert latest.instanceId is not None
+        assert len(capture.calls) == 1
+    finally:
+        cp_state.shutdown()
+
+
+def test_worker_reaps_stale_running_jobs(cp_state: ControlPlaneState) -> None:
+    now = datetime.now(tz=UTC)
+    with cp_state.db.session() as session:
+        session.add(
+            CPProvisioningJob(
+                id="job-stale-running",
+                slug="stale-running",
+                status="running",
+                created_at=(now - timedelta(minutes=15))
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                started_at=(now - timedelta(minutes=10))
+                .replace(microsecond=0)
+                .isoformat()
+                .replace("+00:00", "Z"),
+                finished_at=None,
+                node_id="node-001",
+                instance_id=None,
+                tenant_url="https://stale-running.baseliner.online",
+                dry_run=False,
+                request_json={"slug": "stale-running"},
+                logs_json=[],
+                error=None,
+            )
+        )
+
+    cp_state.provision_running_timeout_seconds = 60
+    reaped = cp_state._reap_stale_running_jobs()
+    assert reaped == 1
+
+    latest = get_provisioning_job(job_id="job-stale-running", state=cp_state)
+    assert latest.status == "failed"
+    assert latest.error is not None and "running timeout exceeded" in latest.error
+
+    steps = get_provisioning_job_steps(job_id="job-stale-running", state=cp_state)
+    assert any(step.name == "worker_reaper" for step in steps)
