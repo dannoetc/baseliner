@@ -10,7 +10,7 @@ from re import sub
 from subprocess import CompletedProcess, run
 from tempfile import NamedTemporaryFile
 from time import sleep
-from typing import cast
+from typing import TypedDict, cast
 
 import psycopg
 from psycopg import sql
@@ -41,6 +41,18 @@ class ProvisioningProfile:
     ui_memory_request: str
     ui_cpu_limit: str
     ui_memory_limit: str
+
+
+class DatabaseProvisionResult(TypedDict):
+    ok: bool
+    error: str | None
+    steps: list[dict[str, str]]
+    created_database: bool
+    created_role: bool
+
+
+class DatabaseRollbackResult(TypedDict):
+    steps: list[dict[str, str]]
 
 
 PROVISIONING_PROFILES: dict[str, ProvisioningProfile] = {
@@ -231,9 +243,22 @@ class ProvisioningExecutor:
             )
         return self._provision_script(slug=slug, base_url=base_url, dry_run=dry_run)
 
-    def destroy(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
+    def destroy(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ) -> ProvisionResult:
         if self.backend == "kubernetes":
-            return self._destroy_kubernetes(slug=slug, base_url=base_url, keep_data=keep_data)
+            return self._destroy_kubernetes(
+                slug=slug,
+                base_url=base_url,
+                keep_data=keep_data,
+                keep_database=keep_database,
+                keep_dns=keep_dns,
+            )
         return self._destroy_script(slug=slug, base_url=base_url, keep_data=keep_data)
 
     def _provision_script(self, slug: str, base_url: str, dry_run: bool) -> ProvisionResult:
@@ -759,7 +784,14 @@ class ProvisioningExecutor:
             steps=steps,
         )
 
-    def _destroy_kubernetes(self, slug: str, base_url: str, keep_data: bool) -> ProvisionResult:
+    def _destroy_kubernetes(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ) -> ProvisionResult:
         namespace = self._namespace_for_slug(slug)
         cmd = [
             self.kubectl_path,
@@ -775,7 +807,15 @@ class ProvisioningExecutor:
                 "ok",
                 (
                     "backend=kubernetes "
-                    f"namespace={namespace} slug={slug} base_url={base_url} keep_data={keep_data}"
+                    "namespace={namespace} slug={slug} base_url={base_url} "
+                    "keep_data={keep_data} keep_database={keep_database} keep_dns={keep_dns}"
+                ).format(
+                    namespace=namespace,
+                    slug=slug,
+                    base_url=base_url,
+                    keep_data=keep_data,
+                    keep_database=keep_database,
+                    keep_dns=keep_dns,
                 ),
             )
         ]
@@ -817,6 +857,40 @@ class ProvisioningExecutor:
         output = (proc.stdout or "").strip()
         if proc.returncode == 0:
             steps.append(self._step("delete", "ok", "kubernetes namespace deleted"))
+            if keep_data or keep_database:
+                steps.append(
+                    self._step(
+                        "database_destroy",
+                        "ok",
+                        "database cleanup skipped (keepData/keepDatabase enabled)",
+                    )
+                )
+            else:
+                database_url = self._database_url_for_slug(slug)
+                database_target = (
+                    self._database_target_from_url(database_url) if database_url else None
+                )
+                if database_target is None:
+                    steps.append(
+                        self._step(
+                            "database_destroy",
+                            "ok",
+                            "database cleanup skipped (no resolvable database target)",
+                        )
+                    )
+                else:
+                    rollback = self._rollback_postgres_database(
+                        tenant_database_url=database_url,
+                        database_target=database_target,
+                        drop_role=True,
+                    )
+                    steps.extend(rollback["steps"])
+            if keep_dns:
+                steps.append(self._step("dns_destroy", "ok", "dns cleanup skipped (keepDns=true)"))
+            else:
+                steps.append(
+                    self._step("dns_destroy", "ok", "dns cleanup skipped (not managed by executor)")
+                )
             return ProvisionResult(ok=True, command=cmd, output=output, steps=steps)
         error_blob = (proc.stderr or "").strip()
         steps.append(
@@ -876,7 +950,7 @@ class ProvisioningExecutor:
 
     def _ensure_postgres_database(
         self, tenant_database_url: str, database_target: dict[str, str | int | None]
-    ) -> dict[str, object]:
+    ) -> DatabaseProvisionResult:
         steps: list[dict[str, str]] = []
         admin_dsn = self._resolved_database_admin_dsn(tenant_database_url=tenant_database_url)
         if not admin_dsn:
@@ -979,7 +1053,7 @@ class ProvisioningExecutor:
         tenant_database_url: str,
         database_target: dict[str, str | int | None],
         drop_role: bool,
-    ) -> dict[str, object]:
+    ) -> DatabaseRollbackResult:
         steps: list[dict[str, str]] = []
         admin_dsn = self._resolved_database_admin_dsn(tenant_database_url=tenant_database_url)
         if not admin_dsn:

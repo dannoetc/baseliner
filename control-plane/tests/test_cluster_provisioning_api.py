@@ -7,6 +7,7 @@ from baseliner_control_plane.data import ControlPlaneState
 from baseliner_control_plane.db import CPInstanceDatabase, CPNode, CPProvisioningJob
 from baseliner_control_plane.main import (
     activate_node,
+    cancel_provisioning_job,
     dashboard_database,
     database_instances,
     decommission_node,
@@ -41,7 +42,14 @@ from pydantic import ValidationError
 
 
 class _DestroyOkExecutor:
-    def destroy(self, slug: str, base_url: str, keep_data: bool):
+    def destroy(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ):
         return type(
             "DestroyResult",
             (),
@@ -66,7 +74,14 @@ class _DestroyOkExecutor:
 
 
 class _DestroyFailExecutor:
-    def destroy(self, slug: str, base_url: str, keep_data: bool):
+    def destroy(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ):
         return type(
             "DestroyResult",
             (),
@@ -75,6 +90,40 @@ class _DestroyFailExecutor:
                 "command": ["mock-destroy", "--slug", slug],
                 "output": "",
                 "error": "destroy failed",
+                "steps": [],
+            },
+        )()
+
+
+class _DestroyCaptureExecutor:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    def destroy(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ):
+        self.calls.append(
+            {
+                "slug": slug,
+                "base_url": base_url,
+                "keep_data": keep_data,
+                "keep_database": keep_database,
+                "keep_dns": keep_dns,
+            }
+        )
+        return type(
+            "DestroyResult",
+            (),
+            {
+                "ok": True,
+                "command": ["mock-destroy", "--slug", slug],
+                "output": "destroyed",
+                "error": None,
                 "steps": [],
             },
         )()
@@ -554,6 +603,41 @@ def test_delete_instance_raises_on_destroy_failure(cp_state: ControlPlaneState, 
         raise AssertionError("expected delete_instance to fail")
 
 
+def test_delete_instance_passes_keep_database_and_dns(
+    cp_state: ControlPlaneState, cp_app
+) -> None:
+    job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="delete-flags",
+            customer="Delete Flags",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert job.instanceId is not None
+
+    capture = _DestroyCaptureExecutor()
+    cp_state.provisioning = capture  # type: ignore[assignment]
+    delete_instance(
+        instance_id=job.instanceId,
+        payload=DeleteInstancePayload(
+            reason="cleanup test",
+            keepData=False,
+            keepDatabase=True,
+            keepDns=True,
+        ),
+        state=cp_state,
+    )
+    assert len(capture.calls) == 1
+    assert capture.calls[0]["keep_database"] is True
+    assert capture.calls[0]["keep_dns"] is True
+
+
 def test_rollout_config_overrides_provision_images(cp_state: ControlPlaneState, cp_app) -> None:
     config = cp_state.update_rollout_config(
         stable_api_image="api:stable-2026.02",
@@ -652,6 +736,66 @@ def test_live_provision_requires_approval_ref() -> None:
         assert "approvalRef is required for live provisioning" in str(exc)
     else:
         raise AssertionError("expected ValidationError for missing approvalRef on live run")
+
+
+def test_provision_idempotency_key_reuses_job(cp_state: ControlPlaneState, cp_app) -> None:
+    first = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="idempotent",
+            customer="Idempotent Co",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="standard",
+            idempotencyKey="idem-00000001",
+            preferredNodeId="node-001",
+            dryRun=False,
+            approvalRef="APP-1",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    second = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="idempotent",
+            customer="Idempotent Co",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="standard",
+            idempotencyKey="idem-00000001",
+            preferredNodeId="node-001",
+            dryRun=False,
+            approvalRef="APP-1",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert first.id == second.id
+
+
+def test_cancel_pending_provisioning_job(cp_state: ControlPlaneState, cp_app) -> None:
+    cp_state.provision_async_enabled = True
+    queued = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="cancel-me",
+            customer="Cancel Me",
+            environment="prod",
+            region="us-east",
+            channel="stable",
+            profile="standard",
+            preferredNodeId="node-001",
+            idempotencyKey="idem-cancel-0001",
+            dryRun=False,
+            approvalRef="APP-CANCEL",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert queued.status == "pending"
+    canceled = cancel_provisioning_job(job_id=queued.id, state=cp_state)
+    assert canceled.status == "failed"
+    assert canceled.cancelRequested is True
 
 
 def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> None:

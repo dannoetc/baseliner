@@ -21,6 +21,8 @@ class Settings:
     provision_async_enabled: bool
     provision_running_timeout_seconds: int
     provision_reaper_interval_seconds: int
+    provision_retry_max_attempts: int
+    provision_retry_backoff_seconds: int
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -58,5 +60,11 @@ def load_settings() -> Settings:
         ),
         provision_reaper_interval_seconds=max(
             1, int(os.getenv("CONTROL_PROVISION_REAPER_INTERVAL_SECONDS", "10") or "10")
+        ),
+        provision_retry_max_attempts=max(
+            1, int(os.getenv("CONTROL_PROVISION_RETRY_MAX_ATTEMPTS", "3") or "3")
+        ),
+        provision_retry_backoff_seconds=max(
+            1, int(os.getenv("CONTROL_PROVISION_RETRY_BACKOFF_SECONDS", "2") or "2")
         ),
     )

@@ -184,6 +184,8 @@ class CPProvisioningJob(Base):
     instance_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     tenant_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     dry_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    cancel_requested: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     request_json: Mapped[dict[str, str | bool | None]] = mapped_column(JSON, nullable=False)
     logs_json: Mapped[list[str]] = mapped_column(JSON, nullable=False)
     error: Mapped[str | None] = mapped_column(String(2048), nullable=True)
@@ -231,26 +233,54 @@ class ControlPlaneDatabase:
         if "cp_provisioning_jobs" not in table_names:
             return
         column_names = {col["name"] for col in inspector.get_columns("cp_provisioning_jobs")}
-        if "request_json" in column_names:
-            return
-
         dialect = self.engine.dialect.name
         with self.engine.connect() as connection:
-            if dialect == "postgresql":
-                connection.execute(
-                    text(
-                        "ALTER TABLE cp_provisioning_jobs "
-                        "ADD COLUMN IF NOT EXISTS request_json JSON NOT NULL DEFAULT '{}'::json"
+            if "request_json" not in column_names:
+                if dialect == "postgresql":
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN IF NOT EXISTS request_json JSON NOT NULL DEFAULT '{}'::json"
+                        )
                     )
-                )
-            else:
-                # sqlite and others
-                connection.execute(
-                    text(
-                        "ALTER TABLE cp_provisioning_jobs "
-                        "ADD COLUMN request_json JSON NOT NULL DEFAULT '{}'"
+                else:
+                    # sqlite and others
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN request_json JSON NOT NULL DEFAULT '{}'"
+                        )
                     )
-                )
+            if "idempotency_key" not in column_names:
+                if dialect == "postgresql":
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN IF NOT EXISTS idempotency_key VARCHAR(128)"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN idempotency_key VARCHAR(128)"
+                        )
+                    )
+            if "cancel_requested" not in column_names:
+                if dialect == "postgresql":
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN IF NOT EXISTS cancel_requested BOOLEAN NOT NULL DEFAULT FALSE"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE cp_provisioning_jobs "
+                            "ADD COLUMN cancel_requested BOOLEAN NOT NULL DEFAULT 0"
+                        )
+                    )
             connection.commit()
 
     def clear_control_plane_data(self) -> None:

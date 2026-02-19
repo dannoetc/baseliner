@@ -72,6 +72,8 @@ def create_app() -> FastAPI:
         provision_async_enabled=app.state.settings.provision_async_enabled,
         provision_running_timeout_seconds=app.state.settings.provision_running_timeout_seconds,
         provision_reaper_interval_seconds=app.state.settings.provision_reaper_interval_seconds,
+        provision_retry_max_attempts=app.state.settings.provision_retry_max_attempts,
+        provision_retry_backoff_seconds=app.state.settings.provision_retry_backoff_seconds,
     )
 
     app.add_middleware(
@@ -290,6 +292,7 @@ def provision_instance(
             api_image_override=payload.apiImageOverride,
             ui_image_override=payload.uiImageOverride,
             approval_ref=payload.approvalRef,
+            idempotency_key=payload.idempotencyKey,
             preferred_node_id=payload.preferredNodeId,
             base_domain=settings.base_domain,
             dry_run=payload.dryRun,
@@ -326,7 +329,11 @@ def delete_instance(
 ) -> DeleteInstanceResult:
     try:
         result = state.delete_instance(
-            instance_id=instance_id, reason=payload.reason, keep_data=payload.keepData
+            instance_id=instance_id,
+            reason=payload.reason,
+            keep_data=payload.keepData,
+            keep_database=payload.keepDatabase,
+            keep_dns=payload.keepDns,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -531,6 +538,22 @@ def retry_provisioning_job(
     job_id: str, state: ControlPlaneState = Depends(_state_dep)
 ) -> ProvisioningJob:
     return state.retry_provisioning_job(job_id)
+
+
+@app.post(
+    "/provisioning/jobs/{job_id}/cancel",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningJob,
+)
+def cancel_provisioning_job(
+    job_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> ProvisioningJob:
+    try:
+        return state.cancel_provisioning_job(job_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 
 @app.get(

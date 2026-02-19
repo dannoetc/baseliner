@@ -104,6 +104,8 @@ class ControlPlaneState:
     provision_async_enabled: bool = True
     provision_running_timeout_seconds: int = 1800
     provision_reaper_interval_seconds: int = 10
+    provision_retry_max_attempts: int = 3
+    provision_retry_backoff_seconds: int = 2
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -124,6 +126,8 @@ class ControlPlaneState:
         provision_async_enabled: bool = True,
         provision_running_timeout_seconds: int = 1800,
         provision_reaper_interval_seconds: int = 10,
+        provision_retry_max_attempts: int = 3,
+        provision_retry_backoff_seconds: int = 2,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -134,6 +138,8 @@ class ControlPlaneState:
             provision_async_enabled=provision_async_enabled,
             provision_running_timeout_seconds=max(60, provision_running_timeout_seconds),
             provision_reaper_interval_seconds=max(1, provision_reaper_interval_seconds),
+            provision_retry_max_attempts=max(1, provision_retry_max_attempts),
+            provision_retry_backoff_seconds=max(1, provision_retry_backoff_seconds),
         )
         if seed_fixtures:
             state.seed_if_empty()
@@ -936,9 +942,32 @@ class ControlPlaneState:
             instanceId=row.instance_id,
             tenantUrl=row.tenant_url,
             dryRun=row.dry_run,
+            idempotencyKey=row.idempotency_key,
+            cancelRequested=row.cancel_requested,
             logs=list(row.logs_json),
             error=row.error,
         )
+
+    @staticmethod
+    def _is_transient_provision_error(error: str | None) -> bool:
+        if not error:
+            return False
+        message = error.lower()
+        transient_markers = (
+            "timeout",
+            "temporar",
+            "connection reset",
+            "connection refused",
+            "tls handshake",
+            "i/o timeout",
+            "service unavailable",
+            "too many requests",
+            "429",
+            "502",
+            "503",
+            "504",
+        )
+        return any(marker in message for marker in transient_markers)
 
     @staticmethod
     def _persist_job_steps(session, job_id: str, steps: list[dict[str, str]]) -> None:
@@ -1274,7 +1303,14 @@ class ControlPlaneState:
                     )
                 )
 
-    def delete_instance(self, instance_id: str, reason: str, keep_data: bool) -> dict[str, object]:
+    def delete_instance(
+        self,
+        instance_id: str,
+        reason: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ) -> dict[str, object]:
         with self.lock:
             with self.db.session() as session:
                 instance = session.get(CPInstance, instance_id)
@@ -1284,7 +1320,13 @@ class ControlPlaneState:
                 customer = instance.customer
                 tenant_url = instance.tenant_url
 
-            result = self.provisioning.destroy(slug=slug, base_url=tenant_url, keep_data=keep_data)
+            result = self.provisioning.destroy(
+                slug=slug,
+                base_url=tenant_url,
+                keep_data=keep_data,
+                keep_database=keep_database,
+                keep_dns=keep_dns,
+            )
             output_lines = [line for line in result.output.splitlines() if line.strip()]
             cmd_line = " ".join(result.command)
             logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
@@ -1353,6 +1395,8 @@ class ControlPlaneState:
                             "slug": slug,
                             "reason": reason,
                             "keep_data": str(keep_data).lower(),
+                            "keep_database": str(keep_database).lower(),
+                            "keep_dns": str(keep_dns).lower(),
                         },
                     )
                 )
@@ -1933,6 +1977,7 @@ class ControlPlaneState:
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
         approval_ref: str | None = None,
+        idempotency_key: str | None = None,
         preferred_node_id: str | None = None,
         base_domain: str = "baseliner.online",
         dry_run: bool = False,
@@ -1951,12 +1996,26 @@ class ControlPlaneState:
                 "api_image_override": (api_image_override or "").strip() or None,
                 "ui_image_override": (ui_image_override or "").strip() or None,
                 "approval_ref": (approval_ref or "").strip() or None,
+                "idempotency_key": (idempotency_key or "").strip() or None,
                 "preferred_node_id": preferred_node_id,
                 "base_domain": base_domain,
                 "tenant_url": tenant_url,
                 "dry_run": dry_run,
             }
             with self.db.session() as session:
+                normalized_idempotency = (idempotency_key or "").strip() or None
+                if normalized_idempotency:
+                    existing = session.scalars(
+                        select(CPProvisioningJob)
+                        .where(CPProvisioningJob.idempotency_key == normalized_idempotency)
+                        .order_by(CPProvisioningJob.created_at.desc())
+                    ).first()
+                    if existing is not None:
+                        if existing.slug != slug:
+                            raise ValueError(
+                                "idempotencyKey already used for a different slug"
+                            )
+                        return self._provisioning_job(existing)
                 job = CPProvisioningJob(
                     id=job_id,
                     slug=slug,
@@ -1968,6 +2027,8 @@ class ControlPlaneState:
                     instance_id=None,
                     tenant_url=tenant_url,
                     dry_run=dry_run,
+                    idempotency_key=normalized_idempotency,
+                    cancel_requested=False,
                     request_json=request_data,
                     logs_json=[],
                     error=None,
@@ -1996,6 +2057,19 @@ class ControlPlaneState:
                 if job is None:
                     raise LookupError("provisioning job disappeared")
                 if job.status not in {"pending", "running"}:
+                    return self._provisioning_job(job)
+                if job.cancel_requested:
+                    cancel_step = {
+                        "name": "cancel",
+                        "status": "ok",
+                        "message": "canceled by operator before execution",
+                        "timestamp": _now(),
+                    }
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "canceled by operator"
+                    job.logs_json = [*job.logs_json, *self._format_steps([cancel_step])]
+                    self._persist_job_steps(session, job.id, [cancel_step])
                     return self._provisioning_job(job)
 
                 payload = dict(job.request_json or {})
@@ -2091,8 +2165,12 @@ class ControlPlaneState:
                     ui_image_override or ""
                 ).strip() or rollout_ui_image_override
 
+        attempt = 1
+        last_error = ""
+        provision_result = None
+        while attempt <= self.provision_retry_max_attempts:
             try:
-                result = self.provisioning.provision(
+                provision_result = self.provisioning.provision(
                     slug=slug,
                     base_url=tenant_url,
                     dry_run=dry_run,
@@ -2101,34 +2179,77 @@ class ControlPlaneState:
                     api_image_override=effective_api_override,
                     ui_image_override=effective_ui_override,
                 )
+                if provision_result.ok:
+                    break
+                last_error = provision_result.error or "unknown provisioning error"
             except Exception as exc:
-                with self.db.session() as session:
-                    job = session.get(CPProvisioningJob, job_id)
-                    if job is None:
-                        raise
-                    step = {
-                        "name": "provision",
-                        "status": "error",
-                        "message": str(exc),
-                        "timestamp": _now(),
-                    }
-                    job.status = "failed"
-                    job.finished_at = _now()
-                    job.error = str(exc)
-                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
-                    self._persist_job_steps(session, job.id, [step])
-                    return self._provisioning_job(job)
-            output_lines = [line for line in result.output.splitlines() if line.strip()]
-            cmd_line = " ".join(result.command)
-            logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
+                provision_result = None
+                last_error = str(exc)
 
+            is_transient = self._is_transient_provision_error(last_error)
+            if not is_transient or attempt >= self.provision_retry_max_attempts:
+                break
+            backoff_seconds = self.provision_retry_backoff_seconds * attempt
+            retry_step = {
+                "name": "retry",
+                "status": "running",
+                "message": (
+                    f"attempt {attempt} failed with transient error; retrying in {backoff_seconds}s: "
+                    f"{last_error}"
+                ),
+                "timestamp": _now(),
+            }
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is not None and job.status in {"pending", "running"}:
+                    job.logs_json = [*job.logs_json, *self._format_steps([retry_step])]
+                    self._persist_job_steps(session, job.id, [retry_step])
+            sleep(backoff_seconds)
+            attempt += 1
+
+        if provision_result is None:
             with self.db.session() as session:
                 job = session.get(CPProvisioningJob, job_id)
                 if job is None:
                     raise LookupError("provisioning job disappeared")
-                if result.ok:
+                step = {
+                    "name": "provision",
+                    "status": "error",
+                    "message": last_error or "unknown provisioning error",
+                    "timestamp": _now(),
+                }
+                job.status = "failed"
+                job.finished_at = _now()
+                job.error = last_error or "unknown provisioning error"
+                job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                self._persist_job_steps(session, job.id, [step])
+                return self._provisioning_job(job)
+
+        output_lines = [line for line in provision_result.output.splitlines() if line.strip()]
+        cmd_line = " ".join(provision_result.command)
+        logs = [f"executor: {cmd_line}", *self._format_steps(provision_result.steps), *output_lines]
+
+        with self.db.session() as session:
+            job = session.get(CPProvisioningJob, job_id)
+            if job is None:
+                raise LookupError("provisioning job disappeared")
+            if job.cancel_requested:
+                canceled_step = {
+                    "name": "cancel",
+                    "status": "ok",
+                    "message": "canceled by operator",
+                    "timestamp": _now(),
+                }
+                job.status = "failed"
+                job.finished_at = _now()
+                job.logs_json = [*job.logs_json, *logs, *self._format_steps([canceled_step])]
+                job.error = "canceled by operator"
+                self._persist_job_steps(session, job.id, [canceled_step])
+                return self._provisioning_job(job)
+
+            if provision_result.ok:
                     instance_id = f"inst-{uuid4().hex[:8]}"
-                    result_database = getattr(result, "database", None)
+                    result_database = getattr(provision_result, "database", None)
                     session.add(
                         CPInstance(
                             id=instance_id,
@@ -2231,15 +2352,15 @@ class ControlPlaneState:
                     job.finished_at = _now()
                     job.logs_json = [*job.logs_json, *logs]
                     job.error = None
-                    self._persist_job_steps(session, job.id, result.steps or [])
+                    self._persist_job_steps(session, job.id, provision_result.steps or [])
                     return self._provisioning_job(job)
 
-                job.status = "failed"
-                job.finished_at = _now()
-                job.logs_json = [*job.logs_json, *logs]
-                job.error = result.error or "unknown provisioning error"
-                self._persist_job_steps(session, job.id, result.steps or [])
-                return self._provisioning_job(job)
+            job.status = "failed"
+            job.finished_at = _now()
+            job.logs_json = [*job.logs_json, *logs]
+            job.error = provision_result.error or "unknown provisioning error"
+            self._persist_job_steps(session, job.id, provision_result.steps or [])
+            return self._provisioning_job(job)
 
     def retry_provisioning_job(self, job_id: str) -> ProvisioningJob:
         with self.db.session() as session:
@@ -2264,12 +2385,37 @@ class ControlPlaneState:
                 str(payload["ui_image_override"]) if payload.get("ui_image_override") else None
             ),
             approval_ref=(str(payload["approval_ref"]) if payload.get("approval_ref") else None),
+            idempotency_key=None,
             preferred_node_id=(
                 str(payload["preferred_node_id"]) if payload.get("preferred_node_id") else None
             ),
             base_domain=str(payload.get("base_domain", "baseliner.online")),
             dry_run=bool(payload.get("dry_run", False)),
         )
+
+    def cancel_provisioning_job(self, job_id: str) -> ProvisioningJob:
+        with self.lock:
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is None:
+                    raise LookupError("provisioning job not found")
+                if job.status in {"failed", "succeeded"}:
+                    return self._provisioning_job(job)
+                if job.status == "running":
+                    raise ValueError("cannot cancel a running job")
+                step = {
+                    "name": "cancel",
+                    "status": "ok",
+                    "message": "canceled by operator",
+                    "timestamp": _now(),
+                }
+                job.cancel_requested = True
+                job.status = "failed"
+                job.finished_at = _now()
+                job.error = "canceled by operator"
+                job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                self._persist_job_steps(session, job.id, [step])
+                return self._provisioning_job(job)
 
     def list_provisioning_jobs(self, page: int, page_size: int) -> PaginatedProvisioningJobs:
         with self.db.session() as session:

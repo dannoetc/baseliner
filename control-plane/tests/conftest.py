@@ -30,6 +30,8 @@ def cp_app(tmp_path: Path):
         provision_async_enabled=False,
         provision_running_timeout_seconds=1800,
         provision_reaper_interval_seconds=10,
+        provision_retry_max_attempts=3,
+        provision_retry_backoff_seconds=2,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -43,6 +45,8 @@ def cp_app(tmp_path: Path):
         provision_async_enabled=app.state.settings.provision_async_enabled,
         provision_running_timeout_seconds=app.state.settings.provision_running_timeout_seconds,
         provision_reaper_interval_seconds=app.state.settings.provision_reaper_interval_seconds,
+        provision_retry_max_attempts=app.state.settings.provision_retry_max_attempts,
+        provision_retry_backoff_seconds=app.state.settings.provision_retry_backoff_seconds,
     )
     return app
 

@@ -207,6 +207,8 @@ class FreezeRequest(BaseModel):
 class DeleteInstancePayload(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
     keepData: bool = False
+    keepDatabase: bool = False
+    keepDns: bool = False
 
 
 class DeleteInstanceResult(BaseModel):
@@ -321,6 +323,7 @@ class ProvisionInstancePayload(BaseModel):
     apiImageOverride: str | None = None
     uiImageOverride: str | None = None
     approvalRef: str | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=8, max_length=128)
     preferredNodeId: str | None = None
     dryRun: bool = False
 
@@ -345,6 +348,8 @@ class ProvisioningJob(BaseModel):
     instanceId: str | None = None
     tenantUrl: str | None = None
     dryRun: bool
+    idempotencyKey: str | None = None
+    cancelRequested: bool = False
     logs: list[str] = Field(default_factory=list)
     error: str | None = None
 
