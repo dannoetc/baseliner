@@ -64,6 +64,11 @@ export default function NodesPage() {
     queryFn: () => controlApi.getProvisioningJobs(1, 25),
     refetchInterval: 5000,
   })
+  const reaperStatusQuery = useQuery({
+    queryKey: ['control', 'provisioning-reaper-status'],
+    queryFn: controlApi.getProvisioningReaperStatus,
+    refetchInterval: 5000,
+  })
   const jobStepsQuery = useQuery({
     queryKey: ['control', 'provisioning-job-steps', selectedJobId],
     queryFn: () => controlApi.getProvisioningJobSteps(selectedJobId ?? ''),
@@ -206,6 +211,43 @@ export default function NodesPage() {
           </Group>
         }
       />
+
+      <Card padding="md">
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Provisioning worker</Text>
+          <Badge color={reaperStatusQuery.data?.enabled ? 'green' : 'gray'}>
+            {reaperStatusQuery.data?.enabled ? 'enabled' : 'disabled'}
+          </Badge>
+        </Group>
+        {reaperStatusQuery.isLoading ? (
+          <LoadingState message="Loading worker status..." />
+        ) : reaperStatusQuery.isError ? (
+          <ErrorState message="Unable to load provisioning worker status." />
+        ) : (
+          <Group gap="lg">
+            <Text size="sm">
+              Timeout: <Text span fw={600}>{reaperStatusQuery.data?.runningTimeoutSeconds}s</Text>
+            </Text>
+            <Text size="sm">
+              Reaper interval: <Text span fw={600}>{reaperStatusQuery.data?.reaperIntervalSeconds}s</Text>
+            </Text>
+            <Text size="sm">
+              Last run:{' '}
+              <Text span fw={600}>
+                {reaperStatusQuery.data?.lastRunAt
+                  ? new Date(reaperStatusQuery.data.lastRunAt).toLocaleString()
+                  : 'never'}
+              </Text>
+            </Text>
+            <Text size="sm">
+              Last reaped: <Text span fw={600}>{reaperStatusQuery.data?.lastReapedCount ?? 0}</Text>
+            </Text>
+            <Text size="sm">
+              Total reaped: <Text span fw={600}>{reaperStatusQuery.data?.totalReapedCount ?? 0}</Text>
+            </Text>
+          </Group>
+        )}
+      </Card>
 
       <Card padding="md">
         <Stack gap="sm">

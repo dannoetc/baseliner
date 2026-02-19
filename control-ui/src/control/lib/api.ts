@@ -235,6 +235,15 @@ export type ProvisioningJobStep = {
   timestamp: string
 }
 
+export type ProvisioningReaperStatus = {
+  enabled: boolean
+  runningTimeoutSeconds: number
+  reaperIntervalSeconds: number
+  lastRunAt?: string | null
+  lastReapedCount: number
+  totalReapedCount: number
+}
+
 export type ProvisionPreflightNode = {
   id: string
   name: string
@@ -550,6 +559,14 @@ const mockPlacements: Record<string, InstancePlacement> = {
 
 const mockProvisioningJobs: ProvisioningJob[] = []
 const mockProvisioningJobSteps: Record<string, ProvisioningJobStep[]> = {}
+let mockProvisioningReaperStatus: ProvisioningReaperStatus = {
+  enabled: true,
+  runningTimeoutSeconds: 1800,
+  reaperIntervalSeconds: 10,
+  lastRunAt: new Date().toISOString(),
+  lastReapedCount: 0,
+  totalReapedCount: 0,
+}
 
 export const controlApi = {
   isEnabled: CONTROL_API_ENABLED,
@@ -1061,6 +1078,13 @@ export const controlApi = {
       return mockProvisioningJobs.find((item) => item.id === jobId) ?? mockProvisioningJobs[0]
     }
     return requestJson(`/provisioning/jobs/${jobId}/retry`, { method: 'POST' })
+  },
+
+  async getProvisioningReaperStatus(): Promise<ProvisioningReaperStatus> {
+    if (!CONTROL_API_ENABLED) return mockProvisioningReaperStatus
+    const status = await requestJson<ProvisioningReaperStatus>('/provisioning/reaper')
+    mockProvisioningReaperStatus = status
+    return status
   },
 
   async getUsers(): Promise<UserAccount[]> {

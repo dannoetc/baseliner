@@ -33,6 +33,7 @@ from .models import (
     PaginatedProvisioningJobs,
     ProvisioningJob,
     ProvisioningJobStep,
+    ProvisioningReaperStatus,
     ProvisionInstancePayload,
     ProvisionPreflightPayload,
     ProvisionPreflightResult,
@@ -530,6 +531,17 @@ def retry_provisioning_job(
     job_id: str, state: ControlPlaneState = Depends(_state_dep)
 ) -> ProvisioningJob:
     return state.retry_provisioning_job(job_id)
+
+
+@app.get(
+    "/provisioning/reaper",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ProvisioningReaperStatus,
+)
+def get_provisioning_reaper_status(
+    state: ControlPlaneState = Depends(_state_dep),
+) -> ProvisioningReaperStatus:
+    return state.provisioning_reaper_status()
 
 
 @app.get("/users", dependencies=[Depends(require_admin_key)], response_model=list[UserAccount])

@@ -19,6 +19,7 @@ from baseliner_control_plane.main import (
     get_provisioning_job,
     get_provisioning_job_steps,
     get_provisioning_jobs,
+    get_provisioning_reaper_status,
     heartbeat_node,
     move_instance,
     provision_instance,
@@ -856,3 +857,9 @@ def test_worker_reaps_stale_running_jobs(cp_state: ControlPlaneState) -> None:
 
     steps = get_provisioning_job_steps(job_id="job-stale-running", state=cp_state)
     assert any(step.name == "worker_reaper" for step in steps)
+
+    status = get_provisioning_reaper_status(state=cp_state)
+    assert status.enabled is False
+    assert status.lastRunAt is not None
+    assert status.lastReapedCount == 1
+    assert status.totalReapedCount >= 1

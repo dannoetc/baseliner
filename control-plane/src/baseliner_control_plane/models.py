@@ -364,6 +364,15 @@ class ProvisioningJobStep(BaseModel):
     timestamp: str
 
 
+class ProvisioningReaperStatus(BaseModel):
+    enabled: bool
+    runningTimeoutSeconds: int
+    reaperIntervalSeconds: int
+    lastRunAt: str | None = None
+    lastReapedCount: int = 0
+    totalReapedCount: int = 0
+
+
 class ProvisionPreflightPayload(BaseModel):
     region: str = Field(min_length=2, max_length=64)
     preferredNodeId: str | None = None

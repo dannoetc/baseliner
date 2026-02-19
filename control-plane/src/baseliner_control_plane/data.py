@@ -54,6 +54,7 @@ from .models import (
     PaginatedProvisioningJobs,
     ProvisioningJob,
     ProvisioningJobStep,
+    ProvisioningReaperStatus,
     ProvisionPreflightNode,
     ProvisionPreflightResult,
     RolloutConfig,
@@ -107,6 +108,9 @@ class ControlPlaneState:
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
     _worker_thread: Thread | None = field(default=None, init=False, repr=False)
+    _reaper_last_run_at: str | None = field(default=None, init=False, repr=False)
+    _reaper_last_reaped_count: int = field(default=0, init=False, repr=False)
+    _reaper_total_reaped_count: int = field(default=0, init=False, repr=False)
 
     @classmethod
     def from_database(
@@ -230,7 +234,22 @@ class ControlPlaneState:
                 job.logs_json = [*job.logs_json, *self._format_steps([step])]
                 self._persist_job_steps(session, job.id, [step])
                 reaped += 1
+        with self.lock:
+            self._reaper_last_run_at = now_ts
+            self._reaper_last_reaped_count = reaped
+            self._reaper_total_reaped_count += reaped
         return reaped
+
+    def provisioning_reaper_status(self) -> ProvisioningReaperStatus:
+        with self.lock:
+            return ProvisioningReaperStatus(
+                enabled=self.provision_async_enabled,
+                runningTimeoutSeconds=self.provision_running_timeout_seconds,
+                reaperIntervalSeconds=self.provision_reaper_interval_seconds,
+                lastRunAt=self._reaper_last_run_at,
+                lastReapedCount=self._reaper_last_reaped_count,
+                totalReapedCount=self._reaper_total_reaped_count,
+            )
 
     def seed_if_empty(self) -> None:
         with self.db.session() as session:
