@@ -31,25 +31,20 @@ def list_runs(
     if device_id:
         base = base.where(Run.device_id == device_id)
 
-    log_counts = (
-        select(LogEvent.run_id, func.count().label("logs_count"))
-        .where(LogEvent.tenant_id == tenant.id)
-        .group_by(LogEvent.run_id)
-        .subquery()
-    )
-
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
 
-    stmt = (
-        select(Run, log_counts.c.logs_count)
-        .select_from(Run)
-        .outerjoin(log_counts, log_counts.c.run_id == Run.id)
-        .where(Run.tenant_id == tenant.id)
-    )
-    if device_id:
-        stmt = stmt.where(Run.device_id == device_id)
-    stmt = stmt.order_by(desc(Run.started_at)).offset(offset).limit(limit)
-    rows = list(db.execute(stmt).all())
+    stmt = base.order_by(desc(Run.started_at)).offset(offset).limit(limit)
+    runs = list(db.scalars(stmt).all())
+
+    run_ids = [r.id for r in runs]
+    logs_count_by_run_id: dict[uuid.UUID, int] = {}
+    if run_ids:
+        for run_id, logs_count in db.execute(
+            select(LogEvent.run_id, func.count().label("logs_count"))
+            .where(LogEvent.tenant_id == tenant.id, LogEvent.run_id.in_(run_ids))
+            .group_by(LogEvent.run_id)
+        ).all():
+            logs_count_by_run_id[run_id] = int(logs_count or 0)
 
     return RunsListResponse(
         items=[
@@ -64,9 +59,9 @@ def list_runs(
                 agent_version=r.agent_version,
                 summary=r.summary or {},
                 policy_snapshot=r.policy_snapshot or {},
-                logs_count=int(logs_count) if logs_count is not None else None,
+                logs_count=logs_count_by_run_id.get(r.id),
             )
-            for r, logs_count in rows
+            for r in runs
         ],
         limit=limit,
         offset=offset,
