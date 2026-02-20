@@ -36,6 +36,8 @@ from .models import (
     DatabaseOverview,
     DeleteInstancePayload,
     DeleteInstanceResult,
+    EnableInstanceKeycloakPayload,
+    EnableInstanceKeycloakResult,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
     FeedRevision,
@@ -729,6 +731,44 @@ def update_instance_metadata(
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/instances/{instance_id}/keycloak/enable",
+    dependencies=[Depends(require_admin_key)],
+    response_model=EnableInstanceKeycloakResult,
+)
+def enable_instance_keycloak(
+    instance_id: str,
+    payload: EnableInstanceKeycloakPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> EnableInstanceKeycloakResult:
+    try:
+        return state.enable_instance_keycloak(
+            instance_id=instance_id,
+            reason=payload.reason,
+            actor=_request_actor(request, settings),
+            force=payload.force,
+            issuer_url=payload.issuerUrl,
+            client_id=payload.clientId,
+            client_secret=payload.clientSecret,
+            scopes=payload.scopes,
+            email_claim=payload.emailClaim,
+            name_claim=payload.nameClaim,
+            groups_claim=payload.groupsClaim,
+            allowed_domains=payload.allowedDomains,
+            required_groups=payload.requiredGroups,
+            role_mappings=payload.roleMappings,
+            export_admin_key=payload.exportAdminKey,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])

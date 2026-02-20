@@ -1879,18 +1879,34 @@ class ControlPlaneState:
         if not admin_key:
             raise RuntimeError("missing CONTROL_K8S_BASELINER_ADMIN_KEY / CONTROL_ADMIN_KEY")
 
-        api_host_prefix = (self.provisioning.api_host_prefix or "api").strip() or "api"
         tenant_api_host = self._tenant_api_host_for_instance(
-            slug=slug, tenant_url=tenant_url, api_host_prefix=api_host_prefix
+            slug=slug,
+            tenant_url=tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
         )
-        tenant_api_base_url = f"https://{tenant_api_host}"
+        tenant_api_base_url = (
+            self.control_tenant_api_origin
+            if self.control_tenant_api_origin
+            else f"https://{tenant_api_host}"
+        )
 
-        tenants = self._tenant_admin_request(
-            base_url=tenant_api_base_url,
-            path="/v1/admin/tenants",
-            method="GET",
-            admin_key=admin_key,
-        )
+        tenants: dict[str, object] | None = None
+        last_tenant_err: RuntimeError | None = None
+        for prefix in ("/v1", "/api/v1"):
+            try:
+                tenants = self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/tenants",
+                    method="GET",
+                    admin_key=admin_key,
+                    host_header=tenant_api_host if self.control_tenant_api_origin else None,
+                )
+                last_tenant_err = None
+                break
+            except RuntimeError as exc:
+                last_tenant_err = exc
+        if tenants is None:
+            raise last_tenant_err or RuntimeError("tenant API lookup failed")
         tenant_items = tenants.get("items")
         if not isinstance(tenant_items, list) or len(tenant_items) == 0:
             raise RuntimeError("tenant API returned no tenants")
@@ -1949,6 +1965,7 @@ class ControlPlaneState:
                     path=f"{prefix}/admin/tenants/{tenant_id}/oidc",
                     method="PUT",
                     admin_key=admin_key,
+                    host_header=tenant_api_host if self.control_tenant_api_origin else None,
                     body=payload,
                 )
                 last_error = None
