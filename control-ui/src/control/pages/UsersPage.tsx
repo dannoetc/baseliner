@@ -1,4 +1,5 @@
 import {
+  Badge,
   Button,
   Card,
   Group,
@@ -15,6 +16,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 
@@ -44,11 +46,44 @@ export default function UsersPage() {
         title="Users & access"
         description="Manage operator access to the control plane."
         rightSection={
-          <Button size="sm" onClick={inviteModal.open}>
-            Invite user
-          </Button>
+          <Group>
+            <Button size="sm" variant="light" onClick={() => void usersQuery.refetch()}>
+              Refresh
+            </Button>
+            <Button size="sm" onClick={inviteModal.open}>
+              Invite user
+            </Button>
+          </Group>
         }
       />
+
+      {usersQuery.data ? (
+        <SummaryChips
+          items={[
+            { label: 'Total Users', value: usersQuery.data.length },
+            {
+              label: 'Superadmin',
+              value: usersQuery.data.filter((user) => user.role === 'Superadmin').length,
+            },
+            {
+              label: 'Operators',
+              value: usersQuery.data.filter((user) => user.role === 'Operator').length,
+            },
+            {
+              label: 'Viewers',
+              value: usersQuery.data.filter((user) => user.role === 'Viewer').length,
+            },
+            {
+              label: 'Active 24h',
+              value: usersQuery.data.filter((user) => Date.now() - new Date(user.lastActive).getTime() <= 86_400_000).length,
+            },
+            {
+              label: 'Invitable Slots',
+              value: 100 - usersQuery.data.length,
+            },
+          ]}
+        />
+      ) : null}
 
       {usersQuery.isLoading && <LoadingState message="Loading users..." />}
       {usersQuery.isError && <ErrorState message="Unable to load users." />}
@@ -71,7 +106,11 @@ export default function UsersPage() {
                   <Table.Tr key={user.id}>
                     <Table.Td>{user.name}</Table.Td>
                     <Table.Td>{user.email}</Table.Td>
-                    <Table.Td>{user.role}</Table.Td>
+                    <Table.Td>
+                      <Badge color={user.role === 'Superadmin' ? 'red' : user.role === 'Operator' ? 'olive' : 'gray'} variant="light">
+                        {user.role}
+                      </Badge>
+                    </Table.Td>
                     <Table.Td>{new Date(user.lastActive).toLocaleString()}</Table.Td>
                   </Table.Tr>
                 ))}

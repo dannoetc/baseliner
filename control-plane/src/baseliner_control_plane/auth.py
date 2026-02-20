@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
+import secrets
 import time
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import UTC, datetime
@@ -11,6 +13,8 @@ from fastapi import Depends, HTTPException, Request, status
 from .config import Settings
 
 SESSION_COOKIE_NAME = "control_session"
+OIDC_STATE_COOKIE_NAME = "control_oidc_state"
+OIDC_STATE_TTL_SECONDS = 600
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -26,15 +30,15 @@ def _b64url_decode(value: str) -> bytes:
     return urlsafe_b64decode((value + padding).encode("ascii"))
 
 
+def _sign(value: str, *, secret: str) -> str:
+    return hmac.new(secret.encode("utf-8"), value.encode("ascii"), hashlib.sha256).hexdigest()
+
+
 def _create_session_token(settings: Settings) -> tuple[str, str]:
     expires_epoch = int(time.time()) + settings.control_session_ttl_seconds
     payload = f"exp={expires_epoch}".encode("utf-8")
     payload_b64 = _b64url_encode(payload)
-    signature = hmac.new(
-        settings.control_session_secret.encode("utf-8"),
-        payload_b64.encode("ascii"),
-        hashlib.sha256,
-    ).hexdigest()
+    signature = _sign(payload_b64, secret=settings.control_session_secret)
     expires_at = (
         datetime.fromtimestamp(expires_epoch, tz=UTC)
         .replace(microsecond=0)
@@ -49,11 +53,7 @@ def _verify_session_token(token: str, settings: Settings) -> tuple[bool, str | N
         payload_b64, signature = token.split(".", 1)
     except ValueError:
         return False, None
-    expected_sig = hmac.new(
-        settings.control_session_secret.encode("utf-8"),
-        payload_b64.encode("ascii"),
-        hashlib.sha256,
-    ).hexdigest()
+    expected_sig = _sign(payload_b64, secret=settings.control_session_secret)
     if not hmac.compare_digest(expected_sig, signature):
         return False, None
     try:
@@ -95,6 +95,91 @@ def attach_session_cookie(response, token: str, settings: Settings) -> None:
         samesite="lax",
         path="/",
     )
+
+
+def sanitize_next_path(next_path: str | None) -> str:
+    candidate = (next_path or "").strip()
+    if not candidate.startswith("/") or candidate.startswith("//"):
+        return "/dashboard"
+    return candidate
+
+
+def generate_nonce() -> str:
+    return secrets.token_urlsafe(24)
+
+
+def generate_pkce_pair() -> tuple[str, str]:
+    verifier = secrets.token_urlsafe(64)
+    challenge = _b64url_encode(hashlib.sha256(verifier.encode("ascii")).digest())
+    return verifier, challenge
+
+
+def issue_oidc_state(
+    settings: Settings, *, next_path: str | None, code_verifier: str, nonce: str
+) -> tuple[str, str, str]:
+    safe_next_path = sanitize_next_path(next_path)
+    expires_epoch = int(time.time()) + OIDC_STATE_TTL_SECONDS
+    payload = {
+        "exp": expires_epoch,
+        "next": safe_next_path,
+        "verifier": code_verifier,
+        "nonce": nonce,
+    }
+    payload_b64 = _b64url_encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    signature = _sign(payload_b64, secret=settings.control_session_secret)
+    expires_at = (
+        datetime.fromtimestamp(expires_epoch, tz=UTC)
+        .replace(microsecond=0)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+    return f"{payload_b64}.{signature}", expires_at, safe_next_path
+
+
+def verify_oidc_state(token: str, settings: Settings) -> dict[str, str] | None:
+    try:
+        payload_b64, signature = token.split(".", 1)
+    except ValueError:
+        return None
+    expected_sig = _sign(payload_b64, secret=settings.control_session_secret)
+    if not hmac.compare_digest(expected_sig, signature):
+        return None
+    try:
+        decoded = _b64url_decode(payload_b64).decode("utf-8")
+        payload = json.loads(decoded)
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    exp_value = payload.get("exp")
+    if not isinstance(exp_value, int):
+        return None
+    if exp_value <= int(time.time()):
+        return None
+    next_value = payload.get("next")
+    verifier = payload.get("verifier")
+    nonce = payload.get("nonce")
+    if not isinstance(next_value, str) or not isinstance(verifier, str) or not isinstance(
+        nonce, str
+    ):
+        return None
+    return {"next": sanitize_next_path(next_value), "verifier": verifier, "nonce": nonce}
+
+
+def attach_oidc_state_cookie(response, token: str, settings: Settings) -> None:
+    response.set_cookie(
+        key=OIDC_STATE_COOKIE_NAME,
+        value=token,
+        max_age=OIDC_STATE_TTL_SECONDS,
+        httponly=True,
+        secure=settings.control_session_cookie_secure,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_oidc_state_cookie(response) -> None:
+    response.delete_cookie(OIDC_STATE_COOKIE_NAME, path="/")
 
 
 def authenticated(request: Request, settings: Settings) -> tuple[bool, str | None]:

@@ -3,18 +3,19 @@
 html,
 body,
 #root {
-    height: 100%;
+  height: 100%;
 }
 
 body {
-    margin: 0;
-    background: var(--mantine-color-gray-2);
-    color: var(--mantine-color-gray-9);
+  margin: 0;
+  background: var(--mantine-color-gray-2);
+  color: var(--mantine-color-gray-9);
+  font-variant-numeric: tabular-nums;
 }
 
 code,
 pre,
 kbd,
 samp {
-    font-family: var(--mantine-font-family-monospace);
+  font-family: var(--mantine-font-family-monospace);
 }

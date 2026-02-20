@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import os
+from hashlib import sha256
+from secrets import token_urlsafe
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from threading import Lock, Thread
 from time import monotonic, sleep
-from typing import TypeVar
+from typing import Literal, TypeVar
 from uuid import uuid4
 
 import psycopg
@@ -25,6 +27,7 @@ from .db import (
     CPNode,
     CPNodeCapacitySnapshot,
     CPNodeEvent,
+    CPNodeOnboardingToken,
     CPProvisioningJob,
     CPProvisioningJobStep,
     CPRolloutConfig,
@@ -39,6 +42,7 @@ from .models import (
     DatabaseOverview,
     FeedRevision,
     FeedRevisionDetail,
+    EnvironmentSyncResult,
     InstanceDatabaseStats,
     InstanceDetail,
     InstanceEvent,
@@ -92,6 +96,10 @@ def _prom_sample(metric: str, value: float | int, labels: dict[str, str] | None 
         return f"{metric} {value}"
     label_text = ",".join(f'{key}="{_prom_escape(text)}"' for key, text in sorted(labels.items()))
     return f"{metric}{{{label_text}}} {value}"
+
+
+def _hash_onboarding_token(token: str) -> str:
+    return sha256(token.encode("utf-8")).hexdigest()
 
 
 @dataclass
@@ -525,6 +533,7 @@ class ControlPlaneState:
                             if instance["syncStatus"] == "failed"
                             else None,
                         },
+                        labels_json={},
                     )
                 )
 
@@ -717,7 +726,7 @@ class ControlPlaneState:
             id=row.id,
             slug=row.slug,
             customer=row.customer,
-            environment=row.environment,
+            environment=self._normalize_environment(row.environment),
             region=row.region,
             health=row.health,
             lastHeartbeat=row.last_heartbeat,
@@ -726,7 +735,17 @@ class ControlPlaneState:
             syncStatus=row.sync_status,
             frozen=row.frozen,
             tenantUrl=row.tenant_url,
+            labels=dict(row.labels_json or {}),
         )
+
+    @staticmethod
+    def _normalize_environment(environment: str) -> str:
+        normalized = environment.strip().lower()
+        if normalized in {"prod", "production", "live"}:
+            return "prod"
+        if normalized in {"dev", "development", "staging", "stage", "test"}:
+            return "dev"
+        return normalized or "prod"
 
     def _instance_detail(self, row: CPInstance) -> InstanceDetail:
         return InstanceDetail(
@@ -1308,52 +1327,147 @@ class ControlPlaneState:
                     raise LookupError("no instances available")
             return self._instance_detail(row)
 
+    def _apply_sync_request(
+        self,
+        session,
+        row: CPInstance,
+        reason: str,
+        force: bool,
+        actor: str = "operator@local",
+        scope: str = "instance",
+    ) -> None:
+        applied_revision: str | None = None
+        if force:
+            applied_revision = self._latest_published_revision_for_channel(session, row.channel)
+
+        row.sync_status = "pending" if not force else "synced"
+        if force and applied_revision:
+            row.last_revision = applied_revision
+        row.last_heartbeat = _now()
+        feed_status = dict(row.feed_status_json)
+        feed_status["lastCheckedAt"] = _now()
+        if force and applied_revision:
+            feed_status["lastAppliedRevision"] = applied_revision
+        row.feed_status_json = feed_status
+
+        events = list(row.recent_events_json)
+        events.insert(
+            0,
+            {
+                "id": str(uuid4()),
+                "message": f"Manual sync requested ({reason})",
+                "timestamp": _now(),
+                "type": "sync",
+            },
+        )
+        row.recent_events_json = events[:20]
+
+        session.add(
+            CPAuditEvent(
+                id=str(uuid4()),
+                actor=actor,
+                action="instance.sync",
+                instance_id=row.id,
+                instance_name=row.customer,
+                timestamp=_now(),
+                metadata_json={
+                    "reason": reason,
+                    "force": str(force).lower(),
+                    "scope": scope,
+                    "applied_revision": applied_revision or "",
+                },
+            )
+        )
+        session.add(
+            CPActivity(
+                id=str(uuid4()),
+                type="instance_sync",
+                message=f"{row.customer} sync triggered",
+                timestamp=_now(),
+                instance_id=row.id,
+                revision=None,
+                channel=None,
+            )
+        )
+
+    @staticmethod
+    def _latest_published_revision_for_channel(session, channel: str) -> str | None:
+        row = session.scalars(
+            select(CPFeedRevision)
+            .where((CPFeedRevision.channel == channel) & (CPFeedRevision.status == "published"))
+            .order_by(CPFeedRevision.published_at.desc())
+        ).first()
+        if row is None:
+            return None
+        return row.revision
+
     def trigger_sync(self, instance_id: str, reason: str, force: bool) -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPInstance, instance_id)
                 if row is None:
                     return
-                row.sync_status = "pending" if not force else "synced"
-                row.last_heartbeat = _now()
-                feed_status = dict(row.feed_status_json)
-                feed_status["lastCheckedAt"] = _now()
-                row.feed_status_json = feed_status
+                self._apply_sync_request(
+                    session=session,
+                    row=row,
+                    reason=reason,
+                    force=force,
+                    scope="instance",
+                )
 
-                events = list(row.recent_events_json)
-                events.insert(
-                    0,
-                    {
-                        "id": str(uuid4()),
-                        "message": f"Manual sync requested ({reason})",
-                        "timestamp": _now(),
-                        "type": "sync",
-                    },
-                )
-                row.recent_events_json = events[:20]
+    def trigger_environment_sync(
+        self,
+        environment: Literal["dev", "prod"],
+        reason: str,
+        force: bool,
+        include_frozen: bool = False,
+        include_instance_ids: list[str] | None = None,
+        exclude_instance_ids: list[str] | None = None,
+    ) -> EnvironmentSyncResult:
+        include_set = {item.strip() for item in include_instance_ids or [] if item.strip()}
+        exclude_set = {item.strip() for item in exclude_instance_ids or [] if item.strip()}
+        environment_values = (
+            ("prod", "production")
+            if environment == "prod"
+            else ("dev", "development", "staging")
+        )
 
-                session.add(
-                    CPAuditEvent(
-                        id=str(uuid4()),
-                        actor="operator@local",
-                        action="instance.sync",
-                        instance_id=instance_id,
-                        instance_name=row.customer,
-                        timestamp=_now(),
-                        metadata_json={"reason": reason, "force": str(force).lower()},
+        with self.lock:
+            with self.db.session() as session:
+                query = select(CPInstance).where(CPInstance.environment.in_(environment_values))
+                if include_set:
+                    query = query.where(CPInstance.id.in_(include_set))
+                rows = session.scalars(query).all()
+
+                updated_instance_ids: list[str] = []
+                skipped_frozen = 0
+                skipped_excluded = 0
+                targeted = len(rows)
+
+                for row in rows:
+                    if row.id in exclude_set:
+                        skipped_excluded += 1
+                        continue
+                    if row.frozen and not include_frozen:
+                        skipped_frozen += 1
+                        continue
+                    self._apply_sync_request(
+                        session=session,
+                        row=row,
+                        reason=reason,
+                        force=force,
+                        scope=f"environment:{environment}",
                     )
-                )
-                session.add(
-                    CPActivity(
-                        id=str(uuid4()),
-                        type="instance_sync",
-                        message=f"{row.customer} sync triggered",
-                        timestamp=_now(),
-                        instance_id=instance_id,
-                        revision=None,
-                        channel=None,
-                    )
-                )
+                    updated_instance_ids.append(row.id)
+
+        return EnvironmentSyncResult(
+            environment=environment,
+            targeted=targeted,
+            updated=len(updated_instance_ids),
+            skippedFrozen=skipped_frozen,
+            skippedExcluded=skipped_excluded,
+            updatedInstanceIds=updated_instance_ids,
+        )
 
     def set_freeze(self, instance_id: str, frozen: bool, reason: str) -> None:
         with self.lock:
@@ -1399,6 +1513,71 @@ class ControlPlaneState:
                         channel=None,
                     )
                 )
+
+    def update_instance_metadata(
+        self,
+        instance_id: str,
+        reason: str,
+        environment: str | None = None,
+        labels: dict[str, str] | None = None,
+    ) -> InstanceDetail:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPInstance, instance_id)
+                if row is None:
+                    raise LookupError("instance not found")
+
+                before_environment = row.environment
+                before_labels = dict(row.labels_json or {})
+                changed = False
+
+                if environment is not None:
+                    normalized = self._normalize_environment(environment)
+                    if normalized != row.environment:
+                        row.environment = normalized
+                        changed = True
+
+                if labels is not None:
+                    normalized_labels = {
+                        str(key).strip(): str(value).strip()
+                        for key, value in labels.items()
+                        if str(key).strip()
+                    }
+                    if normalized_labels != before_labels:
+                        row.labels_json = normalized_labels
+                        changed = True
+
+                if changed:
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor="operator@local",
+                            action="instance.metadata.update",
+                            instance_id=row.id,
+                            instance_name=row.customer,
+                            timestamp=_now(),
+                            metadata_json={
+                                "reason": reason,
+                                "environment_before": before_environment,
+                                "environment_after": row.environment,
+                                "labels_before": ",".join(sorted(before_labels.keys())),
+                                "labels_after": ",".join(sorted((row.labels_json or {}).keys())),
+                            },
+                        )
+                    )
+                    session.add(
+                        CPActivity(
+                            id=str(uuid4()),
+                            type="instance_sync",
+                            message=f"{row.customer} metadata updated",
+                            timestamp=_now(),
+                            instance_id=row.id,
+                            revision=None,
+                            channel=None,
+                        )
+                    )
+
+                return self._instance_detail(row)
 
     def delete_instance(
         self,
@@ -1715,7 +1894,15 @@ class ControlPlaneState:
             return self._node_detail(session, row)
 
     def register_node(
-        self, name: str, address: str, region: str, max_instances: int, labels: dict[str, str]
+        self,
+        name: str,
+        address: str,
+        region: str,
+        max_instances: int,
+        labels: dict[str, str],
+        status: str = "active",
+        reason: str = "registered by operator",
+        metadata_json: dict[str, str] | None = None,
     ) -> NodeDetail:
         with self.lock:
             with self.db.session() as session:
@@ -1729,7 +1916,7 @@ class ControlPlaneState:
                     name=name,
                     address=address,
                     region=region,
-                    status="active",
+                    status=status,
                     max_instances=max_instances,
                     current_instances=0,
                     last_heartbeat=_now(),
@@ -1741,12 +1928,92 @@ class ControlPlaneState:
                         id=str(uuid4()),
                         node_id=node.id,
                         action="register",
-                        reason="registered by operator",
+                        reason=reason,
                         timestamp=_now(),
-                        metadata_json={"address": address},
+                        metadata_json=metadata_json or {"address": address},
                     )
                 )
                 return self._node_detail(session, node)
+
+    def create_node_onboarding_token(
+        self,
+        region: str,
+        max_instances: int,
+        labels: dict[str, str],
+        ttl_seconds: int = 900,
+    ) -> tuple[str, str]:
+        token = f"cpnt_{token_urlsafe(32)}"
+        token_hash = _hash_onboarding_token(token)
+        expires_at = (
+            datetime.now(tz=UTC) + timedelta(seconds=max(60, min(86400, ttl_seconds)))
+        ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        with self.lock:
+            with self.db.session() as session:
+                session.add(
+                    CPNodeOnboardingToken(
+                        id=f"cpnot-{uuid4().hex[:10]}",
+                        token_hash=token_hash,
+                        created_at=_now(),
+                        expires_at=expires_at,
+                        used_at=None,
+                        metadata_json={
+                            "region": region,
+                            "max_instances": str(max_instances),
+                            "labels": ",".join(f"{k}={v}" for k, v in sorted(labels.items())),
+                        },
+                    )
+                )
+        return token, expires_at
+
+    def register_node_with_onboarding_token(
+        self, token: str, name: str, address: str, labels: dict[str, str]
+    ) -> NodeDetail:
+        token_hash = _hash_onboarding_token(token)
+        with self.lock:
+            with self.db.session() as session:
+                row = session.scalars(
+                    select(CPNodeOnboardingToken).where(
+                        CPNodeOnboardingToken.token_hash == token_hash
+                    )
+                ).first()
+                if row is None:
+                    raise ValueError("invalid onboarding token")
+                if row.used_at is not None:
+                    raise ValueError("onboarding token already used")
+                if _parse_timestamp(row.expires_at) < datetime.now(tz=UTC):
+                    raise ValueError("onboarding token expired")
+                row.used_at = _now()
+                metadata = dict(row.metadata_json or {})
+
+        region = (metadata.get("region") or "").strip()
+        if not region:
+            raise ValueError("onboarding token missing region")
+        try:
+            max_instances = max(1, int(metadata.get("max_instances", "50")))
+        except ValueError as exc:
+            raise ValueError("onboarding token missing max_instances") from exc
+
+        token_labels: dict[str, str] = {}
+        raw_labels = (metadata.get("labels") or "").strip()
+        if raw_labels:
+            for part in raw_labels.split(","):
+                key, sep, value = part.partition("=")
+                if sep and key.strip():
+                    token_labels[key.strip()] = value.strip()
+        merged_labels = dict(token_labels)
+        merged_labels.update(labels or {})
+        merged_labels.setdefault("onboarded", "true")
+
+        return self.register_node(
+            name=name,
+            address=address,
+            region=region,
+            max_instances=max_instances,
+            labels=merged_labels,
+            status="draining",
+            reason="registered via onboarding token",
+            metadata_json={"address": address, "mode": "onboarding"},
+        )
 
     def _set_node_status(self, node_id: str, status: str, reason: str) -> None:
         with self.lock:
@@ -2088,6 +2355,7 @@ class ControlPlaneState:
         base_domain: str = "baseliner.online",
         dry_run: bool = False,
     ) -> ProvisioningJob:
+        environment = self._normalize_environment(environment)
         with self.lock:
             job_id = f"job-{uuid4().hex[:10]}"
             created_at = _now()
@@ -2191,7 +2459,7 @@ class ControlPlaneState:
                 payload = dict(job.request_json or {})
                 slug = str(payload.get("slug", job.slug))
                 customer = str(payload.get("customer", "Unknown Customer"))
-                environment = str(payload.get("environment", "prod"))
+                environment = self._normalize_environment(str(payload.get("environment", "prod")))
                 region = str(payload.get("region", "us-east"))
                 channel = str(payload.get("channel", "stable"))
                 profile = str(payload.get("profile", "standard"))
@@ -2451,6 +2719,7 @@ class ControlPlaneState:
                             "lastAppliedRevision": "",
                             "lastError": None,
                         },
+                        labels_json={},
                     )
                 )
                 if result_database:

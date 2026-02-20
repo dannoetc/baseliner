@@ -1,8 +1,10 @@
 import {
+  Button,
   Card,
   Group,
   Pagination,
   Select,
+  SimpleGrid,
   Stack,
   Table,
   Text,
@@ -12,6 +14,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 
@@ -34,10 +37,46 @@ export default function AuditPage() {
 
   return (
     <Stack gap="md">
-      <PageHeader title="Audit & activity" description="Operator actions and feed events." />
+      <PageHeader
+        title="Audit & activity"
+        description="Operator actions and feed events."
+        rightSection={
+          <Button variant="light" onClick={() => void query.refetch()}>
+            Refresh
+          </Button>
+        }
+      />
+
+      {query.data ? (
+        <SummaryChips
+          items={[
+            { label: 'Total', value: query.data.total },
+            {
+              label: 'Instance Sync',
+              value: query.data.items.filter((entry) => entry.action === 'instance.sync').length,
+            },
+            {
+              label: 'Freeze/Unfreeze',
+              value: query.data.items.filter((entry) => entry.action.includes('freeze')).length,
+            },
+            {
+              label: 'Feed Publish',
+              value: query.data.items.filter((entry) => entry.action === 'feed.publish').length,
+            },
+            {
+              label: 'With Instance',
+              value: query.data.items.filter((entry) => Boolean(entry.instanceId)).length,
+            },
+            {
+              label: 'Current Page',
+              value: query.data.items.length,
+            },
+          ]}
+        />
+      ) : null}
 
       <Card padding="md">
-        <Group align="flex-end">
+        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
           <TextInput
             label="Search"
             placeholder="Actor, action, instance"
@@ -51,7 +90,7 @@ export default function AuditPage() {
             onChange={setAction}
             clearable
           />
-        </Group>
+        </SimpleGrid>
       </Card>
 
       {query.isLoading && <LoadingState message="Loading audit entries..." />}

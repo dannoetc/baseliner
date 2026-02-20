@@ -1,33 +1,15 @@
-import { Button, Card, PasswordInput, Stack, Text, Title } from '@mantine/core'
-import { notifications } from '@mantine/notifications'
-import { useState } from 'react'
-import { ApiError, controlApi } from '../lib/api'
+import { Button, Card, Stack, Text, Title } from '@mantine/core'
+import { controlApi } from '../lib/api'
 
 type LoginPageProps = {
-  onAuthenticated: () => void
+  onAuthenticated?: () => void
 }
 
 export default function LoginPage({ onAuthenticated }: LoginPageProps) {
-  const [password, setPassword] = useState('')
-  const [loading, setLoading] = useState(false)
+  void onAuthenticated
 
-  const handleSubmit = async () => {
-    if (!password.trim()) return
-    setLoading(true)
-    try {
-      await controlApi.login(password.trim())
-      onAuthenticated()
-    } catch (error) {
-      const message =
-        error instanceof ApiError && error.status === 401
-          ? 'Invalid credentials.'
-          : error instanceof Error
-            ? error.message
-            : 'Login failed.'
-      notifications.show({ color: 'red', title: 'Login failed', message })
-    } finally {
-      setLoading(false)
-    }
+  const handleSignIn = () => {
+    window.location.assign(controlApi.loginUrl('/dashboard'))
   }
 
   return (
@@ -37,21 +19,11 @@ export default function LoginPage({ onAuthenticated }: LoginPageProps) {
           <div>
             <Title order={3}>Control Plane Sign In</Title>
             <Text size="sm" c="dimmed">
-              Authenticate to access operations.
+              Continue with Keycloak to access operations.
             </Text>
           </div>
-          <PasswordInput
-            label="Password"
-            value={password}
-            onChange={(event) => setPassword(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                void handleSubmit()
-              }
-            }}
-          />
-          <Button onClick={() => void handleSubmit()} loading={loading} disabled={!password.trim()}>
-            Sign in
+          <Button onClick={handleSignIn}>
+            Sign in with Keycloak
           </Button>
         </Stack>
       </Card>

@@ -40,6 +40,15 @@ def cp_app(tmp_path: Path):
         control_session_secret="test-session-secret",
         control_session_ttl_seconds=3600,
         control_session_cookie_secure=False,
+        control_oidc_enabled=False,
+        control_oidc_issuer="https://keycloak.example/realms/baseliner-control",
+        control_oidc_discovery_url="https://keycloak.example/realms/baseliner-control/.well-known/openid-configuration",
+        control_oidc_client_id="control-ui",
+        control_oidc_client_secret="",
+        control_oidc_redirect_uri="https://baseliner.online/api/auth/callback",
+        control_oidc_scopes=("openid", "profile", "email"),
+        control_oidc_timeout_seconds=5,
+        control_public_api_base_url="https://baseliner.online/api",
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()

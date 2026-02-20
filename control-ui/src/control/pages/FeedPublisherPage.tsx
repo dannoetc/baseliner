@@ -19,6 +19,7 @@ import { Link } from 'react-router-dom'
 import { ChannelBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 import { useRevisionDraft } from '../lib/draft'
@@ -65,6 +66,31 @@ export default function FeedPublisherPage() {
       <PageHeader
         title="Feed publisher"
         description="Draft and publish global feed revisions."
+        rightSection={
+          <Button variant="light" onClick={() => void revisionsQuery.refetch()}>
+            Refresh
+          </Button>
+        }
+      />
+
+      <SummaryChips
+        items={[
+          { label: 'Revisions', value: revisionsQuery.data.length },
+          {
+            label: 'Stable',
+            value: revisionsQuery.data.filter((item) => item.channel === 'stable').length,
+          },
+          {
+            label: 'Beta',
+            value: revisionsQuery.data.filter((item) => item.channel === 'beta').length,
+          },
+          {
+            label: 'Draft',
+            value: revisionsQuery.data.filter((item) => item.status === 'draft').length,
+          },
+          { label: 'Draft Software', value: draft.software.length },
+          { label: 'Draft Scripts', value: draft.scripts.length },
+        ]}
       />
 
       <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">

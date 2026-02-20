@@ -1,5 +1,6 @@
-import { Badge, Button, Group, Menu, Stack, Text, TextInput } from '@mantine/core'
-import { IconChevronDown, IconPlus, IconSearch, IconUser } from '@tabler/icons-react'
+import { Badge, Button, Group, Menu, Stack, Text } from '@mantine/core'
+import { IconChevronDown, IconLogout, IconPlus, IconUser } from '@tabler/icons-react'
+import { Link } from 'react-router-dom'
 import { AppLogo } from '../../components/AppLogo'
 import { controlApi } from '../lib/api'
 
@@ -17,33 +18,26 @@ export default function ControlHeader() {
       <Group gap="sm" wrap="nowrap">
         <AppLogo collapsed markH={24} wordmarkH={18} />
         <Stack gap={0}>
-          <Text fw={600} size="sm">
+          <Text fw={700} size="sm">
             Baseliner Control Plane
           </Text>
           <Text size="xs" c="dimmed">
-            Fleet operations
+            Tenant orchestration and cluster operations
           </Text>
         </Stack>
       </Group>
 
-      <TextInput
-        leftSection={<IconSearch size={16} />}
-        placeholder="Search instances, customers, revisions…"
-        size="sm"
-        styles={{ input: { minWidth: 320 } }}
-      />
-
       <Group gap="xs" wrap="nowrap">
-        <Button size="xs" leftSection={<IconPlus size={14} />} variant="light">
-          Provision Instance
+        <Button component={Link} to="/nodes" size="xs" leftSection={<IconPlus size={14} />} variant="light">
+          Provision
         </Button>
-        <Button size="xs" leftSection={<IconPlus size={14} />}>
-          Publish Bundle
+        <Button component={Link} to="/feed" size="xs" leftSection={<IconPlus size={14} />} variant="default">
+          Publish
         </Button>
-        <Badge color="red" variant="light">
-          PROD
+        <Badge color="orange" variant="light">
+          Production
         </Badge>
-        <Menu width={160} shadow="md" position="bottom-end">
+        <Menu width={180} shadow="md" position="bottom-end">
           <Menu.Target>
             <Button
               variant="subtle"
@@ -55,8 +49,9 @@ export default function ControlHeader() {
             </Button>
           </Menu.Target>
           <Menu.Dropdown>
-            <Menu.Item>Profile</Menu.Item>
-            <Menu.Item onClick={() => void handleSignOut()}>Sign out</Menu.Item>
+            <Menu.Item leftSection={<IconLogout size={14} />} onClick={() => void handleSignOut()}>
+              Sign out
+            </Menu.Item>
           </Menu.Dropdown>
         </Menu>
       </Group>

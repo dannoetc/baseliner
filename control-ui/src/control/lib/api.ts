@@ -4,6 +4,7 @@ export type HealthStatus = 'healthy' | 'degraded' | 'offline'
 export type SyncStatus = 'synced' | 'pending' | 'failed' | 'frozen'
 export type FeedChannel = 'stable' | 'beta'
 export type SupportTier = 'supported' | 'community' | 'local'
+export type ControlEnvironment = 'dev' | 'prod'
 
 export type DashboardMetrics = {
   totalInstances: number
@@ -74,6 +75,7 @@ export type InstanceSummary = {
   syncStatus: SyncStatus
   frozen: boolean
   tenantUrl: string
+  labels: Record<string, string>
 }
 
 export type InstanceEvent = {
@@ -202,6 +204,23 @@ export type NodeDetail = NodeSummary & {
   capacitySnapshots: NodeCapacitySnapshot[]
 }
 
+export type CreateNodeOnboardingTokenPayload = {
+  region: string
+  maxInstances: number
+  labels?: Record<string, string>
+  ttlSeconds?: number
+  bootstrapNodeName?: string
+  k3sUrl?: string
+  k3sToken?: string
+  k3sNodeName?: string
+}
+
+export type NodeOnboardingTokenResponse = {
+  token: string
+  expiresAt: string
+  bootstrapScript: string
+}
+
 export type InstancePlacement = {
   instanceId: string
   nodeId: string
@@ -264,6 +283,15 @@ export type ProvisionPreflightResult = {
   schedulable: boolean
   reasons: string[]
   nodes: ProvisionPreflightNode[]
+}
+
+export type EnvironmentSyncResult = {
+  environment: ControlEnvironment
+  targeted: number
+  updated: number
+  skippedFrozen: number
+  skippedExcluded: number
+  updatedInstanceIds: string[]
 }
 
 const CONTROL_API_BASE_URL =
@@ -382,6 +410,7 @@ const mockInstances: InstanceSummary[] = [
     syncStatus: 'synced',
     frozen: false,
     tenantUrl: 'https://northwind.baseliner.online',
+    labels: {},
   },
   {
     id: 'inst-002',
@@ -396,6 +425,7 @@ const mockInstances: InstanceSummary[] = [
     syncStatus: 'pending',
     frozen: false,
     tenantUrl: 'https://fabrikam.baseliner.online',
+    labels: {},
   },
   {
     id: 'inst-003',
@@ -410,6 +440,7 @@ const mockInstances: InstanceSummary[] = [
     syncStatus: 'failed',
     frozen: true,
     tenantUrl: 'https://contoso.baseliner.online',
+    labels: {},
   },
 ]
 
@@ -584,14 +615,12 @@ export const controlApi = {
   isEnabled: CONTROL_API_ENABLED,
   apiTokensEnabled: API_TOKEN_FEATURE,
 
-  async login(password: string): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+  loginUrl(nextPath = '/dashboard'): string {
     if (!CONTROL_API_ENABLED) {
-      return { authenticated: true, expiresAt: null }
+      return nextPath
     }
-    return requestJson('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ password }),
-    })
+    const params = new URLSearchParams({ next: nextPath })
+    return `${CONTROL_API_BASE_URL}/auth/login?${params.toString()}`
   },
 
   async logout(): Promise<{ authenticated: boolean }> {
@@ -806,6 +835,50 @@ export const controlApi = {
     }
   },
 
+  async triggerEnvironmentSync(payload: {
+    environment: ControlEnvironment
+    reason: string
+    force?: boolean
+    includeFrozen?: boolean
+    includeInstanceIds?: string[]
+    excludeInstanceIds?: string[]
+  }): Promise<EnvironmentSyncResult> {
+    if (!CONTROL_API_ENABLED) {
+      const include = new Set((payload.includeInstanceIds ?? []).filter(Boolean))
+      const exclude = new Set((payload.excludeInstanceIds ?? []).filter(Boolean))
+      const targeted = mockInstances.filter(
+        (item) =>
+          item.environment === payload.environment && (include.size === 0 || include.has(item.id))
+      )
+      const survivors = targeted.filter((item) => !exclude.has(item.id))
+      const updated = survivors.filter((item) => !item.frozen || payload.includeFrozen)
+      return {
+        environment: payload.environment,
+        targeted: targeted.length,
+        updated: updated.length,
+        skippedFrozen: survivors.length - updated.length,
+        skippedExcluded: targeted.length - survivors.length,
+        updatedInstanceIds: updated.map((item) => item.id),
+      }
+    }
+    try {
+      return await requestJson('/instances/sync', {
+        method: 'POST',
+        body: JSON.stringify({
+          environment: payload.environment,
+          reason: payload.reason,
+          force: Boolean(payload.force),
+          includeFrozen: Boolean(payload.includeFrozen),
+          includeInstanceIds: payload.includeInstanceIds ?? [],
+          excludeInstanceIds: payload.excludeInstanceIds ?? [],
+        }),
+      })
+    } catch (error) {
+      notifyError(error, 'Unable to trigger environment update')
+      throw error
+    }
+  },
+
   async setFreeze(instanceId: string, frozen: boolean, reason: string): Promise<void> {
     if (!CONTROL_API_ENABLED) return
     try {
@@ -817,6 +890,35 @@ export const controlApi = {
       notifyError(error, 'Unable to update freeze state')
       throw error
     }
+  },
+
+  async updateInstanceMetadata(
+    instanceId: string,
+    payload: {
+      reason: string
+      environment?: ControlEnvironment
+      labels?: Record<string, string>
+    }
+  ): Promise<InstanceDetail> {
+    if (!CONTROL_API_ENABLED) {
+      const current = mockInstances.find((item) => item.id === instanceId) ?? mockInstances[0]
+      if (payload.environment) current.environment = payload.environment
+      if (payload.labels) current.labels = payload.labels
+      return {
+        ...current,
+        metrics: { devices: 0, policies: 0, runs24h: 0, failures24h: 0 },
+        recentEvents: [],
+        feedStatus: {
+          lastCheckedAt: new Date().toISOString(),
+          lastAppliedRevision: current.lastRevision,
+          lastError: null,
+        },
+      }
+    }
+    return requestJson(`/instances/${instanceId}/metadata`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
   },
 
   async deleteInstance(
@@ -902,6 +1004,22 @@ export const controlApi = {
       return node
     }
     return requestJson('/nodes/register', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async createNodeOnboardingToken(
+    payload: CreateNodeOnboardingTokenPayload
+  ): Promise<NodeOnboardingTokenResponse> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        token: `onboard-${Math.random().toString(16).slice(2, 14)}`,
+        expiresAt: new Date(Date.now() + (payload.ttlSeconds ?? 900) * 1000).toISOString(),
+        bootstrapScript: `#!/usr/bin/env bash\n# mock onboarding script\n# region=${payload.region}\n# maxInstances=${payload.maxInstances}\n`,
+      }
+    }
+    return requestJson('/nodes/onboarding/tokens', {
       method: 'POST',
       body: JSON.stringify(payload),
     })

@@ -31,6 +31,15 @@ class Settings:
     control_session_secret: str
     control_session_ttl_seconds: int
     control_session_cookie_secure: bool
+    control_oidc_enabled: bool
+    control_oidc_issuer: str
+    control_oidc_discovery_url: str
+    control_oidc_client_id: str
+    control_oidc_client_secret: str
+    control_oidc_redirect_uri: str
+    control_oidc_scopes: tuple[str, ...]
+    control_oidc_timeout_seconds: int
+    control_public_api_base_url: str
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -45,6 +54,31 @@ def load_settings() -> Settings:
         for origin in os.getenv("CONTROL_CORS_ORIGINS", "http://localhost:5174").split(",")
         if origin.strip()
     )
+    keycloak_domain = os.getenv("KEYCLOAK_DOMAIN", "keycloak.baseliner.online").strip()
+    oidc_issuer = (
+        os.getenv("CONTROL_OIDC_ISSUER", f"https://{keycloak_domain}/realms/baseliner-control").strip()
+    )
+    oidc_discovery_url = (
+        os.getenv("CONTROL_OIDC_DISCOVERY_URL", f"{oidc_issuer}/.well-known/openid-configuration").strip()
+    )
+    control_ui_domain = os.getenv("BASELINER_UI_DOMAIN", "baseliner.online").strip()
+    oidc_redirect_uri = (
+        os.getenv("CONTROL_OIDC_REDIRECT_URI", f"https://{control_ui_domain}/api/auth/callback").strip()
+    )
+    oidc_scopes = tuple(
+        item.strip()
+        for item in os.getenv("CONTROL_OIDC_SCOPES", "openid profile email").split()
+        if item.strip()
+    )
+    control_public_api_base_url = (
+        os.getenv("CONTROL_PUBLIC_API_BASE_URL")
+        or (
+            (
+                os.getenv("BASE_URL", f"https://{control_ui_domain}").rstrip("/")
+            )
+            + "/api"
+        )
+    ).strip()
     return Settings(
         control_admin_key=os.getenv("CONTROL_ADMIN_KEY", "change-me-control"),
         app_name=os.getenv("CONTROL_APP_NAME", "Baseliner Control Plane"),
@@ -98,4 +132,15 @@ def load_settings() -> Settings:
         control_session_cookie_secure=_as_bool(
             os.getenv("CONTROL_SESSION_COOKIE_SECURE", "true"), default=True
         ),
+        control_oidc_enabled=_as_bool(os.getenv("CONTROL_OIDC_ENABLED", "false")),
+        control_oidc_issuer=oidc_issuer,
+        control_oidc_discovery_url=oidc_discovery_url,
+        control_oidc_client_id=os.getenv("CONTROL_OIDC_CLIENT_ID", "control-ui").strip(),
+        control_oidc_client_secret=os.getenv("CONTROL_OIDC_CLIENT_SECRET", "").strip(),
+        control_oidc_redirect_uri=oidc_redirect_uri,
+        control_oidc_scopes=oidc_scopes,
+        control_oidc_timeout_seconds=max(
+            1, int(os.getenv("CONTROL_OIDC_TIMEOUT_SECONDS", "10") or "10")
+        ),
+        control_public_api_base_url=control_public_api_base_url,
     )

@@ -4,8 +4,10 @@ import {
   Button,
   Card,
   Divider,
+  Grid,
   Group,
   Modal,
+  rem,
   Select,
   SimpleGrid,
   Stack,
@@ -13,7 +15,7 @@ import {
   Text,
   Textarea,
 } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import { IconExternalLink, IconLock, IconRefresh, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
@@ -21,20 +23,26 @@ import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ChannelBadge, HealthBadge, SyncBadge } from '../components/Badges'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 
 export default function InstanceDetailPage() {
   const { instanceId } = useParams()
   const navigate = useNavigate()
+  const isLargeLayout = useMediaQuery('(min-width: 1200px)')
   const [syncModalOpen, syncModal] = useDisclosure(false)
   const [freezeModalOpen, freezeModal] = useDisclosure(false)
   const [moveModalOpen, moveModal] = useDisclosure(false)
   const [deleteModalOpen, deleteModal] = useDisclosure(false)
+  const [metadataModalOpen, metadataModal] = useDisclosure(false)
   const [syncReason, setSyncReason] = useState('')
   const [freezeReason, setFreezeReason] = useState('')
   const [moveReason, setMoveReason] = useState('Rebalance capacity')
   const [deleteReason, setDeleteReason] = useState('')
+  const [metadataReason, setMetadataReason] = useState('Operator metadata update')
+  const [metadataEnvironment, setMetadataEnvironment] = useState<'dev' | 'prod'>('prod')
+  const [metadataLabels, setMetadataLabels] = useState('')
   const [targetNodeId, setTargetNodeId] = useState<string | null>(null)
 
   const query = useQuery({
@@ -100,6 +108,29 @@ export default function InstanceDetailPage() {
     navigate('/instances')
   }
 
+  const handleUpdateMetadata = async () => {
+    const labels = Object.fromEntries(
+      metadataLabels
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .map((line) => {
+          const delimiter = line.includes('=') ? '=' : ':'
+          const [rawKey, ...rawValueParts] = line.split(delimiter)
+          return [rawKey.trim(), rawValueParts.join(delimiter).trim()]
+        })
+        .filter(([key]) => key.length > 0)
+    )
+    await controlApi.updateInstanceMetadata(instance.id, {
+      reason: metadataReason || 'Operator metadata update',
+      environment: metadataEnvironment,
+      labels,
+    })
+    notifications.show({ title: 'Metadata updated', message: `${instance.customer} updated.` })
+    metadataModal.close()
+    await query.refetch()
+  }
+
   return (
     <Stack gap="md">
       <PageHeader
@@ -107,6 +138,15 @@ export default function InstanceDetailPage() {
         description={`Instance ${instance.slug} • ${instance.environment} • ${instance.region}`}
         rightSection={
           <Group>
+            <Button
+              variant="light"
+              leftSection={<IconRefresh size={16} />}
+              onClick={() =>
+                void Promise.all([query.refetch(), placementQuery.refetch(), provisioningJobQuery.refetch()])
+              }
+            >
+              Refresh
+            </Button>
             <Button
               component="a"
               href={instance.tenantUrl}
@@ -116,165 +156,238 @@ export default function InstanceDetailPage() {
             >
               Open Tenant UI
             </Button>
-            <Button leftSection={<IconRefresh size={16} />} onClick={syncModal.open}>
-              Trigger Sync
-            </Button>
-            <Button
-              leftSection={<IconLock size={16} />}
-              variant="light"
-              color={instance.frozen ? 'gray' : 'red'}
-              onClick={freezeModal.open}
-            >
-              {instance.frozen ? 'Unfreeze' : 'Freeze'}
-            </Button>
-            <Button variant="light" onClick={moveModal.open}>
-              Move Node
-            </Button>
-            <Button
-              leftSection={<IconTrash size={16} />}
-              variant="light"
-              color="red"
-              onClick={deleteModal.open}
-            >
-              Deprovision
-            </Button>
           </Group>
         }
       />
 
-      <Card padding="md">
-        <Group justify="space-between">
-          <Group gap="xs">
-            <HealthBadge status={instance.health} />
-            <SyncBadge status={instance.syncStatus} />
-            <ChannelBadge channel={instance.channel} />
-            {instance.frozen && <Badge color="gray">Frozen</Badge>}
-          </Group>
-          <Text size="sm" c="dimmed">
-            Last heartbeat: {new Date(instance.lastHeartbeat).toLocaleString()}
-          </Text>
-        </Group>
-        <Text size="xs" c="dimmed" mt="sm">
-          Node placement: {placementQuery.data?.nodeId ?? 'unassigned'}
-        </Text>
-        <Text size="xs" c="dimmed">
-          Provisioning job:{' '}
-          {provisioningJobQuery.data ? (
-            <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
-              {provisioningJobQuery.data.id} ({provisioningJobQuery.data.status})
-            </Anchor>
-          ) : (
-            'n/a'
-          )}
-        </Text>
-      </Card>
+      <SummaryChips
+        items={[
+          { label: 'Devices', value: instance.metrics.devices },
+          { label: 'Policies', value: instance.metrics.policies },
+          { label: 'Runs 24h', value: instance.metrics.runs24h },
+          { label: 'Failures 24h', value: instance.metrics.failures24h },
+          { label: 'Node Assigned', value: placementQuery.data?.nodeId ? 1 : 0 },
+          { label: 'Frozen', value: instance.frozen ? 1 : 0 },
+        ]}
+      />
 
-      <Tabs defaultValue="overview">
-        <Tabs.List>
-          <Tabs.Tab value="overview">Overview</Tabs.Tab>
-          <Tabs.Tab value="feed">Feed & Library</Tabs.Tab>
-          <Tabs.Tab value="metrics">Metrics</Tabs.Tab>
-          <Tabs.Tab value="audit">Audit</Tabs.Tab>
-        </Tabs.List>
+      <Grid gutter="md" align="stretch">
+        <Grid.Col span={{ base: 12, lg: 7 }}>
+          <Tabs defaultValue="overview">
+            <Tabs.List>
+              <Tabs.Tab value="overview">Overview</Tabs.Tab>
+              <Tabs.Tab value="feed">Feed & Library</Tabs.Tab>
+              <Tabs.Tab value="metrics">Metrics</Tabs.Tab>
+              <Tabs.Tab value="audit">Audit</Tabs.Tab>
+            </Tabs.List>
 
-        <Tabs.Panel value="overview" pt="md">
-          <SimpleGrid cols={{ base: 1, md: 4 }} spacing="md">
-            <Card padding="md">
-              <Text size="xs" c="dimmed">
-                Devices
-              </Text>
-              <Text fw={700} size="lg">
-                {instance.metrics.devices}
-              </Text>
-            </Card>
-            <Card padding="md">
-              <Text size="xs" c="dimmed">
-                Policies
-              </Text>
-              <Text fw={700} size="lg">
-                {instance.metrics.policies}
-              </Text>
-            </Card>
-            <Card padding="md">
-              <Text size="xs" c="dimmed">
-                Runs (24h)
-              </Text>
-              <Text fw={700} size="lg">
-                {instance.metrics.runs24h}
-              </Text>
-            </Card>
-            <Card padding="md">
-              <Text size="xs" c="dimmed">
-                Failures (24h)
-              </Text>
-              <Text fw={700} size="lg">
-                {instance.metrics.failures24h}
-              </Text>
-            </Card>
-          </SimpleGrid>
+            <Tabs.Panel value="overview" pt="md">
+              <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }} spacing="md">
+                <Card padding="md">
+                  <Text size="xs" c="dimmed">
+                    Devices
+                  </Text>
+                  <Text fw={700} size="lg">
+                    {instance.metrics.devices}
+                  </Text>
+                </Card>
+                <Card padding="md">
+                  <Text size="xs" c="dimmed">
+                    Policies
+                  </Text>
+                  <Text fw={700} size="lg">
+                    {instance.metrics.policies}
+                  </Text>
+                </Card>
+                <Card padding="md">
+                  <Text size="xs" c="dimmed">
+                    Runs (24h)
+                  </Text>
+                  <Text fw={700} size="lg">
+                    {instance.metrics.runs24h}
+                  </Text>
+                </Card>
+                <Card padding="md">
+                  <Text size="xs" c="dimmed">
+                    Failures (24h)
+                  </Text>
+                  <Text fw={700} size="lg">
+                    {instance.metrics.failures24h}
+                  </Text>
+                </Card>
+              </SimpleGrid>
 
-          <Card padding="md" mt="md">
-            <Text fw={600} mb="sm">
-              Recent events
-            </Text>
-            {instance.recentEvents.length === 0 ? (
-              <EmptyState message="No recent events." />
-            ) : (
-              <Stack gap="sm">
-                {instance.recentEvents.map((event) => (
-                  <Group key={event.id} justify="space-between">
-                    <Text size="sm">{event.message}</Text>
-                    <Text size="xs" c="dimmed">
-                      {new Date(event.timestamp).toLocaleString()}
-                    </Text>
+              <Card padding="md" mt="md">
+                <Text fw={600} mb="sm">
+                  Recent events
+                </Text>
+                {instance.recentEvents.length === 0 ? (
+                  <EmptyState message="No recent events." />
+                ) : (
+                  <Stack gap="sm">
+                    {instance.recentEvents.map((event) => (
+                      <Group key={event.id} justify="space-between">
+                        <Text size="sm">{event.message}</Text>
+                        <Text size="xs" c="dimmed">
+                          {new Date(event.timestamp).toLocaleString()}
+                        </Text>
+                      </Group>
+                    ))}
+                  </Stack>
+                )}
+              </Card>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="feed" pt="md">
+              <Card padding="md">
+                <Stack gap="sm">
+                  <Group justify="space-between">
+                    <Text fw={600}>Feed status</Text>
+                    <Button size="xs" variant="light" onClick={syncModal.open}>
+                      Sync now
+                    </Button>
                   </Group>
-                ))}
-              </Stack>
-            )}
-          </Card>
-        </Tabs.Panel>
+                  <Text size="sm">
+                    Last checked: {new Date(instance.feedStatus.lastCheckedAt).toLocaleString()}
+                  </Text>
+                  <Text size="sm">Last applied revision: {instance.feedStatus.lastAppliedRevision}</Text>
+                  {instance.feedStatus.lastError && (
+                    <Text size="sm" c="red">
+                      Error: {instance.feedStatus.lastError}
+                    </Text>
+                  )}
+                </Stack>
+              </Card>
+            </Tabs.Panel>
 
-        <Tabs.Panel value="feed" pt="md">
-          <Card padding="md">
+            <Tabs.Panel value="metrics" pt="md">
+              <Card padding="md">
+                <Text size="sm" c="dimmed">
+                  Metrics summary (MVP-lite)
+                </Text>
+                <Divider my="sm" />
+                <Group>
+                  <Text size="sm">Runs (24h): {instance.metrics.runs24h}</Text>
+                  <Text size="sm">Failures (24h): {instance.metrics.failures24h}</Text>
+                </Group>
+              </Card>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="audit" pt="md">
+              <Card padding="md">
+                <Text size="sm" c="dimmed">
+                  Audit trail filtering will appear here.
+                </Text>
+              </Card>
+            </Tabs.Panel>
+          </Tabs>
+        </Grid.Col>
+
+        <Grid.Col
+          span={{ base: 12, lg: 5 }}
+          style={isLargeLayout ? { position: 'sticky', top: rem(84), alignSelf: 'flex-start' } : undefined}
+        >
+          <Card padding="md" withBorder radius="md">
             <Stack gap="sm">
-              <Group justify="space-between">
-                <Text fw={600}>Feed status</Text>
-                <Button size="xs" variant="light" onClick={syncModal.open}>
-                  Sync now
+              <Group justify="space-between" align="flex-start">
+                <Stack gap={2}>
+                  <Text fw={700}>{instance.customer}</Text>
+                  <Text size="sm" c="dimmed">
+                    {instance.id}
+                  </Text>
+                </Stack>
+                <Group gap={6}>
+                  <HealthBadge status={instance.health} />
+                  <SyncBadge status={instance.syncStatus} />
+                </Group>
+              </Group>
+
+              <Group gap="xs">
+                <ChannelBadge channel={instance.channel} />
+                {instance.frozen ? <Badge color="gray">Frozen</Badge> : null}
+              </Group>
+
+              <Text size="xs" c="dimmed">
+                Last heartbeat: {new Date(instance.lastHeartbeat).toLocaleString()}
+              </Text>
+              <Text size="xs" c="dimmed">
+                Node placement: {placementQuery.data?.nodeId ?? 'unassigned'}
+              </Text>
+              <Text size="xs" c="dimmed">
+                Provisioning job:{' '}
+                {provisioningJobQuery.data ? (
+                  <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
+                    {provisioningJobQuery.data.id} ({provisioningJobQuery.data.status})
+                  </Anchor>
+                ) : (
+                  'n/a'
+                )}
+              </Text>
+
+              <Group gap={6}>
+                <Text size="xs" c="dimmed">
+                  Tags:
+                </Text>
+                {Object.keys(instance.labels ?? {}).length === 0 ? (
+                  <Text size="xs" c="dimmed">
+                    none
+                  </Text>
+                ) : (
+                  Object.entries(instance.labels).map(([key, value]) => (
+                    <Badge key={key} size="xs" variant="light" color="gray">
+                      {key}:{value}
+                    </Badge>
+                  ))
+                )}
+              </Group>
+
+              <Divider my={4} />
+              <Text fw={600}>Instance actions</Text>
+              <Group wrap="wrap">
+                <Button leftSection={<IconRefresh size={16} />} onClick={syncModal.open} size="xs">
+                  Trigger Sync
+                </Button>
+                <Button
+                  leftSection={<IconLock size={16} />}
+                  variant="light"
+                  color={instance.frozen ? 'gray' : 'red'}
+                  onClick={freezeModal.open}
+                  size="xs"
+                >
+                  {instance.frozen ? 'Unfreeze' : 'Freeze'}
+                </Button>
+                <Button variant="light" onClick={moveModal.open} size="xs">
+                  Move Node
+                </Button>
+                <Button
+                  variant="light"
+                  size="xs"
+                  onClick={() => {
+                    setMetadataEnvironment(instance.environment === 'dev' ? 'dev' : 'prod')
+                    setMetadataLabels(
+                      Object.entries(instance.labels ?? {})
+                        .map(([key, value]) => `${key}=${value}`)
+                        .join('\n')
+                    )
+                    metadataModal.open()
+                  }}
+                >
+                  Edit Metadata
+                </Button>
+                <Button
+                  leftSection={<IconTrash size={16} />}
+                  variant="light"
+                  color="red"
+                  onClick={deleteModal.open}
+                  size="xs"
+                >
+                  Deprovision
                 </Button>
               </Group>
-              <Text size="sm">Last checked: {new Date(instance.feedStatus.lastCheckedAt).toLocaleString()}</Text>
-              <Text size="sm">Last applied revision: {instance.feedStatus.lastAppliedRevision}</Text>
-              {instance.feedStatus.lastError && (
-                <Text size="sm" c="red">
-                  Error: {instance.feedStatus.lastError}
-                </Text>
-              )}
             </Stack>
           </Card>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="metrics" pt="md">
-          <Card padding="md">
-            <Text size="sm" c="dimmed">
-              Metrics summary (MVP-lite)
-            </Text>
-            <Divider my="sm" />
-            <Group>
-              <Text size="sm">Runs (24h): {instance.metrics.runs24h}</Text>
-              <Text size="sm">Failures (24h): {instance.metrics.failures24h}</Text>
-            </Group>
-          </Card>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="audit" pt="md">
-          <Card padding="md">
-            <Text size="sm" c="dimmed">
-              Audit trail filtering will appear here.
-            </Text>
-          </Card>
-        </Tabs.Panel>
-      </Tabs>
+        </Grid.Col>
+      </Grid>
 
       <Modal opened={syncModalOpen} onClose={syncModal.close} title="Trigger sync">
         <Stack>
@@ -375,6 +488,41 @@ export default function InstanceDetailPage() {
             </Button>
             <Button color="red" onClick={handleDelete} disabled={!deleteReason.trim()}>
               Deprovision
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={metadataModalOpen} onClose={metadataModal.close} title="Edit instance metadata">
+        <Stack>
+          <Select
+            label="Environment"
+            data={[
+              { value: 'prod', label: 'prod' },
+              { value: 'dev', label: 'dev' },
+            ]}
+            value={metadataEnvironment}
+            onChange={(value) => setMetadataEnvironment((value as 'dev' | 'prod' | null) ?? 'prod')}
+          />
+          <Textarea
+            label="Tags (one per line, key=value)"
+            minRows={4}
+            value={metadataLabels}
+            onChange={(event) => setMetadataLabels(event.currentTarget.value)}
+            placeholder={'tier=gold\nowner=ops'}
+          />
+          <Textarea
+            label="Reason"
+            value={metadataReason}
+            onChange={(event) => setMetadataReason(event.currentTarget.value)}
+            required
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={metadataModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleUpdateMetadata} disabled={!metadataReason.trim()}>
+              Save metadata
             </Button>
           </Group>
         </Stack>

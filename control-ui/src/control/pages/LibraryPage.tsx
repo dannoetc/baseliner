@@ -1,8 +1,10 @@
 import {
   Anchor,
+  Button,
   Card,
   Group,
   SegmentedControl,
+  SimpleGrid,
   Stack,
   Switch,
   Table,
@@ -15,6 +17,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { SupportTierBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 
@@ -45,10 +48,43 @@ export default function LibraryPage() {
       <PageHeader
         title="Global library"
         description="Read-only GLOBAL software and scripts shared across instances."
+        rightSection={
+          <Button variant="light" onClick={() => void query.refetch()}>
+            Refresh
+          </Button>
+        }
       />
 
+      {query.data ? (
+        <SummaryChips
+          items={[
+            { label: 'Total', value: query.data.length },
+            {
+              label: 'Supported',
+              value: query.data.filter((item) => item.supportTier === 'supported').length,
+            },
+            {
+              label: 'Community',
+              value: query.data.filter((item) => item.supportTier === 'community').length,
+            },
+            {
+              label: 'Local',
+              value: query.data.filter((item) => item.supportTier === 'local').length,
+            },
+            {
+              label: 'Deprecated',
+              value: query.data.filter((item) => item.deprecated).length,
+            },
+            {
+              label: 'Filtered',
+              value: filtered.length,
+            },
+          ]}
+        />
+      ) : null}
+
       <Card padding="md">
-        <Group justify="space-between" align="flex-end">
+        <Group justify="space-between" align="flex-end" wrap="wrap">
           <SegmentedControl
             size="xs"
             value={tab}
@@ -58,7 +94,7 @@ export default function LibraryPage() {
               { label: 'Scripts', value: 'scripts' },
             ]}
           />
-          <Group align="flex-end">
+          <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
             <TextInput
               label="Search"
               placeholder="Search library"
@@ -76,7 +112,7 @@ export default function LibraryPage() {
               checked={showDeprecated}
               onChange={(event) => setShowDeprecated(event.currentTarget.checked)}
             />
-          </Group>
+          </SimpleGrid>
         </Group>
       </Card>
 

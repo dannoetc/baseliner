@@ -29,6 +29,7 @@ class CPInstance(Base):
     metrics_json: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
     recent_events_json: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False)
     feed_status_json: Mapped[dict[str, str | None]] = mapped_column(JSON, nullable=False)
+    labels_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
 
 
 class CPLibraryItem(Base):
@@ -124,6 +125,17 @@ class CPNodeEvent(Base):
     reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
     timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict[str, str] | None] = mapped_column(JSON, nullable=True)
+
+
+class CPNodeOnboardingToken(Base):
+    __tablename__ = "cp_node_onboarding_tokens"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False)
+    expires_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    used_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    metadata_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False)
 
 
 class CPInstancePlacement(Base):
@@ -230,10 +242,31 @@ class ControlPlaneDatabase:
     def _ensure_backfill_columns(self) -> None:
         inspector = inspect(self.engine)
         table_names = set(inspector.get_table_names())
+        dialect = self.engine.dialect.name
+        with self.engine.connect() as connection:
+            if "cp_instances" in table_names:
+                instance_column_names = {
+                    col["name"] for col in inspector.get_columns("cp_instances")
+                }
+                if "labels_json" not in instance_column_names:
+                    if dialect == "postgresql":
+                        connection.execute(
+                            text(
+                                "ALTER TABLE cp_instances "
+                                "ADD COLUMN IF NOT EXISTS labels_json JSON NOT NULL DEFAULT '{}'::json"
+                            )
+                        )
+                    else:
+                        connection.execute(
+                            text(
+                                "ALTER TABLE cp_instances "
+                                "ADD COLUMN labels_json JSON NOT NULL DEFAULT '{}'"
+                            )
+                        )
+                    connection.commit()
         if "cp_provisioning_jobs" not in table_names:
             return
         column_names = {col["name"] for col in inspector.get_columns("cp_provisioning_jobs")}
-        dialect = self.engine.dialect.name
         with self.engine.connect() as connection:
             if "request_json" not in column_names:
                 if dialect == "postgresql":

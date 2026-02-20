@@ -1,4 +1,4 @@
-import { createTheme, rem } from '@mantine/core';
+import { createTheme, rem } from '@mantine/core'
 
 export const theme = createTheme({
   primaryColor: 'olive',
@@ -72,18 +72,14 @@ export const theme = createTheme({
       '#657066',
       '#465048',
       '#2C342F',
-      '#1B241F', // surface2
-      '#151C18', // surface
-      '#0F1412', // bg
+      '#1B241F',
+      '#151C18',
+      '#0F1412',
     ],
   },
 
-  // Mantine uses this for default text/icon contrasts.
   black: '#0F1412',
-
   defaultRadius: 'md',
-
-
 
   components: {
     Card: {
@@ -93,7 +89,6 @@ export const theme = createTheme({
         radius: 'md',
       },
     },
-
     Badge: {
       defaultProps: {
         radius: 'sm',
@@ -111,34 +106,16 @@ export const theme = createTheme({
         },
       },
     },
-
-    Tabs: {
-      styles: {
-        list: {
-          gap: rem(8),
-        },
-        tab: {
-          height: rem(32),
-          paddingInline: rem(14),
-          fontSize: rem(13),
-          fontWeight: 600,
-        },
-      },
-    },
-
     Table: {
       defaultProps: {
-        verticalSpacing: 'md',
+        verticalSpacing: 'sm',
       },
       styles: {
         th: {
-          fontSize: rem(13),
+          fontSize: rem(12),
           fontWeight: 700,
-        },
-        td: {
-          fontSize: rem(14),
         },
       },
     },
   },
-});
+})

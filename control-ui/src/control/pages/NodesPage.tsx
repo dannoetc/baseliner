@@ -1,49 +1,102 @@
 import {
   Alert,
   Badge,
+  Box,
   Button,
   Card,
   Checkbox,
+  Divider,
+  Grid,
   Group,
   Modal,
+  ScrollArea,
+  SegmentedControl,
   Select,
+  SimpleGrid,
   Stack,
   Table,
   Text,
+  Textarea,
   TextInput,
+  ThemeIcon,
+  Timeline,
+  rem,
 } from '@mantine/core'
-import { useDisclosure } from '@mantine/hooks'
+import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
+import {
+  IconArrowBack,
+  IconArrowForward,
+  IconClock,
+  IconCopy,
+  IconPlayerPause,
+  IconPlayerPlay,
+  IconPlugConnected,
+  IconRefresh,
+  IconServerOff,
+} from '@tabler/icons-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
-import { controlApi } from '../lib/api'
+import { controlApi, type NodeSummary, type ProvisioningJob } from '../lib/api'
 
-function statusColor(status: string) {
+type WorkspaceMode = 'nodes' | 'jobs'
+
+function nodeStatusColor(status: string) {
   if (status === 'active') return 'green'
-  if (status === 'draining') return 'yellow'
+  if (status === 'draining') return 'orange'
   if (status === 'decommissioned') return 'gray'
   return 'red'
+}
+
+function jobStatusColor(status: ProvisioningJob['status']) {
+  if (status === 'succeeded') return 'green'
+  if (status === 'failed') return 'red'
+  if (status === 'running') return 'olive'
+  return 'blue'
 }
 
 function stepColor(name: string, status: 'running' | 'ok' | 'error') {
   const normalized = name.toLowerCase()
   if (normalized.includes('cancel')) return status === 'error' ? 'red' : 'orange'
   if (normalized.includes('cleanup') || normalized.includes('destroy')) {
-    return status === 'error' ? 'red' : 'teal'
+    return status === 'error' ? 'red' : 'olive'
   }
   if (status === 'ok') return 'green'
   if (status === 'error') return 'red'
   return 'blue'
 }
 
+function nodeActionIcon(action: 'activate' | 'drain' | 'decommission') {
+  if (action === 'activate') return <IconPlayerPlay size={15} />
+  if (action === 'drain') return <IconPlayerPause size={15} />
+  return <IconServerOff size={15} />
+}
+
+function HealthMetric({ label, value }: { label: string; value: string | number }) {
+  return (
+    <Card padding="sm">
+      <Text size="xs" tt="uppercase" fw={700} c="dimmed" style={{ letterSpacing: 0.45 }}>
+        {label}
+      </Text>
+      <Text fw={700} size="lg">
+        {value}
+      </Text>
+    </Card>
+  )
+}
+
 export default function NodesPage() {
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
+  const isLargeLayout = useMediaQuery('(min-width: 1200px)')
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('nodes')
+
   const [registerOpen, registerModal] = useDisclosure(false)
+  const [onboardingOpen, onboardingModal] = useDisclosure(false)
   const [provisionOpen, provisionModal] = useDisclosure(false)
   const [nodeActionReason, setNodeActionReason] = useState('Operator requested status change')
 
@@ -51,6 +104,20 @@ export default function NodesPage() {
   const [formAddress, setFormAddress] = useState('')
   const [formRegion, setFormRegion] = useState('us-west-sea')
   const [formMaxInstances, setFormMaxInstances] = useState('50')
+  const [onboardingRegion, setOnboardingRegion] = useState('us-west-sea')
+  const [onboardingMaxInstances, setOnboardingMaxInstances] = useState('50')
+  const [onboardingTtlSeconds, setOnboardingTtlSeconds] = useState('900')
+  const [onboardingLabels, setOnboardingLabels] = useState('provider=linode')
+  const [onboardingBootstrapNodeName, setOnboardingBootstrapNodeName] = useState('')
+  const [onboardingK3sUrl, setOnboardingK3sUrl] = useState('')
+  const [onboardingK3sToken, setOnboardingK3sToken] = useState('')
+  const [onboardingK3sNodeName, setOnboardingK3sNodeName] = useState('')
+  const [onboardingResult, setOnboardingResult] = useState<{
+    token: string
+    expiresAt: string
+    bootstrapScript: string
+  } | null>(null)
+
   const [slug, setSlug] = useState('')
   const [customer, setCustomer] = useState('')
   const [provisionEnvironment, setProvisionEnvironment] = useState('prod')
@@ -64,6 +131,8 @@ export default function NodesPage() {
   const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState(true)
   const [liveConfirmSlug, setLiveConfirmSlug] = useState('')
+
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
 
   const nodesQuery = useQuery({
@@ -76,17 +145,27 @@ export default function NodesPage() {
     queryFn: () => controlApi.getProvisioningJobs(1, 25),
     refetchInterval: 5000,
   })
+
   const reaperStatusQuery = useQuery({
     queryKey: ['control', 'provisioning-reaper-status'],
     queryFn: controlApi.getProvisioningReaperStatus,
     refetchInterval: 5000,
   })
+
+  const selectedNodeQuery = useQuery({
+    queryKey: ['control', 'node', selectedNodeId],
+    queryFn: () => controlApi.getNode(selectedNodeId ?? ''),
+    enabled: Boolean(selectedNodeId),
+    refetchInterval: 5000,
+  })
+
   const jobStepsQuery = useQuery({
     queryKey: ['control', 'provisioning-job-steps', selectedJobId],
     queryFn: () => controlApi.getProvisioningJobSteps(selectedJobId ?? ''),
     enabled: Boolean(selectedJobId),
     refetchInterval: 3000,
   })
+
   const preflightQuery = useQuery({
     queryKey: ['control', 'provision-preflight', provisionRegion, preferredNodeId],
     queryFn: () =>
@@ -97,26 +176,87 @@ export default function NodesPage() {
     enabled: provisionOpen,
     refetchInterval: 5000,
   })
+
   const settingsQuery = useQuery({
     queryKey: ['control', 'settings'],
     queryFn: controlApi.getSettings,
   })
+
   const selectedJobFromQuery = searchParams.get('job')
+  const nodes = nodesQuery.data ?? []
   const jobs = jobsQuery.data?.items ?? []
+
+  useEffect(() => {
+    if (!selectedNodeId && nodes.length > 0) {
+      setSelectedNodeId(nodes[0].id)
+    }
+  }, [nodes, selectedNodeId])
+
+  useEffect(() => {
+    if (!selectedJobId && jobs.length > 0) {
+      setSelectedJobId(jobs[0].id)
+    }
+  }, [jobs, selectedJobId])
 
   useEffect(() => {
     if (!selectedJobFromQuery) return
     const exists = jobs.some((job) => job.id === selectedJobFromQuery)
-    if (exists && selectedJobId !== selectedJobFromQuery) {
+    if (exists) {
       setSelectedJobId(selectedJobFromQuery)
+      setWorkspaceMode('jobs')
     }
-  }, [jobs, selectedJobFromQuery, selectedJobId])
+  }, [jobs, selectedJobFromQuery])
+
+  const selectedNodeSummary = useMemo(
+    () => nodes.find((node) => node.id === selectedNodeId) ?? null,
+    [nodes, selectedNodeId]
+  )
+  const selectedJob = useMemo(
+    () => jobs.find((job) => job.id === selectedJobId) ?? null,
+    [jobs, selectedJobId]
+  )
+
+  const paneMinHeight = isLargeLayout ? 660 : 460
+
+  const regionOptions = Array.from(
+    new Set([
+      'us-west-sea',
+      settingsQuery.data?.region ?? '',
+      ...nodes.map((node) => node.region),
+      'us-east',
+      'us-west',
+      'eu-west',
+    ])
+  ).filter((item) => item.length > 0)
 
   const refresh = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['control', 'nodes'] }),
       queryClient.invalidateQueries({ queryKey: ['control', 'provisioning-jobs'] }),
+      queryClient.invalidateQueries({ queryKey: ['control', 'provisioning-reaper-status'] }),
     ])
+  }
+
+  const selectNodeByOffset = (offset: number) => {
+    if (nodes.length === 0) return
+    const idx = Math.max(
+      0,
+      selectedNodeId ? nodes.findIndex((node) => node.id === selectedNodeId) : 0
+    )
+    const safeIdx = idx < 0 ? 0 : idx
+    const next = Math.min(nodes.length - 1, Math.max(0, safeIdx + offset))
+    setSelectedNodeId(nodes[next].id)
+  }
+
+  const selectJobByOffset = (offset: number) => {
+    if (jobs.length === 0) return
+    const idx = Math.max(
+      0,
+      selectedJobId ? jobs.findIndex((job) => job.id === selectedJobId) : 0
+    )
+    const safeIdx = idx < 0 ? 0 : idx
+    const next = Math.min(jobs.length - 1, Math.max(0, safeIdx + offset))
+    setSelectedJobId(jobs[next].id)
   }
 
   const handleRegister = async () => {
@@ -168,6 +308,7 @@ export default function NodesPage() {
       })
       return
     }
+
     const job = await controlApi.provisionInstance({
       slug,
       customer,
@@ -182,12 +323,16 @@ export default function NodesPage() {
       preferredNodeId: preferredNodeId ?? undefined,
       dryRun,
     })
+
     notifications.show({
       title: 'Provision submitted',
       message: `${job.id} (${job.status})${dryRun ? ' [dry-run]' : ' [live]'}`,
     })
+
+    setWorkspaceMode('jobs')
     setSelectedJobId(job.id)
     provisionModal.close()
+
     setSlug('')
     setCustomer('')
     setProvisionEnvironment('prod')
@@ -203,263 +348,503 @@ export default function NodesPage() {
     await refresh()
   }
 
-  if (nodesQuery.isLoading || jobsQuery.isLoading) return <LoadingState message="Loading nodes and jobs..." />
-  if (nodesQuery.isError || jobsQuery.isError) return <ErrorState message="Unable to load node control data." />
+  const parseLabelPairs = (raw: string): Record<string, string> => {
+    return raw
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .reduce<Record<string, string>>((acc, line) => {
+        const idx = line.indexOf('=')
+        if (idx <= 0) return acc
+        const key = line.slice(0, idx).trim()
+        const value = line.slice(idx + 1).trim()
+        if (!key || !value) return acc
+        acc[key] = value
+        return acc
+      }, {})
+  }
 
-  const nodes = nodesQuery.data ?? []
-  const regionOptions = Array.from(
-    new Set([
-      'us-west-sea',
-      settingsQuery.data?.region ?? '',
-      ...nodes.map((node) => node.region),
-      'us-east',
-      'us-west',
-      'eu-west',
-    ])
-  ).filter((item) => item.length > 0)
+  const handleGenerateOnboardingScript = async () => {
+    const result = await controlApi.createNodeOnboardingToken({
+      region: onboardingRegion,
+      maxInstances: Math.max(1, Number(onboardingMaxInstances) || 1),
+      ttlSeconds: Math.max(60, Number(onboardingTtlSeconds) || 900),
+      labels: parseLabelPairs(onboardingLabels),
+      bootstrapNodeName: onboardingBootstrapNodeName.trim() || undefined,
+      k3sUrl: onboardingK3sUrl.trim() || undefined,
+      k3sToken: onboardingK3sToken.trim() || undefined,
+      k3sNodeName: onboardingK3sNodeName.trim() || undefined,
+    })
+    setOnboardingResult(result)
+    notifications.show({
+      title: 'Onboarding token generated',
+      message: `Expires ${new Date(result.expiresAt).toLocaleString()}`,
+    })
+  }
+
+  const handleCopyOnboardingScript = async () => {
+    if (!onboardingResult) return
+    await navigator.clipboard.writeText(onboardingResult.bootstrapScript)
+    notifications.show({ title: 'Copied', message: 'Bootstrap script copied to clipboard.' })
+  }
+
+  if (nodesQuery.isLoading || jobsQuery.isLoading) {
+    return <LoadingState message="Loading nodes and provisioning jobs..." />
+  }
+
+  if (nodesQuery.isError || jobsQuery.isError) {
+    return <ErrorState message="Unable to load node control data." />
+  }
+
+  const totalCapacity = nodes.reduce((sum, node) => sum + node.maxInstances, 0)
+  const usedCapacity = nodes.reduce((sum, node) => sum + node.currentInstances, 0)
 
   return (
     <Stack gap="md">
       <PageHeader
         title="Nodes & Provisioning"
-        description="Cluster node lifecycle and instance provisioning jobs."
+        description="Node lifecycle management and tenant provisioning workflow."
         rightSection={
           <Group>
-            <Button variant="light" onClick={provisionModal.open}>
+            <Button variant="light" onClick={refresh} leftSection={<IconRefresh size={15} />}>
+              Refresh
+            </Button>
+            <Button variant="light" onClick={provisionModal.open} leftSection={<IconArrowForward size={15} />}>
               Provision instance
             </Button>
-            <Button onClick={registerModal.open}>Register node</Button>
+            <Button variant="light" onClick={onboardingModal.open} leftSection={<IconPlugConnected size={15} />}>
+              Generate onboarding script
+            </Button>
+            <Button onClick={registerModal.open} leftSection={<IconPlugConnected size={15} />}>
+              Register node
+            </Button>
           </Group>
         }
       />
 
+      <SimpleGrid cols={{ base: 1, md: 4 }} spacing="sm">
+        <HealthMetric label="Nodes" value={nodes.length} />
+        <HealthMetric label="Capacity" value={`${usedCapacity}/${totalCapacity}`} />
+        <HealthMetric label="Provisioning Jobs" value={jobs.length} />
+        <HealthMetric
+          label="Worker"
+          value={reaperStatusQuery.data?.enabled ? 'Enabled' : 'Disabled'}
+        />
+      </SimpleGrid>
+
       <Card padding="md">
-        <Group justify="space-between" mb="xs">
-          <Text fw={600}>Provisioning worker</Text>
+        <Group justify="space-between" mb="sm">
+          <Stack gap={0}>
+            <Text fw={600}>Provisioning worker telemetry</Text>
+            <Text size="sm" c="dimmed">
+              Auto-reaper and timeout controls for stuck jobs.
+            </Text>
+          </Stack>
           <Badge color={reaperStatusQuery.data?.enabled ? 'green' : 'gray'}>
             {reaperStatusQuery.data?.enabled ? 'enabled' : 'disabled'}
           </Badge>
         </Group>
+
         {reaperStatusQuery.isLoading ? (
           <LoadingState message="Loading worker status..." />
         ) : reaperStatusQuery.isError ? (
           <ErrorState message="Unable to load provisioning worker status." />
         ) : (
-          <Group gap="lg">
-            <Text size="sm">
-              Timeout: <Text span fw={600}>{reaperStatusQuery.data?.runningTimeoutSeconds}s</Text>
-            </Text>
-            <Text size="sm">
-              Reaper interval: <Text span fw={600}>{reaperStatusQuery.data?.reaperIntervalSeconds}s</Text>
-            </Text>
-            <Text size="sm">
-              Last run:{' '}
-              <Text span fw={600}>
-                {reaperStatusQuery.data?.lastRunAt
-                  ? new Date(reaperStatusQuery.data.lastRunAt).toLocaleString()
-                  : 'never'}
-              </Text>
-            </Text>
-            <Text size="sm">
-              Last reaped: <Text span fw={600}>{reaperStatusQuery.data?.lastReapedCount ?? 0}</Text>
-            </Text>
-            <Text size="sm">
-              Total reaped: <Text span fw={600}>{reaperStatusQuery.data?.totalReapedCount ?? 0}</Text>
-            </Text>
-          </Group>
+          <SimpleGrid cols={{ base: 2, md: 5 }} spacing="sm">
+            <HealthMetric label="Timeout" value={`${reaperStatusQuery.data?.runningTimeoutSeconds}s`} />
+            <HealthMetric
+              label="Interval"
+              value={`${reaperStatusQuery.data?.reaperIntervalSeconds}s`}
+            />
+            <HealthMetric
+              label="Last run"
+              value={
+                reaperStatusQuery.data?.lastRunAt
+                  ? new Date(reaperStatusQuery.data.lastRunAt).toLocaleTimeString()
+                  : 'never'
+              }
+            />
+            <HealthMetric label="Last reaped" value={reaperStatusQuery.data?.lastReapedCount ?? 0} />
+            <HealthMetric label="Total reaped" value={reaperStatusQuery.data?.totalReapedCount ?? 0} />
+          </SimpleGrid>
         )}
       </Card>
 
       <Card padding="md">
         <Stack gap="sm">
-          <Group>
+          <Group justify="space-between" align="flex-end" wrap="wrap">
             <TextInput
               label="Action reason"
               value={nodeActionReason}
               onChange={(event) => setNodeActionReason(event.currentTarget.value)}
-              style={{ minWidth: 420 }}
+              style={{ minWidth: 360 }}
             />
-            <Button variant="light" onClick={refresh} mt={24}>
-              Refresh
-            </Button>
+            <SegmentedControl
+              value={workspaceMode}
+              onChange={(value) => setWorkspaceMode(value as WorkspaceMode)}
+              data={[
+                { label: 'Node inventory', value: 'nodes' },
+                { label: 'Provisioning queue', value: 'jobs' },
+              ]}
+            />
           </Group>
-          {nodes.length === 0 ? (
-            <EmptyState message="No nodes registered." />
-          ) : (
-            <CompactTable>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Node</Table.Th>
-                  <Table.Th>Address</Table.Th>
-                  <Table.Th>Region</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Capacity</Table.Th>
-                  <Table.Th>Actions</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {nodes.map((node) => (
-                  <Table.Tr key={node.id}>
-                    <Table.Td>
-                      <Text fw={600}>{node.name}</Text>
-                      <Text size="xs" c="dimmed">
-                        {node.id}
-                      </Text>
-                    </Table.Td>
-                    <Table.Td>{node.address}</Table.Td>
-                    <Table.Td>{node.region}</Table.Td>
-                    <Table.Td>
-                      <Badge color={statusColor(node.status)}>{node.status}</Badge>
-                    </Table.Td>
-                    <Table.Td>
-                      {node.currentInstances}/{node.maxInstances}
-                      {node.latestCapacity ? (
-                        <Text size="xs" c="dimmed">
-                          CPU {node.latestCapacity.cpuUsedMillicores}/{node.latestCapacity.cpuAllocatableMillicores}m
-                          {' · '}RAM {node.latestCapacity.memoryUsedMb}/{node.latestCapacity.memoryAllocatableMb}MB
-                        </Text>
-                      ) : null}
-                    </Table.Td>
-                    <Table.Td>
-                      <Group gap={6}>
-                        <Button size="xs" variant="light" onClick={() => handleNodeAction(node.id, 'activate')}>
-                          Activate
-                        </Button>
-                        <Button size="xs" variant="light" color="yellow" onClick={() => handleNodeAction(node.id, 'drain')}>
-                          Drain
-                        </Button>
-                        <Button
-                          size="xs"
-                          variant="light"
-                          color="red"
-                          onClick={() => handleNodeAction(node.id, 'decommission')}
-                        >
-                          Decommission
-                        </Button>
-                      </Group>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </CompactTable>
-          )}
-        </Stack>
-      </Card>
 
-      <Card padding="md">
-        <Text fw={600} mb="sm">
-          Provisioning jobs
-        </Text>
-        {jobs.length === 0 ? (
-          <EmptyState message="No provisioning jobs yet." />
-        ) : (
-          <CompactTable>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Job</Table.Th>
-                <Table.Th>Slug</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Profile</Table.Th>
-                <Table.Th>Idempotency</Table.Th>
-                <Table.Th>Node</Table.Th>
-                <Table.Th>Instance</Table.Th>
-                <Table.Th>Created</Table.Th>
-                <Table.Th>Actions</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {jobs.map((job) => (
-                <Table.Tr key={job.id}>
-                  <Table.Td>{job.id}</Table.Td>
-                  <Table.Td>{job.slug}</Table.Td>
-                  <Table.Td>
-                    <Badge color={job.status === 'succeeded' ? 'green' : job.status === 'failed' ? 'red' : 'blue'}>
-                      {job.status}
-                    </Badge>
-                    {job.cancelRequested ? (
-                      <Text size="xs" c="orange" mt={2}>
-                        cancel requested
-                      </Text>
-                    ) : null}
-                  </Table.Td>
-                  <Table.Td>{job.profile}</Table.Td>
-                  <Table.Td>
-                    <Text size="xs" c="dimmed">
-                      {job.idempotencyKey || '-'}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>{job.nodeId ?? '-'}</Table.Td>
-                  <Table.Td>{job.instanceId ?? '-'}</Table.Td>
-                  <Table.Td>{new Date(job.createdAt).toLocaleString()}</Table.Td>
-                  <Table.Td>
-                    <Group gap={6}>
-                      <Button size="xs" variant="light" onClick={() => setSelectedJobId(job.id)}>
-                        View steps
-                      </Button>
-                      <Button size="xs" variant="light" disabled={job.status !== 'failed'} onClick={() => handleRetry(job.id)}>
+          <Grid gutter="md" align="stretch">
+            <Grid.Col span={{ base: 12, lg: 7 }} style={{ display: 'flex' }}>
+              <Card withBorder padding="sm" radius="md" style={{ flex: 1, minHeight: paneMinHeight }}>
+                <Stack gap="xs" h="100%">
+                  <Text size="xs" c="dimmed">
+                    Tip: use Up/Down + Enter to inspect rows.
+                  </Text>
+                  <Box style={{ flex: 1, minHeight: 0 }}>
+                    {workspaceMode === 'nodes' ? (
+                      nodes.length === 0 ? (
+                        <EmptyState message="No nodes registered." />
+                      ) : (
+                        <ScrollArea h="100%">
+                          <CompactTable>
+                            <Table.Thead>
+                              <Table.Tr>
+                                <Table.Th>Node</Table.Th>
+                                <Table.Th>Status</Table.Th>
+                                <Table.Th>Region</Table.Th>
+                                <Table.Th>Capacity</Table.Th>
+                                <Table.Th>Last heartbeat</Table.Th>
+                              </Table.Tr>
+                            </Table.Thead>
+                            <Table.Tbody>
+                              {nodes.map((node) => {
+                                const active = selectedNodeId === node.id
+                                return (
+                                  <Table.Tr
+                                    key={node.id}
+                                    onClick={() => setSelectedNodeId(node.id)}
+                                    tabIndex={0}
+                                    aria-selected={active}
+                                    onKeyDown={(event) => {
+                                      if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault()
+                                        setSelectedNodeId(node.id)
+                                      }
+                                      if (event.key === 'ArrowDown') {
+                                        event.preventDefault()
+                                        selectNodeByOffset(1)
+                                      }
+                                      if (event.key === 'ArrowUp') {
+                                        event.preventDefault()
+                                        selectNodeByOffset(-1)
+                                      }
+                                    }}
+                                    style={{
+                                      cursor: 'pointer',
+                                      background: active
+                                        ? 'var(--mantine-color-olive-0)'
+                                        : 'transparent',
+                                    }}
+                                  >
+                                    <Table.Td>
+                                      <Text fw={700}>{node.name}</Text>
+                                      <Text size="xs" c="dimmed">
+                                        {node.id}
+                                      </Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                      <Badge color={nodeStatusColor(node.status)}>{node.status}</Badge>
+                                    </Table.Td>
+                                    <Table.Td>{node.region}</Table.Td>
+                                    <Table.Td>
+                                      <Text fw={600} size="sm">
+                                        {node.currentInstances}/{node.maxInstances}
+                                      </Text>
+                                    </Table.Td>
+                                    <Table.Td>
+                                      <Text size="sm">
+                                        {new Date(node.lastHeartbeat).toLocaleString()}
+                                      </Text>
+                                    </Table.Td>
+                                  </Table.Tr>
+                                )
+                              })}
+                            </Table.Tbody>
+                          </CompactTable>
+                        </ScrollArea>
+                      )
+                    ) : jobs.length === 0 ? (
+                      <EmptyState message="No provisioning jobs yet." />
+                    ) : (
+                      <ScrollArea h="100%">
+                        <CompactTable>
+                          <Table.Thead>
+                            <Table.Tr>
+                              <Table.Th>Job</Table.Th>
+                              <Table.Th>Status</Table.Th>
+                              <Table.Th>Target</Table.Th>
+                              <Table.Th>Created</Table.Th>
+                              <Table.Th>Mode</Table.Th>
+                            </Table.Tr>
+                          </Table.Thead>
+                          <Table.Tbody>
+                            {jobs.map((job) => {
+                              const active = selectedJobId === job.id
+                              return (
+                                <Table.Tr
+                                  key={job.id}
+                                  onClick={() => setSelectedJobId(job.id)}
+                                  tabIndex={0}
+                                  aria-selected={active}
+                                  onKeyDown={(event) => {
+                                    if (event.key === 'Enter' || event.key === ' ') {
+                                      event.preventDefault()
+                                      setSelectedJobId(job.id)
+                                    }
+                                    if (event.key === 'ArrowDown') {
+                                      event.preventDefault()
+                                      selectJobByOffset(1)
+                                    }
+                                    if (event.key === 'ArrowUp') {
+                                      event.preventDefault()
+                                      selectJobByOffset(-1)
+                                    }
+                                  }}
+                                  style={{
+                                    cursor: 'pointer',
+                                    background: active
+                                      ? 'var(--mantine-color-olive-0)'
+                                      : 'transparent',
+                                  }}
+                                >
+                                  <Table.Td>
+                                    <Text fw={700}>{job.slug}</Text>
+                                    <Text size="xs" c="dimmed">
+                                      {job.id}
+                                    </Text>
+                                  </Table.Td>
+                                  <Table.Td>
+                                    <Badge color={jobStatusColor(job.status)}>{job.status}</Badge>
+                                    {job.cancelRequested ? (
+                                      <Text size="xs" c="orange" mt={4}>
+                                        cancel requested
+                                      </Text>
+                                    ) : null}
+                                  </Table.Td>
+                                  <Table.Td>
+                                    <Text size="sm">{job.nodeId ?? 'scheduler'}</Text>
+                                    <Text size="xs" c="dimmed">
+                                      profile {job.profile}
+                                    </Text>
+                                  </Table.Td>
+                                  <Table.Td>
+                                    <Text size="sm">{new Date(job.createdAt).toLocaleString()}</Text>
+                                  </Table.Td>
+                                  <Table.Td>
+                                    <Badge color={job.dryRun ? 'gray' : 'orange'}>
+                                      {job.dryRun ? 'dry run' : 'live'}
+                                    </Badge>
+                                  </Table.Td>
+                                </Table.Tr>
+                              )
+                            })}
+                          </Table.Tbody>
+                        </CompactTable>
+                      </ScrollArea>
+                    )}
+                  </Box>
+                </Stack>
+              </Card>
+            </Grid.Col>
+
+            <Grid.Col
+              span={{ base: 12, lg: 5 }}
+              style={isLargeLayout ? { position: 'sticky', top: rem(84), alignSelf: 'flex-start' } : undefined}
+            >
+              <Card padding="md" withBorder radius="md" style={{ minHeight: paneMinHeight }}>
+                {workspaceMode === 'nodes' ? (
+                  !selectedNodeSummary ? (
+                    <EmptyState message="Select a node to inspect details." />
+                  ) : selectedNodeQuery.isLoading ? (
+                    <LoadingState message="Loading node details..." />
+                  ) : selectedNodeQuery.isError || !selectedNodeQuery.data ? (
+                    <ErrorState message="Unable to load selected node details." />
+                  ) : (
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="flex-start">
+                        <Stack gap={2}>
+                          <Text fw={700}>{selectedNodeQuery.data.name}</Text>
+                          <Text size="sm" c="dimmed">
+                            {selectedNodeQuery.data.id}
+                          </Text>
+                        </Stack>
+                        <Badge color={nodeStatusColor(selectedNodeQuery.data.status)}>
+                          {selectedNodeQuery.data.status}
+                        </Badge>
+                      </Group>
+
+                      <SimpleGrid cols={2} spacing="sm">
+                        <HealthMetric label="Address" value={selectedNodeQuery.data.address} />
+                        <HealthMetric label="Region" value={selectedNodeQuery.data.region} />
+                        <HealthMetric
+                          label="Capacity"
+                          value={`${selectedNodeQuery.data.currentInstances}/${selectedNodeQuery.data.maxInstances}`}
+                        />
+                        <HealthMetric
+                          label="Last heartbeat"
+                          value={new Date(selectedNodeQuery.data.lastHeartbeat).toLocaleTimeString()}
+                        />
+                      </SimpleGrid>
+
+                      {selectedNodeQuery.data.latestCapacity ? (
+                        <Card padding="sm">
+                          <Text size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: 0.45 }}>
+                            Current utilization
+                          </Text>
+                          <Text size="sm" mt={4}>
+                            CPU {selectedNodeQuery.data.latestCapacity.cpuUsedMillicores}/
+                            {selectedNodeQuery.data.latestCapacity.cpuAllocatableMillicores}m
+                          </Text>
+                          <Text size="sm">
+                            Memory {selectedNodeQuery.data.latestCapacity.memoryUsedMb}/
+                            {selectedNodeQuery.data.latestCapacity.memoryAllocatableMb} MB
+                          </Text>
+                          <Text size="sm">
+                            Disk {selectedNodeQuery.data.latestCapacity.diskUsedGb}/
+                            {selectedNodeQuery.data.latestCapacity.diskAllocatableGb} GB
+                          </Text>
+                        </Card>
+                      ) : null}
+
+                      <Divider my={4} />
+                      <Text fw={600}>Node actions</Text>
+                      <Group>
+                        {(['activate', 'drain', 'decommission'] as const).map((action) => (
+                          <Button
+                            key={action}
+                            size="xs"
+                            variant={action === 'activate' ? 'light' : 'default'}
+                            color={action === 'decommission' ? 'red' : action === 'drain' ? 'orange' : 'olive'}
+                            leftSection={nodeActionIcon(action)}
+                            onClick={() => handleNodeAction(selectedNodeQuery.data.id, action)}
+                          >
+                            {action}
+                          </Button>
+                        ))}
+                      </Group>
+
+                      <Divider my={4} />
+                      <Text fw={600}>Capacity history</Text>
+                      {selectedNodeQuery.data.capacitySnapshots.length === 0 ? (
+                        <EmptyState message="No capacity snapshots yet." />
+                      ) : (
+                        <Timeline bulletSize={18} lineWidth={2} active={0}>
+                          {selectedNodeQuery.data.capacitySnapshots.slice(0, 8).map((snapshot) => (
+                            <Timeline.Item
+                              key={snapshot.id}
+                              bullet={
+                                <ThemeIcon radius="xl" size={18} variant="light" color="olive">
+                                  <IconClock size={10} />
+                                </ThemeIcon>
+                              }
+                              title={new Date(snapshot.timestamp).toLocaleString()}
+                            >
+                              <Text size="xs" c="dimmed">
+                                {snapshot.instanceCount} instances, CPU {snapshot.cpuUsedMillicores}/
+                                {snapshot.cpuAllocatableMillicores}m, RAM {snapshot.memoryUsedMb}/
+                                {snapshot.memoryAllocatableMb}MB
+                              </Text>
+                            </Timeline.Item>
+                          ))}
+                        </Timeline>
+                      )}
+                    </Stack>
+                  )
+                ) : !selectedJob ? (
+                  <EmptyState message="Select a job to inspect details and step timeline." />
+                ) : (
+                  <Stack gap="sm" h="100%">
+                    <Group justify="space-between" align="flex-start">
+                      <Stack gap={2}>
+                        <Text fw={700}>{selectedJob.slug}</Text>
+                        <Text size="sm" c="dimmed">
+                          {selectedJob.id}
+                        </Text>
+                      </Stack>
+                      <Badge color={jobStatusColor(selectedJob.status)}>{selectedJob.status}</Badge>
+                    </Group>
+
+                    <SimpleGrid cols={2} spacing="sm">
+                      <HealthMetric label="Profile" value={selectedJob.profile} />
+                      <HealthMetric label="Mode" value={selectedJob.dryRun ? 'Dry run' : 'Live'} />
+                      <HealthMetric label="Node" value={selectedJob.nodeId ?? '-'} />
+                      <HealthMetric label="Instance" value={selectedJob.instanceId ?? '-'} />
+                    </SimpleGrid>
+
+                    <Group wrap="wrap">
+                      <Button
+                        size="xs"
+                        variant="light"
+                        disabled={selectedJob.status !== 'failed'}
+                        leftSection={<IconArrowBack size={14} />}
+                        onClick={() => handleRetry(selectedJob.id)}
+                      >
                         Retry
                       </Button>
                       <Button
                         size="xs"
-                        variant="light"
                         color="orange"
-                        disabled={job.status !== 'pending' && job.status !== 'running'}
-                        onClick={() => handleCancel(job.id)}
+                        variant="light"
+                        disabled={selectedJob.status !== 'pending' && selectedJob.status !== 'running'}
+                        leftSection={<IconPlayerPause size={14} />}
+                        onClick={() => handleCancel(selectedJob.id)}
                       >
                         Cancel
                       </Button>
                     </Group>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </CompactTable>
-        )}
-      </Card>
 
-      <Card padding="md">
-        <Group justify="space-between" mb="sm">
-          <Text fw={600}>Provisioning job steps</Text>
-          <Text size="xs" c="dimmed">
-            {selectedJobId ? `job: ${selectedJobId}` : 'select a job'}
-          </Text>
-        </Group>
-        {!selectedJobId ? (
-          <EmptyState message="Select a provisioning job to view live steps." />
-        ) : jobStepsQuery.isLoading ? (
-          <LoadingState message="Loading step events..." />
-        ) : (jobStepsQuery.data ?? []).length === 0 ? (
-          <EmptyState message="No step events yet for this job." />
-        ) : (
-          <Stack gap="xs">
-            {(jobStepsQuery.data ?? []).map((step) => (
-              <Group key={step.id} justify="space-between" align="flex-start">
-                <Stack gap={2}>
-                  <Group gap={8}>
-                    <Badge
-                      size="xs"
-                      color={stepColor(step.name, step.status)}
-                    >
-                      {step.status}
-                    </Badge>
-                    <Text size="sm" fw={600}>
-                      {step.name}
-                    </Text>
-                  </Group>
-                  <Text size="sm">{step.message}</Text>
-                </Stack>
-                <Text size="xs" c="dimmed">
-                  {new Date(step.timestamp).toLocaleString()}
-                </Text>
-              </Group>
-            ))}
-          </Stack>
-        )}
+                    <Divider my={4} />
+                    <Text fw={600}>Step timeline</Text>
+                    {jobStepsQuery.isLoading ? (
+                      <LoadingState message="Loading step events..." />
+                    ) : jobStepsQuery.isError ? (
+                      <ErrorState message="Unable to load job steps." />
+                    ) : (jobStepsQuery.data ?? []).length === 0 ? (
+                      <EmptyState message="No step events yet for this job." />
+                    ) : (
+                      <ScrollArea h={310}>
+                        <Timeline bulletSize={20} lineWidth={2} active={-1}>
+                          {(jobStepsQuery.data ?? []).map((step) => (
+                            <Timeline.Item
+                              key={step.id}
+                              bullet={
+                                <ThemeIcon radius="xl" size={20} variant="light" color={stepColor(step.name, step.status)}>
+                                  <IconClock size={11} />
+                                </ThemeIcon>
+                              }
+                              title={`${step.name} (${step.status})`}
+                            >
+                              <Text size="sm">{step.message}</Text>
+                              <Text size="xs" c="dimmed" mt={2}>
+                                {new Date(step.timestamp).toLocaleString()}
+                              </Text>
+                            </Timeline.Item>
+                          ))}
+                        </Timeline>
+                      </ScrollArea>
+                    )}
+                  </Stack>
+                )}
+              </Card>
+            </Grid.Col>
+          </Grid>
+        </Stack>
       </Card>
 
       <Modal opened={registerOpen} onClose={registerModal.close} title="Register node">
         <Stack>
-          <TextInput label="Node name" value={formName} onChange={(event) => setFormName(event.currentTarget.value)} required />
+          <TextInput
+            label="Node name"
+            value={formName}
+            onChange={(event) => setFormName(event.currentTarget.value)}
+            required
+          />
           <TextInput
             label="Address"
             value={formAddress}
@@ -489,7 +874,103 @@ export default function NodesPage() {
         </Stack>
       </Modal>
 
-      <Modal opened={provisionOpen} onClose={provisionModal.close} title="Provision instance">
+      <Modal
+        opened={onboardingOpen}
+        onClose={onboardingModal.close}
+        title="Generate node onboarding script"
+        size="lg"
+      >
+        <Stack>
+          <SimpleGrid cols={{ base: 1, md: 2 }}>
+            <Select
+              label="Region"
+              data={regionOptions}
+              value={onboardingRegion}
+              onChange={(value) => setOnboardingRegion(value ?? 'us-west-sea')}
+            />
+            <TextInput
+              label="Max instances"
+              value={onboardingMaxInstances}
+              onChange={(event) => setOnboardingMaxInstances(event.currentTarget.value)}
+            />
+            <TextInput
+              label="Token TTL (seconds)"
+              value={onboardingTtlSeconds}
+              onChange={(event) => setOnboardingTtlSeconds(event.currentTarget.value)}
+            />
+            <TextInput
+              label="Bootstrap node name (optional)"
+              placeholder="cpk8s-node-02"
+              value={onboardingBootstrapNodeName}
+              onChange={(event) => setOnboardingBootstrapNodeName(event.currentTarget.value)}
+            />
+            <TextInput
+              label="k3s URL (optional)"
+              placeholder="https://control.baseliner.online:6443"
+              value={onboardingK3sUrl}
+              onChange={(event) => setOnboardingK3sUrl(event.currentTarget.value)}
+            />
+            <TextInput
+              label="k3s node name override (optional)"
+              placeholder="cpk8s-node-02"
+              value={onboardingK3sNodeName}
+              onChange={(event) => setOnboardingK3sNodeName(event.currentTarget.value)}
+            />
+          </SimpleGrid>
+
+          <TextInput
+            label="k3s token (optional)"
+            placeholder="K10..."
+            value={onboardingK3sToken}
+            onChange={(event) => setOnboardingK3sToken(event.currentTarget.value)}
+          />
+
+          <Textarea
+            label="Labels (key=value per line)"
+            minRows={3}
+            value={onboardingLabels}
+            onChange={(event) => setOnboardingLabels(event.currentTarget.value)}
+          />
+
+          <Group justify="space-between">
+            <Text size="xs" c="dimmed">
+              Script registers node in draining mode, then you can activate it after validation.
+            </Text>
+            <Group>
+              <Button variant="light" onClick={onboardingModal.close}>
+                Close
+              </Button>
+              <Button onClick={handleGenerateOnboardingScript}>Generate</Button>
+            </Group>
+          </Group>
+
+          {onboardingResult ? (
+            <Stack gap="xs">
+              <Alert color="green" variant="light">
+                Token expires at {new Date(onboardingResult.expiresAt).toLocaleString()}.
+              </Alert>
+              <TextInput label="Token" value={onboardingResult.token} readOnly />
+              <Textarea
+                label="Bootstrap script"
+                minRows={12}
+                value={onboardingResult.bootstrapScript}
+                readOnly
+              />
+              <Group justify="flex-end">
+                <Button
+                  variant="light"
+                  leftSection={<IconCopy size={15} />}
+                  onClick={handleCopyOnboardingScript}
+                >
+                  Copy script
+                </Button>
+              </Group>
+            </Stack>
+          ) : null}
+        </Stack>
+      </Modal>
+
+      <Modal opened={provisionOpen} onClose={provisionModal.close} title="Provision instance" size="lg">
         <Stack>
           <TextInput
             label="Customer name"
@@ -504,43 +985,46 @@ export default function NodesPage() {
             placeholder="acme"
             required
           />
-          <Select
-            label="Environment"
-            data={[
-              { value: 'prod', label: 'prod' },
-              { value: 'staging', label: 'staging' },
-              { value: 'dev', label: 'dev' },
-            ]}
-            value={provisionEnvironment}
-            onChange={(value) => setProvisionEnvironment(value ?? 'prod')}
-          />
-          <Select
-            label="Region"
-            data={regionOptions}
-            value={provisionRegion}
-            onChange={(value) => setProvisionRegion(value ?? 'us-west-sea')}
-          />
-          <Select
-            label="Channel"
-            data={[
-              { value: 'stable', label: 'stable' },
-              { value: 'beta', label: 'beta' },
-            ]}
-            value={provisionChannel}
-            onChange={(value) =>
-              setProvisionChannel((value as 'stable' | 'beta' | null) ?? 'stable')
-            }
-          />
-          <Select
-            label="Provisioning profile"
-            data={[
-              { value: 'standard', label: 'standard - balanced default' },
-              { value: 'high-memory', label: 'high-memory - larger memory limits' },
-              { value: 'high-throughput', label: 'high-throughput - extra replicas' },
-            ]}
-            value={provisionProfile}
-            onChange={(value) => setProvisionProfile(value ?? 'standard')}
-          />
+          <SimpleGrid cols={{ base: 1, md: 2 }}>
+            <Select
+              label="Environment"
+              data={[
+                { value: 'prod', label: 'prod' },
+                { value: 'staging', label: 'staging' },
+                { value: 'dev', label: 'dev' },
+              ]}
+              value={provisionEnvironment}
+              onChange={(value) => setProvisionEnvironment(value ?? 'prod')}
+            />
+            <Select
+              label="Region"
+              data={regionOptions}
+              value={provisionRegion}
+              onChange={(value) => setProvisionRegion(value ?? 'us-west-sea')}
+            />
+            <Select
+              label="Channel"
+              data={[
+                { value: 'stable', label: 'stable' },
+                { value: 'beta', label: 'beta' },
+              ]}
+              value={provisionChannel}
+              onChange={(value) =>
+                setProvisionChannel((value as 'stable' | 'beta' | null) ?? 'stable')
+              }
+            />
+            <Select
+              label="Provisioning profile"
+              data={[
+                { value: 'standard', label: 'standard - balanced default' },
+                { value: 'high-memory', label: 'high-memory - larger memory limits' },
+                { value: 'high-throughput', label: 'high-throughput - extra replicas' },
+              ]}
+              value={provisionProfile}
+              onChange={(value) => setProvisionProfile(value ?? 'standard')}
+            />
+          </SimpleGrid>
+
           <TextInput
             label="API image override (optional)"
             placeholder="ghcr.io/dannoetc/baseliner-api:tenant-v2"
@@ -558,8 +1042,9 @@ export default function NodesPage() {
             placeholder="provision-tenant-0001"
             value={idempotencyKey}
             onChange={(event) => setIdempotencyKey(event.currentTarget.value)}
-            description="Reuse the same key to safely replay the same request without creating duplicate jobs."
+            description="Reuse the same key to replay the same request safely."
           />
+
           <Select
             label="Preferred node"
             data={nodes.map((node) => ({
@@ -570,6 +1055,7 @@ export default function NodesPage() {
             onChange={setPreferredNodeId}
             clearable
           />
+
           {preflightQuery.isLoading ? (
             <Alert color="blue" variant="light">
               Checking scheduler capacity...
@@ -586,11 +1072,13 @@ export default function NodesPage() {
               ) : null}
             </Alert>
           ) : null}
+
           <Checkbox
             label="Dry run (do not create live tenant resources)"
             checked={dryRun}
             onChange={(event) => setDryRun(event.currentTarget.checked)}
           />
+
           {!dryRun ? (
             <Stack gap={6}>
               <Alert color="orange" variant="light">
@@ -610,25 +1098,28 @@ export default function NodesPage() {
               />
             </Stack>
           ) : null}
-          <Text size="xs" c="dimmed">
-            Default mode is dry-run. Switch off dry-run and confirm slug for a live create.
-          </Text>
-          <Group justify="flex-end">
-            <Button variant="light" onClick={provisionModal.close}>
-              Cancel
-            </Button>
-            <Button
-              onClick={handleProvision}
-              disabled={
-                !slug.trim() ||
-                !customer.trim() ||
-                !preflightQuery.data?.schedulable ||
-                (!dryRun &&
-                  (liveConfirmSlug.trim() !== slug.trim() || approvalRef.trim().length === 0))
-              }
-            >
-              Start
-            </Button>
+
+          <Group justify="space-between" align="center">
+            <Text size="xs" c="dimmed">
+              Default mode is dry-run. Disable dry-run only for approved live provisioning.
+            </Text>
+            <Group>
+              <Button variant="light" onClick={provisionModal.close}>
+                Cancel
+              </Button>
+              <Button
+                onClick={handleProvision}
+                disabled={
+                  !slug.trim() ||
+                  !customer.trim() ||
+                  !preflightQuery.data?.schedulable ||
+                  (!dryRun &&
+                    (liveConfirmSlug.trim() !== slug.trim() || approvalRef.trim().length === 0))
+                }
+              >
+                Start
+              </Button>
+            </Group>
           </Group>
         </Stack>
       </Modal>

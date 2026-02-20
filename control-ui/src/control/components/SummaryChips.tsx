@@ -1,4 +1,4 @@
-import { Badge, Group } from '@mantine/core'
+import { Card, SimpleGrid, Stack, Text } from '@mantine/core'
 
 type SummaryChipsProps = {
   items: Array<{ label: string; value: number }>
@@ -6,12 +6,19 @@ type SummaryChipsProps = {
 
 export default function SummaryChips({ items }: SummaryChipsProps) {
   return (
-    <Group gap={8}>
+    <SimpleGrid cols={{ base: 2, md: 3, xl: 6 }} spacing="sm">
       {items.map((item) => (
-        <Badge key={item.label} variant="light" color="gray">
-          {item.label}: {item.value}
-        </Badge>
+        <Card key={item.label} padding="sm">
+          <Stack gap={2}>
+            <Text size="xs" tt="uppercase" fw={700} c="dimmed" style={{ letterSpacing: 0.4 }}>
+              {item.label}
+            </Text>
+            <Text fw={700} size="lg">
+              {item.value}
+            </Text>
+          </Stack>
+        </Card>
       ))}
-    </Group>
+    </SimpleGrid>
   )
 }

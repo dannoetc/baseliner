@@ -11,10 +11,32 @@ export default function CompactTable({ children, ...props }: CompactTableProps) 
       verticalSpacing="xs"
       highlightOnHover
       withColumnBorders={false}
+      stickyHeader
+      stickyHeaderOffset={0}
       {...props}
       styles={{
-        th: { paddingTop: 6, paddingBottom: 6, fontSize: 12, textTransform: 'uppercase' },
-        td: { paddingTop: 8, paddingBottom: 8 },
+        table: { borderCollapse: 'separate', borderSpacing: 0 },
+        thead: {
+          position: 'sticky',
+          top: 0,
+          zIndex: 3,
+          background: 'rgba(255, 255, 255, 0.92)',
+          backdropFilter: 'blur(8px)',
+        },
+        th: {
+          paddingTop: 8,
+          paddingBottom: 8,
+          borderBottom: '1px solid rgba(120,132,147,0.25)',
+        },
+        td: {
+          paddingTop: 10,
+          paddingBottom: 10,
+          borderBottom: '1px solid rgba(120,132,147,0.16)',
+          verticalAlign: 'top',
+        },
+        tr: {
+          transition: 'background 120ms ease',
+        },
         ...props.styles,
       }}
     >

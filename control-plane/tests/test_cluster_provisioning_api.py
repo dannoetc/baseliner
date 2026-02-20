@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 from baseliner_control_plane.data import ControlPlaneState
-from baseliner_control_plane.db import CPInstanceDatabase, CPNode, CPProvisioningJob
+from baseliner_control_plane.db import CPInstance, CPInstanceDatabase, CPNode, CPProvisioningJob
 from baseliner_control_plane.main import (
     activate_node,
     cancel_provisioning_job,
@@ -29,19 +29,24 @@ from baseliner_control_plane.main import (
     provision_preflight,
     register_node,
     retry_provisioning_job,
+    trigger_environment_sync,
+    update_instance_metadata,
 )
 from baseliner_control_plane.models import (
     DeleteInstancePayload,
+    EnvironmentSyncRequest,
     MoveInstancePayload,
     NodeActionPayload,
     NodeHeartbeatPayload,
     ProvisionInstancePayload,
     ProvisionPreflightPayload,
     RegisterNodePayload,
+    UpdateInstanceMetadataPayload,
 )
 from baseliner_control_plane.provisioning import ProvisioningExecutor
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import select
 
 
 class _DestroyOkExecutor:
@@ -1164,3 +1169,159 @@ def test_worker_reaps_stale_running_jobs(cp_state: ControlPlaneState) -> None:
     assert status.lastRunAt is not None
     assert status.lastReapedCount == 1
     assert status.totalReapedCount >= 1
+
+
+def test_environment_sync_targets_only_selected_environment(cp_state: ControlPlaneState) -> None:
+    before_items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    before_non_prod = {item.id: item.syncStatus for item in before_items if item.environment != "prod"}
+
+    result = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="promote prod",
+            force=False,
+        ),
+        state=cp_state,
+    )
+
+    assert result.environment == "prod"
+    assert result.targeted >= 1
+    assert result.updated >= 1
+    assert result.skippedFrozen == 0
+
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    prod_statuses = [item.syncStatus for item in items if item.environment == "prod"]
+    after_non_prod = {item.id: item.syncStatus for item in items if item.environment != "prod"}
+    assert all(status == "pending" for status in prod_statuses)
+    assert after_non_prod == before_non_prod
+
+
+def test_environment_sync_skips_frozen_unless_included(cp_state: ControlPlaneState) -> None:
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    target = next(item for item in items if item.environment == "prod")
+    cp_state.set_freeze(instance_id=target.id, frozen=True, reason="test freeze")
+
+    skipped = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="prod rollout",
+            force=False,
+            includeFrozen=False,
+        ),
+        state=cp_state,
+    )
+    assert skipped.skippedFrozen >= 1
+    target_after_skip = cp_state.get_instance(target.id)
+    assert target_after_skip.syncStatus == "frozen"
+
+    included = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="prod rollout include frozen",
+            force=False,
+            includeFrozen=True,
+            includeInstanceIds=[target.id],
+        ),
+        state=cp_state,
+    )
+    assert included.updated == 1
+    target_after_include = cp_state.get_instance(target.id)
+    assert target_after_include.syncStatus == "pending"
+
+
+def test_force_environment_sync_applies_latest_channel_revision(cp_state: ControlPlaneState) -> None:
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    target = next(item for item in items if item.environment == "prod")
+    expected_revision = cp_state.revisions(channel=target.channel)[0].revision
+
+    result = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="force apply revision",
+            force=True,
+            includeInstanceIds=[target.id],
+        ),
+        state=cp_state,
+    )
+    assert result.updated == 1
+    updated = cp_state.get_instance(target.id)
+    assert updated.syncStatus == "synced"
+    assert updated.lastRevision == expected_revision
+
+
+def test_prod_environment_sync_includes_production_alias(cp_state: ControlPlaneState) -> None:
+    with cp_state.db.session() as session:
+        row = session.scalars(
+            select(CPInstance).where(CPInstance.environment == "prod").limit(1)
+        ).first()
+        assert row is not None
+        row.environment = "production"
+        target_id = row.id
+
+    result = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="alias test",
+            force=True,
+        ),
+        state=cp_state,
+    )
+    assert target_id in result.updatedInstanceIds
+
+
+def test_update_instance_metadata_updates_environment_and_labels(cp_state: ControlPlaneState) -> None:
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=20,
+    )
+    target = items[0]
+
+    updated = update_instance_metadata(
+        instance_id=target.id,
+        payload=UpdateInstanceMetadataPayload(
+            reason="retag tenant",
+            environment="dev",
+            labels={"tier": "gold", "owner": "ops"},
+        ),
+        state=cp_state,
+    )
+
+    assert updated.environment == "dev"
+    assert updated.labels == {"tier": "gold", "owner": "ops"}

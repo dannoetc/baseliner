@@ -48,6 +48,7 @@ class InstanceSummary(BaseModel):
     syncStatus: SyncStatus
     frozen: bool
     tenantUrl: str
+    labels: dict[str, str] = Field(default_factory=dict)
 
 
 class InstanceEvent(BaseModel):
@@ -208,6 +209,24 @@ class SyncRequest(BaseModel):
     force: bool = False
 
 
+class EnvironmentSyncRequest(BaseModel):
+    environment: Literal["dev", "prod"]
+    reason: str = Field(min_length=1, max_length=512)
+    force: bool = False
+    includeFrozen: bool = False
+    includeInstanceIds: list[str] = Field(default_factory=list, max_length=500)
+    excludeInstanceIds: list[str] = Field(default_factory=list, max_length=500)
+
+
+class EnvironmentSyncResult(BaseModel):
+    environment: Literal["dev", "prod"]
+    targeted: int
+    updated: int
+    skippedFrozen: int
+    skippedExcluded: int
+    updatedInstanceIds: list[str] = Field(default_factory=list)
+
+
 class FreezeRequest(BaseModel):
     frozen: bool
     reason: str = Field(min_length=1)
@@ -225,6 +244,12 @@ class DeleteInstanceResult(BaseModel):
     instanceId: str
     slug: str
     logs: list[str] = Field(default_factory=list)
+
+
+class UpdateInstanceMetadataPayload(BaseModel):
+    reason: str = Field(min_length=1, max_length=512)
+    environment: Literal["dev", "prod"] | None = None
+    labels: dict[str, str] | None = None
 
 
 class CreateRevisionPayload(BaseModel):
@@ -280,6 +305,30 @@ class RegisterNodePayload(BaseModel):
     address: str = Field(min_length=3, max_length=256)
     region: str = Field(min_length=2, max_length=64)
     maxInstances: int = Field(default=50, ge=1, le=5000)
+    labels: dict[str, str] = Field(default_factory=dict)
+
+
+class CreateNodeOnboardingTokenPayload(BaseModel):
+    region: str = Field(min_length=2, max_length=64)
+    maxInstances: int = Field(default=50, ge=1, le=5000)
+    labels: dict[str, str] = Field(default_factory=dict)
+    ttlSeconds: int = Field(default=900, ge=60, le=86400)
+    bootstrapNodeName: str | None = Field(default=None, min_length=2, max_length=128)
+    k3sUrl: str | None = Field(default=None, min_length=8, max_length=256)
+    k3sToken: str | None = Field(default=None, min_length=8, max_length=512)
+    k3sNodeName: str | None = Field(default=None, min_length=2, max_length=128)
+
+
+class NodeOnboardingTokenResponse(BaseModel):
+    token: str
+    expiresAt: str
+    bootstrapScript: str
+
+
+class RegisterNodeOnboardingPayload(BaseModel):
+    token: str = Field(min_length=16, max_length=512)
+    name: str = Field(min_length=2, max_length=128)
+    address: str = Field(min_length=3, max_length=256)
     labels: dict[str, str] = Field(default_factory=dict)
 
 

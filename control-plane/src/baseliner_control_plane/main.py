@@ -1,15 +1,23 @@
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import RedirectResponse
 
 from . import __version__
 from .auth import (
+    attach_oidc_state_cookie,
     attach_session_cookie,
     authenticated,
+    clear_oidc_state_cookie,
     clear_session_cookie,
+    generate_nonce,
+    generate_pkce_pair,
     issue_session,
+    issue_oidc_state,
     require_admin_key,
+    verify_oidc_state,
+    OIDC_STATE_COOKIE_NAME,
 )
 from .config import Settings, load_settings
 from .data import ControlPlaneState
@@ -21,13 +29,17 @@ from .models import (
     AuthLoginPayload,
     AuthStatus,
     CreateRevisionPayload,
+    CreateNodeOnboardingTokenPayload,
     DashboardMetrics,
     DatabaseOverview,
     DeleteInstancePayload,
     DeleteInstanceResult,
+    EnvironmentSyncRequest,
+    EnvironmentSyncResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
+    InstanceDetail,
     InstanceDatabaseStats,
     InstancePlacement,
     InviteUserPayload,
@@ -35,6 +47,7 @@ from .models import (
     NodeActionPayload,
     NodeDetail,
     NodeHeartbeatPayload,
+    NodeOnboardingTokenResponse,
     NodeSummary,
     PaginatedAudit,
     PaginatedInstances,
@@ -46,15 +59,18 @@ from .models import (
     ProvisionPreflightPayload,
     ProvisionPreflightResult,
     RegisterNodePayload,
+    RegisterNodeOnboardingPayload,
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
     SettingsInfo,
     SyncRequest,
+    UpdateInstanceMetadataPayload,
     UpdateRolePayload,
     UserAccount,
 )
 from .provisioning import ProvisioningExecutor
+from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -63,6 +79,109 @@ def _settings_dep(request: Request) -> Settings:
 
 def _state_dep(request: Request) -> ControlPlaneState:
     return request.app.state.cp_state
+
+
+def _render_node_bootstrap_script(
+    *,
+    control_api_base_url: str,
+    onboarding_token: str,
+    region: str,
+    max_instances: int,
+    labels: dict[str, str],
+    bootstrap_node_name: str | None,
+    k3s_url: str | None,
+    k3s_token: str | None,
+    k3s_node_name: str | None,
+) -> str:
+    defaults = ",".join(f"{k}={v}" for k, v in sorted(labels.items()))
+    node_name_hint = (bootstrap_node_name or "").strip()
+    k3s_url_hint = (k3s_url or "").strip()
+    k3s_token_hint = (k3s_token or "").strip()
+    k3s_node_name_hint = (k3s_node_name or "").strip()
+    return f"""#!/usr/bin/env bash
+set -euo pipefail
+
+CONTROL_API_BASE_URL="{control_api_base_url.rstrip('/')}"
+ONBOARDING_TOKEN="{onboarding_token}"
+REGION="{region}"
+MAX_INSTANCES="{max_instances}"
+DEFAULT_LABELS="{defaults}"
+BOOTSTRAP_NODE_NAME="{node_name_hint}"
+K3S_URL_HINT="{k3s_url_hint}"
+K3S_TOKEN_HINT="{k3s_token_hint}"
+K3S_NODE_NAME_HINT="{k3s_node_name_hint}"
+
+if ! command -v curl >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update -y && sudo apt-get install -y curl
+  else
+    echo "curl is required" >&2
+    exit 1
+  fi
+fi
+
+if ! command -v jq >/dev/null 2>&1; then
+  if command -v apt-get >/dev/null 2>&1; then
+    sudo apt-get update -y && sudo apt-get install -y jq
+  else
+    echo "jq is required" >&2
+    exit 1
+  fi
+fi
+
+K3S_URL="${{K3S_URL:-$K3S_URL_HINT}}"
+K3S_TOKEN="${{K3S_TOKEN:-$K3S_TOKEN_HINT}}"
+K3S_NODE_NAME="${{K3S_NODE_NAME:-$K3S_NODE_NAME_HINT}}"
+
+if [ -n "$K3S_URL" ] && [ -n "$K3S_TOKEN" ]; then
+  echo "[onboarding] Ensuring k3s agent is installed..."
+  if ! command -v k3s >/dev/null 2>&1; then
+    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="agent ${{K3S_NODE_NAME:+--node-name $K3S_NODE_NAME}}" K3S_URL="$K3S_URL" K3S_TOKEN="$K3S_TOKEN" sh -
+  else
+    echo "[onboarding] k3s already installed; skipping install."
+  fi
+fi
+
+NODE_NAME="${{NODE_NAME:-$BOOTSTRAP_NODE_NAME}}"
+if [ -z "$NODE_NAME" ]; then
+  NODE_NAME="$(hostname -s)"
+fi
+
+NODE_ADDRESS="${{NODE_ADDRESS:-}}"
+if [ -z "$NODE_ADDRESS" ]; then
+  NODE_ADDRESS="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{{for(i=1;i<=NF;i++) if($i==\"src\"){{print $(i+1); exit}}}}')"
+fi
+if [ -z "$NODE_ADDRESS" ]; then
+  NODE_ADDRESS="$(hostname -I | awk '{{print $1}}')"
+fi
+if [ -z "$NODE_ADDRESS" ]; then
+  echo "Could not determine NODE_ADDRESS. Set NODE_ADDRESS=<ip> and rerun." >&2
+  exit 1
+fi
+
+LABELS_JSON='{{}}'
+if [ -n "$DEFAULT_LABELS" ]; then
+  OLDIFS="$IFS"; IFS=','; for pair in $DEFAULT_LABELS; do
+    IFS="$OLDIFS"
+    key="${{pair%%=*}}"
+    val="${{pair#*=}}"
+    [ -n "$key" ] || continue
+    LABELS_JSON="$(printf '%s' "$LABELS_JSON" | jq --arg k "$key" --arg v "$val" '. + {{($k): $v}}')"
+  done
+  IFS="$OLDIFS"
+fi
+LABELS_JSON="$(printf '%s' "$LABELS_JSON" | jq '. + {{"provider":"manual","os":"linux","onboarded_by":"bootstrap-script"}}')"
+
+payload="$(jq -n --arg token "$ONBOARDING_TOKEN" --arg name "$NODE_NAME" --arg address "$NODE_ADDRESS" --argjson labels "$LABELS_JSON" '{{token:$token,name:$name,address:$address,labels:$labels}}')"
+
+echo "[onboarding] Registering node $NODE_NAME ($NODE_ADDRESS)..."
+response="$(curl -fsS -X POST "$CONTROL_API_BASE_URL/nodes/onboarding/register" -H 'Content-Type: application/json' -d "$payload")"
+node_id="$(printf '%s' "$response" | jq -r '.id')"
+status="$(printf '%s' "$response" | jq -r '.status')"
+
+echo "[onboarding] Registered node_id=$node_id status=$status"
+echo "[onboarding] Next: run validation checks, then activate in control plane when ready."
+"""
 
 
 def create_app() -> FastAPI:
@@ -126,6 +245,11 @@ def auth_login(
     response: Response,
     settings: Settings = Depends(_settings_dep),
 ) -> AuthStatus:
+    if settings.control_oidc_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_405_METHOD_NOT_ALLOWED,
+            detail="password login disabled when oidc is enabled",
+        )
     if payload.password != settings.control_admin_key:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
     token, expires_at = issue_session(settings)
@@ -133,9 +257,80 @@ def auth_login(
     return AuthStatus(authenticated=True, expiresAt=expires_at)
 
 
+@app.get("/auth/login")
+def auth_oidc_login(
+    response: Response,
+    settings: Settings = Depends(_settings_dep),
+    next_path: str | None = Query(default=None, alias="next"),
+) -> RedirectResponse:
+    if not settings.control_oidc_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oidc is disabled")
+
+    verifier, code_challenge = generate_pkce_pair()
+    nonce = generate_nonce()
+    state_token, _, _ = issue_oidc_state(
+        settings, next_path=next_path, code_verifier=verifier, nonce=nonce
+    )
+    try:
+        location = build_authorization_url(
+            settings, state=state_token, nonce=nonce, code_challenge=code_challenge
+        )
+    except OIDCError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+
+    redirect = RedirectResponse(url=location, status_code=status.HTTP_302_FOUND)
+    attach_oidc_state_cookie(redirect, state_token, settings)
+    return redirect
+
+
+@app.get("/auth/callback")
+def auth_oidc_callback(
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    if not settings.control_oidc_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="oidc is disabled")
+    if error:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=error)
+    if not code or not state:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback")
+
+    cookie_state = request.cookies.get(OIDC_STATE_COOKIE_NAME)
+    if not cookie_state or cookie_state != state:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid oauth state")
+
+    parsed_state = verify_oidc_state(state, settings)
+    if parsed_state is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="expired oauth state")
+
+    try:
+        tokens = exchange_code_for_tokens(
+            settings, code=code, code_verifier=parsed_state["verifier"]
+        )
+        access_token = tokens.get("access_token")
+        if not isinstance(access_token, str) or not access_token:
+            raise OIDCError("oidc token response missing access_token")
+        fetch_userinfo(settings, access_token=access_token)
+    except OIDCError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+
+    session_token, _ = issue_session(settings)
+    redirect = RedirectResponse(url=parsed_state["next"], status_code=status.HTTP_302_FOUND)
+    attach_session_cookie(redirect, session_token, settings)
+    clear_oidc_state_cookie(redirect)
+    return redirect
+
+
 @app.post("/auth/logout", response_model=AuthStatus)
 def auth_logout(response: Response) -> AuthStatus:
     clear_session_cookie(response)
+    clear_oidc_state_cookie(response)
     return AuthStatus(authenticated=False, expiresAt=None)
 
 
@@ -350,6 +545,25 @@ def trigger_sync(
     return {"status": "accepted"}
 
 
+@app.post(
+    "/instances/sync",
+    dependencies=[Depends(require_admin_key)],
+    response_model=EnvironmentSyncResult,
+)
+def trigger_environment_sync(
+    payload: EnvironmentSyncRequest,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> EnvironmentSyncResult:
+    return state.trigger_environment_sync(
+        environment=payload.environment,
+        reason=payload.reason,
+        force=payload.force,
+        include_frozen=payload.includeFrozen,
+        include_instance_ids=payload.includeInstanceIds,
+        exclude_instance_ids=payload.excludeInstanceIds,
+    )
+
+
 @app.post("/instances/{instance_id}/freeze", dependencies=[Depends(require_admin_key)])
 def set_freeze(
     instance_id: str, payload: FreezeRequest, state: ControlPlaneState = Depends(_state_dep)
@@ -383,6 +597,27 @@ def delete_instance(
     return DeleteInstanceResult(**result)
 
 
+@app.patch(
+    "/instances/{instance_id}/metadata",
+    dependencies=[Depends(require_admin_key)],
+    response_model=InstanceDetail,
+)
+def update_instance_metadata(
+    instance_id: str,
+    payload: UpdateInstanceMetadataPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> InstanceDetail:
+    try:
+        return state.update_instance_metadata(
+            instance_id=instance_id,
+            reason=payload.reason,
+            environment=payload.environment,
+            labels=payload.labels,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])
 def get_nodes(state: ControlPlaneState = Depends(_state_dep)) -> list[NodeSummary]:
     return state.list_nodes()
@@ -406,6 +641,58 @@ def register_node(
             labels=payload.labels,
         )
     except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.post(
+    "/nodes/onboarding/tokens",
+    dependencies=[Depends(require_admin_key)],
+    response_model=NodeOnboardingTokenResponse,
+)
+def create_node_onboarding_token(
+    payload: CreateNodeOnboardingTokenPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+    settings: Settings = Depends(_settings_dep),
+) -> NodeOnboardingTokenResponse:
+    token, expires_at = state.create_node_onboarding_token(
+        region=payload.region,
+        max_instances=payload.maxInstances,
+        labels=payload.labels,
+        ttl_seconds=payload.ttlSeconds,
+    )
+    script = _render_node_bootstrap_script(
+        control_api_base_url=settings.control_public_api_base_url,
+        onboarding_token=token,
+        region=payload.region,
+        max_instances=payload.maxInstances,
+        labels=payload.labels,
+        bootstrap_node_name=payload.bootstrapNodeName,
+        k3s_url=payload.k3sUrl,
+        k3s_token=payload.k3sToken,
+        k3s_node_name=payload.k3sNodeName,
+    )
+    return NodeOnboardingTokenResponse(
+        token=token,
+        expiresAt=expires_at,
+        bootstrapScript=script,
+    )
+
+
+@app.post("/nodes/onboarding/register", response_model=NodeDetail)
+def register_node_onboarding(
+    payload: RegisterNodeOnboardingPayload, state: ControlPlaneState = Depends(_state_dep)
+) -> NodeDetail:
+    try:
+        return state.register_node_with_onboarding_token(
+            token=payload.token,
+            name=payload.name,
+            address=payload.address,
+            labels=payload.labels,
+        )
+    except ValueError as exc:
+        message = str(exc).lower()
+        if "expired" in message or "invalid" in message or "used" in message:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 

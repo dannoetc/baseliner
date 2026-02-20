@@ -111,9 +111,21 @@ export default function DatabasePage() {
         title="Databases"
         description="Tenant Postgres health, utilization, and performance rollup."
         rightSection={
-          <Badge color="gray" variant="light">
-            checked {new Date(overview.checkedAt).toLocaleTimeString()}
-          </Badge>
+          <Group>
+            <Badge color="gray" variant="light">
+              checked {new Date(overview.checkedAt).toLocaleTimeString()}
+            </Badge>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() => {
+                void overviewQuery.refetch()
+                void instancesQuery.refetch()
+              }}
+            >
+              Refresh
+            </Button>
+          </Group>
         }
       />
 
@@ -130,7 +142,7 @@ export default function DatabasePage() {
 
       <Card padding="md">
         <Stack gap="sm">
-          <Group justify="space-between">
+          <Group justify="space-between" align="flex-end" wrap="wrap">
             <SegmentedControl
               size="xs"
               value={filter}
@@ -147,7 +159,7 @@ export default function DatabasePage() {
               value={search}
               onChange={(event) => setSearch(event.currentTarget.value)}
               placeholder="Search slug, database, host"
-              w={320}
+              w={360}
             />
           </Group>
 

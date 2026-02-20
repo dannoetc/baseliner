@@ -4,7 +4,6 @@ import {
   Button,
   Card,
   Group,
-  List,
   Menu,
   SegmentedControl,
   SimpleGrid,
@@ -91,6 +90,18 @@ export default function DashboardPage() {
   const instances = instancesQuery.data?.items ?? []
   const latestStable = revisionsQuery.data?.[0]?.revision ?? 'unknown'
 
+  const handleRefresh = async () => {
+    await Promise.all([
+      metricsQuery.refetch(),
+      alertsQuery.refetch(),
+      databaseOverviewQuery.refetch(),
+      databaseInstancesQuery.refetch(),
+      activityQuery.refetch(),
+      instancesQuery.refetch(),
+      revisionsQuery.refetch(),
+    ])
+  }
+
   const filteredInstances = useMemo(() => {
     switch (filter) {
       case 'offline':
@@ -153,7 +164,15 @@ export default function DashboardPage() {
 
   return (
     <Stack gap="md">
-      <PageHeader title="Operations overview" description="Fleet health and feed adoption in one view." />
+      <PageHeader
+        title="Operations overview"
+        description="Fleet health and feed adoption in one view."
+        rightSection={
+          <Button variant="light" leftSection={<IconRefresh size={15} />} onClick={() => void handleRefresh()}>
+            Refresh
+          </Button>
+        }
+      />
 
       <SummaryChips
         items={[
@@ -334,9 +353,9 @@ export default function DashboardPage() {
                 No active alerts.
               </Text>
             ) : (
-              <List spacing="xs">
+              <Stack gap="xs">
                 {alerts.map((alert) => (
-                  <List.Item key={alert.id}>
+                  <Card key={alert.id} padding="sm">
                     <Group justify="space-between" align="flex-start">
                       <Text size="sm">{alert.message}</Text>
                       {alert.instanceId && (
@@ -345,9 +364,9 @@ export default function DashboardPage() {
                         </Anchor>
                       )}
                     </Group>
-                  </List.Item>
+                  </Card>
                 ))}
-              </List>
+              </Stack>
             )}
           </Card>
 

@@ -1,9 +1,10 @@
 import { AppLogo } from '../../components/AppLogo'
-import { Button, Card, CopyButton, Group, Stack, Text, TextInput } from '@mantine/core'
+import { Button, Card, CopyButton, Group, SimpleGrid, Stack, Text, TextInput } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import PageHeader from '../components/PageHeader'
+import SummaryChips from '../components/SummaryChips'
 import { ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
 
@@ -51,9 +52,41 @@ export default function SettingsPage() {
     await rolloutQuery.refetch()
   }
 
+  const rolloutFieldCount = [
+    stableApiImage,
+    stableUiImage,
+    betaApiImage,
+    betaUiImage,
+  ].filter((value) => value.trim().length > 0).length
+  const stableConfiguredCount = [stableApiImage, stableUiImage].filter(
+    (value) => value.trim().length > 0
+  ).length
+  const betaConfiguredCount = [betaApiImage, betaUiImage].filter(
+    (value) => value.trim().length > 0
+  ).length
+
   return (
     <Stack gap="md">
-      <PageHeader title="Settings" description="Control plane configuration overview." />
+      <PageHeader
+        title="Settings"
+        description="Control plane configuration overview."
+        rightSection={
+          <Button variant="light" onClick={() => void Promise.all([query.refetch(), rolloutQuery.refetch()])}>
+            Refresh
+          </Button>
+        }
+      />
+
+      <SummaryChips
+        items={[
+          { label: 'Stable Fields Set', value: stableConfiguredCount },
+          { label: 'Beta Fields Set', value: betaConfiguredCount },
+          { label: 'Rollout Fields Set', value: rolloutFieldCount },
+          { label: 'Feed Key Present', value: settings.feedPublicKey.trim() ? 1 : 0 },
+          { label: 'Environment Set', value: settings.environment.trim() ? 1 : 0 },
+          { label: 'Region Set', value: settings.region.trim() ? 1 : 0 },
+        ]}
+      />
 
       <Card padding="md">
         <Text fw={600} mb="sm">
@@ -90,11 +123,26 @@ export default function SettingsPage() {
         <Text fw={600} mb="sm">
           Environment info
         </Text>
-        <Stack gap="xs">
-          <Text size="sm">Environment: {settings.environment}</Text>
-          <Text size="sm">Region: {settings.region}</Text>
-          <Text size="sm">Control plane version: {settings.controlPlaneVersion}</Text>
-        </Stack>
+        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+          <Card padding="sm">
+            <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+              Environment
+            </Text>
+            <Text fw={600}>{settings.environment}</Text>
+          </Card>
+          <Card padding="sm">
+            <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+              Region
+            </Text>
+            <Text fw={600}>{settings.region}</Text>
+          </Card>
+          <Card padding="sm">
+            <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+              Version
+            </Text>
+            <Text fw={600}>{settings.controlPlaneVersion}</Text>
+          </Card>
+        </SimpleGrid>
       </Card>
 
       <Card padding="md">
