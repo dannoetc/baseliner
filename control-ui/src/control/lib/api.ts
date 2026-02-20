@@ -863,7 +863,7 @@ export const controlApi = {
     try {
       await requestJson(`/instances/${instanceId}/sync`, {
         method: 'POST',
-        body: JSON.stringify({ reason, force: Boolean(force) }),
+        body: JSON.stringify({ reason, force: force ?? true }),
       })
     } catch (error) {
       notifyError(error, 'Unable to trigger sync')
