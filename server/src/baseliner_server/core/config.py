@@ -98,6 +98,10 @@ class Settings(BaseSettings):
     feed_freeze: bool = Field(default=False, alias="FEED_FREEZE")
     feed_data_dir: str = Field(default="feed_data", alias="FEED_DATA_DIR")
 
+    # --- Policy snapshot cache ---
+    policy_cache_ttl_seconds: int = 60
+    policy_cache_max_size: int = 5000
+
     # --- OIDC user authentication ---
     oidc_enabled: bool = False
     oidc_required_for_admin: bool = False

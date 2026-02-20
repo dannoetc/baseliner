@@ -90,7 +90,7 @@ export default function InstanceDetailPage() {
     await controlApi.deleteInstance(
       instance.id,
       deleteReason || 'Operator deprovision request',
-      false
+      { keepData: false, keepDatabase: false, keepDns: false }
     )
     notifications.show({
       title: 'Instance deprovisioned',

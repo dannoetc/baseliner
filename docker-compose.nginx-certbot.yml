@@ -31,6 +31,10 @@ services:
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       CERTBOT_EMAIL: ${CERTBOT_EMAIL}
+      CERTBOT_DNS_PROVIDER: ${CERTBOT_DNS_PROVIDER:-webroot}
+      CERTBOT_WILDCARD_ENABLED: ${CERTBOT_WILDCARD_ENABLED:-false}
+      CERTBOT_DNS_PROPAGATION_SECONDS: ${CERTBOT_DNS_PROPAGATION_SECONDS:-60}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
     volumes:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
@@ -54,10 +58,19 @@ services:
 
         INITIAL_DOMAIN="$$BASELINER_UI_DOMAIN"
         ALT_DOMAIN="$$BASELINER_DOMAIN"
+        DNS_PROVIDER="$${CERTBOT_DNS_PROVIDER:-webroot}"
+        WILDCARD_ENABLED="$${CERTBOT_WILDCARD_ENABLED:-false}"
+        DNS_PROPAGATION_SECONDS="$${CERTBOT_DNS_PROPAGATION_SECONDS:-60}"
 
         DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN"
         if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
           DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
+        fi
+        if [ "$$WILDCARD_ENABLED" = "true" ]; then
+          DOMAINS="-d $$INITIAL_DOMAIN -d *.$$INITIAL_DOMAIN -d $$ALT_DOMAIN"
+          if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
+            DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
+          fi
         fi
 
         mkdir -p /var/www/certbot/.well-known/acme-challenge || true
@@ -70,11 +83,28 @@ services:
 
           echo "[INFO] Initial cert missing; requesting Let's Encrypt cert for: $$INITIAL_DOMAIN (SANs: $$ALT_DOMAIN $${KEYCLOAK_DOMAIN:-})"
 
-          certbot certonly --webroot -w /var/www/certbot $$DOMAINS \
-            --email "$$CERTBOT_EMAIL" --agree-tos --non-interactive --no-eff-email \
-            --preferred-challenges http \
-            --keep-until-expiring \
-            --verbose
+          if [ "$$DNS_PROVIDER" = "cloudflare" ]; then
+            if [ -z "$${CLOUDFLARE_API_TOKEN:-}" ]; then
+              echo "[ERROR] Missing CLOUDFLARE_API_TOKEN for Cloudflare DNS challenge" >&2
+              exit 1
+            fi
+            python -m pip install --no-cache-dir certbot-dns-cloudflare
+            printf '%s\n' "dns_cloudflare_api_token = $${CLOUDFLARE_API_TOKEN}" >/etc/letsencrypt/cloudflare.ini
+            chmod 600 /etc/letsencrypt/cloudflare.ini
+            certbot certonly --dns-cloudflare \
+              --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
+              --dns-cloudflare-propagation-seconds "$$DNS_PROPAGATION_SECONDS" \
+              $$DOMAINS \
+              --email "$$CERTBOT_EMAIL" --agree-tos --non-interactive --no-eff-email \
+              --keep-until-expiring \
+              --verbose
+          else
+            certbot certonly --webroot -w /var/www/certbot $$DOMAINS \
+              --email "$$CERTBOT_EMAIL" --agree-tos --non-interactive --no-eff-email \
+              --preferred-challenges http \
+              --keep-until-expiring \
+              --verbose
+          fi
 
           echo "[OK] Initial certificate obtained."
         else
@@ -83,7 +113,16 @@ services:
 
         echo "[INFO] Starting renewal loop (every 12h)."
         while true; do
-          if certbot renew --webroot -w /var/www/certbot --verbose; then
+          if [ "$$DNS_PROVIDER" = "cloudflare" ]; then
+            python -m pip install --no-cache-dir certbot-dns-cloudflare
+            printf '%s\n' "dns_cloudflare_api_token = $${CLOUDFLARE_API_TOKEN:-}" >/etc/letsencrypt/cloudflare.ini
+            chmod 600 /etc/letsencrypt/cloudflare.ini
+            RENEW_CMD="certbot renew --dns-cloudflare --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini --dns-cloudflare-propagation-seconds $$DNS_PROPAGATION_SECONDS --verbose"
+          else
+            RENEW_CMD="certbot renew --webroot -w /var/www/certbot --verbose"
+          fi
+
+          if sh -lc "$$RENEW_CMD"; then
             echo "[OK] Certbot renew completed."
           else
             echo "[WARN] Certbot renew failed; retrying in 12h."

@@ -13,6 +13,37 @@ export type DashboardMetrics = {
   syncFailures24h: number
 }
 
+export type DatabaseOverview = {
+  totalDatabases: number
+  healthyDatabases: number
+  degradedDatabases: number
+  offlineDatabases: number
+  unknownDatabases: number
+  totalSizeBytes: number
+  checkedAt: string
+}
+
+export type InstanceDatabaseStats = {
+  instanceId: string
+  slug: string
+  databaseName: string
+  databaseUser: string
+  databaseHost: string
+  databasePort?: number | null
+  status: 'healthy' | 'degraded' | 'offline' | 'unknown'
+  lastCheckedAt?: string | null
+  lastError?: string | null
+  sizeBytes?: number | null
+  numBackends?: number | null
+  xactCommit?: number | null
+  xactRollback?: number | null
+  blksRead?: number | null
+  blksHit?: number | null
+  deadlocks?: number | null
+  statsReset?: string | null
+  cacheHitRatio?: number | null
+}
+
 export type AlertItem = {
   id: string
   severity: 'info' | 'warning' | 'critical'
@@ -181,6 +212,7 @@ export type InstancePlacement = {
 export type ProvisioningJob = {
   id: string
   slug: string
+  profile: string
   status: 'pending' | 'running' | 'failed' | 'succeeded'
   createdAt: string
   startedAt?: string | null
@@ -189,6 +221,8 @@ export type ProvisioningJob = {
   instanceId?: string | null
   tenantUrl?: string | null
   dryRun: boolean
+  idempotencyKey?: string | null
+  cancelRequested?: boolean
   logs: string[]
   error?: string | null
 }
@@ -203,11 +237,49 @@ export type ProvisioningJobStep = {
   timestamp: string
 }
 
+export type ProvisioningReaperStatus = {
+  enabled: boolean
+  runningTimeoutSeconds: number
+  reaperIntervalSeconds: number
+  lastRunAt?: string | null
+  lastReapedCount: number
+  totalReapedCount: number
+}
+
+export type ProvisionPreflightNode = {
+  id: string
+  name: string
+  region: string
+  status: NodeStatus
+  currentInstances: number
+  maxInstances: number
+  schedulable: boolean
+  reason?: string | null
+}
+
+export type ProvisionPreflightResult = {
+  region: string
+  preferredNodeId?: string | null
+  selectedNodeId?: string | null
+  schedulable: boolean
+  reasons: string[]
+  nodes: ProvisionPreflightNode[]
+}
+
 const CONTROL_API_BASE_URL =
   import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
 const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
 const CONTROL_API_KEY = import.meta.env.VITE_CONTROL_API_KEY?.toString().trim() ?? ''
+
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
 
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -215,12 +287,13 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
     headers['X-Control-Admin-Key'] = CONTROL_API_KEY
   }
   const response = await fetch(`${CONTROL_API_BASE_URL}${path}`, {
+    credentials: 'include',
     headers,
     ...options,
   })
   if (!response.ok) {
     const message = await response.text()
-    throw new Error(message || `Request failed (${response.status})`)
+    throw new ApiError(response.status, message || `Request failed (${response.status})`)
   }
   return (await response.json()) as T
 }
@@ -436,6 +509,47 @@ const mockRolloutConfig: RolloutConfig = {
   updatedAt: new Date().toISOString(),
 }
 
+const mockDatabaseOverview: DatabaseOverview = {
+  totalDatabases: 3,
+  healthyDatabases: 2,
+  degradedDatabases: 1,
+  offlineDatabases: 0,
+  unknownDatabases: 0,
+  totalSizeBytes: 3_200_000_000,
+  checkedAt: new Date().toISOString(),
+}
+
+const mockDatabaseInstances: InstanceDatabaseStats[] = [
+  {
+    instanceId: 'inst-001',
+    slug: 'northwind',
+    databaseName: 'baseliner_northwind',
+    databaseUser: 'baseliner',
+    databaseHost: 'postgres.db.svc.cluster.local',
+    databasePort: 5432,
+    status: 'healthy',
+    lastCheckedAt: new Date().toISOString(),
+    lastError: null,
+    sizeBytes: 980_000_000,
+    numBackends: 4,
+    cacheHitRatio: 0.97,
+  },
+  {
+    instanceId: 'inst-002',
+    slug: 'fabrikam',
+    databaseName: 'baseliner_fabrikam',
+    databaseUser: 'baseliner',
+    databaseHost: 'postgres.db.svc.cluster.local',
+    databasePort: 5432,
+    status: 'degraded',
+    lastCheckedAt: new Date().toISOString(),
+    lastError: 'high rollback rate',
+    sizeBytes: 1_450_000_000,
+    numBackends: 8,
+    cacheHitRatio: 0.89,
+  },
+]
+
 const mockNodes: NodeSummary[] = [
   {
     id: 'node-001',
@@ -457,10 +571,42 @@ const mockPlacements: Record<string, InstancePlacement> = {
 
 const mockProvisioningJobs: ProvisioningJob[] = []
 const mockProvisioningJobSteps: Record<string, ProvisioningJobStep[]> = {}
+let mockProvisioningReaperStatus: ProvisioningReaperStatus = {
+  enabled: true,
+  runningTimeoutSeconds: 1800,
+  reaperIntervalSeconds: 10,
+  lastRunAt: new Date().toISOString(),
+  lastReapedCount: 0,
+  totalReapedCount: 0,
+}
 
 export const controlApi = {
   isEnabled: CONTROL_API_ENABLED,
   apiTokensEnabled: API_TOKEN_FEATURE,
+
+  async login(password: string): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: true, expiresAt: null }
+    }
+    return requestJson('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+  },
+
+  async logout(): Promise<{ authenticated: boolean }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: false }
+    }
+    return requestJson('/auth/logout', { method: 'POST' })
+  },
+
+  async me(): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: true, expiresAt: null }
+    }
+    return requestJson('/auth/me')
+  },
 
   async getDashboardMetrics(): Promise<DashboardMetrics> {
     if (!CONTROL_API_ENABLED) {
@@ -473,6 +619,20 @@ export const controlApi = {
       }
     }
     return requestJson('/dashboard/metrics')
+  },
+
+  async getDashboardDatabase(refresh = true): Promise<DatabaseOverview> {
+    if (!CONTROL_API_ENABLED) {
+      return mockDatabaseOverview
+    }
+    return requestJson(`/dashboard/database?refresh=${refresh ? 'true' : 'false'}`)
+  },
+
+  async getDatabaseInstances(refresh = true): Promise<InstanceDatabaseStats[]> {
+    if (!CONTROL_API_ENABLED) {
+      return mockDatabaseInstances
+    }
+    return requestJson(`/database/instances?refresh=${refresh ? 'true' : 'false'}`)
   },
 
   async getDashboardAlerts(): Promise<AlertItem[]> {
@@ -659,7 +819,15 @@ export const controlApi = {
     }
   },
 
-  async deleteInstance(instanceId: string, reason: string, keepData = false): Promise<void> {
+  async deleteInstance(
+    instanceId: string,
+    reason: string,
+    options?: {
+      keepData?: boolean
+      keepDatabase?: boolean
+      keepDns?: boolean
+    }
+  ): Promise<void> {
     if (!CONTROL_API_ENABLED) {
       const idx = mockInstances.findIndex((item) => item.id === instanceId)
       if (idx >= 0) mockInstances.splice(idx, 1)
@@ -669,7 +837,12 @@ export const controlApi = {
     try {
       await requestJson(`/instances/${instanceId}`, {
         method: 'DELETE',
-        body: JSON.stringify({ reason, keepData }),
+        body: JSON.stringify({
+          reason,
+          keepData: Boolean(options?.keepData),
+          keepDatabase: Boolean(options?.keepDatabase),
+          keepDns: Boolean(options?.keepDns),
+        }),
       })
     } catch (error) {
       notifyError(error, 'Unable to deprovision instance')
@@ -828,6 +1001,11 @@ export const controlApi = {
     environment: string
     region: string
     channel?: FeedChannel
+    profile?: string
+    apiImageOverride?: string
+    uiImageOverride?: string
+    approvalRef?: string
+    idempotencyKey?: string
     preferredNodeId?: string
     dryRun?: boolean
   }): Promise<ProvisioningJob> {
@@ -836,6 +1014,8 @@ export const controlApi = {
       const job: ProvisioningJob = {
         id: `job-${Math.random().toString(16).slice(2, 10)}`,
         slug: payload.slug,
+        profile: payload.profile ?? 'standard',
+        // mock path: keep requested deployment knobs in returned job logs
         status: 'succeeded',
         createdAt: new Date().toISOString(),
         startedAt: new Date().toISOString(),
@@ -844,6 +1024,8 @@ export const controlApi = {
         instanceId,
         tenantUrl: `https://${payload.slug}.baseliner.online`,
         dryRun: Boolean(payload.dryRun),
+        idempotencyKey: payload.idempotencyKey?.trim() || null,
+        cancelRequested: false,
         logs: ['mock provisioning complete'],
       }
       mockProvisioningJobs.unshift(job)
@@ -880,8 +1062,52 @@ export const controlApi = {
       body: JSON.stringify({
         ...payload,
         channel: payload.channel ?? 'stable',
+        profile: payload.profile ?? 'standard',
+        apiImageOverride: payload.apiImageOverride?.trim() || undefined,
+        uiImageOverride: payload.uiImageOverride?.trim() || undefined,
+        approvalRef: payload.approvalRef?.trim() || undefined,
+        idempotencyKey: payload.idempotencyKey?.trim() || undefined,
         dryRun: payload.dryRun ?? false,
       }),
+    })
+  },
+
+  async getProvisionPreflight(payload: {
+    region: string
+    preferredNodeId?: string
+  }): Promise<ProvisionPreflightResult> {
+    if (!CONTROL_API_ENABLED) {
+      const nodes = mockNodes.map((node) => {
+        const schedulable = node.status === 'active' && node.currentInstances < node.maxInstances
+        return {
+          id: node.id,
+          name: node.name,
+          region: node.region,
+          status: node.status,
+          currentInstances: node.currentInstances,
+          maxInstances: node.maxInstances,
+          schedulable,
+          reason: schedulable ? null : 'node unavailable or at capacity',
+        }
+      })
+      const selected = nodes.find(
+        (node) =>
+          node.schedulable &&
+          node.region === payload.region &&
+          (!payload.preferredNodeId || node.id === payload.preferredNodeId)
+      )
+      return {
+        region: payload.region,
+        preferredNodeId: payload.preferredNodeId ?? null,
+        selectedNodeId: selected?.id ?? null,
+        schedulable: Boolean(selected),
+        reasons: selected ? [] : ['no schedulable nodes matched the selected region/preferences'],
+        nodes,
+      }
+    }
+    return requestJson('/instances/preflight', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     })
   },
 
@@ -905,6 +1131,25 @@ export const controlApi = {
       return mockProvisioningJobs.find((item) => item.id === jobId) ?? mockProvisioningJobs[0]
     }
     return requestJson(`/provisioning/jobs/${jobId}/retry`, { method: 'POST' })
+  },
+
+  async cancelProvisioningJob(jobId: string): Promise<ProvisioningJob> {
+    if (!CONTROL_API_ENABLED) {
+      const current = mockProvisioningJobs.find((item) => item.id === jobId)
+      if (!current) throw new Error('Provisioning job not found')
+      current.status = 'failed'
+      current.cancelRequested = true
+      current.error = 'canceled by operator'
+      return current
+    }
+    return requestJson(`/provisioning/jobs/${jobId}/cancel`, { method: 'POST' })
+  },
+
+  async getProvisioningReaperStatus(): Promise<ProvisioningReaperStatus> {
+    if (!CONTROL_API_ENABLED) return mockProvisioningReaperStatus
+    const status = await requestJson<ProvisioningReaperStatus>('/provisioning/reaper')
+    mockProvisioningReaperStatus = status
+    return status
   },
 
   async getUsers(): Promise<UserAccount[]> {

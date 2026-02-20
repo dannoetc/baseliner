@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 HealthStatus = Literal["healthy", "degraded", "offline"]
 SyncStatus = Literal["synced", "pending", "failed", "frozen"]
@@ -76,6 +76,37 @@ class InstanceDetail(InstanceSummary):
     feedStatus: InstanceFeedStatus
 
 
+class InstanceDatabaseStats(BaseModel):
+    instanceId: str
+    slug: str
+    databaseName: str
+    databaseUser: str
+    databaseHost: str
+    databasePort: int | None = None
+    status: Literal["healthy", "degraded", "offline", "unknown"]
+    lastCheckedAt: str | None = None
+    lastError: str | None = None
+    sizeBytes: int | None = None
+    numBackends: int | None = None
+    xactCommit: int | None = None
+    xactRollback: int | None = None
+    blksRead: int | None = None
+    blksHit: int | None = None
+    deadlocks: int | None = None
+    statsReset: str | None = None
+    cacheHitRatio: float | None = None
+
+
+class DatabaseOverview(BaseModel):
+    totalDatabases: int
+    healthyDatabases: int
+    degradedDatabases: int
+    offlineDatabases: int
+    unknownDatabases: int
+    totalSizeBytes: int
+    checkedAt: str
+
+
 class LibraryVersion(BaseModel):
     id: str
     version: str
@@ -137,6 +168,15 @@ class SettingsInfo(BaseModel):
     controlPlaneVersion: str
 
 
+class AuthLoginPayload(BaseModel):
+    password: str = Field(min_length=1, max_length=512)
+
+
+class AuthStatus(BaseModel):
+    authenticated: bool
+    expiresAt: str | None = None
+
+
 class RolloutImages(BaseModel):
     apiImage: str
     uiImage: str
@@ -176,6 +216,8 @@ class FreezeRequest(BaseModel):
 class DeleteInstancePayload(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
     keepData: bool = False
+    keepDatabase: bool = False
+    keepDns: bool = False
 
 
 class DeleteInstanceResult(BaseModel):
@@ -286,13 +328,27 @@ class ProvisionInstancePayload(BaseModel):
     environment: str = Field(min_length=2, max_length=64)
     region: str = Field(min_length=2, max_length=64)
     channel: FeedChannel = "stable"
+    profile: str = Field(default="standard", pattern=r"^[a-z0-9][a-z0-9-]{1,31}$")
+    apiImageOverride: str | None = None
+    uiImageOverride: str | None = None
+    approvalRef: str | None = None
+    idempotencyKey: str | None = Field(default=None, min_length=8, max_length=128)
     preferredNodeId: str | None = None
     dryRun: bool = False
+
+    @model_validator(mode="after")
+    def validate_live_approval(self) -> "ProvisionInstancePayload":
+        if self.dryRun:
+            return self
+        if not (self.approvalRef or "").strip():
+            raise ValueError("approvalRef is required for live provisioning")
+        return self
 
 
 class ProvisioningJob(BaseModel):
     id: str
     slug: str
+    profile: str = "standard"
     status: ProvisioningStatus
     createdAt: str
     startedAt: str | None = None
@@ -301,6 +357,8 @@ class ProvisioningJob(BaseModel):
     instanceId: str | None = None
     tenantUrl: str | None = None
     dryRun: bool
+    idempotencyKey: str | None = None
+    cancelRequested: bool = False
     logs: list[str] = Field(default_factory=list)
     error: str | None = None
 
@@ -318,3 +376,37 @@ class ProvisioningJobStep(BaseModel):
     status: Literal["running", "ok", "error"]
     message: str
     timestamp: str
+
+
+class ProvisioningReaperStatus(BaseModel):
+    enabled: bool
+    runningTimeoutSeconds: int
+    reaperIntervalSeconds: int
+    lastRunAt: str | None = None
+    lastReapedCount: int = 0
+    totalReapedCount: int = 0
+
+
+class ProvisionPreflightPayload(BaseModel):
+    region: str = Field(min_length=2, max_length=64)
+    preferredNodeId: str | None = None
+
+
+class ProvisionPreflightNode(BaseModel):
+    id: str
+    name: str
+    region: str
+    status: NodeStatus
+    currentInstances: int
+    maxInstances: int
+    schedulable: bool
+    reason: str | None = None
+
+
+class ProvisionPreflightResult(BaseModel):
+    region: str
+    preferredNodeId: str | None = None
+    selectedNodeId: str | None = None
+    schedulable: bool
+    reasons: list[str] = Field(default_factory=list)
+    nodes: list[ProvisionPreflightNode] = Field(default_factory=list)

@@ -1,8 +1,17 @@
 import { Badge, Button, Group, Menu, Stack, Text, TextInput } from '@mantine/core'
 import { IconChevronDown, IconPlus, IconSearch, IconUser } from '@tabler/icons-react'
 import { AppLogo } from '../../components/AppLogo'
+import { controlApi } from '../lib/api'
 
 export default function ControlHeader() {
+  const handleSignOut = async () => {
+    try {
+      await controlApi.logout()
+    } finally {
+      window.location.reload()
+    }
+  }
+
   return (
     <Group justify="space-between" align="center" wrap="nowrap" style={{ width: '100%' }}>
       <Group gap="sm" wrap="nowrap">
@@ -47,7 +56,7 @@ export default function ControlHeader() {
           </Menu.Target>
           <Menu.Dropdown>
             <Menu.Item>Profile</Menu.Item>
-            <Menu.Item>Sign out</Menu.Item>
+            <Menu.Item onClick={() => void handleSignOut()}>Sign out</Menu.Item>
           </Menu.Dropdown>
         </Menu>
       </Group>

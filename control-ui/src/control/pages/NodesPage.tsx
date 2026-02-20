@@ -29,6 +29,17 @@ function statusColor(status: string) {
   return 'red'
 }
 
+function stepColor(name: string, status: 'running' | 'ok' | 'error') {
+  const normalized = name.toLowerCase()
+  if (normalized.includes('cancel')) return status === 'error' ? 'red' : 'orange'
+  if (normalized.includes('cleanup') || normalized.includes('destroy')) {
+    return status === 'error' ? 'red' : 'teal'
+  }
+  if (status === 'ok') return 'green'
+  if (status === 'error') return 'red'
+  return 'blue'
+}
+
 export default function NodesPage() {
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
@@ -42,7 +53,14 @@ export default function NodesPage() {
   const [formMaxInstances, setFormMaxInstances] = useState('50')
   const [slug, setSlug] = useState('')
   const [customer, setCustomer] = useState('')
+  const [provisionEnvironment, setProvisionEnvironment] = useState('prod')
   const [provisionRegion, setProvisionRegion] = useState('us-west-sea')
+  const [provisionChannel, setProvisionChannel] = useState<'stable' | 'beta'>('stable')
+  const [provisionProfile, setProvisionProfile] = useState('standard')
+  const [apiImageOverride, setApiImageOverride] = useState('')
+  const [uiImageOverride, setUiImageOverride] = useState('')
+  const [approvalRef, setApprovalRef] = useState('')
+  const [idempotencyKey, setIdempotencyKey] = useState('')
   const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState(true)
   const [liveConfirmSlug, setLiveConfirmSlug] = useState('')
@@ -58,16 +76,41 @@ export default function NodesPage() {
     queryFn: () => controlApi.getProvisioningJobs(1, 25),
     refetchInterval: 5000,
   })
+  const reaperStatusQuery = useQuery({
+    queryKey: ['control', 'provisioning-reaper-status'],
+    queryFn: controlApi.getProvisioningReaperStatus,
+    refetchInterval: 5000,
+  })
   const jobStepsQuery = useQuery({
     queryKey: ['control', 'provisioning-job-steps', selectedJobId],
     queryFn: () => controlApi.getProvisioningJobSteps(selectedJobId ?? ''),
     enabled: Boolean(selectedJobId),
     refetchInterval: 3000,
   })
+  const preflightQuery = useQuery({
+    queryKey: ['control', 'provision-preflight', provisionRegion, preferredNodeId],
+    queryFn: () =>
+      controlApi.getProvisionPreflight({
+        region: provisionRegion,
+        preferredNodeId: preferredNodeId ?? undefined,
+      }),
+    enabled: provisionOpen,
+    refetchInterval: 5000,
+  })
   const settingsQuery = useQuery({
     queryKey: ['control', 'settings'],
     queryFn: controlApi.getSettings,
   })
+  const selectedJobFromQuery = searchParams.get('job')
+  const jobs = jobsQuery.data?.items ?? []
+
+  useEffect(() => {
+    if (!selectedJobFromQuery) return
+    const exists = jobs.some((job) => job.id === selectedJobFromQuery)
+    if (exists && selectedJobId !== selectedJobFromQuery) {
+      setSelectedJobId(selectedJobFromQuery)
+    }
+  }, [jobs, selectedJobFromQuery, selectedJobId])
 
   const refresh = async () => {
     await Promise.all([
@@ -109,6 +152,13 @@ export default function NodesPage() {
     await refresh()
   }
 
+  const handleCancel = async (jobId: string) => {
+    await controlApi.cancelProvisioningJob(jobId)
+    notifications.show({ title: 'Cancel requested', message: jobId })
+    setSelectedJobId(jobId)
+    await refresh()
+  }
+
   const handleProvision = async () => {
     if (!dryRun && liveConfirmSlug.trim() !== slug.trim()) {
       notifications.show({
@@ -121,9 +171,14 @@ export default function NodesPage() {
     const job = await controlApi.provisionInstance({
       slug,
       customer,
-      environment: 'prod',
+      environment: provisionEnvironment,
       region: provisionRegion,
-      channel: 'stable',
+      channel: provisionChannel,
+      profile: provisionProfile,
+      apiImageOverride: apiImageOverride.trim() || undefined,
+      uiImageOverride: uiImageOverride.trim() || undefined,
+      approvalRef: approvalRef.trim() || undefined,
+      idempotencyKey: idempotencyKey.trim() || undefined,
       preferredNodeId: preferredNodeId ?? undefined,
       dryRun,
     })
@@ -135,6 +190,13 @@ export default function NodesPage() {
     provisionModal.close()
     setSlug('')
     setCustomer('')
+    setProvisionEnvironment('prod')
+    setProvisionChannel('stable')
+    setProvisionProfile('standard')
+    setApiImageOverride('')
+    setUiImageOverride('')
+    setApprovalRef('')
+    setIdempotencyKey('')
     setPreferredNodeId(null)
     setDryRun(true)
     setLiveConfirmSlug('')
@@ -145,7 +207,6 @@ export default function NodesPage() {
   if (nodesQuery.isError || jobsQuery.isError) return <ErrorState message="Unable to load node control data." />
 
   const nodes = nodesQuery.data ?? []
-  const jobs = jobsQuery.data?.items ?? []
   const regionOptions = Array.from(
     new Set([
       'us-west-sea',
@@ -156,15 +217,6 @@ export default function NodesPage() {
       'eu-west',
     ])
   ).filter((item) => item.length > 0)
-  const selectedJobFromQuery = searchParams.get('job')
-
-  useEffect(() => {
-    if (!selectedJobFromQuery) return
-    const exists = jobs.some((job) => job.id === selectedJobFromQuery)
-    if (exists && selectedJobId !== selectedJobFromQuery) {
-      setSelectedJobId(selectedJobFromQuery)
-    }
-  }, [jobs, selectedJobFromQuery, selectedJobId])
 
   return (
     <Stack gap="md">
@@ -180,6 +232,43 @@ export default function NodesPage() {
           </Group>
         }
       />
+
+      <Card padding="md">
+        <Group justify="space-between" mb="xs">
+          <Text fw={600}>Provisioning worker</Text>
+          <Badge color={reaperStatusQuery.data?.enabled ? 'green' : 'gray'}>
+            {reaperStatusQuery.data?.enabled ? 'enabled' : 'disabled'}
+          </Badge>
+        </Group>
+        {reaperStatusQuery.isLoading ? (
+          <LoadingState message="Loading worker status..." />
+        ) : reaperStatusQuery.isError ? (
+          <ErrorState message="Unable to load provisioning worker status." />
+        ) : (
+          <Group gap="lg">
+            <Text size="sm">
+              Timeout: <Text span fw={600}>{reaperStatusQuery.data?.runningTimeoutSeconds}s</Text>
+            </Text>
+            <Text size="sm">
+              Reaper interval: <Text span fw={600}>{reaperStatusQuery.data?.reaperIntervalSeconds}s</Text>
+            </Text>
+            <Text size="sm">
+              Last run:{' '}
+              <Text span fw={600}>
+                {reaperStatusQuery.data?.lastRunAt
+                  ? new Date(reaperStatusQuery.data.lastRunAt).toLocaleString()
+                  : 'never'}
+              </Text>
+            </Text>
+            <Text size="sm">
+              Last reaped: <Text span fw={600}>{reaperStatusQuery.data?.lastReapedCount ?? 0}</Text>
+            </Text>
+            <Text size="sm">
+              Total reaped: <Text span fw={600}>{reaperStatusQuery.data?.totalReapedCount ?? 0}</Text>
+            </Text>
+          </Group>
+        )}
+      </Card>
 
       <Card padding="md">
         <Stack gap="sm">
@@ -270,6 +359,8 @@ export default function NodesPage() {
                 <Table.Th>Job</Table.Th>
                 <Table.Th>Slug</Table.Th>
                 <Table.Th>Status</Table.Th>
+                <Table.Th>Profile</Table.Th>
+                <Table.Th>Idempotency</Table.Th>
                 <Table.Th>Node</Table.Th>
                 <Table.Th>Instance</Table.Th>
                 <Table.Th>Created</Table.Th>
@@ -285,6 +376,17 @@ export default function NodesPage() {
                     <Badge color={job.status === 'succeeded' ? 'green' : job.status === 'failed' ? 'red' : 'blue'}>
                       {job.status}
                     </Badge>
+                    {job.cancelRequested ? (
+                      <Text size="xs" c="orange" mt={2}>
+                        cancel requested
+                      </Text>
+                    ) : null}
+                  </Table.Td>
+                  <Table.Td>{job.profile}</Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {job.idempotencyKey || '-'}
+                    </Text>
                   </Table.Td>
                   <Table.Td>{job.nodeId ?? '-'}</Table.Td>
                   <Table.Td>{job.instanceId ?? '-'}</Table.Td>
@@ -296,6 +398,15 @@ export default function NodesPage() {
                       </Button>
                       <Button size="xs" variant="light" disabled={job.status !== 'failed'} onClick={() => handleRetry(job.id)}>
                         Retry
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="orange"
+                        disabled={job.status !== 'pending' && job.status !== 'running'}
+                        onClick={() => handleCancel(job.id)}
+                      >
+                        Cancel
                       </Button>
                     </Group>
                   </Table.Td>
@@ -327,7 +438,7 @@ export default function NodesPage() {
                   <Group gap={8}>
                     <Badge
                       size="xs"
-                      color={step.status === 'ok' ? 'green' : step.status === 'error' ? 'red' : 'blue'}
+                      color={stepColor(step.name, step.status)}
                     >
                       {step.status}
                     </Badge>
@@ -394,10 +505,60 @@ export default function NodesPage() {
             required
           />
           <Select
+            label="Environment"
+            data={[
+              { value: 'prod', label: 'prod' },
+              { value: 'staging', label: 'staging' },
+              { value: 'dev', label: 'dev' },
+            ]}
+            value={provisionEnvironment}
+            onChange={(value) => setProvisionEnvironment(value ?? 'prod')}
+          />
+          <Select
             label="Region"
             data={regionOptions}
             value={provisionRegion}
             onChange={(value) => setProvisionRegion(value ?? 'us-west-sea')}
+          />
+          <Select
+            label="Channel"
+            data={[
+              { value: 'stable', label: 'stable' },
+              { value: 'beta', label: 'beta' },
+            ]}
+            value={provisionChannel}
+            onChange={(value) =>
+              setProvisionChannel((value as 'stable' | 'beta' | null) ?? 'stable')
+            }
+          />
+          <Select
+            label="Provisioning profile"
+            data={[
+              { value: 'standard', label: 'standard - balanced default' },
+              { value: 'high-memory', label: 'high-memory - larger memory limits' },
+              { value: 'high-throughput', label: 'high-throughput - extra replicas' },
+            ]}
+            value={provisionProfile}
+            onChange={(value) => setProvisionProfile(value ?? 'standard')}
+          />
+          <TextInput
+            label="API image override (optional)"
+            placeholder="ghcr.io/dannoetc/baseliner-api:tenant-v2"
+            value={apiImageOverride}
+            onChange={(event) => setApiImageOverride(event.currentTarget.value)}
+          />
+          <TextInput
+            label="UI image override (optional)"
+            placeholder="ghcr.io/dannoetc/baseliner-ui:tenant-v2"
+            value={uiImageOverride}
+            onChange={(event) => setUiImageOverride(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Idempotency key (optional)"
+            placeholder="provision-tenant-0001"
+            value={idempotencyKey}
+            onChange={(event) => setIdempotencyKey(event.currentTarget.value)}
+            description="Reuse the same key to safely replay the same request without creating duplicate jobs."
           />
           <Select
             label="Preferred node"
@@ -409,6 +570,22 @@ export default function NodesPage() {
             onChange={setPreferredNodeId}
             clearable
           />
+          {preflightQuery.isLoading ? (
+            <Alert color="blue" variant="light">
+              Checking scheduler capacity...
+            </Alert>
+          ) : preflightQuery.data ? (
+            <Alert color={preflightQuery.data.schedulable ? 'green' : 'red'} variant="light">
+              {preflightQuery.data.schedulable
+                ? `Schedulable: selected node ${preflightQuery.data.selectedNodeId}`
+                : 'No schedulable target for current region/preferences.'}
+              {preflightQuery.data.reasons.length > 0 ? (
+                <Text size="xs" mt={6}>
+                  {preflightQuery.data.reasons.join(' | ')}
+                </Text>
+              ) : null}
+            </Alert>
+          ) : null}
           <Checkbox
             label="Dry run (do not create live tenant resources)"
             checked={dryRun}
@@ -425,6 +602,12 @@ export default function NodesPage() {
                 onChange={(event) => setLiveConfirmSlug(event.currentTarget.value)}
                 placeholder={slug || 'tenant-slug'}
               />
+              <TextInput
+                label="Approval reference (required for live runs)"
+                placeholder="CAB-2026-0218-01"
+                value={approvalRef}
+                onChange={(event) => setApprovalRef(event.currentTarget.value)}
+              />
             </Stack>
           ) : null}
           <Text size="xs" c="dimmed">
@@ -439,7 +622,9 @@ export default function NodesPage() {
               disabled={
                 !slug.trim() ||
                 !customer.trim() ||
-                (!dryRun && liveConfirmSlug.trim() !== slug.trim())
+                !preflightQuery.data?.schedulable ||
+                (!dryRun &&
+                  (liveConfirmSlug.trim() !== slug.trim() || approvalRef.trim().length === 0))
               }
             >
               Start

@@ -56,7 +56,11 @@ from baseliner_server.services.software_library_resolution import (
     latest_published_version_for_software,
 )
 
-from ._common import _audit_actor, _get_tenant_or_404_with_service_scope
+from ._common import (
+    _audit_actor,
+    _get_tenant_or_404_with_service_scope,
+    _invalidate_policies_for_software_item,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -1116,6 +1120,7 @@ def publish_software_library_version(
     db.add(v)
     db.add(item)
     db.commit()
+    _invalidate_policies_for_software_item(db, software_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     db.refresh(v)
     return SoftwareVersionPublishResponse(
@@ -1143,6 +1148,7 @@ def set_latest_software_library_version(
     item.latest_published_version_id = v.id
     db.add(item)
     db.commit()
+    _invalidate_policies_for_software_item(db, software_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     return SoftwareLibraryItemResponse(item=_software_item_detail(item))
 
@@ -1284,6 +1290,7 @@ def deprecate_software_library_item(
     item.deprecated_at = utcnow()
     db.add(item)
     db.commit()
+    _invalidate_policies_for_software_item(db, software_item_id=item.id, tenant_id=item.tenant_id)
     db.refresh(item)
     return SoftwareLibraryItemResponse(item=_software_item_detail(item))
 

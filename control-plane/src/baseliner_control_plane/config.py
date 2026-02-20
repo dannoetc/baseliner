@@ -18,6 +18,19 @@ class Settings:
     placement_headroom_slots: int
     node_stale_heartbeat_seconds: int
     seed_fixtures: bool
+    provision_async_enabled: bool
+    provision_running_timeout_seconds: int
+    provision_reaper_interval_seconds: int
+    provision_retry_max_attempts: int
+    provision_retry_backoff_seconds: int
+    bootstrap_node_auto_register: bool
+    bootstrap_node_name: str
+    bootstrap_node_address: str
+    bootstrap_node_region: str
+    bootstrap_node_max_instances: int
+    control_session_secret: str
+    control_session_ttl_seconds: int
+    control_session_cookie_secure: bool
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -49,4 +62,40 @@ def load_settings() -> Settings:
             30, int(os.getenv("CONTROL_NODE_STALE_HEARTBEAT_SECONDS", "300") or "300")
         ),
         seed_fixtures=_as_bool(os.getenv("CONTROL_SEED_FIXTURES", "false")),
+        provision_async_enabled=_as_bool(os.getenv("CONTROL_PROVISION_ASYNC_ENABLED", "true")),
+        provision_running_timeout_seconds=max(
+            60, int(os.getenv("CONTROL_PROVISION_RUNNING_TIMEOUT_SECONDS", "1800") or "1800")
+        ),
+        provision_reaper_interval_seconds=max(
+            1, int(os.getenv("CONTROL_PROVISION_REAPER_INTERVAL_SECONDS", "10") or "10")
+        ),
+        provision_retry_max_attempts=max(
+            1, int(os.getenv("CONTROL_PROVISION_RETRY_MAX_ATTEMPTS", "3") or "3")
+        ),
+        provision_retry_backoff_seconds=max(
+            1, int(os.getenv("CONTROL_PROVISION_RETRY_BACKOFF_SECONDS", "2") or "2")
+        ),
+        bootstrap_node_auto_register=_as_bool(
+            os.getenv("CONTROL_BOOTSTRAP_NODE_AUTO_REGISTER", "false")
+        ),
+        bootstrap_node_name=(os.getenv("CONTROL_BOOTSTRAP_NODE_NAME", "k3s-localhost").strip()),
+        bootstrap_node_address=(os.getenv("CONTROL_BOOTSTRAP_NODE_ADDRESS", "127.0.0.1").strip()),
+        bootstrap_node_region=(
+            os.getenv(
+                "CONTROL_BOOTSTRAP_NODE_REGION", os.getenv("CONTROL_REGION", "us-east-1")
+            ).strip()
+        ),
+        bootstrap_node_max_instances=max(
+            1, int(os.getenv("CONTROL_BOOTSTRAP_NODE_MAX_INSTANCES", "200") or "200")
+        ),
+        control_session_secret=(
+            os.getenv("CONTROL_SESSION_SECRET", "").strip()
+            or os.getenv("CONTROL_ADMIN_KEY", "change-me-control")
+        ),
+        control_session_ttl_seconds=max(
+            300, int(os.getenv("CONTROL_SESSION_TTL_SECONDS", "43200") or "43200")
+        ),
+        control_session_cookie_secure=_as_bool(
+            os.getenv("CONTROL_SESSION_COOKIE_SECURE", "true"), default=True
+        ),
     )

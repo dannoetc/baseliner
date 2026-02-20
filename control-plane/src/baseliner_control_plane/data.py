@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import os
+from collections import deque
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
-from threading import Lock
+from datetime import UTC, datetime, timedelta
+from threading import Lock, Thread
+from time import monotonic, sleep
 from typing import TypeVar
 from uuid import uuid4
 
+import psycopg
 from sqlalchemy import func, or_, select
 
 from .db import (
@@ -16,6 +19,7 @@ from .db import (
     CPAuditEvent,
     CPFeedRevision,
     CPInstance,
+    CPInstanceDatabase,
     CPInstancePlacement,
     CPLibraryItem,
     CPNode,
@@ -32,8 +36,10 @@ from .models import (
     ApiTokenInfo,
     AuditEntry,
     DashboardMetrics,
+    DatabaseOverview,
     FeedRevision,
     FeedRevisionDetail,
+    InstanceDatabaseStats,
     InstanceDetail,
     InstanceEvent,
     InstanceFeedStatus,
@@ -48,6 +54,9 @@ from .models import (
     PaginatedProvisioningJobs,
     ProvisioningJob,
     ProvisioningJobStep,
+    ProvisioningReaperStatus,
+    ProvisionPreflightNode,
+    ProvisionPreflightResult,
     RolloutConfig,
     RolloutImages,
     SettingsInfo,
@@ -92,7 +101,23 @@ class ControlPlaneState:
     placement_policy: str = "binpack"
     placement_headroom_slots: int = 0
     node_stale_heartbeat_seconds: int = 300
+    provision_async_enabled: bool = True
+    provision_running_timeout_seconds: int = 1800
+    provision_reaper_interval_seconds: int = 10
+    provision_retry_max_attempts: int = 3
+    provision_retry_backoff_seconds: int = 2
+    bootstrap_node_auto_register: bool = True
+    bootstrap_node_name: str = "k3s-localhost"
+    bootstrap_node_address: str = "127.0.0.1"
+    bootstrap_node_region: str = "us-east-1"
+    bootstrap_node_max_instances: int = 200
     lock: Lock = field(default_factory=Lock)
+    _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
+    _worker_running: bool = field(default=False, init=False, repr=False)
+    _worker_thread: Thread | None = field(default=None, init=False, repr=False)
+    _reaper_last_run_at: str | None = field(default=None, init=False, repr=False)
+    _reaper_last_reaped_count: int = field(default=0, init=False, repr=False)
+    _reaper_total_reaped_count: int = field(default=0, init=False, repr=False)
 
     @classmethod
     def from_database(
@@ -103,6 +128,16 @@ class ControlPlaneState:
         placement_headroom_slots: int = 0,
         node_stale_heartbeat_seconds: int = 300,
         seed_fixtures: bool = True,
+        provision_async_enabled: bool = True,
+        provision_running_timeout_seconds: int = 1800,
+        provision_reaper_interval_seconds: int = 10,
+        provision_retry_max_attempts: int = 3,
+        provision_retry_backoff_seconds: int = 2,
+        bootstrap_node_auto_register: bool = True,
+        bootstrap_node_name: str = "k3s-localhost",
+        bootstrap_node_address: str = "127.0.0.1",
+        bootstrap_node_region: str = "us-east-1",
+        bootstrap_node_max_instances: int = 200,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -110,10 +145,185 @@ class ControlPlaneState:
             placement_policy=placement_policy.strip().lower(),
             placement_headroom_slots=max(0, placement_headroom_slots),
             node_stale_heartbeat_seconds=max(30, node_stale_heartbeat_seconds),
+            provision_async_enabled=provision_async_enabled,
+            provision_running_timeout_seconds=max(60, provision_running_timeout_seconds),
+            provision_reaper_interval_seconds=max(1, provision_reaper_interval_seconds),
+            provision_retry_max_attempts=max(1, provision_retry_max_attempts),
+            provision_retry_backoff_seconds=max(1, provision_retry_backoff_seconds),
+            bootstrap_node_auto_register=bootstrap_node_auto_register,
+            bootstrap_node_name=bootstrap_node_name.strip() or "k3s-localhost",
+            bootstrap_node_address=bootstrap_node_address.strip() or "127.0.0.1",
+            bootstrap_node_region=bootstrap_node_region.strip() or "us-east-1",
+            bootstrap_node_max_instances=max(1, bootstrap_node_max_instances),
         )
         if seed_fixtures:
             state.seed_if_empty()
+        if state.bootstrap_node_auto_register:
+            state.ensure_bootstrap_node()
+        if state.provision_async_enabled:
+            state.start_worker()
         return state
+
+    def _ensure_bootstrap_node(self, session, region_hint: str | None = None) -> CPNode:
+        target_region = (
+            region_hint or self.bootstrap_node_region
+        ).strip() or self.bootstrap_node_region
+        existing = session.scalars(
+            select(CPNode).where(
+                (CPNode.name == self.bootstrap_node_name)
+                | (CPNode.address == self.bootstrap_node_address)
+            )
+        ).first()
+        if existing is None:
+            node = CPNode(
+                id=f"node-{uuid4().hex[:8]}",
+                name=self.bootstrap_node_name,
+                address=self.bootstrap_node_address,
+                region=target_region,
+                status="offline",
+                max_instances=self.bootstrap_node_max_instances,
+                current_instances=0,
+                last_heartbeat=_now(),
+                labels_json={"role": "bootstrap", "provider": "local"},
+            )
+            session.add(node)
+            session.add(
+                CPNodeEvent(
+                    id=str(uuid4()),
+                    node_id=node.id,
+                    action="register",
+                    reason="auto-registered bootstrap node",
+                    timestamp=_now(),
+                    metadata_json={"address": self.bootstrap_node_address},
+                )
+            )
+            return node
+
+        existing.region = target_region
+        existing.max_instances = max(
+            existing.current_instances + 1, self.bootstrap_node_max_instances
+        )
+        labels = dict(existing.labels_json or {})
+        labels.setdefault("role", "bootstrap")
+        labels.setdefault("provider", "local")
+        existing.labels_json = labels
+        return existing
+
+    def ensure_bootstrap_node(self, region_hint: str | None = None) -> NodeDetail:
+        with self.lock:
+            with self.db.session() as session:
+                node = self._ensure_bootstrap_node(session, region_hint=region_hint)
+                return self._node_detail(session, node)
+
+    def start_worker(self) -> None:
+        if self._worker_running:
+            return
+        self._worker_running = True
+        self._worker_thread = Thread(
+            target=self._worker_loop, name="cp-provision-worker", daemon=True
+        )
+        self._worker_thread.start()
+
+    def shutdown(self) -> None:
+        self._worker_running = False
+        if self._worker_thread and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=2.0)
+        self._worker_thread = None
+
+    def _enqueue_job(self, job_id: str) -> None:
+        with self.lock:
+            if job_id not in self._job_queue:
+                self._job_queue.append(job_id)
+
+    def _dequeue_job(self) -> str | None:
+        with self.lock:
+            if not self._job_queue:
+                return None
+            return self._job_queue.popleft()
+
+    def _worker_loop(self) -> None:
+        next_reap_at = monotonic()
+        while self._worker_running:
+            if monotonic() >= next_reap_at:
+                self._reap_stale_running_jobs()
+                next_reap_at = monotonic() + self.provision_reaper_interval_seconds
+
+            job_id = self._dequeue_job()
+            if job_id is None:
+                with self.db.session() as session:
+                    pending = session.scalars(
+                        select(CPProvisioningJob.id).where(CPProvisioningJob.status == "pending")
+                    ).all()
+                if pending:
+                    for item in pending:
+                        self._enqueue_job(item)
+                sleep(0.5)
+                continue
+            try:
+                self._execute_provisioning_job(job_id)
+            except Exception:
+                with self.db.session() as session:
+                    job = session.get(CPProvisioningJob, job_id)
+                    if job is None or job.status not in {"pending", "running"}:
+                        continue
+                    step = {
+                        "name": "worker",
+                        "status": "error",
+                        "message": "worker execution failed unexpectedly",
+                        "timestamp": _now(),
+                    }
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "worker execution failed unexpectedly"
+                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                    self._persist_job_steps(session, job.id, [step])
+
+    def _reap_stale_running_jobs(self) -> int:
+        timeout_seconds = max(60, self.provision_running_timeout_seconds)
+        now_dt = datetime.now(tz=UTC)
+        now_ts = _now()
+        stale_cutoff = now_dt - timedelta(seconds=timeout_seconds)
+        reaped = 0
+        with self.db.session() as session:
+            running_jobs = session.scalars(
+                select(CPProvisioningJob).where(CPProvisioningJob.status == "running")
+            ).all()
+            for job in running_jobs:
+                started_raw = job.started_at or job.created_at
+                try:
+                    started_at = _parse_timestamp(started_raw)
+                except ValueError:
+                    started_at = datetime.fromtimestamp(0, tz=UTC)
+                if started_at > stale_cutoff:
+                    continue
+                step = {
+                    "name": "worker_reaper",
+                    "status": "error",
+                    "message": f"running timeout exceeded ({timeout_seconds}s)",
+                    "timestamp": now_ts,
+                }
+                job.status = "failed"
+                job.finished_at = now_ts
+                job.error = f"running timeout exceeded ({timeout_seconds}s)"
+                job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                self._persist_job_steps(session, job.id, [step])
+                reaped += 1
+        with self.lock:
+            self._reaper_last_run_at = now_ts
+            self._reaper_last_reaped_count = reaped
+            self._reaper_total_reaped_count += reaped
+        return reaped
+
+    def provisioning_reaper_status(self) -> ProvisioningReaperStatus:
+        with self.lock:
+            return ProvisioningReaperStatus(
+                enabled=self.provision_async_enabled,
+                runningTimeoutSeconds=self.provision_running_timeout_seconds,
+                reaperIntervalSeconds=self.provision_reaper_interval_seconds,
+                lastRunAt=self._reaper_last_run_at,
+                lastReapedCount=self._reaper_last_reaped_count,
+                totalReapedCount=self._reaper_total_reaped_count,
+            )
 
     def seed_if_empty(self) -> None:
         with self.db.session() as session:
@@ -526,6 +736,156 @@ class ControlPlaneState:
             feedStatus=InstanceFeedStatus.model_validate(row.feed_status_json),
         )
 
+    @staticmethod
+    def _cache_hit_ratio(blks_hit: int | None, blks_read: int | None) -> float | None:
+        if blks_hit is None or blks_read is None:
+            return None
+        denom = blks_hit + blks_read
+        if denom <= 0:
+            return None
+        return round(blks_hit / denom, 4)
+
+    def _instance_database_stats(
+        self, row: CPInstanceDatabase, slug: str | None
+    ) -> InstanceDatabaseStats:
+        return InstanceDatabaseStats(
+            instanceId=row.instance_id,
+            slug=slug or "",
+            databaseName=row.database_name,
+            databaseUser=row.database_user,
+            databaseHost=row.database_host,
+            databasePort=row.database_port,
+            status=row.status,  # type: ignore[arg-type]
+            lastCheckedAt=row.last_checked_at,
+            lastError=row.last_error,
+            sizeBytes=row.size_bytes,
+            numBackends=row.num_backends,
+            xactCommit=row.xact_commit,
+            xactRollback=row.xact_rollback,
+            blksRead=row.blks_read,
+            blksHit=row.blks_hit,
+            deadlocks=row.deadlocks,
+            statsReset=row.stats_reset,
+            cacheHitRatio=self._cache_hit_ratio(row.blks_hit, row.blks_read),
+        )
+
+    @staticmethod
+    def _pg_admin_dsn() -> str | None:
+        admin_url = (
+            os.getenv("CONTROL_K8S_DATABASE_ADMIN_URL") or os.getenv("CONTROL_DATABASE_URL") or ""
+        ).strip()
+        if not admin_url:
+            return None
+        return admin_url.replace("postgresql+psycopg://", "postgresql://", 1)
+
+    @staticmethod
+    def _mark_db_unknown(row: CPInstanceDatabase, reason: str, checked_at: str) -> None:
+        row.status = "unknown"
+        row.last_checked_at = checked_at
+        row.last_error = reason
+        row.size_bytes = None
+        row.num_backends = None
+        row.xact_commit = None
+        row.xact_rollback = None
+        row.blks_read = None
+        row.blks_hit = None
+        row.deadlocks = None
+        row.stats_reset = None
+
+    def _refresh_database_stats(self, session) -> str:
+        checked_at = _now()
+        rows = session.scalars(select(CPInstanceDatabase)).all()
+        if not rows:
+            return checked_at
+        admin_dsn = self._pg_admin_dsn()
+        if not admin_dsn:
+            for row in rows:
+                self._mark_db_unknown(
+                    row, "CONTROL_K8S_DATABASE_ADMIN_URL not configured", checked_at
+                )
+            return checked_at
+
+        names = [row.database_name for row in rows]
+        stats_by_name: dict[str, dict[str, int | str | None]] = {}
+        try:
+            with psycopg.connect(admin_dsn) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        """
+                        SELECT d.datname,
+                               pg_database_size(d.datname) AS size_bytes,
+                               s.numbackends,
+                               s.xact_commit,
+                               s.xact_rollback,
+                               s.blks_read,
+                               s.blks_hit,
+                               s.deadlocks,
+                               s.stats_reset
+                        FROM pg_database d
+                        LEFT JOIN pg_stat_database s ON s.datname = d.datname
+                        WHERE d.datname = ANY(%s)
+                        """,
+                        (names,),
+                    )
+                    for (
+                        datname,
+                        size_bytes,
+                        numbackends,
+                        xact_commit,
+                        xact_rollback,
+                        blks_read,
+                        blks_hit,
+                        deadlocks,
+                        stats_reset,
+                    ) in cur.fetchall():
+                        stats_by_name[str(datname)] = {
+                            "size_bytes": int(size_bytes) if size_bytes is not None else None,
+                            "num_backends": int(numbackends) if numbackends is not None else None,
+                            "xact_commit": int(xact_commit) if xact_commit is not None else None,
+                            "xact_rollback": int(xact_rollback)
+                            if xact_rollback is not None
+                            else None,
+                            "blks_read": int(blks_read) if blks_read is not None else None,
+                            "blks_hit": int(blks_hit) if blks_hit is not None else None,
+                            "deadlocks": int(deadlocks) if deadlocks is not None else None,
+                            "stats_reset": (
+                                stats_reset.isoformat().replace("+00:00", "Z")
+                                if stats_reset is not None
+                                else None
+                            ),
+                        }
+        except Exception as exc:
+            for row in rows:
+                self._mark_db_unknown(row, str(exc), checked_at)
+            return checked_at
+
+        for row in rows:
+            stats = stats_by_name.get(row.database_name)
+            row.last_checked_at = checked_at
+            if stats is None:
+                row.status = "offline"
+                row.last_error = "database not found"
+                row.size_bytes = None
+                row.num_backends = None
+                row.xact_commit = None
+                row.xact_rollback = None
+                row.blks_read = None
+                row.blks_hit = None
+                row.deadlocks = None
+                row.stats_reset = None
+                continue
+            row.status = "healthy"
+            row.last_error = None
+            row.size_bytes = stats["size_bytes"]  # type: ignore[assignment]
+            row.num_backends = stats["num_backends"]  # type: ignore[assignment]
+            row.xact_commit = stats["xact_commit"]  # type: ignore[assignment]
+            row.xact_rollback = stats["xact_rollback"]  # type: ignore[assignment]
+            row.blks_read = stats["blks_read"]  # type: ignore[assignment]
+            row.blks_hit = stats["blks_hit"]  # type: ignore[assignment]
+            row.deadlocks = stats["deadlocks"]  # type: ignore[assignment]
+            row.stats_reset = stats["stats_reset"]  # type: ignore[assignment]
+        return checked_at
+
     def _library_item(self, row: CPLibraryItem) -> LibraryItem:
         return LibraryItem(
             id=row.id,
@@ -637,9 +997,11 @@ class ControlPlaneState:
         return post_assign <= max(0, row.max_instances - self.placement_headroom_slots)
 
     def _provisioning_job(self, row: CPProvisioningJob) -> ProvisioningJob:
+        request_data = dict(row.request_json or {})
         return ProvisioningJob(
             id=row.id,
             slug=row.slug,
+            profile=str(request_data.get("profile", "standard") or "standard"),
             status=row.status,
             createdAt=row.created_at,
             startedAt=row.started_at,
@@ -648,9 +1010,32 @@ class ControlPlaneState:
             instanceId=row.instance_id,
             tenantUrl=row.tenant_url,
             dryRun=row.dry_run,
+            idempotencyKey=row.idempotency_key,
+            cancelRequested=row.cancel_requested,
             logs=list(row.logs_json),
             error=row.error,
         )
+
+    @staticmethod
+    def _is_transient_provision_error(error: str | None) -> bool:
+        if not error:
+            return False
+        message = error.lower()
+        transient_markers = (
+            "timeout",
+            "temporar",
+            "connection reset",
+            "connection refused",
+            "tls handshake",
+            "i/o timeout",
+            "service unavailable",
+            "too many requests",
+            "429",
+            "502",
+            "503",
+            "504",
+        )
+        return any(marker in message for marker in transient_markers)
 
     @staticmethod
     def _persist_job_steps(session, job_id: str, steps: list[dict[str, str]]) -> None:
@@ -752,10 +1137,74 @@ class ControlPlaneState:
             syncFailures24h=len([i for i in items if i.sync_status == "failed"]),
         )
 
+    def list_instance_databases(self, refresh: bool = True) -> list[InstanceDatabaseStats]:
+        with self.db.session() as session:
+            if refresh:
+                self._refresh_database_stats(session)
+            rows = session.scalars(
+                select(CPInstanceDatabase).order_by(CPInstanceDatabase.database_name.asc())
+            ).all()
+            slug_rows = session.execute(select(CPInstance.id, CPInstance.slug)).all()
+            slug_by_instance = {instance_id: slug for instance_id, slug in slug_rows}
+        return [
+            self._instance_database_stats(row, slug=slug_by_instance.get(row.instance_id))
+            for row in rows
+        ]
+
+    def database_overview(self, refresh: bool = True) -> DatabaseOverview:
+        with self.db.session() as session:
+            checked_at = _now()
+            if refresh:
+                checked_at = self._refresh_database_stats(session)
+            rows = session.scalars(select(CPInstanceDatabase)).all()
+        healthy = len([row for row in rows if row.status == "healthy"])
+        degraded = len([row for row in rows if row.status == "degraded"])
+        offline = len([row for row in rows if row.status == "offline"])
+        unknown = len([row for row in rows if row.status == "unknown"])
+        total_size_bytes = sum((row.size_bytes or 0) for row in rows)
+        return DatabaseOverview(
+            totalDatabases=len(rows),
+            healthyDatabases=healthy,
+            degradedDatabases=degraded,
+            offlineDatabases=offline,
+            unknownDatabases=unknown,
+            totalSizeBytes=total_size_bytes,
+            checkedAt=checked_at,
+        )
+
     def dashboard_alerts(self) -> list[AlertItem]:
         with self.db.session() as session:
+            self._refresh_stale_node_statuses(session)
             items = session.scalars(select(CPInstance)).all()
+            preflight = self._build_preflight_result(
+                session=session, region=self.bootstrap_node_region, preferred_node_id=None
+            )
+            latest_dns_error = session.scalars(
+                select(CPProvisioningJobStep)
+                .where(CPProvisioningJobStep.name.in_(("dns_upsert", "dns_destroy")))
+                .where(CPProvisioningJobStep.status == "error")
+                .order_by(CPProvisioningJobStep.timestamp.desc())
+            ).first()
         alerts: list[AlertItem] = []
+        if not preflight.schedulable:
+            summary = "; ".join(preflight.reasons) if preflight.reasons else "no schedulable nodes"
+            alerts.append(
+                AlertItem(
+                    id="alert-preflight-capacity",
+                    severity="critical",
+                    message=f"Provision preflight unschedulable: {summary}",
+                    instanceId=None,
+                )
+            )
+        if latest_dns_error is not None:
+            alerts.append(
+                AlertItem(
+                    id="alert-dns-hook-error",
+                    severity="warning",
+                    message=f"DNS lifecycle error: {latest_dns_error.message}",
+                    instanceId=None,
+                )
+            )
         for item in items:
             if item.health == "offline":
                 alerts.append(
@@ -951,7 +1400,14 @@ class ControlPlaneState:
                     )
                 )
 
-    def delete_instance(self, instance_id: str, reason: str, keep_data: bool) -> dict[str, object]:
+    def delete_instance(
+        self,
+        instance_id: str,
+        reason: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ) -> dict[str, object]:
         with self.lock:
             with self.db.session() as session:
                 instance = session.get(CPInstance, instance_id)
@@ -961,7 +1417,13 @@ class ControlPlaneState:
                 customer = instance.customer
                 tenant_url = instance.tenant_url
 
-            result = self.provisioning.destroy(slug=slug, base_url=tenant_url, keep_data=keep_data)
+            result = self.provisioning.destroy(
+                slug=slug,
+                base_url=tenant_url,
+                keep_data=keep_data,
+                keep_database=keep_database,
+                keep_dns=keep_dns,
+            )
             output_lines = [line for line in result.output.splitlines() if line.strip()]
             cmd_line = " ".join(result.command)
             logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
@@ -984,6 +1446,10 @@ class ControlPlaneState:
                     if node is not None and node.current_instances > 0:
                         node.current_instances -= 1
                     session.delete(placement)
+
+                db_binding = session.get(CPInstanceDatabase, instance_id)
+                if db_binding is not None:
+                    session.delete(db_binding)
 
                 audit_rows = session.scalars(
                     select(CPAuditEvent).where(CPAuditEvent.instance_id == instance_id)
@@ -1026,6 +1492,8 @@ class ControlPlaneState:
                             "slug": slug,
                             "reason": reason,
                             "keep_data": str(keep_data).lower(),
+                            "keep_database": str(keep_database).lower(),
+                            "keep_dns": str(keep_dns).lower(),
                         },
                     )
                 )
@@ -1251,6 +1719,11 @@ class ControlPlaneState:
     ) -> NodeDetail:
         with self.lock:
             with self.db.session() as session:
+                existing = session.scalars(
+                    select(CPNode).where((CPNode.name == name) | (CPNode.address == address))
+                ).first()
+                if existing is not None:
+                    raise ValueError("node with the same name or address already exists")
                 node = CPNode(
                     id=f"node-{uuid4().hex[:8]}",
                     name=name,
@@ -1322,7 +1795,7 @@ class ControlPlaneState:
                 if node is None:
                     return None
                 node.last_heartbeat = _now()
-                if node.status == "offline":
+                if node.status in {"offline", "decommissioned"}:
                     node.status = "active"
                     session.add(
                         CPNodeEvent(
@@ -1447,6 +1920,83 @@ class ControlPlaneState:
             return any_candidates[0]
         return None
 
+    def _build_preflight_result(
+        self, session, region: str, preferred_node_id: str | None = None
+    ) -> ProvisionPreflightResult:
+        self._refresh_stale_node_statuses(session)
+        rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
+        selected = self._pick_node(
+            session=session, region=region, preferred_node_id=preferred_node_id
+        )
+
+        reasons: list[str] = []
+        active_nodes = [row for row in rows if row.status == "active"]
+        if not active_nodes:
+            reasons.append("no active nodes available")
+        regional_active_nodes = [row for row in active_nodes if row.region == region]
+        if not regional_active_nodes:
+            reasons.append(f"no active nodes in region {region}")
+        active_candidates = [row for row in active_nodes if self._has_schedulable_capacity(row)]
+        if not active_candidates:
+            reasons.append(
+                "no active nodes with schedulable capacity "
+                f"(headroom={self.placement_headroom_slots})"
+            )
+        if preferred_node_id:
+            preferred = session.get(CPNode, preferred_node_id)
+            if preferred is None:
+                reasons.append(f"preferred node {preferred_node_id} was not found")
+            elif preferred.status != "active":
+                reasons.append(
+                    f"preferred node {preferred_node_id} is {preferred.status} (not active)"
+                )
+            elif not self._has_schedulable_capacity(preferred):
+                reasons.append(
+                    f"preferred node {preferred_node_id} is at capacity "
+                    f"({preferred.current_instances}/{preferred.max_instances})"
+                )
+
+        nodes: list[ProvisionPreflightNode] = []
+        for row in rows:
+            row_reasons: list[str] = []
+            if row.status != "active":
+                row_reasons.append(f"status={row.status}")
+            if row.region != region:
+                row_reasons.append(f"region={row.region}")
+            if not self._has_schedulable_capacity(row):
+                row_reasons.append(f"capacity={row.current_instances}/{row.max_instances}")
+            nodes.append(
+                ProvisionPreflightNode(
+                    id=row.id,
+                    name=row.name,
+                    region=row.region,
+                    status=row.status,  # type: ignore[arg-type]
+                    currentInstances=row.current_instances,
+                    maxInstances=row.max_instances,
+                    schedulable=len(row_reasons) == 0,
+                    reason=", ".join(row_reasons) if row_reasons else None,
+                )
+            )
+
+        return ProvisionPreflightResult(
+            region=region,
+            preferredNodeId=preferred_node_id,
+            selectedNodeId=selected.id if selected is not None else None,
+            schedulable=selected is not None,
+            reasons=reasons,
+            nodes=nodes,
+        )
+
+    def provision_preflight(
+        self, region: str, preferred_node_id: str | None = None
+    ) -> ProvisionPreflightResult:
+        with self.db.session() as session:
+            if self.bootstrap_node_auto_register:
+                self._ensure_bootstrap_node(session, region_hint=region)
+            return self._build_preflight_result(
+                session=session, region=region, preferred_node_id=preferred_node_id
+            )
+
     def move_instance(
         self, instance_id: str, target_node_id: str, reason: str
     ) -> InstancePlacement | None:
@@ -1529,33 +2079,146 @@ class ControlPlaneState:
         environment: str,
         region: str,
         channel: str,
-        preferred_node_id: str | None,
-        base_domain: str,
-        dry_run: bool,
+        profile: str = "standard",
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+        approval_ref: str | None = None,
+        idempotency_key: str | None = None,
+        preferred_node_id: str | None = None,
+        base_domain: str = "baseliner.online",
+        dry_run: bool = False,
     ) -> ProvisioningJob:
         with self.lock:
             job_id = f"job-{uuid4().hex[:10]}"
             created_at = _now()
             tenant_url = f"https://{slug}.{base_domain}"
-            instance_id = f"inst-{uuid4().hex[:8]}"
             request_data: dict[str, str | bool | None] = {
                 "slug": slug,
                 "customer": customer,
                 "environment": environment,
                 "region": region,
                 "channel": channel,
+                "profile": profile,
+                "api_image_override": (api_image_override or "").strip() or None,
+                "ui_image_override": (ui_image_override or "").strip() or None,
+                "approval_ref": (approval_ref or "").strip() or None,
+                "idempotency_key": (idempotency_key or "").strip() or None,
                 "preferred_node_id": preferred_node_id,
                 "base_domain": base_domain,
+                "tenant_url": tenant_url,
                 "dry_run": dry_run,
             }
-
             with self.db.session() as session:
+                normalized_idempotency = (idempotency_key or "").strip() or None
+                if normalized_idempotency:
+                    existing = session.scalars(
+                        select(CPProvisioningJob)
+                        .where(CPProvisioningJob.idempotency_key == normalized_idempotency)
+                        .order_by(CPProvisioningJob.created_at.desc())
+                    ).first()
+                    if existing is not None:
+                        if existing.slug != slug:
+                            raise ValueError("idempotencyKey already used for a different slug")
+                        return self._provisioning_job(existing)
+                if self.bootstrap_node_auto_register:
+                    self._ensure_bootstrap_node(session, region_hint=region)
+                preflight = self._build_preflight_result(
+                    session=session, region=region, preferred_node_id=preferred_node_id
+                )
+                if not preflight.schedulable:
+                    detail = (
+                        "; ".join(preflight.reasons)
+                        if preflight.reasons
+                        else "no schedulable nodes"
+                    )
+                    raise ValueError(f"preflight failed: {detail}")
+                job = CPProvisioningJob(
+                    id=job_id,
+                    slug=slug,
+                    status="pending",
+                    created_at=created_at,
+                    started_at=None,
+                    finished_at=None,
+                    node_id=None,
+                    instance_id=None,
+                    tenant_url=tenant_url,
+                    dry_run=dry_run,
+                    idempotency_key=normalized_idempotency,
+                    cancel_requested=False,
+                    request_json=request_data,
+                    logs_json=[],
+                    error=None,
+                )
+                session.add(job)
+                pending_step = {
+                    "name": "queued",
+                    "status": "ok",
+                    "message": "provisioning job queued",
+                    "timestamp": _now(),
+                }
+                job.logs_json = self._format_steps([pending_step])
+                self._persist_job_steps(session, job.id, [pending_step])
+                created = self._provisioning_job(job)
+
+        # Dry-run remains synchronous for immediate operator feedback.
+        if dry_run or not self.provision_async_enabled:
+            return self._execute_provisioning_job(job_id)
+        self._enqueue_job(job_id)
+        return created
+
+    def _execute_provisioning_job(self, job_id: str) -> ProvisioningJob:
+        with self.lock:
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is None:
+                    raise LookupError("provisioning job disappeared")
+                if job.status not in {"pending", "running"}:
+                    return self._provisioning_job(job)
+                if job.cancel_requested:
+                    cancel_step = {
+                        "name": "cancel",
+                        "status": "ok",
+                        "message": "canceled by operator before execution",
+                        "timestamp": _now(),
+                    }
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "canceled by operator"
+                    job.logs_json = [*job.logs_json, *self._format_steps([cancel_step])]
+                    self._persist_job_steps(session, job.id, [cancel_step])
+                    return self._provisioning_job(job)
+
+                payload = dict(job.request_json or {})
+                slug = str(payload.get("slug", job.slug))
+                customer = str(payload.get("customer", "Unknown Customer"))
+                environment = str(payload.get("environment", "prod"))
+                region = str(payload.get("region", "us-east"))
+                channel = str(payload.get("channel", "stable"))
+                profile = str(payload.get("profile", "standard"))
+                dry_run = bool(payload.get("dry_run", False))
+                preferred_node_id = (
+                    str(payload["preferred_node_id"]) if payload.get("preferred_node_id") else None
+                )
+                tenant_url = str(
+                    payload.get("tenant_url", job.tenant_url or f"https://{slug}.baseliner.online")
+                )
+                api_image_override = (
+                    str(payload["api_image_override"])
+                    if payload.get("api_image_override")
+                    else None
+                )
+                ui_image_override = (
+                    str(payload["ui_image_override"]) if payload.get("ui_image_override") else None
+                )
+
                 self._refresh_stale_node_statuses(session)
+                if self.bootstrap_node_auto_register:
+                    self._ensure_bootstrap_node(session, region_hint=region)
                 existing = session.scalars(
                     select(CPInstance).where(CPInstance.slug == slug)
                 ).first()
                 if existing is not None:
-                    steps = [
+                    fail_steps = [
                         {
                             "name": "validate",
                             "status": "error",
@@ -1563,30 +2226,18 @@ class ControlPlaneState:
                             "timestamp": _now(),
                         }
                     ]
-                    job = CPProvisioningJob(
-                        id=job_id,
-                        slug=slug,
-                        status="failed",
-                        created_at=created_at,
-                        started_at=created_at,
-                        finished_at=_now(),
-                        node_id=None,
-                        instance_id=None,
-                        tenant_url=None,
-                        dry_run=dry_run,
-                        logs_json=self._format_steps(steps),
-                        request_json=request_data,
-                        error=f"instance slug '{slug}' already exists",
-                    )
-                    session.add(job)
-                    self._persist_job_steps(session, job.id, steps)
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = f"instance slug '{slug}' already exists"
+                    job.logs_json = [*job.logs_json, *self._format_steps(fail_steps)]
+                    self._persist_job_steps(session, job.id, fail_steps)
                     return self._provisioning_job(job)
 
                 node = self._pick_node(
                     session=session, region=region, preferred_node_id=preferred_node_id
                 )
                 if node is None:
-                    steps = [
+                    fail_steps = [
                         {
                             "name": "schedule",
                             "status": "error",
@@ -1594,183 +2245,290 @@ class ControlPlaneState:
                             "timestamp": _now(),
                         }
                     ]
-                    job = CPProvisioningJob(
-                        id=job_id,
-                        slug=slug,
-                        status="failed",
-                        created_at=created_at,
-                        started_at=created_at,
-                        finished_at=_now(),
-                        node_id=None,
-                        instance_id=None,
-                        tenant_url=None,
-                        dry_run=dry_run,
-                        logs_json=self._format_steps(steps),
-                        request_json=request_data,
-                        error="no active nodes with available capacity",
-                    )
-                    session.add(job)
-                    self._persist_job_steps(session, job.id, steps)
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "no active nodes with available capacity"
+                    job.logs_json = [*job.logs_json, *self._format_steps(fail_steps)]
+                    self._persist_job_steps(session, job.id, fail_steps)
                     return self._provisioning_job(job)
 
-                job = CPProvisioningJob(
-                    id=job_id,
-                    slug=slug,
-                    status="running",
-                    created_at=created_at,
-                    started_at=_now(),
-                    finished_at=None,
-                    node_id=node.id,
-                    instance_id=None,
-                    tenant_url=tenant_url,
-                    dry_run=dry_run,
-                    request_json=request_data,
-                    logs_json=self._format_steps(
-                        [
-                            {
-                                "name": "schedule",
-                                "status": "ok",
-                                "message": f"selected node {node.id}",
-                                "timestamp": _now(),
-                            },
-                            {
-                                "name": "schedule",
-                                "status": "ok",
-                                "message": f"tenant_url={tenant_url}",
-                                "timestamp": _now(),
-                            },
-                        ]
-                    ),
-                    error=None,
-                )
-                session.add(job)
-                self._persist_job_steps(
-                    session,
-                    job.id,
-                    [
-                        {
-                            "name": "schedule",
-                            "status": "ok",
-                            "message": f"selected node {node.id}",
-                            "timestamp": _now(),
-                        },
-                        {
-                            "name": "schedule",
-                            "status": "ok",
-                            "message": f"tenant_url={tenant_url}",
-                            "timestamp": _now(),
-                        },
-                    ],
-                )
+                schedule_steps = [
+                    {
+                        "name": "schedule",
+                        "status": "ok",
+                        "message": f"selected node {node.id}",
+                        "timestamp": _now(),
+                    },
+                    {
+                        "name": "schedule",
+                        "status": "ok",
+                        "message": f"tenant_url={tenant_url}",
+                        "timestamp": _now(),
+                    },
+                ]
+                job.status = "running"
+                job.started_at = job.started_at or _now()
+                job.node_id = node.id
+                job.tenant_url = tenant_url
+                job.logs_json = [*job.logs_json, *self._format_steps(schedule_steps)]
+                self._persist_job_steps(session, job.id, schedule_steps)
 
+                rollout_api_image_override, rollout_ui_image_override = (
+                    self._effective_images_for_channel(session, channel)
+                )
+                effective_api_override = (
+                    api_image_override or ""
+                ).strip() or rollout_api_image_override
+                effective_ui_override = (
+                    ui_image_override or ""
+                ).strip() or rollout_ui_image_override
+
+        attempt = 1
+        last_error = ""
+        provision_result = None
+
+        def _cancel_requested() -> bool:
             with self.db.session() as session:
-                api_image_override, ui_image_override = self._effective_images_for_channel(
-                    session, channel
-                )
-            result = self.provisioning.provision(
-                slug=slug,
-                base_url=tenant_url,
-                dry_run=dry_run,
-                channel=channel,
-                api_image_override=api_image_override,
-                ui_image_override=ui_image_override,
-            )
-            output_lines = [line for line in result.output.splitlines() if line.strip()]
-            cmd_line = " ".join(result.command)
-            logs = [f"executor: {cmd_line}", *self._format_steps(result.steps), *output_lines]
+                job = session.get(CPProvisioningJob, job_id)
+                return bool(job and job.cancel_requested)
 
+        while attempt <= self.provision_retry_max_attempts:
+            if _cancel_requested():
+                with self.db.session() as session:
+                    job = session.get(CPProvisioningJob, job_id)
+                    if job is None:
+                        raise LookupError("provisioning job disappeared")
+                    step = {
+                        "name": "cancel",
+                        "status": "ok",
+                        "message": "canceled by operator",
+                        "timestamp": _now(),
+                    }
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "canceled by operator"
+                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                    self._persist_job_steps(session, job.id, [step])
+                    return self._provisioning_job(job)
+            try:
+                provision_result = self.provisioning.provision(
+                    slug=slug,
+                    base_url=tenant_url,
+                    dry_run=dry_run,
+                    channel=channel,
+                    profile=profile,
+                    api_image_override=effective_api_override,
+                    ui_image_override=effective_ui_override,
+                )
+                if provision_result.ok:
+                    break
+                last_error = provision_result.error or "unknown provisioning error"
+            except Exception as exc:
+                provision_result = None
+                last_error = str(exc)
+
+            is_transient = self._is_transient_provision_error(last_error)
+            if not is_transient or attempt >= self.provision_retry_max_attempts:
+                break
+            backoff_seconds = self.provision_retry_backoff_seconds * attempt
+            retry_step = {
+                "name": "retry",
+                "status": "running",
+                "message": (
+                    f"attempt {attempt} failed with transient error; retrying in {backoff_seconds}s: "
+                    f"{last_error}"
+                ),
+                "timestamp": _now(),
+            }
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is not None and job.status in {"pending", "running"}:
+                    job.logs_json = [*job.logs_json, *self._format_steps([retry_step])]
+                    self._persist_job_steps(session, job.id, [retry_step])
+            elapsed = 0
+            while elapsed < backoff_seconds:
+                if _cancel_requested():
+                    break
+                sleep(1)
+                elapsed += 1
+            attempt += 1
+
+        if provision_result is None:
             with self.db.session() as session:
                 job = session.get(CPProvisioningJob, job_id)
                 if job is None:
                     raise LookupError("provisioning job disappeared")
-                if result.ok:
-                    session.add(
-                        CPInstance(
-                            id=instance_id,
-                            slug=slug,
-                            customer=customer,
-                            environment=environment,
-                            region=region,
-                            health="healthy",
-                            last_heartbeat=_now(),
-                            channel=channel,
-                            last_revision="",
-                            sync_status="pending",
-                            frozen=False,
-                            tenant_url=tenant_url,
-                            metrics_json={
-                                "devices": 0,
-                                "policies": 0,
-                                "runs24h": 0,
-                                "failures24h": 0,
-                            },
-                            recent_events_json=[
-                                {
-                                    "id": str(uuid4()),
-                                    "message": "Provisioned instance",
-                                    "timestamp": _now(),
-                                    "type": "heartbeat",
-                                }
-                            ],
-                            feed_status_json={
-                                "lastCheckedAt": _now(),
-                                "lastAppliedRevision": "",
-                                "lastError": None,
-                            },
-                        )
-                    )
-                    session.add(
-                        CPInstancePlacement(
-                            instance_id=instance_id,
-                            node_id=job.node_id or "unknown",
-                            assigned_at=_now(),
-                            status="assigned",
-                        )
-                    )
-                    node = session.get(CPNode, job.node_id or "")
-                    if node is not None:
-                        node.current_instances += 1
-
-                    session.add(
-                        CPAuditEvent(
-                            id=str(uuid4()),
-                            actor="operator@local",
-                            action="instance.provision",
-                            instance_id=instance_id,
-                            instance_name=customer,
-                            timestamp=_now(),
-                            metadata_json={
-                                "slug": slug,
-                                "node_id": job.node_id or "",
-                                "dry_run": str(dry_run).lower(),
-                            },
-                        )
-                    )
-                    session.add(
-                        CPActivity(
-                            id=str(uuid4()),
-                            type="instance_sync",
-                            message=f"{customer} provisioned on {job.node_id}",
-                            timestamp=_now(),
-                            instance_id=instance_id,
-                            revision=None,
-                            channel=None,
-                        )
-                    )
-
-                    job.status = "succeeded"
-                    job.instance_id = instance_id
-                    job.finished_at = _now()
-                    job.logs_json = logs
-                    job.error = None
-                    self._persist_job_steps(session, job.id, result.steps or [])
-                else:
-                    job.status = "failed"
-                    job.finished_at = _now()
-                    job.logs_json = logs
-                    job.error = result.error or "unknown provisioning error"
-                    self._persist_job_steps(session, job.id, result.steps or [])
+                step = {
+                    "name": "provision",
+                    "status": "error",
+                    "message": last_error or "unknown provisioning error",
+                    "timestamp": _now(),
+                }
+                job.status = "failed"
+                job.finished_at = _now()
+                job.error = last_error or "unknown provisioning error"
+                job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                self._persist_job_steps(session, job.id, [step])
                 return self._provisioning_job(job)
+
+        output_lines = [line for line in provision_result.output.splitlines() if line.strip()]
+        cmd_line = " ".join(provision_result.command)
+        logs = [f"executor: {cmd_line}", *self._format_steps(provision_result.steps), *output_lines]
+
+        with self.db.session() as session:
+            job = session.get(CPProvisioningJob, job_id)
+            if job is None:
+                raise LookupError("provisioning job disappeared")
+            if job.cancel_requested:
+                canceled_step = {
+                    "name": "cancel",
+                    "status": "ok",
+                    "message": "canceled by operator",
+                    "timestamp": _now(),
+                }
+                cleanup_logs: list[str] = []
+                if provision_result.ok and not dry_run:
+                    destroy_result = self.provisioning.destroy(
+                        slug=slug,
+                        base_url=tenant_url,
+                        keep_data=False,
+                        keep_database=False,
+                        keep_dns=False,
+                    )
+                    cleanup_output = [
+                        line for line in destroy_result.output.splitlines() if line.strip()
+                    ]
+                    cleanup_logs = [
+                        f"cleanup_executor: {' '.join(destroy_result.command)}",
+                        *self._format_steps(destroy_result.steps),
+                        *cleanup_output,
+                    ]
+                job.status = "failed"
+                job.finished_at = _now()
+                job.logs_json = [
+                    *job.logs_json,
+                    *logs,
+                    *cleanup_logs,
+                    *self._format_steps([canceled_step]),
+                ]
+                job.error = "canceled by operator"
+                self._persist_job_steps(session, job.id, [canceled_step])
+                return self._provisioning_job(job)
+
+            if provision_result.ok:
+                instance_id = f"inst-{uuid4().hex[:8]}"
+                result_database = getattr(provision_result, "database", None)
+                session.add(
+                    CPInstance(
+                        id=instance_id,
+                        slug=slug,
+                        customer=customer,
+                        environment=environment,
+                        region=region,
+                        health="healthy",
+                        last_heartbeat=_now(),
+                        channel=channel,
+                        last_revision="",
+                        sync_status="pending",
+                        frozen=False,
+                        tenant_url=tenant_url,
+                        metrics_json={
+                            "devices": 0,
+                            "policies": 0,
+                            "runs24h": 0,
+                            "failures24h": 0,
+                        },
+                        recent_events_json=[
+                            {
+                                "id": str(uuid4()),
+                                "message": "Provisioned instance",
+                                "timestamp": _now(),
+                                "type": "heartbeat",
+                            }
+                        ],
+                        feed_status_json={
+                            "lastCheckedAt": _now(),
+                            "lastAppliedRevision": "",
+                            "lastError": None,
+                        },
+                    )
+                )
+                if result_database:
+                    session.add(
+                        CPInstanceDatabase(
+                            instance_id=instance_id,
+                            database_name=str(result_database.get("database_name", "")),
+                            database_user=str(result_database.get("database_user", "")),
+                            database_host=str(result_database.get("database_host", "")),
+                            database_port=(
+                                int(result_database["database_port"])
+                                if result_database.get("database_port") is not None
+                                else None
+                            ),
+                            status="unknown",
+                            last_checked_at=None,
+                            last_error=None,
+                            size_bytes=None,
+                            num_backends=None,
+                            xact_commit=None,
+                            xact_rollback=None,
+                            blks_read=None,
+                            blks_hit=None,
+                            deadlocks=None,
+                            stats_reset=None,
+                        )
+                    )
+                session.add(
+                    CPInstancePlacement(
+                        instance_id=instance_id,
+                        node_id=job.node_id or "unknown",
+                        assigned_at=_now(),
+                        status="assigned",
+                    )
+                )
+                node = session.get(CPNode, job.node_id or "")
+                if node is not None:
+                    node.current_instances += 1
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor="operator@local",
+                        action="instance.provision",
+                        instance_id=instance_id,
+                        instance_name=customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "slug": slug,
+                            "node_id": job.node_id or "",
+                            "dry_run": str(dry_run).lower(),
+                        },
+                    )
+                )
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="instance_sync",
+                        message=f"{customer} provisioned on {job.node_id}",
+                        timestamp=_now(),
+                        instance_id=instance_id,
+                        revision=None,
+                        channel=None,
+                    )
+                )
+                job.status = "succeeded"
+                job.instance_id = instance_id
+                job.finished_at = _now()
+                job.logs_json = [*job.logs_json, *logs]
+                job.error = None
+                self._persist_job_steps(session, job.id, provision_result.steps or [])
+                return self._provisioning_job(job)
+
+            job.status = "failed"
+            job.finished_at = _now()
+            job.logs_json = [*job.logs_json, *logs]
+            job.error = provision_result.error or "unknown provisioning error"
+            self._persist_job_steps(session, job.id, provision_result.steps or [])
+            return self._provisioning_job(job)
 
     def retry_provisioning_job(self, job_id: str) -> ProvisioningJob:
         with self.db.session() as session:
@@ -1787,12 +2545,54 @@ class ControlPlaneState:
             environment=str(payload.get("environment", "prod")),
             region=str(payload.get("region", "us-east")),
             channel=str(payload.get("channel", "stable")),
+            profile=str(payload.get("profile", "standard")),
+            api_image_override=(
+                str(payload["api_image_override"]) if payload.get("api_image_override") else None
+            ),
+            ui_image_override=(
+                str(payload["ui_image_override"]) if payload.get("ui_image_override") else None
+            ),
+            approval_ref=(str(payload["approval_ref"]) if payload.get("approval_ref") else None),
+            idempotency_key=None,
             preferred_node_id=(
                 str(payload["preferred_node_id"]) if payload.get("preferred_node_id") else None
             ),
             base_domain=str(payload.get("base_domain", "baseliner.online")),
             dry_run=bool(payload.get("dry_run", False)),
         )
+
+    def cancel_provisioning_job(self, job_id: str) -> ProvisioningJob:
+        with self.lock:
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                if job is None:
+                    raise LookupError("provisioning job not found")
+                if job.status in {"failed", "succeeded"}:
+                    return self._provisioning_job(job)
+                if job.status == "running":
+                    step = {
+                        "name": "cancel",
+                        "status": "running",
+                        "message": "cancel requested by operator",
+                        "timestamp": _now(),
+                    }
+                    job.cancel_requested = True
+                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                    self._persist_job_steps(session, job.id, [step])
+                    return self._provisioning_job(job)
+                step = {
+                    "name": "cancel",
+                    "status": "ok",
+                    "message": "canceled by operator",
+                    "timestamp": _now(),
+                }
+                job.cancel_requested = True
+                job.status = "failed"
+                job.finished_at = _now()
+                job.error = "canceled by operator"
+                job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                self._persist_job_steps(session, job.id, [step])
+                return self._provisioning_job(job)
 
     def list_provisioning_jobs(self, page: int, page_size: int) -> PaginatedProvisioningJobs:
         with self.db.session() as session:

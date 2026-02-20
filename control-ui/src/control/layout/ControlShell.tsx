@@ -5,6 +5,7 @@ import {
   IconActivity,
   IconBook2,
   IconBroadcast,
+  IconDatabase,
   IconLayoutDashboard,
   IconNetwork,
   IconServer,
@@ -18,6 +19,7 @@ type NavItem = { label: string; icon: ElementType; to: string }
 const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
   { label: 'Instances', icon: IconServer, to: '/instances' },
+  { label: 'Databases', icon: IconDatabase, to: '/database' },
   { label: 'Nodes', icon: IconNetwork, to: '/nodes' },
   { label: 'Global Library', icon: IconBook2, to: '/library?tab=software' },
   { label: 'Feed Publisher', icon: IconBroadcast, to: '/feed' },

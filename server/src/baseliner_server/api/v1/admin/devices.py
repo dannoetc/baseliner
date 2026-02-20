@@ -2340,44 +2340,7 @@ def list_devices(
 ) -> DevicesListResponse:
     from baseliner_server.schemas.admin_list import DeviceHealth, RunSummaryLite
 
-    # We track both:
-    #   - last_any_run: latest run of any kind (for general visibility)
-    #   - last_apply_run: latest apply run (for health computation)
-    runs_any_ranked = (
-        select(
-            Run.id.label("run_id"),
-            Run.tenant_id.label("tenant_id"),
-            Run.device_id.label("device_id"),
-            Run.kind.label("kind"),
-            Run.started_at.label("started_at"),
-            Run.ended_at.label("ended_at"),
-            Run.status.label("status"),
-            Run.agent_version.label("agent_version"),
-            Run.correlation_id.label("correlation_id"),
-            Run.effective_policy_hash.label("effective_policy_hash"),
-            Run.summary.label("summary"),
-            func.row_number()
-            .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
-            .label("rn"),
-        ).where(Run.tenant_id == tenant.id)
-    ).subquery()
-
-    runs_apply_ranked = (
-        select(
-            Run.id.label("apply_run_id"),
-            Run.tenant_id.label("apply_tenant_id"),
-            Run.device_id.label("apply_device_id"),
-            Run.kind.label("apply_kind"),
-            Run.started_at.label("apply_started_at"),
-            Run.ended_at.label("apply_ended_at"),
-            Run.status.label("apply_status"),
-            func.row_number()
-            .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
-            .label("apply_rn"),
-        ).where(and_(Run.tenant_id == tenant.id, Run.kind == "apply"))
-    ).subquery()
-
-    stmt = select(Device, runs_any_ranked, runs_apply_ranked).where(Device.tenant_id == tenant.id)
+    stmt = select(Device).where(Device.tenant_id == tenant.id)
     if status:
         normalized_status = status.strip().lower()
         if normalized_status == "deleted":
@@ -2418,25 +2381,12 @@ def list_devices(
     else:
         order_by = [nullslast(desc(Device.last_seen_at)), desc(Device.enrolled_at)]
 
-    stmt = (
-        stmt.outerjoin(
-            runs_any_ranked,
-            (runs_any_ranked.c.device_id == Device.id) & (runs_any_ranked.c.rn == 1),
-        )
-        .outerjoin(
-            runs_apply_ranked,
-            (runs_apply_ranked.c.apply_device_id == Device.id)
-            & (runs_apply_ranked.c.apply_rn == 1),
-        )
-        .order_by(*order_by)
-        .offset(offset)
-        .limit(limit)
-    )
+    stmt = stmt.order_by(*order_by).offset(offset).limit(limit)
 
-    rows = db.execute(stmt).all()
+    devices = list(db.scalars(stmt).all())
 
     # Map device_id -> list of active device group names (oldest first)
-    device_ids = [row[0].id for row in rows]
+    device_ids = [d.id for d in devices]
     device_groups_by_device_id: dict[uuid.UUID, list[str]] = {}
     if device_ids:
         grp_stmt = (
@@ -2455,6 +2405,63 @@ def list_devices(
         for device_id, group_name in db.execute(grp_stmt).all():
             device_groups_by_device_id.setdefault(device_id, []).append(group_name)
 
+    # We track both:
+    #   - last_any_run: latest run of any kind (for general visibility)
+    #   - last_apply_run: latest apply run (for health computation)
+    runs_any_by_device_id: dict[uuid.UUID, dict] = {}
+    runs_apply_by_device_id: dict[uuid.UUID, dict] = {}
+    if device_ids:
+        runs_any_ranked = (
+            select(
+                Run.id.label("run_id"),
+                Run.device_id.label("device_id"),
+                Run.kind.label("kind"),
+                Run.started_at.label("started_at"),
+                Run.ended_at.label("ended_at"),
+                Run.status.label("status"),
+                Run.agent_version.label("agent_version"),
+                Run.correlation_id.label("correlation_id"),
+                Run.effective_policy_hash.label("effective_policy_hash"),
+                Run.summary.label("summary"),
+                func.row_number()
+                .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
+                .label("rn"),
+            )
+            .where(Run.tenant_id == tenant.id, Run.device_id.in_(device_ids))
+            .subquery()
+        )
+
+        runs_apply_ranked = (
+            select(
+                Run.id.label("apply_run_id"),
+                Run.device_id.label("apply_device_id"),
+                Run.started_at.label("apply_started_at"),
+                Run.ended_at.label("apply_ended_at"),
+                Run.status.label("apply_status"),
+                func.row_number()
+                .over(partition_by=Run.device_id, order_by=(Run.started_at.desc(), Run.id.desc()))
+                .label("apply_rn"),
+            )
+            .where(
+                and_(
+                    Run.tenant_id == tenant.id,
+                    Run.device_id.in_(device_ids),
+                    Run.kind == "apply",
+                )
+            )
+            .subquery()
+        )
+
+        for row in db.execute(select(runs_any_ranked).where(runs_any_ranked.c.rn == 1)).all():
+            m = row._mapping
+            runs_any_by_device_id[m.get("device_id")] = m
+
+        for row in db.execute(
+            select(runs_apply_ranked).where(runs_apply_ranked.c.apply_rn == 1)
+        ).all():
+            m = row._mapping
+            runs_apply_by_device_id[m.get("apply_device_id")] = m
+
     # NOTE: sqlite/postgres datetime handling can yield a mix of naive + tz-aware
     # datetimes depending on driver + column configuration. Always normalize to
     # UTC-aware datetimes before subtracting, otherwise Python raises:
@@ -2472,28 +2479,29 @@ def list_devices(
         return int((now - t).total_seconds())
 
     items_out: list[DeviceSummaryWithGroup] = []
-    for row in rows:
-        d: Device = row[0]
+    for d in devices:
         group_names = device_groups_by_device_id.get(d.id, [])
-        m = row._mapping  # labeled columns from runs_ranked live here
+        any_run_row = runs_any_by_device_id.get(d.id)
 
-        any_run_id = m.get("run_id")
+        any_run_id = None if any_run_row is None else any_run_row.get("run_id")
         last_run_obj: RunSummaryLite | None = None
 
         if any_run_id is not None:
-            started_at = m.get("started_at")
-            ended_at = m.get("ended_at")
+            started_at = any_run_row.get("started_at") if any_run_row else None
+            ended_at = any_run_row.get("ended_at") if any_run_row else None
 
             last_run_obj = RunSummaryLite(
                 id=str(any_run_id),
-                correlation_id=m.get("correlation_id"),
-                kind=_status(m.get("kind")),
+                correlation_id=any_run_row.get("correlation_id") if any_run_row else None,
+                kind=_status(any_run_row.get("kind") if any_run_row else None),
                 started_at=started_at,
                 ended_at=ended_at,
-                status=_status(m.get("status")),
-                agent_version=m.get("agent_version"),
-                effective_policy_hash=m.get("effective_policy_hash"),
-                summary=(m.get("summary") or {}),
+                status=_status(any_run_row.get("status") if any_run_row else None),
+                agent_version=any_run_row.get("agent_version") if any_run_row else None,
+                effective_policy_hash=any_run_row.get("effective_policy_hash")
+                if any_run_row
+                else None,
+                summary=(any_run_row.get("summary") or {}) if any_run_row else {},
             )
 
         health_obj: DeviceHealth | None = None
@@ -2502,10 +2510,17 @@ def list_devices(
         # consistently receive last_run + health metadata.
         # Health is computed from the latest *apply* run (not heartbeat), so
         # frequent heartbeats do not mask stale policy application.
-        apply_started_at: datetime | None = m.get("apply_started_at")
-        apply_ended_at: datetime | None = m.get("apply_ended_at")
+        apply_run_row = runs_apply_by_device_id.get(d.id)
+        apply_started_at: datetime | None = (
+            apply_run_row.get("apply_started_at") if apply_run_row else None
+        )
+        apply_ended_at: datetime | None = (
+            apply_run_row.get("apply_ended_at") if apply_run_row else None
+        )
         apply_run_at: datetime | None = apply_ended_at or apply_started_at
-        apply_run_status: str | None = _status(m.get("apply_status"))
+        apply_run_status: str | None = _status(
+            apply_run_row.get("apply_status") if apply_run_row else None
+        )
 
         if include_health or apply_run_at is not None or d.last_seen_at is not None:
             seen_age_s = _age_seconds(d.last_seen_at)
