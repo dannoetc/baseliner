@@ -22,31 +22,44 @@ def _enroll_device(user_client, enroll_token: str) -> str:
     return data["device_token"]
 
 
-def test_device_policy_etag_not_modified(client, user_client, admin_headers):
-    # Create an enroll token (admin)
+def _enroll_device_and_headers(client, user_client, admin_headers):
     r = client.post("/api/v1/admin/enroll-tokens", headers=admin_headers, json={})
     assert r.status_code == 200, r.text
     enroll_token = r.json()["token"]
-
     device_token = _enroll_device(user_client, enroll_token)
+    return device_token, {"Authorization": f"Bearer {device_token}"}
 
-    headers = {"Authorization": f"Bearer {device_token}"}
+
+def test_device_policy_first_request_returns_body_and_etag(client, user_client, admin_headers):
+    _device_token, headers = _enroll_device_and_headers(client, user_client, admin_headers)
+
+    r1 = user_client.get("/api/v1/device/policy", headers=headers)
+    assert r1.status_code == 200, r1.text
+
+    etag = r1.headers.get("ETag")
+    assert etag, "Expected ETag header on /api/v1/device/policy"
+    assert r1.headers.get("Cache-Control") == "private, max-age=0, must-revalidate"
+    assert r1.headers.get("X-Baseliner-Cache") in {"miss", "hit"}
+
+    body = r1.json()
+    # The response includes a stable hash for the effective policy.
+    assert body.get("effectivePolicyHash") or body.get("effective_policy_hash")
+
+
+def test_device_policy_etag_not_modified_returns_304(client, user_client, admin_headers):
+    device_token, headers = _enroll_device_and_headers(client, user_client, admin_headers)
 
     r1 = user_client.get("/api/v1/device/policy", headers=headers)
     assert r1.status_code == 200, r1.text
     etag = r1.headers.get("ETag")
     assert etag, "Expected ETag header on /api/v1/device/policy"
 
-    body = r1.json()
-    # The response includes a stable hash for the effective policy.
-    assert body.get("effectivePolicyHash") or body.get("effective_policy_hash")
-
     r2 = user_client.get(
         "/api/v1/device/policy",
         headers={"Authorization": f"Bearer {device_token}", "If-None-Match": etag},
     )
-    assert r2.status_code == 200, r2.text
+    assert r2.status_code == 304, r2.text
     assert r2.headers.get("ETag") == etag
     assert r2.headers.get("X-Baseliner-Cache") == "hit"
-    body2 = r2.json()
-    assert body2.get("effectivePolicyHash") or body2.get("effective_policy_hash")
+    assert r2.headers.get("Cache-Control") == "private, max-age=0, must-revalidate"
+    assert r2.text == ""

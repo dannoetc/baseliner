@@ -240,28 +240,41 @@ def get_effective_policy(
         else "1"
     )
 
+    # Use the effective policy hash as a stable ETag so devices can short-circuit
+    # when nothing has changed.
+    policy_hash = str(snap.meta.get("effective_hash") or "").strip()
+    etag = f'"{policy_hash}"'
+
+    cache_control = "private, max-age=0, must-revalidate"
+    cache_state = "hit" if server_cache_hit else "miss"
+
+    # Allow client-side caching but require revalidation.
+    response.headers["Cache-Control"] = cache_control
+    response.headers["ETag"] = etag
+    response.headers["X-Baseliner-Cache"] = cache_state
+
+    inm = request.headers.get("if-none-match")
+    if inm and _etag_matches(inm, etag):
+        return Response(
+            status_code=304,
+            headers={
+                "Cache-Control": cache_control,
+                "ETag": etag,
+                "X-Baseliner-Cache": cache_state,
+            },
+        )
+
     eff = EffectivePolicyResponse(
         policy_id=primary_policy_id,
         policy_name=primary_policy_name,
         schema_version=primary_schema_version,
         mode=snap.mode,
         document=snap.policy,
-        effective_policy_hash=str(snap.meta.get("effective_hash") or ""),
+        effective_policy_hash=policy_hash,
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
         policy_invalidated_at=device.policy_invalidated_at,
     )
-
-    # Use the effective policy hash as a stable ETag so devices can short-circuit
-    # when nothing has changed.
-    policy_hash = (eff.effective_policy_hash or "").strip()
-    etag = f'"{policy_hash}"'
-
-    # Allow client-side caching but require revalidation.
-    response.headers["Cache-Control"] = "private, max-age=0, must-revalidate"
-    response.headers["ETag"] = etag
-
-    response.headers["X-Baseliner-Cache"] = "hit" if server_cache_hit else "miss"
 
     # Return both an envelope and flattened fields for compatibility.
     envelope = DevicePolicyEnvelopeResponse(
