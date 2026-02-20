@@ -40,6 +40,29 @@ def test_check_device_token_acl_reports_unexpected_principal(monkeypatch, tmp_pa
     assert "builtin\\users" in acl["unexpected"]
 
 
+def test_check_device_token_acl_accepts_nt_authority_system(monkeypatch, tmp_path: Path) -> None:
+    token_path = tmp_path / "device_token.dpapi"
+    token_path.write_text("x", encoding="ascii")
+
+    monkeypatch.setattr(state_module, "_is_windows", lambda: True)
+
+    icacls_out = (
+        f"{token_path} NT AUTHORITY\\SYSTEM:(F)\n"
+        " BUILTIN\\Administrators:(F)\n"
+        "Successfully processed 1 files; Failed processing 0 files\n"
+    )
+    monkeypatch.setattr(
+        state_module.subprocess,
+        "run",
+        lambda *args, **kwargs: _ProcResult(returncode=0, stdout=icacls_out),
+    )
+
+    acl = state_module.check_device_token_acl(tmp_path)
+    assert acl["exists"] is True
+    assert acl["ok"] is True
+    assert acl["unexpected"] == []
+
+
 def test_ensure_queue_dir_applies_restrictive_acl(monkeypatch, tmp_path: Path) -> None:
     calls: list[tuple[Path, bool]] = []
 

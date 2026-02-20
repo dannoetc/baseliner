@@ -57,6 +57,7 @@ def _apply_restrictive_acl(path: Path, *, is_dir: bool) -> bool:
 def _token_acl_allowed_principals() -> set[str]:
     return {
         "nt authority\\system",
+        "authority\\system",
         "builtin\\administrators",
         "administrators",
     }
@@ -87,17 +88,22 @@ def _token_acl_principals(path: Path) -> set[str]:
         return set()
 
     principals: set[str] = set()
+    path_str = str(path).strip().lower()
     for line in (res.stdout or "").splitlines():
-        if ":(" not in line:
+        marker = line.rfind(":(")
+        if marker < 0:
             continue
         if "Successfully processed" in line or "Failed processing" in line:
             continue
-        lhs = line.split(":(", 1)[0].strip()
+        lhs = line[:marker].strip()
         if not lhs:
             continue
-        # On the first line icacls often includes "<path> <principal>:(...)"
-        if " " in lhs:
-            lhs = lhs.split()[-1]
+        # On the first line icacls can include "<path> <principal>:(...)"
+        # Strip the exact path prefix if present, preserving principal names
+        # that contain spaces (for example, "NT AUTHORITY\\SYSTEM").
+        lhs_lower = lhs.lower()
+        if lhs_lower.startswith(path_str):
+            lhs = lhs[len(path_str) :].strip()
         principal = re.sub(r"\s+", " ", lhs.strip()).lower()
         if principal:
             principals.add(principal)
