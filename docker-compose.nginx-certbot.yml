@@ -8,6 +8,7 @@ services:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
+      FEED_DOMAIN: ${FEED_DOMAIN:-feed.baseliner.online}
       BASELINER_TENANT_UPSTREAM: ${BASELINER_TENANT_UPSTREAM:-ui:8080}
       NGINX_LIMITS_ENABLED: ${NGINX_LIMITS_ENABLED:-false}
       NGINX_REALIP_ENABLED: ${NGINX_REALIP_ENABLED:-false}
@@ -21,6 +22,7 @@ services:
     volumes:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
+      - ./feed-data:/var/www/feed_data:ro
 
   certbot:
     image: certbot/certbot:latest
@@ -31,6 +33,7 @@ services:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
+      FEED_DOMAIN: ${FEED_DOMAIN:-feed.baseliner.online}
       CERTBOT_EMAIL: ${CERTBOT_EMAIL}
       CERTBOT_DNS_PROVIDER: ${CERTBOT_DNS_PROVIDER:-webroot}
       CERTBOT_WILDCARD_ENABLED: ${CERTBOT_WILDCARD_ENABLED:-false}
@@ -56,6 +59,7 @@ services:
           echo "[ERROR] Missing BASELINER_DOMAIN" >&2
           exit 1
         fi
+        FEED_DOMAIN="$${FEED_DOMAIN:-feed.$$BASELINER_UI_DOMAIN}"
 
         INITIAL_DOMAIN="$$BASELINER_UI_DOMAIN"
         ALT_DOMAIN="$$BASELINER_DOMAIN"
@@ -63,12 +67,12 @@ services:
         WILDCARD_ENABLED="$${CERTBOT_WILDCARD_ENABLED:-false}"
         DNS_PROPAGATION_SECONDS="$${CERTBOT_DNS_PROPAGATION_SECONDS:-60}"
 
-        DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN"
+        DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
         if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
           DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
         fi
         if [ "$$WILDCARD_ENABLED" = "true" ]; then
-          DOMAINS="-d $$INITIAL_DOMAIN -d *.$$INITIAL_DOMAIN -d $$ALT_DOMAIN"
+          DOMAINS="-d $$INITIAL_DOMAIN -d *.$$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
           if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
             DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
           fi
