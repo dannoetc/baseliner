@@ -96,4 +96,3 @@ def test_onboarding_token_is_single_use(cp_app, cp_state) -> None:
 
     assert exc.value.status_code == 401
     assert "already used" in str(exc.value.detail)
-

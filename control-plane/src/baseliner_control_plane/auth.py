@@ -159,8 +159,10 @@ def verify_oidc_state(token: str, settings: Settings) -> dict[str, str] | None:
     next_value = payload.get("next")
     verifier = payload.get("verifier")
     nonce = payload.get("nonce")
-    if not isinstance(next_value, str) or not isinstance(verifier, str) or not isinstance(
-        nonce, str
+    if (
+        not isinstance(next_value, str)
+        or not isinstance(verifier, str)
+        or not isinstance(nonce, str)
     ):
         return None
     return {"next": sanitize_next_path(next_value), "verifier": verifier, "nonce": nonce}

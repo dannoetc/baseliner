@@ -55,16 +55,16 @@ def load_settings() -> Settings:
         if origin.strip()
     )
     keycloak_domain = os.getenv("KEYCLOAK_DOMAIN", "keycloak.baseliner.online").strip()
-    oidc_issuer = (
-        os.getenv("CONTROL_OIDC_ISSUER", f"https://{keycloak_domain}/realms/baseliner-control").strip()
-    )
-    oidc_discovery_url = (
-        os.getenv("CONTROL_OIDC_DISCOVERY_URL", f"{oidc_issuer}/.well-known/openid-configuration").strip()
-    )
+    oidc_issuer = os.getenv(
+        "CONTROL_OIDC_ISSUER", f"https://{keycloak_domain}/realms/baseliner-control"
+    ).strip()
+    oidc_discovery_url = os.getenv(
+        "CONTROL_OIDC_DISCOVERY_URL", f"{oidc_issuer}/.well-known/openid-configuration"
+    ).strip()
     control_ui_domain = os.getenv("BASELINER_UI_DOMAIN", "baseliner.online").strip()
-    oidc_redirect_uri = (
-        os.getenv("CONTROL_OIDC_REDIRECT_URI", f"https://{control_ui_domain}/api/auth/callback").strip()
-    )
+    oidc_redirect_uri = os.getenv(
+        "CONTROL_OIDC_REDIRECT_URI", f"https://{control_ui_domain}/api/auth/callback"
+    ).strip()
     oidc_scopes = tuple(
         item.strip()
         for item in os.getenv("CONTROL_OIDC_SCOPES", "openid profile email").split()
@@ -72,12 +72,7 @@ def load_settings() -> Settings:
     )
     control_public_api_base_url = (
         os.getenv("CONTROL_PUBLIC_API_BASE_URL")
-        or (
-            (
-                os.getenv("BASE_URL", f"https://{control_ui_domain}").rstrip("/")
-            )
-            + "/api"
-        )
+        or ((os.getenv("BASE_URL", f"https://{control_ui_domain}").rstrip("/")) + "/api")
     ).strip()
     return Settings(
         control_admin_key=os.getenv("CONTROL_ADMIN_KEY", "change-me-control"),
