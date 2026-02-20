@@ -83,6 +83,12 @@ def _state_dep(request: Request) -> ControlPlaneState:
     return request.app.state.cp_state
 
 
+def _request_actor(request: Request | None, settings: Settings | None) -> str:
+    if request is None or settings is None:
+        return "operator@local"
+    return request_actor(request, settings)
+
+
 def _render_node_bootstrap_script(
     *,
     control_api_base_url: str,
@@ -245,6 +251,10 @@ def create_app() -> FastAPI:
         bootstrap_node_address=app.state.settings.bootstrap_node_address,
         bootstrap_node_region=app.state.settings.bootstrap_node_region,
         bootstrap_node_max_instances=app.state.settings.bootstrap_node_max_instances,
+        control_action_mode=app.state.settings.control_action_mode,
+        control_tenant_admin_key=app.state.settings.control_tenant_admin_key,
+        control_tenant_api_timeout_seconds=app.state.settings.control_tenant_api_timeout_seconds,
+        control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
     )
     app.state.cp_state.provisioning.startup_preflight()
 
@@ -536,7 +546,7 @@ def get_instance_provisioning_job(
 def move_instance(
     instance_id: str,
     payload: MoveInstancePayload,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> InstancePlacement:
@@ -545,7 +555,7 @@ def move_instance(
             instance_id=instance_id,
             target_node_id=payload.targetNodeId,
             reason=payload.reason,
-            actor=request_actor(request, settings),
+            actor=_request_actor(request, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -578,7 +588,7 @@ def provision_preflight(
 )
 def provision_instance(
     payload: ProvisionInstancePayload,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> ProvisioningJob:
@@ -589,7 +599,7 @@ def provision_instance(
             environment=payload.environment,
             region=payload.region,
             channel=payload.channel,
-            actor=request_actor(request, settings),
+            actor=_request_actor(request, settings),
             profile=payload.profile,
             api_image_override=payload.apiImageOverride,
             ui_image_override=payload.uiImageOverride,
@@ -607,16 +617,19 @@ def provision_instance(
 def trigger_sync(
     instance_id: str,
     payload: SyncRequest,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
-    state.trigger_sync(
-        instance_id=instance_id,
-        reason=payload.reason,
-        force=payload.force,
-        actor=request_actor(request, settings),
-    )
+    try:
+        state.trigger_sync(
+            instance_id=instance_id,
+            reason=payload.reason,
+            force=payload.force,
+            actor=_request_actor(request, settings),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return {"status": "accepted"}
 
 
@@ -627,7 +640,7 @@ def trigger_sync(
 )
 def trigger_environment_sync(
     payload: EnvironmentSyncRequest,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> EnvironmentSyncResult:
@@ -635,7 +648,7 @@ def trigger_environment_sync(
         environment=payload.environment,
         reason=payload.reason,
         force=payload.force,
-        actor=request_actor(request, settings),
+        actor=_request_actor(request, settings),
         include_frozen=payload.includeFrozen,
         include_instance_ids=payload.includeInstanceIds,
         exclude_instance_ids=payload.excludeInstanceIds,
@@ -646,16 +659,19 @@ def trigger_environment_sync(
 def set_freeze(
     instance_id: str,
     payload: FreezeRequest,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
-    state.set_freeze(
-        instance_id=instance_id,
-        frozen=payload.frozen,
-        reason=payload.reason,
-        actor=request_actor(request, settings),
-    )
+    try:
+        state.set_freeze(
+            instance_id=instance_id,
+            frozen=payload.frozen,
+            reason=payload.reason,
+            actor=_request_actor(request, settings),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
     return {"status": "updated"}
 
 
@@ -667,7 +683,7 @@ def set_freeze(
 def delete_instance(
     instance_id: str,
     payload: DeleteInstancePayload,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> DeleteInstanceResult:
@@ -675,7 +691,7 @@ def delete_instance(
         result = state.delete_instance(
             instance_id=instance_id,
             reason=payload.reason,
-            actor=request_actor(request, settings),
+            actor=_request_actor(request, settings),
             keep_data=payload.keepData,
             keep_database=payload.keepDatabase,
             keep_dns=payload.keepDns,
@@ -695,7 +711,7 @@ def delete_instance(
 def update_instance_metadata(
     instance_id: str,
     payload: UpdateInstanceMetadataPayload,
-    request: Request,
+    request: Request = None,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> InstanceDetail:
@@ -703,7 +719,7 @@ def update_instance_metadata(
         return state.update_instance_metadata(
             instance_id=instance_id,
             reason=payload.reason,
-            actor=request_actor(request, settings),
+            actor=_request_actor(request, settings),
             environment=payload.environment,
             labels=payload.labels,
         )

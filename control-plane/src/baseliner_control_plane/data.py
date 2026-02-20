@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import ssl
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -123,6 +124,10 @@ class ControlPlaneState:
     bootstrap_node_address: str = "127.0.0.1"
     bootstrap_node_region: str = "us-east-1"
     bootstrap_node_max_instances: int = 200
+    control_action_mode: str = "state"
+    control_tenant_admin_key: str = ""
+    control_tenant_api_timeout_seconds: int = 10
+    control_tenant_api_verify_tls: bool = True
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -150,6 +155,10 @@ class ControlPlaneState:
         bootstrap_node_address: str = "127.0.0.1",
         bootstrap_node_region: str = "us-east-1",
         bootstrap_node_max_instances: int = 200,
+        control_action_mode: str = "state",
+        control_tenant_admin_key: str = "",
+        control_tenant_api_timeout_seconds: int = 10,
+        control_tenant_api_verify_tls: bool = True,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -167,6 +176,10 @@ class ControlPlaneState:
             bootstrap_node_address=bootstrap_node_address.strip() or "127.0.0.1",
             bootstrap_node_region=bootstrap_node_region.strip() or "us-east-1",
             bootstrap_node_max_instances=max(1, bootstrap_node_max_instances),
+            control_action_mode=control_action_mode.strip().lower() or "state",
+            control_tenant_admin_key=control_tenant_admin_key.strip(),
+            control_tenant_api_timeout_seconds=max(1, control_tenant_api_timeout_seconds),
+            control_tenant_api_verify_tls=control_tenant_api_verify_tls,
         )
         if seed_fixtures:
             state.seed_if_empty()
@@ -1344,22 +1357,38 @@ class ControlPlaneState:
         if force:
             applied_revision = self._latest_published_revision_for_channel(session, row.channel)
 
-        row.sync_status = "pending" if not force else "synced"
-        if force and applied_revision:
+        action_error: str | None = None
+        if force and self.control_action_mode == "tenant_api":
+            try:
+                tenant_revision = self._sync_instance_via_tenant_api(row)
+                if tenant_revision:
+                    applied_revision = tenant_revision
+            except RuntimeError as exc:
+                action_error = str(exc)
+
+        row.sync_status = "failed" if action_error else ("pending" if not force else "synced")
+        if force and applied_revision and not action_error:
             row.last_revision = applied_revision
         row.last_heartbeat = _now()
         feed_status = dict(row.feed_status_json)
         feed_status["lastCheckedAt"] = _now()
-        if force and applied_revision:
+        if force and applied_revision and not action_error:
             feed_status["lastAppliedRevision"] = applied_revision
+        if action_error:
+            feed_status["lastError"] = action_error
+        else:
+            feed_status["lastError"] = None
         row.feed_status_json = feed_status
 
         events = list(row.recent_events_json)
+        sync_message = f"Manual sync requested ({reason})"
+        if action_error:
+            sync_message = f"Sync failed ({reason}): {action_error}"
         events.insert(
             0,
             {
                 "id": str(uuid4()),
-                "message": f"Manual sync requested ({reason})",
+                "message": sync_message,
                 "timestamp": _now(),
                 "type": "sync",
             },
@@ -1379,6 +1408,8 @@ class ControlPlaneState:
                     "force": str(force).lower(),
                     "scope": scope,
                     "applied_revision": applied_revision or "",
+                    "mode": self.control_action_mode,
+                    "error": action_error or "",
                 },
             )
         )
@@ -1393,6 +1424,8 @@ class ControlPlaneState:
                 channel=None,
             )
         )
+        if action_error:
+            raise RuntimeError(action_error)
 
     @staticmethod
     def _latest_published_revision_for_channel(session, channel: str) -> str | None:
@@ -1405,7 +1438,9 @@ class ControlPlaneState:
             return None
         return row.revision
 
-    def trigger_sync(self, instance_id: str, reason: str, force: bool, actor: str) -> None:
+    def trigger_sync(
+        self, instance_id: str, reason: str, force: bool, actor: str = "operator@local"
+    ) -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPInstance, instance_id)
@@ -1425,7 +1460,7 @@ class ControlPlaneState:
         environment: Literal["dev", "prod"],
         reason: str,
         force: bool,
-        actor: str,
+        actor: str = "operator@local",
         include_frozen: bool = False,
         include_instance_ids: list[str] | None = None,
         exclude_instance_ids: list[str] | None = None,
@@ -1446,6 +1481,7 @@ class ControlPlaneState:
                 updated_instance_ids: list[str] = []
                 skipped_frozen = 0
                 skipped_excluded = 0
+                failed = 0
                 targeted = len(rows)
 
                 for row in rows:
@@ -1455,15 +1491,18 @@ class ControlPlaneState:
                     if row.frozen and not include_frozen:
                         skipped_frozen += 1
                         continue
-                    self._apply_sync_request(
-                        session=session,
-                        row=row,
-                        reason=reason,
-                        force=force,
-                        actor=actor,
-                        scope=f"environment:{environment}",
-                    )
-                    updated_instance_ids.append(row.id)
+                    try:
+                        self._apply_sync_request(
+                            session=session,
+                            row=row,
+                            reason=reason,
+                            force=force,
+                            actor=actor,
+                            scope=f"environment:{environment}",
+                        )
+                        updated_instance_ids.append(row.id)
+                    except RuntimeError:
+                        failed += 1
 
         return EnvironmentSyncResult(
             environment=environment,
@@ -1471,15 +1510,20 @@ class ControlPlaneState:
             updated=len(updated_instance_ids),
             skippedFrozen=skipped_frozen,
             skippedExcluded=skipped_excluded,
+            failed=failed,
             updatedInstanceIds=updated_instance_ids,
         )
 
-    def set_freeze(self, instance_id: str, frozen: bool, reason: str, actor: str) -> None:
+    def set_freeze(
+        self, instance_id: str, frozen: bool, reason: str, actor: str = "operator@local"
+    ) -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPInstance, instance_id)
                 if row is None:
                     return
+                if self.control_action_mode == "tenant_api":
+                    self._set_instance_freeze_via_tenant_api(row, frozen=frozen)
                 row.frozen = frozen
                 row.sync_status = "frozen" if frozen else "pending"
 
@@ -1523,7 +1567,7 @@ class ControlPlaneState:
         self,
         instance_id: str,
         reason: str,
-        actor: str,
+        actor: str = "operator@local",
         environment: str | None = None,
         labels: dict[str, str] | None = None,
     ) -> InstanceDetail:
@@ -1607,23 +1651,34 @@ class ControlPlaneState:
         path: str,
         method: str,
         admin_key: str,
+        tenant_id: str | None = None,
         body: dict[str, object] | None = None,
     ) -> dict[str, object]:
         payload_bytes: bytes | None = None
         if body is not None:
             payload_bytes = json.dumps(body).encode("utf-8")
+        headers = {
+            "X-Admin-Key": admin_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if tenant_id:
+            headers["X-Tenant-ID"] = tenant_id
         request = Request(
             url=f"{base_url}{path}",
             method=method,
             data=payload_bytes,
-            headers={
-                "X-Admin-Key": admin_key,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
+            headers=headers,
         )
         try:
-            with urlopen(request, timeout=15) as response:
+            context = None
+            if not self.control_tenant_api_verify_tls:
+                context = ssl._create_unverified_context()
+            with urlopen(
+                request,
+                timeout=self.control_tenant_api_timeout_seconds,
+                context=context,
+            ) as response:
                 raw = response.read().decode("utf-8")
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="ignore")
@@ -1641,6 +1696,66 @@ class ControlPlaneState:
         if not isinstance(parsed, dict):
             raise RuntimeError(f"tenant admin request returned unexpected payload for {path}")
         return parsed
+
+    def _tenant_api_base_url_for_instance(self, instance: CPInstance) -> str:
+        api_host_prefix = (self.provisioning.api_host_prefix or "api").strip() or "api"
+        tenant_api_host = self._tenant_api_host_for_instance(
+            slug=instance.slug,
+            tenant_url=instance.tenant_url,
+            api_host_prefix=api_host_prefix,
+        )
+        return f"https://{tenant_api_host}"
+
+    def _sync_instance_via_tenant_api(self, row: CPInstance) -> str | None:
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        tenant_id = (row.labels_json or {}).get("tenant.id")
+        try_paths = ("/v1", "/api/v1")
+        last_error: RuntimeError | None = None
+        for prefix in try_paths:
+            try:
+                response = self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/feed/sync-now",
+                    method="POST",
+                    admin_key=admin_key,
+                    tenant_id=tenant_id,
+                )
+                revision = response.get("feed_revision")
+                if isinstance(revision, str) and revision.strip():
+                    return revision.strip()
+                return None
+            except RuntimeError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        return None
+
+    def _set_instance_freeze_via_tenant_api(self, row: CPInstance, frozen: bool) -> None:
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        tenant_id = (row.labels_json or {}).get("tenant.id")
+        try_paths = ("/v1", "/api/v1")
+        last_error: RuntimeError | None = None
+        for prefix in try_paths:
+            try:
+                self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/feed/freeze",
+                    method="POST",
+                    admin_key=admin_key,
+                    tenant_id=tenant_id,
+                    body={"frozen": frozen},
+                )
+                return
+            except RuntimeError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
 
     def enable_instance_keycloak(
         self,
@@ -1839,8 +1954,8 @@ class ControlPlaneState:
         self,
         instance_id: str,
         reason: str,
-        actor: str,
         keep_data: bool,
+        actor: str = "operator@local",
         keep_database: bool = False,
         keep_dns: bool = False,
     ) -> dict[str, object]:
@@ -2525,7 +2640,11 @@ class ControlPlaneState:
             )
 
     def move_instance(
-        self, instance_id: str, target_node_id: str, reason: str, actor: str
+        self,
+        instance_id: str,
+        target_node_id: str,
+        reason: str,
+        actor: str = "operator@local",
     ) -> InstancePlacement | None:
         with self.lock:
             with self.db.session() as session:
@@ -2606,7 +2725,7 @@ class ControlPlaneState:
         environment: str,
         region: str,
         channel: str,
-        actor: str,
+        actor: str = "operator@local",
         profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,

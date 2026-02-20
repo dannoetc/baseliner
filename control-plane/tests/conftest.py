@@ -49,6 +49,10 @@ def cp_app(tmp_path: Path):
         control_oidc_scopes=("openid", "profile", "email"),
         control_oidc_timeout_seconds=5,
         control_public_api_base_url="https://baseliner.online/api",
+        control_action_mode="state",
+        control_tenant_admin_key="",
+        control_tenant_api_timeout_seconds=10,
+        control_tenant_api_verify_tls=False,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -69,6 +73,10 @@ def cp_app(tmp_path: Path):
         bootstrap_node_address=app.state.settings.bootstrap_node_address,
         bootstrap_node_region=app.state.settings.bootstrap_node_region,
         bootstrap_node_max_instances=app.state.settings.bootstrap_node_max_instances,
+        control_action_mode=app.state.settings.control_action_mode,
+        control_tenant_admin_key=app.state.settings.control_tenant_admin_key,
+        control_tenant_api_timeout_seconds=app.state.settings.control_tenant_api_timeout_seconds,
+        control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
     )
     return app
 

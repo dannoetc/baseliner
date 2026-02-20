@@ -227,6 +227,7 @@ class EnvironmentSyncResult(BaseModel):
     updated: int
     skippedFrozen: int
     skippedExcluded: int
+    failed: int = 0
     updatedInstanceIds: list[str] = Field(default_factory=list)
 
 

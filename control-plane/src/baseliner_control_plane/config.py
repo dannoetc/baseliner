@@ -40,6 +40,10 @@ class Settings:
     control_oidc_scopes: tuple[str, ...]
     control_oidc_timeout_seconds: int
     control_public_api_base_url: str
+    control_action_mode: str
+    control_tenant_admin_key: str
+    control_tenant_api_timeout_seconds: int
+    control_tenant_api_verify_tls: bool
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -138,4 +142,16 @@ def load_settings() -> Settings:
             1, int(os.getenv("CONTROL_OIDC_TIMEOUT_SECONDS", "10") or "10")
         ),
         control_public_api_base_url=control_public_api_base_url,
+        control_action_mode=(os.getenv("CONTROL_ACTION_MODE", "state").strip().lower() or "state"),
+        control_tenant_admin_key=(
+            (os.getenv("CONTROL_TENANT_ADMIN_KEY") or "").strip()
+            or (os.getenv("CONTROL_K8S_BASELINER_ADMIN_KEY") or "").strip()
+            or (os.getenv("CONTROL_ADMIN_KEY") or "").strip()
+        ),
+        control_tenant_api_timeout_seconds=max(
+            1, int(os.getenv("CONTROL_TENANT_API_TIMEOUT_SECONDS", "10") or "10")
+        ),
+        control_tenant_api_verify_tls=_as_bool(
+            os.getenv("CONTROL_TENANT_API_VERIFY_TLS", "true"), default=True
+        ),
     )
