@@ -294,6 +294,34 @@ export type EnvironmentSyncResult = {
   updatedInstanceIds: string[]
 }
 
+export type EnableInstanceKeycloakPayload = {
+  reason: string
+  force?: boolean
+  issuerUrl?: string
+  clientId?: string
+  clientSecret?: string
+  scopes?: string
+  emailClaim?: string
+  nameClaim?: string
+  groupsClaim?: string
+  allowedDomains?: string[]
+  requiredGroups?: string[]
+  roleMappings?: Record<string, string>
+  exportAdminKey?: boolean
+}
+
+export type EnableInstanceKeycloakResult = {
+  instanceId: string
+  slug: string
+  environment: string
+  tenantApiUrl: string
+  tenantId: string
+  oidcEnabled: boolean
+  adminKeyExported: boolean
+  adminKey?: string | null
+  message: string
+}
+
 const CONTROL_API_BASE_URL =
   import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
@@ -917,6 +945,16 @@ export const controlApi = {
     }
     return requestJson(`/instances/${instanceId}/metadata`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async enableInstanceKeycloak(
+    instanceId: string,
+    payload: EnableInstanceKeycloakPayload
+  ): Promise<EnableInstanceKeycloakResult> {
+    return requestJson(`/instances/${instanceId}/keycloak/enable`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     })
   },

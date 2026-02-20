@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import json
 import os
-from hashlib import sha256
-from secrets import token_urlsafe
 from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from secrets import token_urlsafe
 from threading import Lock, Thread
 from time import monotonic, sleep
 from typing import Literal, TypeVar
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from uuid import uuid4
 
 import psycopg
@@ -40,9 +43,10 @@ from .models import (
     AuditEntry,
     DashboardMetrics,
     DatabaseOverview,
+    EnableInstanceKeycloakResult,
+    EnvironmentSyncResult,
     FeedRevision,
     FeedRevisionDetail,
-    EnvironmentSyncResult,
     InstanceDatabaseStats,
     InstanceDetail,
     InstanceEvent,
@@ -1427,9 +1431,7 @@ class ControlPlaneState:
         include_set = {item.strip() for item in include_instance_ids or [] if item.strip()}
         exclude_set = {item.strip() for item in exclude_instance_ids or [] if item.strip()}
         environment_values = (
-            ("prod", "production")
-            if environment == "prod"
-            else ("dev", "development", "staging")
+            ("prod", "production") if environment == "prod" else ("dev", "development", "staging")
         )
 
         with self.lock:
@@ -1578,6 +1580,255 @@ class ControlPlaneState:
                     )
 
                 return self._instance_detail(row)
+
+    @staticmethod
+    def _tenant_api_host_for_instance(slug: str, tenant_url: str, api_host_prefix: str) -> str:
+        tenant_host = tenant_url.replace("https://", "").replace("http://", "").split("/", 1)[0]
+        if tenant_host.startswith(f"{slug}."):
+            base_domain = tenant_host[len(slug) + 1 :]
+        else:
+            base_domain = tenant_host.split(".", 1)[1] if "." in tenant_host else tenant_host
+        return f"{api_host_prefix}-{slug}.{base_domain}"
+
+    @staticmethod
+    def _normalize_string_list(values: list[str] | None) -> list[str]:
+        if not values:
+            return []
+        return [item.strip() for item in values if item and item.strip()]
+
+    def _tenant_admin_request(
+        self,
+        *,
+        base_url: str,
+        path: str,
+        method: str,
+        admin_key: str,
+        body: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        payload_bytes: bytes | None = None
+        if body is not None:
+            payload_bytes = json.dumps(body).encode("utf-8")
+        request = Request(
+            url=f"{base_url}{path}",
+            method=method,
+            data=payload_bytes,
+            headers={
+                "X-Admin-Key": admin_key,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urlopen(request, timeout=15) as response:
+                raw = response.read().decode("utf-8")
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(
+                f"tenant admin request failed ({method} {path}, http {exc.code}): {detail or exc.reason}"
+            ) from exc
+        except URLError as exc:
+            raise RuntimeError(
+                f"tenant admin request failed ({method} {path}): {exc.reason}"
+            ) from exc
+        try:
+            parsed = json.loads(raw or "{}")
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"tenant admin request returned invalid JSON for {path}") from exc
+        if not isinstance(parsed, dict):
+            raise RuntimeError(f"tenant admin request returned unexpected payload for {path}")
+        return parsed
+
+    def enable_instance_keycloak(
+        self,
+        *,
+        instance_id: str,
+        reason: str,
+        force: bool,
+        issuer_url: str | None,
+        client_id: str | None,
+        client_secret: str | None,
+        scopes: str | None,
+        email_claim: str | None,
+        name_claim: str | None,
+        groups_claim: str | None,
+        allowed_domains: list[str] | None,
+        required_groups: list[str] | None,
+        role_mappings: dict[str, str] | None,
+        export_admin_key: bool,
+    ) -> EnableInstanceKeycloakResult:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPInstance, instance_id)
+                if row is None:
+                    raise LookupError("instance not found")
+                environment = self._normalize_environment(row.environment)
+                if environment != "dev" and not force:
+                    raise ValueError(
+                        "keycloak wiring is restricted to dev instances unless force=true"
+                    )
+                slug = row.slug
+                tenant_url = row.tenant_url
+                customer = row.customer
+
+        admin_key = (os.getenv("CONTROL_K8S_BASELINER_ADMIN_KEY") or "").strip() or (
+            os.getenv("CONTROL_ADMIN_KEY") or ""
+        ).strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_K8S_BASELINER_ADMIN_KEY / CONTROL_ADMIN_KEY")
+
+        api_host_prefix = (self.provisioning.api_host_prefix or "api").strip() or "api"
+        tenant_api_host = self._tenant_api_host_for_instance(
+            slug=slug, tenant_url=tenant_url, api_host_prefix=api_host_prefix
+        )
+        tenant_api_base_url = f"https://{tenant_api_host}"
+
+        tenants = self._tenant_admin_request(
+            base_url=tenant_api_base_url,
+            path="/v1/admin/tenants",
+            method="GET",
+            admin_key=admin_key,
+        )
+        tenant_items = tenants.get("items")
+        if not isinstance(tenant_items, list) or len(tenant_items) == 0:
+            raise RuntimeError("tenant API returned no tenants")
+        first = tenant_items[0]
+        if not isinstance(first, dict):
+            raise RuntimeError("tenant API returned invalid tenant item")
+        tenant_id = first.get("id")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise RuntimeError("tenant API tenant item missing id")
+
+        keycloak_domain = os.getenv("KEYCLOAK_DOMAIN", "keycloak.baseliner.online").strip()
+        resolved_issuer = (
+            (issuer_url or "").strip()
+            or (os.getenv("CONTROL_TENANT_OIDC_ISSUER") or "").strip()
+            or (os.getenv("CONTROL_OIDC_ISSUER") or "").strip()
+            or f"https://{keycloak_domain}/realms/baseliner-control"
+        )
+        resolved_client_id = (
+            (client_id or "").strip()
+            or (os.getenv("CONTROL_TENANT_OIDC_CLIENT_ID") or "").strip()
+            or "control-ui"
+        )
+        resolved_scopes = (
+            (scopes or "").strip()
+            or (os.getenv("CONTROL_TENANT_OIDC_SCOPES") or "").strip()
+            or "openid profile email"
+        )
+
+        payload: dict[str, object] = {
+            "enabled": True,
+            "issuer_url": resolved_issuer,
+            "client_id": resolved_client_id,
+            "scopes": resolved_scopes,
+            "email_claim": (email_claim or "").strip() or "email",
+            "name_claim": (name_claim or "").strip() or "name",
+            "groups_claim": (groups_claim or "").strip() or "groups",
+            "allowed_domains": self._normalize_string_list(allowed_domains),
+            "required_groups": self._normalize_string_list(required_groups),
+            "role_mappings": {
+                str(key).strip(): str(value).strip()
+                for key, value in (role_mappings or {}).items()
+                if str(key).strip() and str(value).strip()
+            },
+        }
+        client_secret_value = (client_secret or "").strip()
+        if client_secret_value:
+            payload["client_secret"] = client_secret_value
+
+        # Direct calls to api-* host can hit either /v1 (current) or /api/v1 (proxy-compat).
+        try_paths = ["/v1", "/api/v1"]
+        last_error: RuntimeError | None = None
+        for prefix in try_paths:
+            try:
+                self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/tenants/{tenant_id}/oidc",
+                    method="PUT",
+                    admin_key=admin_key,
+                    body=payload,
+                )
+                last_error = None
+                break
+            except RuntimeError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPInstance, instance_id)
+                if row is None:
+                    raise LookupError("instance not found")
+                labels = dict(row.labels_json or {})
+                labels["auth.sso"] = "keycloak"
+                labels["auth.oidc.enabled"] = "true"
+                labels["auth.oidc.issuer"] = resolved_issuer
+                labels["auth.oidc.client_id"] = resolved_client_id
+                row.labels_json = labels
+                events = list(row.recent_events_json or [])
+                events.insert(
+                    0,
+                    {
+                        "id": str(uuid4()),
+                        "message": "Keycloak SSO enabled by control plane",
+                        "timestamp": _now(),
+                        "type": "sync",
+                    },
+                )
+                row.recent_events_json = events[:20]
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor="operator@local",
+                        action="instance.keycloak.enable",
+                        instance_id=row.id,
+                        instance_name=row.customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "reason": reason,
+                            "force": "true" if force else "false",
+                            "tenant_id": tenant_id,
+                            "tenant_api_url": tenant_api_base_url,
+                        },
+                    )
+                )
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="instance_sync",
+                        message=f"{customer} keycloak SSO enabled",
+                        timestamp=_now(),
+                        instance_id=row.id,
+                        revision=None,
+                        channel=None,
+                    )
+                )
+
+        allow_export = (os.getenv("CONTROL_ALLOW_ADMIN_KEY_EXPORT", "false").strip().lower()) in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }
+        exported_key: str | None = admin_key if (export_admin_key and allow_export) else None
+        export_state = bool(export_admin_key and allow_export)
+        export_note = (
+            " Admin key export requested but blocked by CONTROL_ALLOW_ADMIN_KEY_EXPORT=false."
+            if export_admin_key and not allow_export
+            else ""
+        )
+        return EnableInstanceKeycloakResult(
+            instanceId=instance_id,
+            slug=slug,
+            environment=environment,
+            tenantApiUrl=tenant_api_base_url,
+            tenantId=tenant_id,
+            oidcEnabled=True,
+            adminKeyExported=export_state,
+            adminKey=exported_key,
+            message=f"Keycloak SSO enabled for tenant {tenant_id}.{export_note}",
+        )
 
     def delete_instance(
         self,
@@ -1945,8 +2196,11 @@ class ControlPlaneState:
         token = f"cpnt_{token_urlsafe(32)}"
         token_hash = _hash_onboarding_token(token)
         expires_at = (
-            datetime.now(tz=UTC) + timedelta(seconds=max(60, min(86400, ttl_seconds)))
-        ).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+            (datetime.now(tz=UTC) + timedelta(seconds=max(60, min(86400, ttl_seconds))))
+            .replace(microsecond=0)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         with self.lock:
             with self.db.session() as session:
                 session.add(

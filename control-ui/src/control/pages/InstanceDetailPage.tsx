@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Divider,
   Grid,
   Group,
@@ -14,10 +15,11 @@ import {
   Tabs,
   Text,
   Textarea,
+  TextInput,
 } from '@mantine/core'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconExternalLink, IconLock, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IconExternalLink, IconLock, IconRefresh, IconShieldLock, IconTrash } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -36,6 +38,7 @@ export default function InstanceDetailPage() {
   const [moveModalOpen, moveModal] = useDisclosure(false)
   const [deleteModalOpen, deleteModal] = useDisclosure(false)
   const [metadataModalOpen, metadataModal] = useDisclosure(false)
+  const [keycloakModalOpen, keycloakModal] = useDisclosure(false)
   const [syncReason, setSyncReason] = useState('')
   const [freezeReason, setFreezeReason] = useState('')
   const [moveReason, setMoveReason] = useState('Rebalance capacity')
@@ -43,6 +46,13 @@ export default function InstanceDetailPage() {
   const [metadataReason, setMetadataReason] = useState('Operator metadata update')
   const [metadataEnvironment, setMetadataEnvironment] = useState<'dev' | 'prod'>('prod')
   const [metadataLabels, setMetadataLabels] = useState('')
+  const [keycloakReason, setKeycloakReason] = useState('Enable Keycloak SSO for dev instance')
+  const [keycloakIssuerUrl, setKeycloakIssuerUrl] = useState('')
+  const [keycloakClientId, setKeycloakClientId] = useState('control-ui')
+  const [keycloakClientSecret, setKeycloakClientSecret] = useState('')
+  const [keycloakScopes, setKeycloakScopes] = useState('openid profile email')
+  const [keycloakForceProd, setKeycloakForceProd] = useState(false)
+  const [keycloakExportAdminKey, setKeycloakExportAdminKey] = useState(false)
   const [targetNodeId, setTargetNodeId] = useState<string | null>(null)
 
   const query = useQuery({
@@ -128,6 +138,25 @@ export default function InstanceDetailPage() {
     })
     notifications.show({ title: 'Metadata updated', message: `${instance.customer} updated.` })
     metadataModal.close()
+    await query.refetch()
+  }
+
+  const handleEnableKeycloak = async () => {
+    const result = await controlApi.enableInstanceKeycloak(instance.id, {
+      reason: keycloakReason || 'Enable Keycloak SSO',
+      force: keycloakForceProd,
+      issuerUrl: keycloakIssuerUrl.trim() || undefined,
+      clientId: keycloakClientId.trim() || undefined,
+      clientSecret: keycloakClientSecret.trim() || undefined,
+      scopes: keycloakScopes.trim() || undefined,
+      exportAdminKey: keycloakExportAdminKey,
+    })
+    notifications.show({ title: 'Keycloak wired', message: result.message })
+    if (result.adminKeyExported && result.adminKey) {
+      await navigator.clipboard.writeText(result.adminKey)
+      notifications.show({ title: 'Admin key copied', message: 'Copied to clipboard.' })
+    }
+    keycloakModal.close()
     await query.refetch()
   }
 
@@ -362,6 +391,19 @@ export default function InstanceDetailPage() {
                 <Button
                   variant="light"
                   size="xs"
+                  leftSection={<IconShieldLock size={16} />}
+                  color={instance.environment === 'dev' ? 'blue' : 'gray'}
+                  onClick={() => {
+                    setKeycloakForceProd(false)
+                    setKeycloakExportAdminKey(false)
+                    keycloakModal.open()
+                  }}
+                >
+                  Wire Keycloak SSO
+                </Button>
+                <Button
+                  variant="light"
+                  size="xs"
                   onClick={() => {
                     setMetadataEnvironment(instance.environment === 'dev' ? 'dev' : 'prod')
                     setMetadataLabels(
@@ -523,6 +565,60 @@ export default function InstanceDetailPage() {
             </Button>
             <Button onClick={handleUpdateMetadata} disabled={!metadataReason.trim()}>
               Save metadata
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={keycloakModalOpen} onClose={keycloakModal.close} title="Wire Keycloak SSO">
+        <Stack>
+          <Text size="sm" c="dimmed">
+            Configures tenant OIDC through the tenant admin API. Default policy is dev-only.
+          </Text>
+          <TextInput
+            label="Issuer URL (optional)"
+            placeholder="https://keycloak.baseliner.online/realms/baseliner-control"
+            value={keycloakIssuerUrl}
+            onChange={(event) => setKeycloakIssuerUrl(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Client ID"
+            value={keycloakClientId}
+            onChange={(event) => setKeycloakClientId(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Client secret (optional)"
+            value={keycloakClientSecret}
+            onChange={(event) => setKeycloakClientSecret(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Scopes"
+            value={keycloakScopes}
+            onChange={(event) => setKeycloakScopes(event.currentTarget.value)}
+          />
+          <Checkbox
+            label="Allow non-dev instance (force)"
+            checked={keycloakForceProd}
+            onChange={(event) => setKeycloakForceProd(event.currentTarget.checked)}
+            disabled={instance.environment === 'dev'}
+          />
+          <Checkbox
+            label="Export/copy admin key if server policy permits (unsafe)"
+            checked={keycloakExportAdminKey}
+            onChange={(event) => setKeycloakExportAdminKey(event.currentTarget.checked)}
+          />
+          <Textarea
+            label="Reason"
+            value={keycloakReason}
+            onChange={(event) => setKeycloakReason(event.currentTarget.value)}
+            required
+          />
+          <Group justify="flex-end">
+            <Button variant="light" onClick={keycloakModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleEnableKeycloak} disabled={!keycloakReason.trim()}>
+              Enable
             </Button>
           </Group>
         </Stack>

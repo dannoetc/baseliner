@@ -15,6 +15,7 @@ from baseliner_control_plane.main import (
     decommission_node,
     delete_instance,
     drain_node,
+    enable_instance_keycloak,
     get_instance_placement,
     get_instance_provisioning_job,
     get_node,
@@ -34,6 +35,7 @@ from baseliner_control_plane.main import (
 )
 from baseliner_control_plane.models import (
     DeleteInstancePayload,
+    EnableInstanceKeycloakPayload,
     EnvironmentSyncRequest,
     MoveInstancePayload,
     NodeActionPayload,
@@ -416,6 +418,68 @@ def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> N
     assert detail.id == retried.id
     steps = get_provisioning_job_steps(job_id=retried.id, state=cp_state)
     assert len(steps) >= 1
+
+
+def test_enable_instance_keycloak_dev_only(
+    cp_state: ControlPlaneState, cp_app, monkeypatch
+) -> None:
+    captured: list[tuple[str, str]] = []
+
+    def _fake_tenant_admin_request(
+        *, base_url: str, path: str, method: str, admin_key: str, body=None
+    ):
+        captured.append((method, path))
+        assert base_url.startswith("https://api-")
+        assert admin_key == "tenant-admin-key"
+        if method == "GET" and path == "/v1/admin/tenants":
+            return {"items": [{"id": "00000000-0000-0000-0000-000000000001"}]}
+        if method == "PUT" and path.startswith("/v1/admin/tenants/"):
+            assert isinstance(body, dict)
+            assert body.get("enabled") is True
+            assert body.get("client_id") == "control-ui"
+            return {"settings": {"enabled": True}}
+        raise AssertionError(f"unexpected request {method} {path}")
+
+    monkeypatch.setenv("CONTROL_K8S_BASELINER_ADMIN_KEY", "tenant-admin-key")
+    monkeypatch.setattr(cp_state, "_tenant_admin_request", _fake_tenant_admin_request)
+
+    dev_job = provision_instance(
+        payload=ProvisionInstancePayload(
+            slug="oidc-dev",
+            customer="OIDC Dev",
+            environment="dev",
+            region="us-east",
+            channel="stable",
+            preferredNodeId="node-001",
+            dryRun=True,
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert dev_job.instanceId is not None
+
+    result = enable_instance_keycloak(
+        instance_id=dev_job.instanceId,
+        payload=EnableInstanceKeycloakPayload(reason="enable sso"),
+        state=cp_state,
+    )
+    assert result.oidcEnabled is True
+    assert result.tenantId == "00000000-0000-0000-0000-000000000001"
+    assert captured[0] == ("GET", "/v1/admin/tenants")
+    assert captured[1][0] == "PUT"
+
+    detail = cp_state.get_instance(dev_job.instanceId)
+    assert detail.labels.get("auth.sso") == "keycloak"
+
+
+def test_enable_instance_keycloak_rejects_prod_without_force(cp_state: ControlPlaneState) -> None:
+    with pytest.raises(HTTPException) as exc:
+        enable_instance_keycloak(
+            instance_id="inst-001",
+            payload=EnableInstanceKeycloakPayload(reason="prod should fail"),
+            state=cp_state,
+        )
+    assert exc.value.status_code == 400
 
 
 def test_get_instance_provisioning_job(cp_state: ControlPlaneState, cp_app) -> None:
@@ -1181,7 +1245,9 @@ def test_environment_sync_targets_only_selected_environment(cp_state: ControlPla
         page=1,
         page_size=100,
     )
-    before_non_prod = {item.id: item.syncStatus for item in before_items if item.environment != "prod"}
+    before_non_prod = {
+        item.id: item.syncStatus for item in before_items if item.environment != "prod"
+    }
 
     result = trigger_environment_sync(
         payload=EnvironmentSyncRequest(
@@ -1253,7 +1319,9 @@ def test_environment_sync_skips_frozen_unless_included(cp_state: ControlPlaneSta
     assert target_after_include.syncStatus == "pending"
 
 
-def test_force_environment_sync_applies_latest_channel_revision(cp_state: ControlPlaneState) -> None:
+def test_force_environment_sync_applies_latest_channel_revision(
+    cp_state: ControlPlaneState,
+) -> None:
     items, _ = cp_state.get_instances(
         search=None,
         health=None,
@@ -1301,7 +1369,9 @@ def test_prod_environment_sync_includes_production_alias(cp_state: ControlPlaneS
     assert target_id in result.updatedInstanceIds
 
 
-def test_update_instance_metadata_updates_environment_and_labels(cp_state: ControlPlaneState) -> None:
+def test_update_instance_metadata_updates_environment_and_labels(
+    cp_state: ControlPlaneState,
+) -> None:
     items, _ = cp_state.get_instances(
         search=None,
         health=None,

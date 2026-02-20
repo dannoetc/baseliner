@@ -252,6 +252,34 @@ class UpdateInstanceMetadataPayload(BaseModel):
     labels: dict[str, str] | None = None
 
 
+class EnableInstanceKeycloakPayload(BaseModel):
+    reason: str = Field(min_length=1, max_length=512)
+    force: bool = False
+    issuerUrl: str | None = Field(default=None, min_length=8, max_length=512)
+    clientId: str | None = Field(default=None, min_length=2, max_length=256)
+    clientSecret: str | None = Field(default=None, min_length=1, max_length=512)
+    scopes: str | None = Field(default=None, min_length=1, max_length=512)
+    emailClaim: str | None = Field(default=None, min_length=1, max_length=128)
+    nameClaim: str | None = Field(default=None, min_length=1, max_length=128)
+    groupsClaim: str | None = Field(default=None, min_length=1, max_length=128)
+    allowedDomains: list[str] | None = None
+    requiredGroups: list[str] | None = None
+    roleMappings: dict[str, str] | None = None
+    exportAdminKey: bool = False
+
+
+class EnableInstanceKeycloakResult(BaseModel):
+    instanceId: str
+    slug: str
+    environment: str
+    tenantApiUrl: str
+    tenantId: str
+    oidcEnabled: bool
+    adminKeyExported: bool = False
+    adminKey: str | None = None
+    message: str
+
+
 class CreateRevisionPayload(BaseModel):
     channel: FeedChannel
     notes: str

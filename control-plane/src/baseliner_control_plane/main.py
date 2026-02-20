@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 
 from . import __version__
 from .auth import (
+    OIDC_STATE_COOKIE_NAME,
     attach_oidc_state_cookie,
     attach_session_cookie,
     authenticated,
@@ -13,11 +14,10 @@ from .auth import (
     clear_session_cookie,
     generate_nonce,
     generate_pkce_pair,
-    issue_session,
     issue_oidc_state,
+    issue_session,
     require_admin_key,
     verify_oidc_state,
-    OIDC_STATE_COOKIE_NAME,
 )
 from .config import Settings, load_settings
 from .data import ControlPlaneState
@@ -28,19 +28,21 @@ from .models import (
     ApiTokenInfo,
     AuthLoginPayload,
     AuthStatus,
-    CreateRevisionPayload,
     CreateNodeOnboardingTokenPayload,
+    CreateRevisionPayload,
     DashboardMetrics,
     DatabaseOverview,
     DeleteInstancePayload,
     DeleteInstanceResult,
+    EnableInstanceKeycloakPayload,
+    EnableInstanceKeycloakResult,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
-    InstanceDetail,
     InstanceDatabaseStats,
+    InstanceDetail,
     InstancePlacement,
     InviteUserPayload,
     MoveInstancePayload,
@@ -58,8 +60,8 @@ from .models import (
     ProvisionInstancePayload,
     ProvisionPreflightPayload,
     ProvisionPreflightResult,
-    RegisterNodePayload,
     RegisterNodeOnboardingPayload,
+    RegisterNodePayload,
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
@@ -69,8 +71,8 @@ from .models import (
     UpdateRolePayload,
     UserAccount,
 )
-from .provisioning import ProvisioningExecutor
 from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
+from .provisioning import ProvisioningExecutor
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -101,7 +103,7 @@ def _render_node_bootstrap_script(
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
-CONTROL_API_BASE_URL="{control_api_base_url.rstrip('/')}"
+CONTROL_API_BASE_URL="{control_api_base_url.rstrip("/")}"
 ONBOARDING_TOKEN="{onboarding_token}"
 REGION="{region}"
 MAX_INSTANCES="{max_instances}"
@@ -299,7 +301,9 @@ def auth_oidc_callback(
     if error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=error)
     if not code or not state:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback"
+        )
 
     cookie_state = request.cookies.get(OIDC_STATE_COOKIE_NAME)
     if not cookie_state or cookie_state != state:
@@ -616,6 +620,41 @@ def update_instance_metadata(
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/instances/{instance_id}/keycloak/enable",
+    dependencies=[Depends(require_admin_key)],
+    response_model=EnableInstanceKeycloakResult,
+)
+def enable_instance_keycloak(
+    instance_id: str,
+    payload: EnableInstanceKeycloakPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> EnableInstanceKeycloakResult:
+    try:
+        return state.enable_instance_keycloak(
+            instance_id=instance_id,
+            reason=payload.reason,
+            force=payload.force,
+            issuer_url=payload.issuerUrl,
+            client_id=payload.clientId,
+            client_secret=payload.clientSecret,
+            scopes=payload.scopes,
+            email_claim=payload.emailClaim,
+            name_claim=payload.nameClaim,
+            groups_claim=payload.groupsClaim,
+            allowed_domains=payload.allowedDomains,
+            required_groups=payload.requiredGroups,
+            role_mappings=payload.roleMappings,
+            export_admin_key=payload.exportAdminKey,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])
