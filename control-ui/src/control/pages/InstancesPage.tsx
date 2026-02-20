@@ -242,14 +242,14 @@ export default function InstancesPage() {
     notifications.show(
       result.targeted === 0
         ? {
-            color: 'yellow',
-            title: `${envSyncEnvironment.toUpperCase()} update matched no instances`,
-            message: 'No instances in this environment were targeted.',
-          }
+          color: 'yellow',
+          title: `${envSyncEnvironment.toUpperCase()} update matched no instances`,
+          message: 'No instances in this environment were targeted.',
+        }
         : {
-            title: `${envSyncEnvironment.toUpperCase()} update queued`,
-            message: `Updated ${result.updated}/${result.targeted} instances (${result.skippedFrozen} frozen skipped).`,
-          }
+          title: `${envSyncEnvironment.toUpperCase()} update queued`,
+          message: `Updated ${result.updated}/${result.targeted} instances (${result.skippedFrozen} frozen skipped).`,
+        }
     )
     envSyncModal.close()
     await query.refetch()
