@@ -200,6 +200,84 @@ class _SlowCaptureProvisionExecutor(_CaptureProvisionExecutor):
         )
 
 
+class _CancelableProvisionExecutor:
+    def __init__(self) -> None:
+        self.destroy_calls: list[dict[str, object]] = []
+
+    def provision(
+        self,
+        slug: str,
+        base_url: str,
+        dry_run: bool,
+        channel: str,
+        profile: str = "standard",
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+    ):
+        sleep(1.0)
+        return type(
+            "ProvisionResult",
+            (),
+            {
+                "ok": True,
+                "command": ["mock-provision", "--slug", slug],
+                "output": "provisioned",
+                "error": None,
+                "steps": [
+                    {
+                        "name": "prepare",
+                        "status": "ok",
+                        "message": "captured",
+                        "timestamp": datetime.now(tz=UTC)
+                        .replace(microsecond=0)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                ],
+                "database": None,
+            },
+        )()
+
+    def destroy(
+        self,
+        slug: str,
+        base_url: str,
+        keep_data: bool,
+        keep_database: bool = False,
+        keep_dns: bool = False,
+    ):
+        self.destroy_calls.append(
+            {
+                "slug": slug,
+                "base_url": base_url,
+                "keep_data": keep_data,
+                "keep_database": keep_database,
+                "keep_dns": keep_dns,
+            }
+        )
+        return type(
+            "DestroyResult",
+            (),
+            {
+                "ok": True,
+                "command": ["mock-destroy", "--slug", slug],
+                "output": "destroyed",
+                "error": None,
+                "steps": [
+                    {
+                        "name": "cleanup",
+                        "status": "ok",
+                        "message": "cleanup done",
+                        "timestamp": datetime.now(tz=UTC)
+                        .replace(microsecond=0)
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                    }
+                ],
+            },
+        )()
+
+
 def test_nodes_register_and_lifecycle(cp_state: ControlPlaneState) -> None:
     baseline = get_nodes(state=cp_state)
     assert len(baseline) >= 1
@@ -603,9 +681,7 @@ def test_delete_instance_raises_on_destroy_failure(cp_state: ControlPlaneState, 
         raise AssertionError("expected delete_instance to fail")
 
 
-def test_delete_instance_passes_keep_database_and_dns(
-    cp_state: ControlPlaneState, cp_app
-) -> None:
+def test_delete_instance_passes_keep_database_and_dns(cp_state: ControlPlaneState, cp_app) -> None:
     job = provision_instance(
         payload=ProvisionInstancePayload(
             slug="delete-flags",
@@ -796,6 +872,57 @@ def test_cancel_pending_provisioning_job(cp_state: ControlPlaneState, cp_app) ->
     canceled = cancel_provisioning_job(job_id=queued.id, state=cp_state)
     assert canceled.status == "failed"
     assert canceled.cancelRequested is True
+
+
+def test_cancel_running_provisioning_job_triggers_cleanup(
+    cp_state: ControlPlaneState, cp_app
+) -> None:
+    executor = _CancelableProvisionExecutor()
+    cp_state.provisioning = executor  # type: ignore[assignment]
+    cp_state.provision_async_enabled = True
+    cp_state.start_worker()
+    try:
+        queued = provision_instance(
+            payload=ProvisionInstancePayload(
+                slug="cancel-running",
+                customer="Cancel Running",
+                environment="prod",
+                region="us-east",
+                channel="stable",
+                profile="standard",
+                preferredNodeId="node-001",
+                idempotencyKey="idem-cancel-running-01",
+                dryRun=False,
+                approvalRef="APP-CANCEL-RUNNING",
+            ),
+            settings=cp_app.state.settings,
+            state=cp_state,
+        )
+        deadline = time() + 5
+        current = queued
+        while time() < deadline:
+            current = get_provisioning_job(job_id=queued.id, state=cp_state)
+            if current.status == "running":
+                break
+            sleep(0.1)
+        assert current.status == "running"
+
+        cancel_resp = cancel_provisioning_job(job_id=queued.id, state=cp_state)
+        assert cancel_resp.cancelRequested is True
+
+        while time() < deadline:
+            current = get_provisioning_job(job_id=queued.id, state=cp_state)
+            if current.status in {"failed", "succeeded"}:
+                break
+            sleep(0.1)
+        assert current.status == "failed"
+        assert current.error == "canceled by operator"
+        assert len(executor.destroy_calls) == 1
+        assert executor.destroy_calls[0]["keep_data"] is False
+        assert executor.destroy_calls[0]["keep_database"] is False
+        assert executor.destroy_calls[0]["keep_dns"] is False
+    finally:
+        cp_state.shutdown()
 
 
 def test_heartbeat_records_capacity_snapshot(cp_state: ControlPlaneState) -> None:

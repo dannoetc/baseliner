@@ -2012,9 +2012,7 @@ class ControlPlaneState:
                     ).first()
                     if existing is not None:
                         if existing.slug != slug:
-                            raise ValueError(
-                                "idempotencyKey already used for a different slug"
-                            )
+                            raise ValueError("idempotencyKey already used for a different slug")
                         return self._provisioning_job(existing)
                 job = CPProvisioningJob(
                     id=job_id,
@@ -2168,7 +2166,30 @@ class ControlPlaneState:
         attempt = 1
         last_error = ""
         provision_result = None
+
+        def _cancel_requested() -> bool:
+            with self.db.session() as session:
+                job = session.get(CPProvisioningJob, job_id)
+                return bool(job and job.cancel_requested)
+
         while attempt <= self.provision_retry_max_attempts:
+            if _cancel_requested():
+                with self.db.session() as session:
+                    job = session.get(CPProvisioningJob, job_id)
+                    if job is None:
+                        raise LookupError("provisioning job disappeared")
+                    step = {
+                        "name": "cancel",
+                        "status": "ok",
+                        "message": "canceled by operator",
+                        "timestamp": _now(),
+                    }
+                    job.status = "failed"
+                    job.finished_at = _now()
+                    job.error = "canceled by operator"
+                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                    self._persist_job_steps(session, job.id, [step])
+                    return self._provisioning_job(job)
             try:
                 provision_result = self.provisioning.provision(
                     slug=slug,
@@ -2204,7 +2225,12 @@ class ControlPlaneState:
                 if job is not None and job.status in {"pending", "running"}:
                     job.logs_json = [*job.logs_json, *self._format_steps([retry_step])]
                     self._persist_job_steps(session, job.id, [retry_step])
-            sleep(backoff_seconds)
+            elapsed = 0
+            while elapsed < backoff_seconds:
+                if _cancel_requested():
+                    break
+                sleep(1)
+                elapsed += 1
             attempt += 1
 
         if provision_result is None:
@@ -2240,120 +2266,142 @@ class ControlPlaneState:
                     "message": "canceled by operator",
                     "timestamp": _now(),
                 }
+                cleanup_logs: list[str] = []
+                if provision_result.ok and not dry_run:
+                    destroy_result = self.provisioning.destroy(
+                        slug=slug,
+                        base_url=tenant_url,
+                        keep_data=False,
+                        keep_database=False,
+                        keep_dns=False,
+                    )
+                    cleanup_output = [
+                        line for line in destroy_result.output.splitlines() if line.strip()
+                    ]
+                    cleanup_logs = [
+                        f"cleanup_executor: {' '.join(destroy_result.command)}",
+                        *self._format_steps(destroy_result.steps),
+                        *cleanup_output,
+                    ]
                 job.status = "failed"
                 job.finished_at = _now()
-                job.logs_json = [*job.logs_json, *logs, *self._format_steps([canceled_step])]
+                job.logs_json = [
+                    *job.logs_json,
+                    *logs,
+                    *cleanup_logs,
+                    *self._format_steps([canceled_step]),
+                ]
                 job.error = "canceled by operator"
                 self._persist_job_steps(session, job.id, [canceled_step])
                 return self._provisioning_job(job)
 
             if provision_result.ok:
-                    instance_id = f"inst-{uuid4().hex[:8]}"
-                    result_database = getattr(provision_result, "database", None)
-                    session.add(
-                        CPInstance(
-                            id=instance_id,
-                            slug=slug,
-                            customer=customer,
-                            environment=environment,
-                            region=region,
-                            health="healthy",
-                            last_heartbeat=_now(),
-                            channel=channel,
-                            last_revision="",
-                            sync_status="pending",
-                            frozen=False,
-                            tenant_url=tenant_url,
-                            metrics_json={
-                                "devices": 0,
-                                "policies": 0,
-                                "runs24h": 0,
-                                "failures24h": 0,
-                            },
-                            recent_events_json=[
-                                {
-                                    "id": str(uuid4()),
-                                    "message": "Provisioned instance",
-                                    "timestamp": _now(),
-                                    "type": "heartbeat",
-                                }
-                            ],
-                            feed_status_json={
-                                "lastCheckedAt": _now(),
-                                "lastAppliedRevision": "",
-                                "lastError": None,
-                            },
-                        )
+                instance_id = f"inst-{uuid4().hex[:8]}"
+                result_database = getattr(provision_result, "database", None)
+                session.add(
+                    CPInstance(
+                        id=instance_id,
+                        slug=slug,
+                        customer=customer,
+                        environment=environment,
+                        region=region,
+                        health="healthy",
+                        last_heartbeat=_now(),
+                        channel=channel,
+                        last_revision="",
+                        sync_status="pending",
+                        frozen=False,
+                        tenant_url=tenant_url,
+                        metrics_json={
+                            "devices": 0,
+                            "policies": 0,
+                            "runs24h": 0,
+                            "failures24h": 0,
+                        },
+                        recent_events_json=[
+                            {
+                                "id": str(uuid4()),
+                                "message": "Provisioned instance",
+                                "timestamp": _now(),
+                                "type": "heartbeat",
+                            }
+                        ],
+                        feed_status_json={
+                            "lastCheckedAt": _now(),
+                            "lastAppliedRevision": "",
+                            "lastError": None,
+                        },
                     )
-                    if result_database:
-                        session.add(
-                            CPInstanceDatabase(
-                                instance_id=instance_id,
-                                database_name=str(result_database.get("database_name", "")),
-                                database_user=str(result_database.get("database_user", "")),
-                                database_host=str(result_database.get("database_host", "")),
-                                database_port=(
-                                    int(result_database["database_port"])
-                                    if result_database.get("database_port") is not None
-                                    else None
-                                ),
-                                status="unknown",
-                                last_checked_at=None,
-                                last_error=None,
-                                size_bytes=None,
-                                num_backends=None,
-                                xact_commit=None,
-                                xact_rollback=None,
-                                blks_read=None,
-                                blks_hit=None,
-                                deadlocks=None,
-                                stats_reset=None,
-                            )
-                        )
+                )
+                if result_database:
                     session.add(
-                        CPInstancePlacement(
+                        CPInstanceDatabase(
                             instance_id=instance_id,
-                            node_id=job.node_id or "unknown",
-                            assigned_at=_now(),
-                            status="assigned",
+                            database_name=str(result_database.get("database_name", "")),
+                            database_user=str(result_database.get("database_user", "")),
+                            database_host=str(result_database.get("database_host", "")),
+                            database_port=(
+                                int(result_database["database_port"])
+                                if result_database.get("database_port") is not None
+                                else None
+                            ),
+                            status="unknown",
+                            last_checked_at=None,
+                            last_error=None,
+                            size_bytes=None,
+                            num_backends=None,
+                            xact_commit=None,
+                            xact_rollback=None,
+                            blks_read=None,
+                            blks_hit=None,
+                            deadlocks=None,
+                            stats_reset=None,
                         )
                     )
-                    node = session.get(CPNode, job.node_id or "")
-                    if node is not None:
-                        node.current_instances += 1
-                    session.add(
-                        CPAuditEvent(
-                            id=str(uuid4()),
-                            actor="operator@local",
-                            action="instance.provision",
-                            instance_id=instance_id,
-                            instance_name=customer,
-                            timestamp=_now(),
-                            metadata_json={
-                                "slug": slug,
-                                "node_id": job.node_id or "",
-                                "dry_run": str(dry_run).lower(),
-                            },
-                        )
+                session.add(
+                    CPInstancePlacement(
+                        instance_id=instance_id,
+                        node_id=job.node_id or "unknown",
+                        assigned_at=_now(),
+                        status="assigned",
                     )
-                    session.add(
-                        CPActivity(
-                            id=str(uuid4()),
-                            type="instance_sync",
-                            message=f"{customer} provisioned on {job.node_id}",
-                            timestamp=_now(),
-                            instance_id=instance_id,
-                            revision=None,
-                            channel=None,
-                        )
+                )
+                node = session.get(CPNode, job.node_id or "")
+                if node is not None:
+                    node.current_instances += 1
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor="operator@local",
+                        action="instance.provision",
+                        instance_id=instance_id,
+                        instance_name=customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "slug": slug,
+                            "node_id": job.node_id or "",
+                            "dry_run": str(dry_run).lower(),
+                        },
                     )
-                    job.status = "succeeded"
-                    job.instance_id = instance_id
-                    job.finished_at = _now()
-                    job.logs_json = [*job.logs_json, *logs]
-                    job.error = None
-                    self._persist_job_steps(session, job.id, provision_result.steps or [])
-                    return self._provisioning_job(job)
+                )
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="instance_sync",
+                        message=f"{customer} provisioned on {job.node_id}",
+                        timestamp=_now(),
+                        instance_id=instance_id,
+                        revision=None,
+                        channel=None,
+                    )
+                )
+                job.status = "succeeded"
+                job.instance_id = instance_id
+                job.finished_at = _now()
+                job.logs_json = [*job.logs_json, *logs]
+                job.error = None
+                self._persist_job_steps(session, job.id, provision_result.steps or [])
+                return self._provisioning_job(job)
 
             job.status = "failed"
             job.finished_at = _now()
@@ -2402,7 +2450,16 @@ class ControlPlaneState:
                 if job.status in {"failed", "succeeded"}:
                     return self._provisioning_job(job)
                 if job.status == "running":
-                    raise ValueError("cannot cancel a running job")
+                    step = {
+                        "name": "cancel",
+                        "status": "running",
+                        "message": "cancel requested by operator",
+                        "timestamp": _now(),
+                    }
+                    job.cancel_requested = True
+                    job.logs_json = [*job.logs_json, *self._format_steps([step])]
+                    self._persist_job_steps(session, job.id, [step])
+                    return self._provisioning_job(job)
                 step = {
                     "name": "cancel",
                     "status": "ok",
