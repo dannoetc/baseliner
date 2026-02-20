@@ -44,6 +44,7 @@ class Settings:
     control_tenant_admin_key: str
     control_tenant_api_timeout_seconds: int
     control_tenant_api_verify_tls: bool
+    control_tenant_api_origin: str
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -154,4 +155,5 @@ def load_settings() -> Settings:
         control_tenant_api_verify_tls=_as_bool(
             os.getenv("CONTROL_TENANT_API_VERIFY_TLS", "true"), default=True
         ),
+        control_tenant_api_origin=(os.getenv("CONTROL_TENANT_API_ORIGIN", "").strip()),
     )

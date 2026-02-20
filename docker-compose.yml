@@ -93,6 +93,11 @@ services:
       CONTROL_OIDC_REDIRECT_URI: ${CONTROL_OIDC_REDIRECT_URI:-https://baseliner.online/api/auth/callback}
       CONTROL_OIDC_SCOPES: ${CONTROL_OIDC_SCOPES:-openid profile email}
       CONTROL_OIDC_TIMEOUT_SECONDS: ${CONTROL_OIDC_TIMEOUT_SECONDS:-10}
+      CONTROL_ACTION_MODE: ${CONTROL_ACTION_MODE:-state}
+      CONTROL_TENANT_ADMIN_KEY: ${CONTROL_TENANT_ADMIN_KEY:-}
+      CONTROL_TENANT_API_TIMEOUT_SECONDS: ${CONTROL_TENANT_API_TIMEOUT_SECONDS:-10}
+      CONTROL_TENANT_API_VERIFY_TLS: ${CONTROL_TENANT_API_VERIFY_TLS:-true}
+      CONTROL_TENANT_API_ORIGIN: ${CONTROL_TENANT_API_ORIGIN:-}
       CONTROL_PROVISION_DRY_RUN_MODE: ${CONTROL_PROVISION_DRY_RUN_MODE:-simulate}
       CONTROL_PROVISION_ASYNC_ENABLED: ${CONTROL_PROVISION_ASYNC_ENABLED:-true}
       CONTROL_PROVISION_RUNNING_TIMEOUT_SECONDS: ${CONTROL_PROVISION_RUNNING_TIMEOUT_SECONDS:-1800}
@@ -212,9 +217,13 @@ services:
       KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
       OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
       KC_HTTP_ENABLED: "true"
+    volumes:
+      - baseliner_keycloak:/opt/keycloak/data
+      - ./deploy/keycloak/themes:/opt/keycloak/themes:ro
     command: [ "start-dev" ]
     ports: []
 
 volumes:
   baseliner_pg:
   baseliner_redis:
+  baseliner_keycloak:

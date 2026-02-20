@@ -255,6 +255,7 @@ def create_app() -> FastAPI:
         control_tenant_admin_key=app.state.settings.control_tenant_admin_key,
         control_tenant_api_timeout_seconds=app.state.settings.control_tenant_api_timeout_seconds,
         control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
+        control_tenant_api_origin=app.state.settings.control_tenant_api_origin,
     )
     app.state.cp_state.provisioning.startup_preflight()
 

@@ -128,6 +128,7 @@ class ControlPlaneState:
     control_tenant_admin_key: str = ""
     control_tenant_api_timeout_seconds: int = 10
     control_tenant_api_verify_tls: bool = True
+    control_tenant_api_origin: str = ""
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -159,6 +160,7 @@ class ControlPlaneState:
         control_tenant_admin_key: str = "",
         control_tenant_api_timeout_seconds: int = 10,
         control_tenant_api_verify_tls: bool = True,
+        control_tenant_api_origin: str = "",
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -180,6 +182,7 @@ class ControlPlaneState:
             control_tenant_admin_key=control_tenant_admin_key.strip(),
             control_tenant_api_timeout_seconds=max(1, control_tenant_api_timeout_seconds),
             control_tenant_api_verify_tls=control_tenant_api_verify_tls,
+            control_tenant_api_origin=control_tenant_api_origin.strip().rstrip("/"),
         )
         if seed_fixtures:
             state.seed_if_empty()
@@ -1652,6 +1655,7 @@ class ControlPlaneState:
         method: str,
         admin_key: str,
         tenant_id: str | None = None,
+        host_header: str | None = None,
         body: dict[str, object] | None = None,
     ) -> dict[str, object]:
         payload_bytes: bytes | None = None
@@ -1664,6 +1668,8 @@ class ControlPlaneState:
         }
         if tenant_id:
             headers["X-Tenant-ID"] = tenant_id
+        if host_header:
+            headers["Host"] = host_header
         request = Request(
             url=f"{base_url}{path}",
             method=method,
@@ -1698,6 +1704,8 @@ class ControlPlaneState:
         return parsed
 
     def _tenant_api_base_url_for_instance(self, instance: CPInstance) -> str:
+        if self.control_tenant_api_origin:
+            return self.control_tenant_api_origin
         api_host_prefix = (self.provisioning.api_host_prefix or "api").strip() or "api"
         tenant_api_host = self._tenant_api_host_for_instance(
             slug=instance.slug,
@@ -1711,6 +1719,11 @@ class ControlPlaneState:
         if not admin_key:
             raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
         tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
         tenant_id = (row.labels_json or {}).get("tenant.id")
         try_paths = ("/v1", "/api/v1")
         last_error: RuntimeError | None = None
@@ -1722,6 +1735,7 @@ class ControlPlaneState:
                     method="POST",
                     admin_key=admin_key,
                     tenant_id=tenant_id,
+                    host_header=target_host if self.control_tenant_api_origin else None,
                 )
                 revision = response.get("feed_revision")
                 if isinstance(revision, str) and revision.strip():
@@ -1738,6 +1752,11 @@ class ControlPlaneState:
         if not admin_key:
             raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
         tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
         tenant_id = (row.labels_json or {}).get("tenant.id")
         try_paths = ("/v1", "/api/v1")
         last_error: RuntimeError | None = None
@@ -1749,6 +1768,7 @@ class ControlPlaneState:
                     method="POST",
                     admin_key=admin_key,
                     tenant_id=tenant_id,
+                    host_header=target_host if self.control_tenant_api_origin else None,
                     body={"frozen": frozen},
                 )
                 return
