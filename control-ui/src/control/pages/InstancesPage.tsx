@@ -2,6 +2,7 @@ import {
   Anchor,
   Button,
   Card,
+  Checkbox,
   Group,
   Menu,
   Modal,
@@ -59,6 +60,9 @@ export default function InstancesPage() {
   const [syncTarget, setSyncTarget] = useState<InstanceSummary | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<InstanceSummary | null>(null)
   const [deleteReason, setDeleteReason] = useState('')
+  const [deleteKeepData, setDeleteKeepData] = useState(false)
+  const [deleteKeepDatabase, setDeleteKeepDatabase] = useState(false)
+  const [deleteKeepDns, setDeleteKeepDns] = useState(false)
 
   const query = useQuery({
     queryKey: ['control', 'instances', search, health, syncStatus, channel, region, page, quickFilter],
@@ -118,13 +122,20 @@ export default function InstancesPage() {
 
   const handleDelete = async () => {
     if (!deleteTarget) return
-    await controlApi.deleteInstance(deleteTarget.id, deleteReason || 'Operator deprovision request')
+    await controlApi.deleteInstance(deleteTarget.id, deleteReason || 'Operator deprovision request', {
+      keepData: deleteKeepData,
+      keepDatabase: deleteKeepDatabase,
+      keepDns: deleteKeepDns,
+    })
     notifications.show({
       title: 'Instance deprovisioned',
       message: `${deleteTarget.customer} deleted.`,
     })
     setDeleteTarget(null)
     setDeleteReason('')
+    setDeleteKeepData(false)
+    setDeleteKeepDatabase(false)
+    setDeleteKeepDns(false)
     await query.refetch()
   }
 
@@ -307,7 +318,12 @@ export default function InstancesPage() {
                           <Menu.Item
                             color="red"
                             leftSection={<IconTrash size={16} />}
-                            onClick={() => setDeleteTarget(instance)}
+                            onClick={() => {
+                              setDeleteTarget(instance)
+                              setDeleteKeepData(false)
+                              setDeleteKeepDatabase(false)
+                              setDeleteKeepDns(false)
+                            }}
                           >
                             Deprovision
                           </Menu.Item>
@@ -393,6 +409,25 @@ export default function InstancesPage() {
               {deleteTarget?.customer}
             </Text>
             .
+          </Text>
+          <Checkbox
+            label="Keep tenant data volume/resources when possible (keepData)"
+            checked={deleteKeepData}
+            onChange={(event) => setDeleteKeepData(event.currentTarget.checked)}
+          />
+          <Checkbox
+            label="Keep tenant database and role (keepDatabase)"
+            checked={deleteKeepDatabase}
+            onChange={(event) => setDeleteKeepDatabase(event.currentTarget.checked)}
+          />
+          <Checkbox
+            label="Keep DNS record(s) (keepDns)"
+            checked={deleteKeepDns}
+            onChange={(event) => setDeleteKeepDns(event.currentTarget.checked)}
+          />
+          <Text size="xs" c="dimmed">
+            Default deprovision removes deployment, database, and DNS metadata tracked by the control
+            plane. Enable keep options only for emergency/manual cleanup workflows.
           </Text>
           <Textarea
             label="Reason"

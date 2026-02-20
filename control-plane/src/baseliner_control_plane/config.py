@@ -23,6 +23,11 @@ class Settings:
     provision_reaper_interval_seconds: int
     provision_retry_max_attempts: int
     provision_retry_backoff_seconds: int
+    bootstrap_node_auto_register: bool
+    bootstrap_node_name: str
+    bootstrap_node_address: str
+    bootstrap_node_region: str
+    bootstrap_node_max_instances: int
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -66,5 +71,19 @@ def load_settings() -> Settings:
         ),
         provision_retry_backoff_seconds=max(
             1, int(os.getenv("CONTROL_PROVISION_RETRY_BACKOFF_SECONDS", "2") or "2")
+        ),
+        bootstrap_node_auto_register=_as_bool(
+            os.getenv("CONTROL_BOOTSTRAP_NODE_AUTO_REGISTER", "true")
+        ),
+        bootstrap_node_name=(os.getenv("CONTROL_BOOTSTRAP_NODE_NAME", "k3s-localhost").strip()),
+        bootstrap_node_address=(
+            os.getenv("CONTROL_BOOTSTRAP_NODE_ADDRESS", "127.0.0.1").strip()
+        ),
+        bootstrap_node_region=(
+            os.getenv("CONTROL_BOOTSTRAP_NODE_REGION", os.getenv("CONTROL_REGION", "us-east-1"))
+            .strip()
+        ),
+        bootstrap_node_max_instances=max(
+            1, int(os.getenv("CONTROL_BOOTSTRAP_NODE_MAX_INSTANCES", "200") or "200")
         ),
     )

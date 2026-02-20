@@ -74,7 +74,13 @@ def create_app() -> FastAPI:
         provision_reaper_interval_seconds=app.state.settings.provision_reaper_interval_seconds,
         provision_retry_max_attempts=app.state.settings.provision_retry_max_attempts,
         provision_retry_backoff_seconds=app.state.settings.provision_retry_backoff_seconds,
+        bootstrap_node_auto_register=app.state.settings.bootstrap_node_auto_register,
+        bootstrap_node_name=app.state.settings.bootstrap_node_name,
+        bootstrap_node_address=app.state.settings.bootstrap_node_address,
+        bootstrap_node_region=app.state.settings.bootstrap_node_region,
+        bootstrap_node_max_instances=app.state.settings.bootstrap_node_max_instances,
     )
+    app.state.cp_state.provisioning.startup_preflight()
 
     app.add_middleware(
         CORSMiddleware,

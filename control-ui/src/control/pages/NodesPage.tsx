@@ -29,6 +29,17 @@ function statusColor(status: string) {
   return 'red'
 }
 
+function stepColor(name: string, status: 'running' | 'ok' | 'error') {
+  const normalized = name.toLowerCase()
+  if (normalized.includes('cancel')) return status === 'error' ? 'red' : 'orange'
+  if (normalized.includes('cleanup') || normalized.includes('destroy')) {
+    return status === 'error' ? 'red' : 'teal'
+  }
+  if (status === 'ok') return 'green'
+  if (status === 'error') return 'red'
+  return 'blue'
+}
+
 export default function NodesPage() {
   const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
@@ -49,6 +60,7 @@ export default function NodesPage() {
   const [apiImageOverride, setApiImageOverride] = useState('')
   const [uiImageOverride, setUiImageOverride] = useState('')
   const [approvalRef, setApprovalRef] = useState('')
+  const [idempotencyKey, setIdempotencyKey] = useState('')
   const [preferredNodeId, setPreferredNodeId] = useState<string | null>(null)
   const [dryRun, setDryRun] = useState(true)
   const [liveConfirmSlug, setLiveConfirmSlug] = useState('')
@@ -140,6 +152,13 @@ export default function NodesPage() {
     await refresh()
   }
 
+  const handleCancel = async (jobId: string) => {
+    await controlApi.cancelProvisioningJob(jobId)
+    notifications.show({ title: 'Cancel requested', message: jobId })
+    setSelectedJobId(jobId)
+    await refresh()
+  }
+
   const handleProvision = async () => {
     if (!dryRun && liveConfirmSlug.trim() !== slug.trim()) {
       notifications.show({
@@ -159,6 +178,7 @@ export default function NodesPage() {
       apiImageOverride: apiImageOverride.trim() || undefined,
       uiImageOverride: uiImageOverride.trim() || undefined,
       approvalRef: approvalRef.trim() || undefined,
+      idempotencyKey: idempotencyKey.trim() || undefined,
       preferredNodeId: preferredNodeId ?? undefined,
       dryRun,
     })
@@ -176,6 +196,7 @@ export default function NodesPage() {
     setApiImageOverride('')
     setUiImageOverride('')
     setApprovalRef('')
+    setIdempotencyKey('')
     setPreferredNodeId(null)
     setDryRun(true)
     setLiveConfirmSlug('')
@@ -339,6 +360,7 @@ export default function NodesPage() {
                 <Table.Th>Slug</Table.Th>
                 <Table.Th>Status</Table.Th>
                 <Table.Th>Profile</Table.Th>
+                <Table.Th>Idempotency</Table.Th>
                 <Table.Th>Node</Table.Th>
                 <Table.Th>Instance</Table.Th>
                 <Table.Th>Created</Table.Th>
@@ -354,8 +376,18 @@ export default function NodesPage() {
                     <Badge color={job.status === 'succeeded' ? 'green' : job.status === 'failed' ? 'red' : 'blue'}>
                       {job.status}
                     </Badge>
+                    {job.cancelRequested ? (
+                      <Text size="xs" c="orange" mt={2}>
+                        cancel requested
+                      </Text>
+                    ) : null}
                   </Table.Td>
                   <Table.Td>{job.profile}</Table.Td>
+                  <Table.Td>
+                    <Text size="xs" c="dimmed">
+                      {job.idempotencyKey || '-'}
+                    </Text>
+                  </Table.Td>
                   <Table.Td>{job.nodeId ?? '-'}</Table.Td>
                   <Table.Td>{job.instanceId ?? '-'}</Table.Td>
                   <Table.Td>{new Date(job.createdAt).toLocaleString()}</Table.Td>
@@ -366,6 +398,15 @@ export default function NodesPage() {
                       </Button>
                       <Button size="xs" variant="light" disabled={job.status !== 'failed'} onClick={() => handleRetry(job.id)}>
                         Retry
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        color="orange"
+                        disabled={job.status !== 'pending' && job.status !== 'running'}
+                        onClick={() => handleCancel(job.id)}
+                      >
+                        Cancel
                       </Button>
                     </Group>
                   </Table.Td>
@@ -397,7 +438,7 @@ export default function NodesPage() {
                   <Group gap={8}>
                     <Badge
                       size="xs"
-                      color={step.status === 'ok' ? 'green' : step.status === 'error' ? 'red' : 'blue'}
+                      color={stepColor(step.name, step.status)}
                     >
                       {step.status}
                     </Badge>
@@ -511,6 +552,13 @@ export default function NodesPage() {
             placeholder="ghcr.io/dannoetc/baseliner-ui:tenant-v2"
             value={uiImageOverride}
             onChange={(event) => setUiImageOverride(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Idempotency key (optional)"
+            placeholder="provision-tenant-0001"
+            value={idempotencyKey}
+            onChange={(event) => setIdempotencyKey(event.currentTarget.value)}
+            description="Reuse the same key to safely replay the same request without creating duplicate jobs."
           />
           <Select
             label="Preferred node"

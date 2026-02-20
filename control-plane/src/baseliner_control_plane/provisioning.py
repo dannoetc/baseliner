@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from re import sub
-from subprocess import CompletedProcess, run
+from subprocess import CompletedProcess, TimeoutExpired, run
 from tempfile import NamedTemporaryFile
 from time import sleep
 from typing import TypedDict, cast
@@ -132,6 +132,7 @@ class ProvisioningExecutor:
     verify_endpoints: bool
     verify_endpoint_retries: int
     verify_endpoint_delay_seconds: int
+    command_timeout_seconds: int
     database_admin_url: str | None
     database_provision_enabled: bool
     database_rollback_on_failure: bool
@@ -191,6 +192,9 @@ class ProvisioningExecutor:
             verify_endpoint_delay_seconds=max(
                 1, int(os.getenv("CONTROL_K8S_VERIFY_ENDPOINT_DELAY_SECONDS", "5") or "5")
             ),
+            command_timeout_seconds=max(
+                10, int(os.getenv("CONTROL_K8S_COMMAND_TIMEOUT_SECONDS", "300") or "300")
+            ),
             database_admin_url=(
                 os.getenv("CONTROL_K8S_DATABASE_ADMIN_URL")
                 or os.getenv("CONTROL_DATABASE_URL")
@@ -220,6 +224,68 @@ class ProvisioningExecutor:
             .isoformat()
             .replace("+00:00", "Z"),
         }
+
+    def startup_preflight(self) -> None:
+        if self.backend != "kubernetes":
+            return
+
+        env = os.environ.copy()
+        temp_kubeconfig_path: str | None = None
+        try:
+            if self.kubeconfig:
+                kubeconfig_path = Path(self.kubeconfig)
+                if not kubeconfig_path.exists():
+                    raise RuntimeError(
+                        f"CONTROL_K8S_KUBECONFIG points to missing file: {self.kubeconfig}"
+                    )
+                if self.api_server:
+                    temp_kubeconfig_path = self._rewrite_kubeconfig_server(
+                        kubeconfig_path=self.kubeconfig, api_server=self.api_server
+                    )
+                    env["KUBECONFIG"] = temp_kubeconfig_path
+                else:
+                    env["KUBECONFIG"] = self.kubeconfig
+
+            kubectl_cmd = [self.kubectl_path, "version", "--client=true"]
+            kubectl_check = run(
+                kubectl_cmd,
+                cwd=str(self.workdir),
+                text=True,
+                capture_output=True,
+                check=False,
+                env=env,
+                timeout=self.command_timeout_seconds,
+            )
+            if kubectl_check.returncode != 0:
+                error_blob = (kubectl_check.stderr or "").strip() or (
+                    kubectl_check.stdout or ""
+                ).strip()
+                raise RuntimeError(
+                    "kubectl preflight failed: "
+                    f"{error_blob or f'exit code {kubectl_check.returncode}'}"
+                )
+
+            if self.database_provision_enabled:
+                if not self.database_admin_url:
+                    raise RuntimeError(
+                        "CONTROL_K8S_DATABASE_ADMIN_URL is required when "
+                        "CONTROL_K8S_DATABASE_PROVISION=true"
+                    )
+                admin_dsn = self._normalize_postgres_dsn(self.database_admin_url)
+                with psycopg.connect(
+                    admin_dsn, connect_timeout=self.database_connect_timeout_seconds
+                ) as conn:
+                    with conn.cursor() as cur:
+                        cur.execute("SELECT 1")
+        except TimeoutExpired as exc:
+            raise RuntimeError(
+                f"kubernetes preflight timed out after {self.command_timeout_seconds}s"
+            ) from exc
+        except psycopg.Error as exc:
+            raise RuntimeError(f"database admin preflight failed: {exc}") from exc
+        finally:
+            if temp_kubeconfig_path:
+                Path(temp_kubeconfig_path).unlink(missing_ok=True)
 
     def provision(
         self,
@@ -559,6 +625,7 @@ class ProvisioningExecutor:
                 check=False,
                 input=rendered,
                 env=env,
+                timeout=self.command_timeout_seconds,
             )
             output = (proc.stdout or "").strip()
             if proc.returncode == 0:
@@ -623,6 +690,29 @@ class ProvisioningExecutor:
                 steps=steps,
                 database=database_target,
             )
+        except TimeoutExpired:
+            steps.append(
+                self._step(
+                    "apply",
+                    "error",
+                    f"kubernetes apply timed out after {self.command_timeout_seconds}s",
+                )
+            )
+            if self.database_rollback_on_failure and created_database:
+                rollback = self._rollback_postgres_database(
+                    tenant_database_url=database_url,
+                    database_target=database_target,
+                    drop_role=created_role,
+                )
+                steps.extend(rollback["steps"])
+            return ProvisionResult(
+                ok=False,
+                command=cmd,
+                output="",
+                error=f"kubernetes apply timed out after {self.command_timeout_seconds}s",
+                steps=steps,
+                database=database_target,
+            )
         finally:
             if temp_kubeconfig_path:
                 Path(temp_kubeconfig_path).unlink(missing_ok=True)
@@ -656,6 +746,7 @@ class ProvisioningExecutor:
             capture_output=True,
             check=False,
             env=env,
+            timeout=self.command_timeout_seconds,
         )
         if api_rollout.stdout.strip():
             output_lines.append(api_rollout.stdout.strip())
@@ -694,6 +785,7 @@ class ProvisioningExecutor:
             capture_output=True,
             check=False,
             env=env,
+            timeout=self.command_timeout_seconds,
         )
         if ui_rollout.stdout.strip():
             output_lines.append(ui_rollout.stdout.strip())
@@ -850,6 +942,22 @@ class ProvisioningExecutor:
                 capture_output=True,
                 check=False,
                 env=env,
+                timeout=self.command_timeout_seconds,
+            )
+        except TimeoutExpired:
+            steps.append(
+                self._step(
+                    "delete",
+                    "error",
+                    f"kubernetes delete timed out after {self.command_timeout_seconds}s",
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=cmd,
+                output="",
+                error=f"kubernetes delete timed out after {self.command_timeout_seconds}s",
+                steps=steps,
             )
         finally:
             if temp_kubeconfig_path:

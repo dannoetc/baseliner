@@ -32,6 +32,11 @@ def cp_app(tmp_path: Path):
         provision_reaper_interval_seconds=10,
         provision_retry_max_attempts=3,
         provision_retry_backoff_seconds=2,
+        bootstrap_node_auto_register=False,
+        bootstrap_node_name="k3s-localhost",
+        bootstrap_node_address="127.0.0.1",
+        bootstrap_node_region="us-east-1",
+        bootstrap_node_max_instances=200,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -47,6 +52,11 @@ def cp_app(tmp_path: Path):
         provision_reaper_interval_seconds=app.state.settings.provision_reaper_interval_seconds,
         provision_retry_max_attempts=app.state.settings.provision_retry_max_attempts,
         provision_retry_backoff_seconds=app.state.settings.provision_retry_backoff_seconds,
+        bootstrap_node_auto_register=app.state.settings.bootstrap_node_auto_register,
+        bootstrap_node_name=app.state.settings.bootstrap_node_name,
+        bootstrap_node_address=app.state.settings.bootstrap_node_address,
+        bootstrap_node_region=app.state.settings.bootstrap_node_region,
+        bootstrap_node_max_instances=app.state.settings.bootstrap_node_max_instances,
     )
     return app
 

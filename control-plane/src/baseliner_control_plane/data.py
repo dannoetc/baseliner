@@ -106,6 +106,11 @@ class ControlPlaneState:
     provision_reaper_interval_seconds: int = 10
     provision_retry_max_attempts: int = 3
     provision_retry_backoff_seconds: int = 2
+    bootstrap_node_auto_register: bool = True
+    bootstrap_node_name: str = "k3s-localhost"
+    bootstrap_node_address: str = "127.0.0.1"
+    bootstrap_node_region: str = "us-east-1"
+    bootstrap_node_max_instances: int = 200
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -128,6 +133,11 @@ class ControlPlaneState:
         provision_reaper_interval_seconds: int = 10,
         provision_retry_max_attempts: int = 3,
         provision_retry_backoff_seconds: int = 2,
+        bootstrap_node_auto_register: bool = True,
+        bootstrap_node_name: str = "k3s-localhost",
+        bootstrap_node_address: str = "127.0.0.1",
+        bootstrap_node_region: str = "us-east-1",
+        bootstrap_node_max_instances: int = 200,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -140,12 +150,79 @@ class ControlPlaneState:
             provision_reaper_interval_seconds=max(1, provision_reaper_interval_seconds),
             provision_retry_max_attempts=max(1, provision_retry_max_attempts),
             provision_retry_backoff_seconds=max(1, provision_retry_backoff_seconds),
+            bootstrap_node_auto_register=bootstrap_node_auto_register,
+            bootstrap_node_name=bootstrap_node_name.strip() or "k3s-localhost",
+            bootstrap_node_address=bootstrap_node_address.strip() or "127.0.0.1",
+            bootstrap_node_region=bootstrap_node_region.strip() or "us-east-1",
+            bootstrap_node_max_instances=max(1, bootstrap_node_max_instances),
         )
         if seed_fixtures:
             state.seed_if_empty()
+        if state.bootstrap_node_auto_register:
+            state.ensure_bootstrap_node()
         if state.provision_async_enabled:
             state.start_worker()
         return state
+
+    def _ensure_bootstrap_node(self, session, region_hint: str | None = None) -> CPNode:
+        target_region = (region_hint or self.bootstrap_node_region).strip() or self.bootstrap_node_region
+        existing = session.scalars(
+            select(CPNode).where(
+                (CPNode.name == self.bootstrap_node_name)
+                | (CPNode.address == self.bootstrap_node_address)
+            )
+        ).first()
+        if existing is None:
+            node = CPNode(
+                id=f"node-{uuid4().hex[:8]}",
+                name=self.bootstrap_node_name,
+                address=self.bootstrap_node_address,
+                region=target_region,
+                status="active",
+                max_instances=self.bootstrap_node_max_instances,
+                current_instances=0,
+                last_heartbeat=_now(),
+                labels_json={"role": "bootstrap", "provider": "local"},
+            )
+            session.add(node)
+            session.add(
+                CPNodeEvent(
+                    id=str(uuid4()),
+                    node_id=node.id,
+                    action="register",
+                    reason="auto-registered bootstrap node",
+                    timestamp=_now(),
+                    metadata_json={"address": self.bootstrap_node_address},
+                )
+            )
+            return node
+
+        if existing.status != "active":
+            existing.status = "active"
+            session.add(
+                CPNodeEvent(
+                    id=str(uuid4()),
+                    node_id=existing.id,
+                    action="active",
+                    reason="auto-reactivated bootstrap node",
+                    timestamp=_now(),
+                    metadata_json=None,
+                )
+            )
+        existing.last_heartbeat = _now()
+        existing.region = target_region
+        existing.max_instances = max(existing.current_instances + 1, self.bootstrap_node_max_instances)
+        labels = dict(existing.labels_json or {})
+        labels.setdefault("role", "bootstrap")
+        labels.setdefault("provider", "local")
+        existing.labels_json = labels
+        return existing
+
+    def ensure_bootstrap_node(self, region_hint: str | None = None) -> NodeDetail:
+        with self.lock:
+            with self.db.session() as session:
+                node = self._ensure_bootstrap_node(session, region_hint=region_hint)
+                return self._node_detail(session, node)
 
     def start_worker(self) -> None:
         if self._worker_running:
@@ -1827,6 +1904,8 @@ class ControlPlaneState:
         self, region: str, preferred_node_id: str | None = None
     ) -> ProvisionPreflightResult:
         with self.db.session() as session:
+            if self.bootstrap_node_auto_register:
+                self._ensure_bootstrap_node(session, region_hint=region)
             self._refresh_stale_node_statuses(session)
             rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
             selected = self._pick_node(
@@ -2094,6 +2173,8 @@ class ControlPlaneState:
                 )
 
                 self._refresh_stale_node_statuses(session)
+                if self.bootstrap_node_auto_register:
+                    self._ensure_bootstrap_node(session, region_hint=region)
                 existing = session.scalars(
                     select(CPInstance).where(CPInstance.slug == slug)
                 ).first()

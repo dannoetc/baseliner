@@ -221,6 +221,8 @@ export type ProvisioningJob = {
   instanceId?: string | null
   tenantUrl?: string | null
   dryRun: boolean
+  idempotencyKey?: string | null
+  cancelRequested?: boolean
   logs: string[]
   error?: string | null
 }
@@ -783,7 +785,15 @@ export const controlApi = {
     }
   },
 
-  async deleteInstance(instanceId: string, reason: string, keepData = false): Promise<void> {
+  async deleteInstance(
+    instanceId: string,
+    reason: string,
+    options?: {
+      keepData?: boolean
+      keepDatabase?: boolean
+      keepDns?: boolean
+    }
+  ): Promise<void> {
     if (!CONTROL_API_ENABLED) {
       const idx = mockInstances.findIndex((item) => item.id === instanceId)
       if (idx >= 0) mockInstances.splice(idx, 1)
@@ -793,7 +803,12 @@ export const controlApi = {
     try {
       await requestJson(`/instances/${instanceId}`, {
         method: 'DELETE',
-        body: JSON.stringify({ reason, keepData }),
+        body: JSON.stringify({
+          reason,
+          keepData: Boolean(options?.keepData),
+          keepDatabase: Boolean(options?.keepDatabase),
+          keepDns: Boolean(options?.keepDns),
+        }),
       })
     } catch (error) {
       notifyError(error, 'Unable to deprovision instance')
@@ -956,6 +971,7 @@ export const controlApi = {
     apiImageOverride?: string
     uiImageOverride?: string
     approvalRef?: string
+    idempotencyKey?: string
     preferredNodeId?: string
     dryRun?: boolean
   }): Promise<ProvisioningJob> {
@@ -974,6 +990,8 @@ export const controlApi = {
         instanceId,
         tenantUrl: `https://${payload.slug}.baseliner.online`,
         dryRun: Boolean(payload.dryRun),
+        idempotencyKey: payload.idempotencyKey?.trim() || null,
+        cancelRequested: false,
         logs: ['mock provisioning complete'],
       }
       mockProvisioningJobs.unshift(job)
@@ -1014,6 +1032,7 @@ export const controlApi = {
         apiImageOverride: payload.apiImageOverride?.trim() || undefined,
         uiImageOverride: payload.uiImageOverride?.trim() || undefined,
         approvalRef: payload.approvalRef?.trim() || undefined,
+        idempotencyKey: payload.idempotencyKey?.trim() || undefined,
         dryRun: payload.dryRun ?? false,
       }),
     })
@@ -1078,6 +1097,18 @@ export const controlApi = {
       return mockProvisioningJobs.find((item) => item.id === jobId) ?? mockProvisioningJobs[0]
     }
     return requestJson(`/provisioning/jobs/${jobId}/retry`, { method: 'POST' })
+  },
+
+  async cancelProvisioningJob(jobId: string): Promise<ProvisioningJob> {
+    if (!CONTROL_API_ENABLED) {
+      const current = mockProvisioningJobs.find((item) => item.id === jobId)
+      if (!current) throw new Error('Provisioning job not found')
+      current.status = 'failed'
+      current.cancelRequested = true
+      current.error = 'canceled by operator'
+      return current
+    }
+    return requestJson(`/provisioning/jobs/${jobId}/cancel`, { method: 'POST' })
   },
 
   async getProvisioningReaperStatus(): Promise<ProvisioningReaperStatus> {
