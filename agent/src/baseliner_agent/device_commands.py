@@ -324,7 +324,9 @@ def process_device_commands_once(
             if not isinstance(script_sha256, str) or not script_sha256.strip():
                 raise RuntimeError("script_sha256 is required for run_library_script")
             expected_sha256 = script_sha256.strip().lower()
-            if len(expected_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_sha256):
+            if len(expected_sha256) != 64 or any(
+                c not in "0123456789abcdef" for c in expected_sha256
+            ):
                 raise RuntimeError("script_sha256 must be a 64-character lowercase hex digest")
 
             script_version_id = (
