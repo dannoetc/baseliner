@@ -66,6 +66,7 @@ function NavEntry({
       to={item.to}
       onClick={onNavigate}
       aria-label={item.label}
+      aria-current={active ? 'page' : undefined}
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -76,8 +77,20 @@ function NavEntry({
         paddingInline: rem(12),
         borderRadius: rem(10),
         background: active ? 'rgba(255,255,255,0.16)' : 'transparent',
-        color: active ? '#ffffff' : 'rgba(255,255,255,0.86)',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.26)' : 'transparent'}`,
+        color: active ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.72)',
+        border: `1px solid ${active ? 'rgba(255,255,255,0.20)' : 'transparent'}`,
+        transition: 'background 150ms ease, border-color 150ms ease',
+      }}
+      styles={{
+        root: {
+          '&:hover': {
+            background: active ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)',
+          },
+          '&:focus-visible': {
+            outline: '2px solid rgba(140,145,119,0.60)',
+            outlineOffset: '2px',
+          },
+        },
       }}
     >
       <Icon size={compact ? 20 : 17} stroke={2} />
@@ -117,21 +130,26 @@ export default function ControlShell() {
       navbar={{ width: navWidth, breakpoint: 'md', collapsed: { mobile: !mobileOpened } }}
       styles={{
         header: {
-          borderBottom: '1px solid rgba(120,132,147,0.25)',
-          background: 'rgba(255,255,255,0.8)',
+          borderBottom: '1px solid rgba(255,255,255,0.20)',
+          background: 'var(--mantine-color-dark-7)',
         },
         navbar: {
-          background:
-            'linear-gradient(180deg, rgba(62,68,64,0.98) 0%, rgba(86,92,88,0.98) 58%, rgba(74,80,76,0.98) 100%)',
-          color: 'white',
-          borderRight: '1px solid rgba(120,132,147,0.28)',
+          background: 'var(--mantine-color-dark-7)',
+          color: 'rgba(255,255,255,0.92)',
+          borderRight: '1px solid rgba(255,255,255,0.16)',
         },
       }}
     >
       <AppShell.Header px="lg">
         <Group h="100%" justify="space-between" wrap="nowrap">
           <Group gap="xs" wrap="nowrap">
-            <Burger opened={mobileOpened} onClick={toggleMobile} hiddenFrom="md" size="sm" />
+            <Burger
+              opened={mobileOpened}
+              onClick={toggleMobile}
+              hiddenFrom="md"
+              size="sm"
+              aria-label={mobileOpened ? 'Close navigation menu' : 'Open navigation menu'}
+            />
             <Tooltip
               label={navCompact ? 'Expand navigation' : 'Collapse navigation'}
               position="bottom"
@@ -166,12 +184,12 @@ export default function ControlShell() {
                 size="xs"
                 fw={700}
                 tt="uppercase"
-                c="rgba(255,255,255,0.58)"
+                c="rgba(255,255,255,0.54)"
                 style={{ letterSpacing: rem(0.55) }}
               >
                 Baseliner Ops
               </Text>
-              <Text size="sm" fw={600} c="white">
+              <Text size="sm" fw={600} c="rgba(255,255,255,0.92)">
                 Control Plane
               </Text>
             </Box>
@@ -195,7 +213,7 @@ export default function ControlShell() {
 
           {!navCompact || isMobile ? (
             <Box mt="auto" px={6}>
-              <Text size="xs" c="rgba(255,255,255,0.72)">
+              <Text size="xs" c="rgba(255,255,255,0.54)">
                 Fleet operations and tenant lifecycle orchestration.
               </Text>
             </Box>

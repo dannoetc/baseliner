@@ -1,14 +1,17 @@
-import { Center, Loader, Stack, Text, ThemeIcon } from '@mantine/core'
-import { IconAlertCircle, IconInbox } from '@tabler/icons-react'
+import { Button, Center, Collapse, Group, Loader, Skeleton, Stack, Text, ThemeIcon, rem } from '@mantine/core'
+import { useDisclosure } from '@mantine/hooks'
+import { IconAlertCircle, IconChevronDown, IconInbox, IconRefresh } from '@tabler/icons-react'
 import type { ReactNode } from 'react'
 
 function StateLayout({ title, message, icon }: { title: string; message: string; icon?: ReactNode }) {
   return (
-    <Center style={{ minHeight: 220, border: '1px dashed rgba(120,132,147,0.35)', borderRadius: 12 }}>
+    <Center style={{ minHeight: 220, border: '1px dashed rgba(255,255,255,0.12)', borderRadius: rem(12) }}>
       <Stack align="center" gap={8}>
         {icon}
-        <Text fw={600}>{title}</Text>
-        <Text size="sm" c="dimmed">
+        <Text fw={600} c="rgba(255,255,255,0.92)">
+          {title}
+        </Text>
+        <Text size="sm" c="rgba(255,255,255,0.54)">
           {message}
         </Text>
       </Stack>
@@ -30,30 +33,191 @@ export function LoadingState({ message = 'Loading...' }: { message?: string }) {
   )
 }
 
-export function ErrorState({ message = 'Something went wrong.' }: { message?: string }) {
+interface ErrorStateProps {
+  title?: string
+  message?: string
+  errorCode?: string
+  details?: string
+  onRetry?: () => void
+  retryLabel?: string
+}
+
+export function ErrorState({
+  title = 'Error',
+  message = 'Something went wrong.',
+  errorCode,
+  details,
+  onRetry,
+  retryLabel = 'Retry',
+}: ErrorStateProps) {
+  const [detailsOpened, { toggle: toggleDetails }] = useDisclosure(false)
+
   return (
-    <StateLayout
-      title="Error"
-      message={message}
-      icon={
-        <ThemeIcon radius="xl" size={30} variant="light" color="red">
-          <IconAlertCircle size={16} />
+    <Center
+      style={{ minHeight: 220, border: '1px solid rgba(217, 77, 64, 0.3)', borderRadius: rem(12), padding: rem(24) }}
+    >
+      <Stack align="center" gap="md" style={{ maxWidth: 480 }}>
+        <ThemeIcon radius="xl" size={40} variant="light" color="red">
+          <IconAlertCircle size={20} />
         </ThemeIcon>
-      }
-    />
+        <Stack align="center" gap={4}>
+          <Text fw={600} size="lg" c="rgba(255,255,255,0.92)">
+            {title}
+          </Text>
+          <Text size="sm" c="rgba(255,255,255,0.72)" ta="center">
+            {message}
+          </Text>
+          {errorCode ? (
+            <Text size="xs" c="rgba(255,255,255,0.54)" ff="mono">
+              Error code: {errorCode}
+            </Text>
+          ) : null}
+        </Stack>
+        <Group gap="sm">
+          {onRetry ? (
+            <Button size="sm" variant="light" color="red" leftSection={<IconRefresh size={14} />} onClick={onRetry}>
+              {retryLabel}
+            </Button>
+          ) : null}
+          {details ? (
+            <Button
+              size="sm"
+              variant="subtle"
+              color="gray"
+              rightSection={
+                <IconChevronDown
+                  size={14}
+                  style={{
+                    transform: detailsOpened ? 'rotate(180deg)' : 'rotate(0deg)',
+                    transition: 'transform 200ms ease',
+                  }}
+                />
+              }
+              onClick={toggleDetails}
+            >
+              {detailsOpened ? 'Hide' : 'Show'} details
+            </Button>
+          ) : null}
+        </Group>
+        {details ? (
+          <Collapse in={detailsOpened} style={{ width: '100%' }}>
+            <Text
+              size="xs"
+              ff="mono"
+              c="rgba(255,255,255,0.54)"
+              p="sm"
+              style={{
+                backgroundColor: 'var(--mantine-color-dark-8)',
+                border: '1px solid rgba(255,255,255,0.12)',
+                borderRadius: rem(8),
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxHeight: 200,
+                overflowY: 'auto',
+              }}
+            >
+              {details}
+            </Text>
+          </Collapse>
+        ) : null}
+      </Stack>
+    </Center>
   )
 }
 
-export function EmptyState({ message = 'Nothing to show.' }: { message?: string }) {
+interface EmptyStateProps {
+  title?: string
+  message: string
+  icon?: ReactNode
+  action?: ReactNode
+  isFiltered?: boolean
+}
+
+export function EmptyState({ title, message, icon, action, isFiltered = false }: EmptyStateProps) {
+  const defaultIcon = isFiltered ? <IconInbox size={20} /> : <IconInbox size={20} />
+
   return (
-    <StateLayout
-      title="No results"
-      message={message}
-      icon={
-        <ThemeIcon radius="xl" size={30} variant="light" color="gray">
-          <IconInbox size={16} />
+    <Center style={{ minHeight: 220, border: '1px dashed rgba(255,255,255,0.12)', borderRadius: rem(12) }}>
+      <Stack align="center" gap="md">
+        <ThemeIcon radius="xl" size={40} variant="light" color="gray">
+          {icon ?? defaultIcon}
         </ThemeIcon>
-      }
-    />
+        <Stack align="center" gap={4}>
+          {title ? (
+            <Text fw={600} size="lg" c="rgba(255,255,255,0.92)">
+              {title}
+            </Text>
+          ) : null}
+          <Text size="sm" c="rgba(255,255,255,0.54)" ta="center" style={{ maxWidth: 320 }}>
+            {message}
+          </Text>
+        </Stack>
+        {action}
+      </Stack>
+    </Center>
+  )
+}
+
+interface TableSkeletonProps {
+  rows?: number
+  columns?: number
+}
+
+export function TableSkeleton({ rows = 5, columns = 4 }: TableSkeletonProps) {
+  return (
+    <Stack gap="xs">
+      {/* Header row */}
+      <Group gap="md" wrap="nowrap">
+        {Array.from({ length: columns }).map((_, i) => (
+          <Skeleton key={`header-${i}`} height={16} width={i === 0 ? '20%' : '15%'} />
+        ))}
+      </Group>
+      {/* Data rows */}
+      {Array.from({ length: rows }).map((_, rowIdx) => (
+        <Group
+          key={`row-${rowIdx}`}
+          gap="md"
+          wrap="nowrap"
+          style={{
+            padding: rem(12),
+            borderRadius: rem(8),
+            backgroundColor: rowIdx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.03)',
+          }}
+        >
+          {Array.from({ length: columns }).map((_, colIdx) => (
+            <Skeleton key={`cell-${rowIdx}-${colIdx}`} height={14} width={colIdx === 0 ? '20%' : '15%'} />
+          ))}
+        </Group>
+      ))}
+    </Stack>
+  )
+}
+
+interface CardSkeletonProps {
+  count?: number
+}
+
+export function CardSkeleton({ count = 3 }: CardSkeletonProps) {
+  return (
+    <Stack gap="md">
+      {Array.from({ length: count }).map((_, idx) => (
+        <Stack
+          key={`card-${idx}`}
+          gap="sm"
+          p="md"
+          style={{
+            border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: rem(8),
+          }}
+        >
+          <Group justify="space-between">
+            <Skeleton height={20} width="40%" />
+            <Skeleton height={18} width={60} radius="xl" />
+          </Group>
+          <Skeleton height={14} width="80%" />
+          <Skeleton height={14} width="60%" />
+        </Stack>
+      ))}
+    </Stack>
   )
 }
