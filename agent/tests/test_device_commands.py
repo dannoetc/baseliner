@@ -390,7 +390,7 @@ def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path
             {
                 "device_id": "d1",
                 "device_key": "k1",
-                "agent_version": "0.2.4",
+                "agent_version": "0.3.0",
                 "last_run_at": "2020-01-01T00:00:00Z",
             }
         ),
@@ -496,7 +496,7 @@ def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path
 def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_path):
     """Test that huge preflight_summary output is truncated but remains valid JSON"""
     (tmp_path / "state.json").write_text(
-        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.2.4"}),
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.3.0"}),
         encoding="utf-8",
     )
     monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")

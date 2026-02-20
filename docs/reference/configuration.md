@@ -137,6 +137,12 @@ Other:
 **Device command hardening**
 
 - `allow_run_library_script_commands` (bool; defaults `false`)
+- `allowed_server_urls` (list/string; optional explicit allowlist of valid server base URLs)
+
+**Queue backlog warning thresholds**
+
+- `queue_warn_depth` (int; defaults `100`, set `0` to disable depth warnings)
+- `queue_warn_oldest_seconds` (int; defaults `7200`, set `0` to disable age warnings)
 
 Example:
 
@@ -181,6 +187,9 @@ These override config file values when set:
 - `BASELINER_EVENTLOG_HEARTBEAT_ENABLED`
 - `BASELINER_EVENTLOG_MIN_RUN_SUMMARY_INTERVAL_SECONDS`
 - `BASELINER_ALLOW_RUN_LIBRARY_SCRIPT_COMMANDS`
+- `BASELINER_ALLOWED_SERVER_URLS` (comma-separated base URLs)
+- `BASELINER_QUEUE_WARN_DEPTH`
+- `BASELINER_QUEUE_WARN_OLDEST_SECONDS`
 
 The agent also supports:
 

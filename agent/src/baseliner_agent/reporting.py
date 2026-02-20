@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .state import ensure_queue_dir
+
+_queue_warning_config = {
+    "warn_depth": 100,
+    "warn_oldest_seconds": 7200,
+}
 
 
 def utcnow_iso() -> str:
@@ -35,6 +41,26 @@ def _env_int(name: str, default: int) -> int:
         return int(str(raw).strip())
     except Exception:
         return default
+
+
+def configure_queue_warnings(*, warn_depth: int, warn_oldest_seconds: int) -> None:
+    _queue_warning_config["warn_depth"] = max(0, int(warn_depth))
+    _queue_warning_config["warn_oldest_seconds"] = max(0, int(warn_oldest_seconds))
+
+
+def queue_warning_config() -> dict[str, int]:
+    # Env vars remain the highest-priority override.
+    warn_depth = _env_int(
+        "BASELINER_QUEUE_WARN_DEPTH", int(_queue_warning_config.get("warn_depth", 100))
+    )
+    warn_oldest_seconds = _env_int(
+        "BASELINER_QUEUE_WARN_OLDEST_SECONDS",
+        int(_queue_warning_config.get("warn_oldest_seconds", 7200)),
+    )
+    return {
+        "warn_depth": max(0, warn_depth),
+        "warn_oldest_seconds": max(0, warn_oldest_seconds),
+    }
 
 
 def queue_limits() -> tuple[int, int]:
@@ -66,6 +92,22 @@ def iter_queued_reports(state_dir: str | Path) -> list[Path]:
     qdir = ensure_queue_dir(state_dir)
     paths = [p for p in qdir.glob("*.json") if p.is_file()]
     return sorted(paths, key=lambda p: p.stat().st_mtime)
+
+
+def queue_snapshot(state_dir: str | Path) -> dict[str, int | None]:
+    queued = iter_queued_reports(state_dir)
+    depth = len(queued)
+    oldest_age_seconds: int | None = None
+    if queued:
+        try:
+            oldest_mtime = min(p.stat().st_mtime for p in queued)
+            oldest_age_seconds = max(0, int(time.time() - oldest_mtime))
+        except Exception:
+            oldest_age_seconds = None
+    return {
+        "depth": depth,
+        "oldest_age_seconds": oldest_age_seconds,
+    }
 
 
 def delete_queued(path: str | Path) -> None:

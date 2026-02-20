@@ -19,6 +19,8 @@ from .reporting import (
     prune_queue,
     queue_limits,
     queue_report,
+    queue_snapshot,
+    queue_warning_config,
     utcnow_iso,
 )
 from .resources import default_handlers
@@ -82,6 +84,68 @@ def _offline_report(*, state: AgentState, started: str, ended: str, error: str) 
             },
         ],
     }
+
+
+def _emit_queue_slo_signals(*, state_dir: str, run_log: Path, local_run_id: str) -> None:
+    try:
+        snapshot = queue_snapshot(state_dir)
+        cfg = queue_warning_config()
+        depth = int(snapshot.get("depth") or 0)
+        oldest = snapshot.get("oldest_age_seconds")
+        warn_depth = int(cfg.get("warn_depth") or 0)
+        warn_oldest = int(cfg.get("warn_oldest_seconds") or 0)
+
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "queue_slo_snapshot",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                "queue_depth": depth,
+                "queue_oldest_age_seconds": oldest,
+                "warn_depth": warn_depth,
+                "warn_oldest_seconds": warn_oldest,
+            },
+        )
+
+        over_depth = warn_depth > 0 and depth >= warn_depth
+        over_age = warn_oldest > 0 and isinstance(oldest, int) and oldest >= warn_oldest
+        if not (over_depth or over_age):
+            return
+
+        detail = {
+            "queue_depth": depth,
+            "queue_oldest_age_seconds": oldest,
+            "warn_depth": warn_depth,
+            "warn_oldest_seconds": warn_oldest,
+            "over_depth": over_depth,
+            "over_age": over_age,
+        }
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "warning",
+                "event": "queue_slo_threshold_exceeded",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                **detail,
+            },
+        )
+        try:
+            from . import windows_eventlog
+
+            windows_eventlog.emit_warning(
+                1402,
+                "Report queue backlog warning",
+                detail,
+            )
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 
 def _canonical_policy_hash(pol: dict[str, Any]) -> str:
@@ -790,6 +854,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             },
         )
 
+    _emit_queue_slo_signals(state_dir=state_dir, run_log=run_log, local_run_id=local_run_id)
+
     policy_request_id = None
     policy_not_modified = False
     policy_etag: str | None = None
@@ -903,6 +969,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 },
             )
 
+        _emit_queue_slo_signals(state_dir=state_dir, run_log=run_log, local_run_id=local_run_id)
         print(f"[ERROR] {err}")
         return
 
@@ -1027,6 +1094,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             write_health(state_dir, state=state)
         except Exception:
             pass
+        _emit_queue_slo_signals(state_dir=state_dir, run_log=run_log, local_run_id=local_run_id)
         return
 
     # A 304 means "snapshot unchanged", but if we haven't applied the current
@@ -1453,6 +1521,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             write_health(state_dir, state=state)
         except Exception:
             pass
+
+    _emit_queue_slo_signals(state_dir=state_dir, run_log=run_log, local_run_id=local_run_id)
 
 
 def _flush_queue(

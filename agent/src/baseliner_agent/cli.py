@@ -14,6 +14,7 @@ from .agent_health import build_health, write_health
 from .ca_bundle import ensure_ca_bundle
 from .config import default_config_path, load_config, merge_tags
 from .enroll_utils import derive_bulk_enroll_token
+from .reporting import configure_queue_warnings
 from .state import AgentState, default_state_dir
 from .support_bundle import create_support_bundle, default_bundle_path
 from .winget import configure_winget, configure_winget_diagnostics
@@ -60,6 +61,10 @@ def main(argv: list[str] | None = None) -> int:
             local_path=getattr(cfg, "winget_bootstrap_local_path", None),
             allow_insecure=bool(getattr(cfg, "winget_bootstrap_allow_insecure", False)),
         )
+    )
+    configure_queue_warnings(
+        warn_depth=int(getattr(cfg, "queue_warn_depth", 100)),
+        warn_oldest_seconds=int(getattr(cfg, "queue_warn_oldest_seconds", 7200)),
     )
 
     # Configure EventLog
@@ -268,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
             )
 
         if args.cmd == "enroll":
+            _assert_server_allowed(args.server, cfg)
             tags_cli = _parse_tags(args.tags)
             tags = merge_tags(cfg.tags, tags_cli)
             if args.enroll_token and (args.bulk_token_id or args.bulk_secret):
@@ -319,12 +325,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "run-once":
+            _assert_server_allowed(args.server, cfg)
             _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
             _warn_if_token_acl_broad(state_dir)
             run_once(server=args.server, state_dir=state_dir, force=bool(args.force))
             return 0
 
         if args.cmd == "run-loop":
+            _assert_server_allowed(args.server, cfg)
             _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
             _warn_if_token_acl_broad(state_dir)
             _run_loop(
@@ -567,6 +575,9 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "allow_run_library_script_commands": getattr(
             cfg, "allow_run_library_script_commands", False
         ),
+        "allowed_server_urls": getattr(cfg, "allowed_server_urls", []),
+        "queue_warn_depth": getattr(cfg, "queue_warn_depth", 100),
+        "queue_warn_oldest_seconds": getattr(cfg, "queue_warn_oldest_seconds", 7200),
     }
 
 
@@ -591,6 +602,24 @@ def _warn_if_token_acl_broad(state_dir: str) -> None:
             pass
     except Exception:
         pass
+
+
+def _normalize_server_url(url: str) -> str:
+    return str(url or "").strip().lower().rstrip("/")
+
+
+def _assert_server_allowed(server: str, cfg: Any) -> None:
+    allowed = getattr(cfg, "allowed_server_urls", None) or []
+    if not allowed:
+        return
+    normalized_server = _normalize_server_url(server)
+    allowed_set = {_normalize_server_url(x) for x in allowed if str(x).strip()}
+    if normalized_server and normalized_server in allowed_set:
+        return
+    raise RuntimeError(
+        f"server URL '{server}' is not in allowed_server_urls; "
+        "update agent.toml or BASELINER_ALLOWED_SERVER_URLS"
+    )
 
 
 def _sleep_with_jitter(base_seconds: int, jitter_seconds: int) -> int:

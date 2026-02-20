@@ -17,6 +17,27 @@ This file is the “how we work” contract. As we discover sharp edges (CI fail
 - If you fix a bug that could regress, add a test.
 - If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
 
+## Versioning Discipline
+
+We version `server` and `agent` independently, but for coordinated cross-component work we bump both.
+
+Where versions live:
+- Agent: `agent/pyproject.toml`, `agent/src/baseliner_agent/__init__.py`, and `agent/src/baseliner_agent/state.py` default.
+- Server: `server/pyproject.toml`, `server/src/baseliner_server/__init__.py`.
+
+Bump rules (required for every PR that changes behavior):
+- Patch (`x.y.Z`): bug fixes/internal refactors with no new operator-facing capability and no contract changes.
+- Minor (`x.Y.0`): new features, hardening, operational behavior changes, or backward-compatible API/contract additions.
+- Major (`X.0.0`): breaking changes requiring explicit upgrade coordination.
+
+Cross-component rule:
+- If server↔agent contract changes (payload fields/enums/semantics/timing expectations), bump **both** components in the same PR.
+- If change is isolated to one component, bump only that component.
+
+Release checklist item:
+- Verify version constants are aligned before merge.
+- Note the version bump and reason in PR/commit notes.
+
 ---
 
 ## Required local checks (matches CI)
@@ -156,6 +177,16 @@ Fix:
 Upgrade to the fixed agent build; the fast-path now posts `SubmitReportRequest`-compatible payloads to `/api/v1/device/reports`, contains post failures, and queues fallback report payloads when needed.
 Prevention (optional):
 Add regression coverage for policy-not-modified fast-path reporting and run-loop exception containment so endpoint/payload regressions fail in CI.
+
+False-positive token ACL warning in Event Log (older agent builds)
+Symptom:
+Event Log warns that `device_token.dpapi` ACL is broader than expected, but `icacls` output only shows SYSTEM/Administrators entries.
+Cause:
+ACL principal parsing in the agent could mis-handle `NT AUTHORITY\\SYSTEM` and normalize it incorrectly.
+Fix:
+Upgrade to the fixed agent build; ACL parsing now preserves the full principal and accepts equivalent SYSTEM aliases during validation.
+Prevention (optional):
+Keep ACL validation tests that include real-world `icacls` principal formats (including `NT AUTHORITY\\SYSTEM`) in CI.
 
 When to update this file
 Update agents.md when:

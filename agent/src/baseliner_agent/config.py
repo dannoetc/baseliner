@@ -44,6 +44,9 @@ class AgentConfig:
     eventlog_heartbeat_enabled: bool = False
     eventlog_min_run_summary_interval_seconds: int = 300
     allow_run_library_script_commands: bool = False
+    allowed_server_urls: list[str] = field(default_factory=list)
+    queue_warn_depth: int = 100
+    queue_warn_oldest_seconds: int = 7200
 
 
 def default_config_path() -> Path:
@@ -92,6 +95,19 @@ def _read_toml(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {}
     return data
+
+
+def _parse_str_list(value: Any) -> list[str]:
+    if isinstance(value, list):
+        out: list[str] = []
+        for it in value:
+            s = str(it).strip()
+            if s:
+                out.append(s)
+        return out
+    if isinstance(value, str):
+        return [p.strip() for p in value.split(",") if p.strip()]
+    return []
 
 
 def load_config(
@@ -168,6 +184,13 @@ def load_config(
     parsed_allow_run_library_script = _parse_bool(raw.get("allow_run_library_script_commands"))
     if parsed_allow_run_library_script is not None:
         cfg.allow_run_library_script_commands = parsed_allow_run_library_script
+    parsed_allowed_servers = _parse_str_list(raw.get("allowed_server_urls"))
+    if parsed_allowed_servers:
+        cfg.allowed_server_urls = parsed_allowed_servers
+    if isinstance(raw.get("queue_warn_depth"), int):
+        cfg.queue_warn_depth = max(0, int(raw["queue_warn_depth"]))
+    if isinstance(raw.get("queue_warn_oldest_seconds"), int):
+        cfg.queue_warn_oldest_seconds = max(0, int(raw["queue_warn_oldest_seconds"]))
 
     tags_val = raw.get("tags")
     if isinstance(tags_val, dict):
@@ -270,6 +293,20 @@ def load_config(
         parsed = _parse_bool(env.get("BASELINER_ALLOW_RUN_LIBRARY_SCRIPT_COMMANDS"))
         if parsed is not None:
             cfg.allow_run_library_script_commands = parsed
+    if env.get("BASELINER_ALLOWED_SERVER_URLS"):
+        parsed_servers = _parse_str_list(env.get("BASELINER_ALLOWED_SERVER_URLS"))
+        if parsed_servers:
+            cfg.allowed_server_urls = parsed_servers
+    if env.get("BASELINER_QUEUE_WARN_DEPTH"):
+        try:
+            cfg.queue_warn_depth = max(0, int(env["BASELINER_QUEUE_WARN_DEPTH"]))
+        except Exception:
+            pass
+    if env.get("BASELINER_QUEUE_WARN_OLDEST_SECONDS"):
+        try:
+            cfg.queue_warn_oldest_seconds = max(0, int(env["BASELINER_QUEUE_WARN_OLDEST_SECONDS"]))
+        except Exception:
+            pass
 
     return cfg
 

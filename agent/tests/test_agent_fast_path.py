@@ -15,7 +15,7 @@ class _State:
     def __init__(self, policy_hash: str) -> None:
         self.device_id = "dev-1"
         self.device_key = "host-1"
-        self.agent_version = "0.2.4"
+        self.agent_version = "0.3.0"
         self.last_applied_policy_hash = policy_hash
         self.last_polled_policy_hash = policy_hash
         self.last_polled_policy_etag = None
@@ -52,6 +52,11 @@ class _Client:
         if self.raise_post:
             raise RuntimeError("post failed")
         return ApiResponse(data={"run_id": "run-1"}, status=200, headers={}, request_id="req-2")
+
+
+class _ClientPolicyFetchError(_Client):
+    def request_json(self, method: str, path: str, **kwargs):  # noqa: ANN001
+        raise RuntimeError("policy fetch failed")
 
 
 def test_run_once_fast_path_posts_to_device_reports(monkeypatch, tmp_path: Path) -> None:
@@ -127,3 +132,75 @@ def test_run_once_fast_path_report_failure_is_contained(monkeypatch, tmp_path: P
 
     assert len(client.posts) == 1
     assert queued
+
+
+def test_run_once_fast_path_emits_queue_slo_signals(monkeypatch, tmp_path: Path) -> None:
+    state = _State(policy_hash="hash-1")
+    client = _Client()
+    calls: list[tuple[str, str, Path]] = []
+    import baseliner_agent.local_logging as local_logging
+    import baseliner_agent.state as state_module
+
+    monkeypatch.setattr(agent_module.AgentState, "load", lambda sd: state)
+    monkeypatch.setattr(agent_module, "ApiClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(state_module, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(local_logging, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        agent_module, "prune_run_logs", lambda *args, **kwargs: {"removed_files": 0}
+    )
+    monkeypatch.setattr(agent_module, "log_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        agent_module, "new_run_log_path", lambda *args, **kwargs: tmp_path / "run.jsonl"
+    )
+    monkeypatch.setattr(
+        agent_module, "write_health", lambda *args, **kwargs: tmp_path / "health.json"
+    )
+    monkeypatch.setattr(agent_module, "_flush_queue", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        agent_module,
+        "_emit_queue_slo_signals",
+        lambda *, state_dir, run_log, local_run_id: calls.append(
+            (state_dir, local_run_id, run_log)
+        ),
+    )
+
+    agent_module.run_once(server="https://example.test", state_dir=str(tmp_path), force=False)
+
+    assert len(calls) == 2
+    assert all(call[0] == str(tmp_path) for call in calls)
+
+
+def test_run_once_policy_fetch_failure_still_emits_queue_slo(monkeypatch, tmp_path: Path) -> None:
+    state = _State(policy_hash="hash-1")
+    client = _ClientPolicyFetchError()
+    calls = {"n": 0}
+    import baseliner_agent.local_logging as local_logging
+    import baseliner_agent.state as state_module
+
+    monkeypatch.setattr(agent_module.AgentState, "load", lambda sd: state)
+    monkeypatch.setattr(agent_module, "ApiClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(state_module, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(local_logging, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        agent_module, "prune_run_logs", lambda *args, **kwargs: {"removed_files": 0}
+    )
+    monkeypatch.setattr(agent_module, "log_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        agent_module, "new_run_log_path", lambda *args, **kwargs: tmp_path / "run.jsonl"
+    )
+    monkeypatch.setattr(
+        agent_module, "write_health", lambda *args, **kwargs: tmp_path / "health.json"
+    )
+    monkeypatch.setattr(agent_module, "_flush_queue", lambda *args, **kwargs: None)
+    monkeypatch.setattr(agent_module, "prune_queue", lambda *args, **kwargs: {"removed_files": 0})
+    monkeypatch.setattr(
+        agent_module, "queue_report", lambda *args, **kwargs: tmp_path / "queue" / "item.json"
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "_emit_queue_slo_signals",
+        lambda **kwargs: calls.__setitem__("n", calls["n"] + 1),
+    )
+
+    agent_module.run_once(server="https://example.test", state_dir=str(tmp_path), force=False)
+    assert calls["n"] == 2
