@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from time import sleep, time
 
+import pytest
 from baseliner_control_plane.data import ControlPlaneState
 from baseliner_control_plane.db import CPInstanceDatabase, CPNode, CPProvisioningJob
 from baseliner_control_plane.main import (
@@ -347,11 +348,41 @@ def test_provision_move_and_placement(cp_state: ControlPlaneState, cp_app) -> No
 
 
 def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> None:
-    drain_node(
-        node_id="node-001",
-        payload=NodeActionPayload(reason="simulate no capacity"),
-        state=cp_state,
-    )
+    class _FailProvisionExecutor:
+        def provision(
+            self,
+            slug: str,
+            base_url: str,
+            dry_run: bool,
+            channel: str,
+            profile: str = "standard",
+            api_image_override: str | None = None,
+            ui_image_override: str | None = None,
+        ):
+            return type(
+                "ProvisionResult",
+                (),
+                {
+                    "ok": False,
+                    "command": ["mock-provision", "--slug", slug],
+                    "output": "",
+                    "error": "forced failure",
+                    "steps": [
+                        {
+                            "name": "execute_provision",
+                            "status": "error",
+                            "message": "forced failure",
+                            "timestamp": datetime.now(tz=UTC)
+                            .replace(microsecond=0)
+                            .isoformat()
+                            .replace("+00:00", "Z"),
+                        }
+                    ],
+                    "database": None,
+                },
+            )()
+
+    cp_state.provisioning = _FailProvisionExecutor()
 
     failed_job = provision_instance(
         payload=ProvisionInstancePayload(
@@ -367,11 +398,7 @@ def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> N
     )
     assert failed_job.status == "failed"
 
-    activate_node(
-        node_id="node-001",
-        payload=NodeActionPayload(reason="capacity restored"),
-        state=cp_state,
-    )
+    cp_state.provisioning = _CaptureProvisionExecutor()
 
     retried = retry_provisioning_job(job_id=failed_job.id, state=cp_state)
     assert retried.status == "succeeded"
@@ -557,21 +584,22 @@ def test_placement_headroom_reserves_capacity(cp_state: ControlPlaneState, cp_ap
     )
     assert first.status == "succeeded"
 
-    second = provision_instance(
-        payload=ProvisionInstancePayload(
-            slug="headroom-second",
-            customer="Headroom Second",
-            environment="prod",
-            region="us-east",
-            channel="stable",
-            preferredNodeId=node.id,
-            dryRun=True,
-        ),
-        settings=cp_app.state.settings,
-        state=cp_state,
-    )
-    assert second.status == "failed"
-    assert second.error == "no active nodes with available capacity"
+    with pytest.raises(HTTPException) as exc:
+        provision_instance(
+            payload=ProvisionInstancePayload(
+                slug="headroom-second",
+                customer="Headroom Second",
+                environment="prod",
+                region="us-east",
+                channel="stable",
+                preferredNodeId=node.id,
+                dryRun=True,
+            ),
+            settings=cp_app.state.settings,
+            state=cp_state,
+        )
+    assert exc.value.status_code == 400
+    assert "preflight failed" in str(exc.value.detail)
 
 
 def test_stale_heartbeat_marks_node_offline(cp_state: ControlPlaneState) -> None:

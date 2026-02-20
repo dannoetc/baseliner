@@ -73,7 +73,7 @@ def load_settings() -> Settings:
             1, int(os.getenv("CONTROL_PROVISION_RETRY_BACKOFF_SECONDS", "2") or "2")
         ),
         bootstrap_node_auto_register=_as_bool(
-            os.getenv("CONTROL_BOOTSTRAP_NODE_AUTO_REGISTER", "true")
+            os.getenv("CONTROL_BOOTSTRAP_NODE_AUTO_REGISTER", "false")
         ),
         bootstrap_node_name=(os.getenv("CONTROL_BOOTSTRAP_NODE_NAME", "k3s-localhost").strip()),
         bootstrap_node_address=(

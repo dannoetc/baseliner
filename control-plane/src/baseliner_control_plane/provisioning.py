@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from base64 import b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -137,6 +138,10 @@ class ProvisioningExecutor:
     database_provision_enabled: bool
     database_rollback_on_failure: bool
     database_connect_timeout_seconds: int
+    dns_upsert_hook: str
+    dns_delete_hook: str
+    dns_retry_attempts: int
+    dns_retry_backoff_seconds: int
 
     @classmethod
     def default(cls) -> "ProvisioningExecutor":
@@ -210,6 +215,12 @@ class ProvisioningExecutor:
             ),
             database_connect_timeout_seconds=max(
                 2, int(os.getenv("CONTROL_K8S_DATABASE_CONNECT_TIMEOUT_SECONDS", "8") or "8")
+            ),
+            dns_upsert_hook=(os.getenv("CONTROL_DNS_UPSERT_HOOK", "none").strip() or "none"),
+            dns_delete_hook=(os.getenv("CONTROL_DNS_DELETE_HOOK", "none").strip() or "none"),
+            dns_retry_attempts=max(1, int(os.getenv("CONTROL_DNS_RETRY_ATTEMPTS", "3") or "3")),
+            dns_retry_backoff_seconds=max(
+                1, int(os.getenv("CONTROL_DNS_RETRY_BACKOFF_SECONDS", "2") or "2")
             ),
         )
 
@@ -286,6 +297,69 @@ class ProvisioningExecutor:
         finally:
             if temp_kubeconfig_path:
                 Path(temp_kubeconfig_path).unlink(missing_ok=True)
+
+    def _run_dns_hook(
+        self, action: str, slug: str, host: str, api_host: str, hook: str
+    ) -> tuple[bool, list[dict[str, str]], str | None]:
+        step_name = "dns_upsert" if action == "upsert" else "dns_destroy"
+        cleaned = hook.strip()
+        if cleaned.lower() in {"", "none"}:
+            return (
+                True,
+                [
+                    self._step(
+                        step_name,
+                        "ok",
+                        (
+                            "dns managed externally; "
+                            f"track desired host={host} api_host={api_host} action={action}"
+                        ),
+                    )
+                ],
+                None,
+            )
+
+        cmd = [*shlex.split(cleaned), "--action", action, "--slug", slug, "--host", host, "--api-host", api_host]
+        steps: list[dict[str, str]] = []
+        last_error: str | None = None
+        for attempt in range(1, self.dns_retry_attempts + 1):
+            proc = run(
+                cmd,
+                cwd=str(self.workdir),
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=self.command_timeout_seconds,
+            )
+            if proc.returncode == 0:
+                detail = f"dns {action} hook succeeded"
+                if attempt > 1:
+                    detail = f"{detail} (attempt {attempt})"
+                steps.append(self._step(step_name, "ok", detail))
+                return True, steps, None
+            stderr = (proc.stderr or "").strip()
+            stdout = (proc.stdout or "").strip()
+            last_error = stderr or stdout or f"hook exited with code {proc.returncode}"
+            if attempt < self.dns_retry_attempts:
+                steps.append(
+                    self._step(
+                        step_name,
+                        "running",
+                        f"dns {action} hook attempt {attempt} failed; retrying in {self.dns_retry_backoff_seconds}s",
+                    )
+                )
+                sleep(self.dns_retry_backoff_seconds)
+            else:
+                steps.append(
+                    self._step(
+                        step_name,
+                        "error",
+                        f"dns {action} hook failed after {attempt} attempts: {last_error}",
+                    )
+                )
+                return False, steps, last_error
+
+        return False, steps, last_error or "dns hook failed"
 
     def provision(
         self,
@@ -631,6 +705,30 @@ class ProvisioningExecutor:
             if proc.returncode == 0:
                 steps.append(self._step("apply", "ok", "kubernetes resources applied"))
                 if not dry_run:
+                    dns_ok, dns_steps, dns_error = self._run_dns_hook(
+                        action="upsert",
+                        slug=slug,
+                        host=host,
+                        api_host=api_host,
+                        hook=self.dns_upsert_hook,
+                    )
+                    steps.extend(dns_steps)
+                    if not dns_ok:
+                        if self.database_rollback_on_failure and created_database:
+                            rollback = self._rollback_postgres_database(
+                                tenant_database_url=database_url,
+                                database_target=database_target,
+                                drop_role=created_role,
+                            )
+                            steps.extend(rollback["steps"])
+                        return ProvisionResult(
+                            ok=False,
+                            command=cmd,
+                            output=output,
+                            error=dns_error or "dns upsert failed",
+                            steps=steps,
+                            database=database_target,
+                        )
                     verify = self._verify_kubernetes_release(
                         namespace=namespace,
                         api_deployment_name=api_deployment_name,
@@ -996,9 +1094,24 @@ class ProvisioningExecutor:
             if keep_dns:
                 steps.append(self._step("dns_destroy", "ok", "dns cleanup skipped (keepDns=true)"))
             else:
-                steps.append(
-                    self._step("dns_destroy", "ok", "dns cleanup skipped (not managed by executor)")
+                host = base_url.replace("https://", "").replace("http://", "").split("/", 1)[0]
+                api_host = self._api_host_for_slug(slug=slug, tenant_host=host)
+                dns_ok, dns_steps, dns_error = self._run_dns_hook(
+                    action="delete",
+                    slug=slug,
+                    host=host,
+                    api_host=api_host,
+                    hook=self.dns_delete_hook,
                 )
+                steps.extend(dns_steps)
+                if not dns_ok:
+                    return ProvisionResult(
+                        ok=False,
+                        command=cmd,
+                        output=output,
+                        error=dns_error or "dns delete failed",
+                        steps=steps,
+                    )
             return ProvisionResult(ok=True, command=cmd, output=output, steps=steps)
         error_blob = (proc.stderr or "").strip()
         steps.append(

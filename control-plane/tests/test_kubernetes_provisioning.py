@@ -254,3 +254,77 @@ def test_kubernetes_backend_fails_when_rollout_fails(monkeypatch, tmp_path: Path
     assert result.ok is False
     assert result.error is not None
     assert "ui rollout failed" in result.error
+
+
+def test_kubernetes_backend_records_external_dns_step(monkeypatch, tmp_path: Path) -> None:
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        "  cat >/dev/null\n"
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("CONTROL_DNS_UPSERT_HOOK", "none")
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="dns-external",
+        base_url="https://dns-external.baseliner.online",
+        dry_run=False,
+        channel="stable",
+    )
+
+    assert result.ok is True
+    assert any(step["name"] == "dns_upsert" and step["status"] == "ok" for step in result.steps or [])
+
+
+def test_kubernetes_backend_fails_when_dns_hook_fails(monkeypatch, tmp_path: Path) -> None:
+    kubectl_script = tmp_path / "kubectl"
+    dns_hook_script = tmp_path / "dns-hook"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        "  cat >/dev/null\n"
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    dns_hook_script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    kubectl_script.chmod(0o755)
+    dns_hook_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("CONTROL_DNS_UPSERT_HOOK", str(dns_hook_script))
+    monkeypatch.setenv("CONTROL_DNS_RETRY_ATTEMPTS", "2")
+    monkeypatch.setenv("CONTROL_DNS_RETRY_BACKOFF_SECONDS", "1")
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="dns-fail",
+        base_url="https://dns-fail.baseliner.online",
+        dry_run=False,
+        channel="stable",
+    )
+
+    assert result.ok is False
+    assert result.error is not None
+    assert any(step["name"] == "dns_upsert" and step["status"] == "error" for step in result.steps or [])

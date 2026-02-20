@@ -24,6 +24,9 @@ scripts/control_plane_smoke.sh
 - `SMOKE_CHANNEL=stable|beta`
 - `SMOKE_PROFILE=standard|high-memory|high-throughput`
 - `SMOKE_TIMEOUT_SECONDS=300`
+- `SMOKE_BOOTSTRAP_NODE_NAME=...` (default `smoke-bootstrap-${SMOKE_REGION}`)
+- `SMOKE_BOOTSTRAP_NODE_ADDRESS=...` (default `127.0.0.1`)
+- `SMOKE_DECOMMISSION_CREATED_NODE=true|false` (default `false`)
 
 Example:
 

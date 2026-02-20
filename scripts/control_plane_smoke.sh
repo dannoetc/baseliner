@@ -100,15 +100,10 @@ for node in nodes:
 else:
     print("||")
 PY
-)"
+  )"
   existing_id="${existing_bootstrap%%|*}"
-  existing_rest="${existing_bootstrap#*|}"
-  existing_status="${existing_rest%%|*}"
   existing_region="${existing_bootstrap##*|}"
   if [[ -n "${existing_id}" ]]; then
-    if [[ "${existing_status}" != "active" ]]; then
-      request POST "/nodes/${existing_id}/activate" '{"reason":"smoke bootstrap reactivation"}' "${tmp_dir}/node-activate.json"
-    fi
     preferred_node_id="${existing_id}"
     selected_region="${existing_region:-$REGION}"
   else

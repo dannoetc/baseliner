@@ -178,7 +178,7 @@ class ControlPlaneState:
                 name=self.bootstrap_node_name,
                 address=self.bootstrap_node_address,
                 region=target_region,
-                status="active",
+                status="offline",
                 max_instances=self.bootstrap_node_max_instances,
                 current_instances=0,
                 last_heartbeat=_now(),
@@ -197,19 +197,6 @@ class ControlPlaneState:
             )
             return node
 
-        if existing.status != "active":
-            existing.status = "active"
-            session.add(
-                CPNodeEvent(
-                    id=str(uuid4()),
-                    node_id=existing.id,
-                    action="active",
-                    reason="auto-reactivated bootstrap node",
-                    timestamp=_now(),
-                    metadata_json=None,
-                )
-            )
-        existing.last_heartbeat = _now()
         existing.region = target_region
         existing.max_instances = max(existing.current_instances + 1, self.bootstrap_node_max_instances)
         labels = dict(existing.labels_json or {})
@@ -1183,8 +1170,37 @@ class ControlPlaneState:
 
     def dashboard_alerts(self) -> list[AlertItem]:
         with self.db.session() as session:
+            self._refresh_stale_node_statuses(session)
             items = session.scalars(select(CPInstance)).all()
+            preflight = self._build_preflight_result(
+                session=session, region=self.bootstrap_node_region, preferred_node_id=None
+            )
+            latest_dns_error = session.scalars(
+                select(CPProvisioningJobStep)
+                .where(CPProvisioningJobStep.name.in_(("dns_upsert", "dns_destroy")))
+                .where(CPProvisioningJobStep.status == "error")
+                .order_by(CPProvisioningJobStep.timestamp.desc())
+            ).first()
         alerts: list[AlertItem] = []
+        if not preflight.schedulable:
+            summary = "; ".join(preflight.reasons) if preflight.reasons else "no schedulable nodes"
+            alerts.append(
+                AlertItem(
+                    id="alert-preflight-capacity",
+                    severity="critical",
+                    message=f"Provision preflight unschedulable: {summary}",
+                    instanceId=None,
+                )
+            )
+        if latest_dns_error is not None:
+            alerts.append(
+                AlertItem(
+                    id="alert-dns-hook-error",
+                    severity="warning",
+                    message=f"DNS lifecycle error: {latest_dns_error.message}",
+                    instanceId=None,
+                )
+            )
         for item in items:
             if item.health == "offline":
                 alerts.append(
@@ -1775,7 +1791,7 @@ class ControlPlaneState:
                 if node is None:
                     return None
                 node.last_heartbeat = _now()
-                if node.status == "offline":
+                if node.status in {"offline", "decommissioned"}:
                     node.status = "active"
                     session.add(
                         CPNodeEvent(
@@ -1900,74 +1916,77 @@ class ControlPlaneState:
             return any_candidates[0]
         return None
 
+    def _build_preflight_result(
+        self, session, region: str, preferred_node_id: str | None = None
+    ) -> ProvisionPreflightResult:
+        self._refresh_stale_node_statuses(session)
+        rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
+        selected = self._pick_node(session=session, region=region, preferred_node_id=preferred_node_id)
+
+        reasons: list[str] = []
+        active_nodes = [row for row in rows if row.status == "active"]
+        if not active_nodes:
+            reasons.append("no active nodes available")
+        regional_active_nodes = [row for row in active_nodes if row.region == region]
+        if not regional_active_nodes:
+            reasons.append(f"no active nodes in region {region}")
+        active_candidates = [row for row in active_nodes if self._has_schedulable_capacity(row)]
+        if not active_candidates:
+            reasons.append(
+                "no active nodes with schedulable capacity "
+                f"(headroom={self.placement_headroom_slots})"
+            )
+        if preferred_node_id:
+            preferred = session.get(CPNode, preferred_node_id)
+            if preferred is None:
+                reasons.append(f"preferred node {preferred_node_id} was not found")
+            elif preferred.status != "active":
+                reasons.append(f"preferred node {preferred_node_id} is {preferred.status} (not active)")
+            elif not self._has_schedulable_capacity(preferred):
+                reasons.append(
+                    f"preferred node {preferred_node_id} is at capacity "
+                    f"({preferred.current_instances}/{preferred.max_instances})"
+                )
+
+        nodes: list[ProvisionPreflightNode] = []
+        for row in rows:
+            row_reasons: list[str] = []
+            if row.status != "active":
+                row_reasons.append(f"status={row.status}")
+            if row.region != region:
+                row_reasons.append(f"region={row.region}")
+            if not self._has_schedulable_capacity(row):
+                row_reasons.append(f"capacity={row.current_instances}/{row.max_instances}")
+            nodes.append(
+                ProvisionPreflightNode(
+                    id=row.id,
+                    name=row.name,
+                    region=row.region,
+                    status=row.status,  # type: ignore[arg-type]
+                    currentInstances=row.current_instances,
+                    maxInstances=row.max_instances,
+                    schedulable=len(row_reasons) == 0,
+                    reason=", ".join(row_reasons) if row_reasons else None,
+                )
+            )
+
+        return ProvisionPreflightResult(
+            region=region,
+            preferredNodeId=preferred_node_id,
+            selectedNodeId=selected.id if selected is not None else None,
+            schedulable=selected is not None,
+            reasons=reasons,
+            nodes=nodes,
+        )
+
     def provision_preflight(
         self, region: str, preferred_node_id: str | None = None
     ) -> ProvisionPreflightResult:
         with self.db.session() as session:
             if self.bootstrap_node_auto_register:
                 self._ensure_bootstrap_node(session, region_hint=region)
-            self._refresh_stale_node_statuses(session)
-            rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
-            selected = self._pick_node(
+            return self._build_preflight_result(
                 session=session, region=region, preferred_node_id=preferred_node_id
-            )
-
-            reasons: list[str] = []
-            active_nodes = [row for row in rows if row.status == "active"]
-            if not active_nodes:
-                reasons.append("no active nodes available")
-            regional_active_nodes = [row for row in active_nodes if row.region == region]
-            if not regional_active_nodes:
-                reasons.append(f"no active nodes in region {region}")
-            active_candidates = [row for row in active_nodes if self._has_schedulable_capacity(row)]
-            if not active_candidates:
-                reasons.append(
-                    "no active nodes with schedulable capacity "
-                    f"(headroom={self.placement_headroom_slots})"
-                )
-            if preferred_node_id:
-                preferred = session.get(CPNode, preferred_node_id)
-                if preferred is None:
-                    reasons.append(f"preferred node {preferred_node_id} was not found")
-                elif preferred.status != "active":
-                    reasons.append(
-                        f"preferred node {preferred_node_id} is {preferred.status} (not active)"
-                    )
-                elif not self._has_schedulable_capacity(preferred):
-                    reasons.append(
-                        f"preferred node {preferred_node_id} is at capacity "
-                        f"({preferred.current_instances}/{preferred.max_instances})"
-                    )
-
-            nodes: list[ProvisionPreflightNode] = []
-            for row in rows:
-                row_reasons: list[str] = []
-                if row.status != "active":
-                    row_reasons.append(f"status={row.status}")
-                if row.region != region:
-                    row_reasons.append(f"region={row.region}")
-                if not self._has_schedulable_capacity(row):
-                    row_reasons.append(f"capacity={row.current_instances}/{row.max_instances}")
-                nodes.append(
-                    ProvisionPreflightNode(
-                        id=row.id,
-                        name=row.name,
-                        region=row.region,
-                        status=row.status,  # type: ignore[arg-type]
-                        currentInstances=row.current_instances,
-                        maxInstances=row.max_instances,
-                        schedulable=len(row_reasons) == 0,
-                        reason=", ".join(row_reasons) if row_reasons else None,
-                    )
-                )
-
-            return ProvisionPreflightResult(
-                region=region,
-                preferredNodeId=preferred_node_id,
-                selectedNodeId=selected.id if selected is not None else None,
-                schedulable=selected is not None,
-                reasons=reasons,
-                nodes=nodes,
             )
 
     def move_instance(
@@ -2093,6 +2112,14 @@ class ControlPlaneState:
                         if existing.slug != slug:
                             raise ValueError("idempotencyKey already used for a different slug")
                         return self._provisioning_job(existing)
+                if self.bootstrap_node_auto_register:
+                    self._ensure_bootstrap_node(session, region_hint=region)
+                preflight = self._build_preflight_result(
+                    session=session, region=region, preferred_node_id=preferred_node_id
+                )
+                if not preflight.schedulable:
+                    detail = "; ".join(preflight.reasons) if preflight.reasons else "no schedulable nodes"
+                    raise ValueError(f"preflight failed: {detail}")
                 job = CPProvisioningJob(
                     id=job_id,
                     slug=slug,
