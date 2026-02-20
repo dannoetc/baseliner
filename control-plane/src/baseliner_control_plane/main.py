@@ -628,6 +628,7 @@ def trigger_sync(
             reason=payload.reason,
             force=payload.force,
             actor=_request_actor(request, settings),
+            idempotency_key=payload.idempotencyKey,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
@@ -653,6 +654,7 @@ def trigger_environment_sync(
         include_frozen=payload.includeFrozen,
         include_instance_ids=payload.includeInstanceIds,
         exclude_instance_ids=payload.excludeInstanceIds,
+        idempotency_key=payload.idempotencyKey,
     )
 
 
@@ -670,6 +672,7 @@ def set_freeze(
             frozen=payload.frozen,
             reason=payload.reason,
             actor=_request_actor(request, settings),
+            idempotency_key=payload.idempotencyKey,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

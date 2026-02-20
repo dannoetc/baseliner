@@ -1355,6 +1355,7 @@ class ControlPlaneState:
         force: bool,
         actor: str = "operator@local",
         scope: str = "instance",
+        idempotency_key: str | None = None,
     ) -> None:
         applied_revision: str | None = None
         if force:
@@ -1413,6 +1414,7 @@ class ControlPlaneState:
                     "applied_revision": applied_revision or "",
                     "mode": self.control_action_mode,
                     "error": action_error or "",
+                    "idempotency_key": (idempotency_key or "").strip(),
                 },
             )
         )
@@ -1442,10 +1444,21 @@ class ControlPlaneState:
         return row.revision
 
     def trigger_sync(
-        self, instance_id: str, reason: str, force: bool, actor: str = "operator@local"
+        self,
+        instance_id: str,
+        reason: str,
+        force: bool,
+        actor: str = "operator@local",
+        idempotency_key: str | None = None,
     ) -> None:
         with self.lock:
             with self.db.session() as session:
+                if self._is_duplicate_action(
+                    session=session,
+                    action="instance.sync",
+                    idempotency_key=idempotency_key,
+                ):
+                    return
                 row = session.get(CPInstance, instance_id)
                 if row is None:
                     return
@@ -1456,6 +1469,7 @@ class ControlPlaneState:
                     force=force,
                     actor=actor,
                     scope="instance",
+                    idempotency_key=idempotency_key,
                 )
 
     def trigger_environment_sync(
@@ -1467,6 +1481,7 @@ class ControlPlaneState:
         include_frozen: bool = False,
         include_instance_ids: list[str] | None = None,
         exclude_instance_ids: list[str] | None = None,
+        idempotency_key: str | None = None,
     ) -> EnvironmentSyncResult:
         include_set = {item.strip() for item in include_instance_ids or [] if item.strip()}
         exclude_set = {item.strip() for item in exclude_instance_ids or [] if item.strip()}
@@ -1476,6 +1491,21 @@ class ControlPlaneState:
 
         with self.lock:
             with self.db.session() as session:
+                if self._is_duplicate_action(
+                    session=session,
+                    action="instance.sync",
+                    idempotency_key=idempotency_key,
+                ):
+                    return EnvironmentSyncResult(
+                        environment=environment,
+                        targeted=0,
+                        updated=0,
+                        skippedFrozen=0,
+                        skippedExcluded=0,
+                        failed=0,
+                        deduplicated=True,
+                        updatedInstanceIds=[],
+                    )
                 query = select(CPInstance).where(CPInstance.environment.in_(environment_values))
                 if include_set:
                     query = query.where(CPInstance.id.in_(include_set))
@@ -1502,6 +1532,7 @@ class ControlPlaneState:
                             force=force,
                             actor=actor,
                             scope=f"environment:{environment}",
+                            idempotency_key=idempotency_key,
                         )
                         updated_instance_ids.append(row.id)
                     except RuntimeError:
@@ -1514,14 +1545,27 @@ class ControlPlaneState:
             skippedFrozen=skipped_frozen,
             skippedExcluded=skipped_excluded,
             failed=failed,
+            deduplicated=False,
             updatedInstanceIds=updated_instance_ids,
         )
 
     def set_freeze(
-        self, instance_id: str, frozen: bool, reason: str, actor: str = "operator@local"
+        self,
+        instance_id: str,
+        frozen: bool,
+        reason: str,
+        actor: str = "operator@local",
+        idempotency_key: str | None = None,
     ) -> None:
         with self.lock:
             with self.db.session() as session:
+                action = "instance.freeze" if frozen else "instance.unfreeze"
+                if self._is_duplicate_action(
+                    session=session,
+                    action=action,
+                    idempotency_key=idempotency_key,
+                ):
+                    return
                 row = session.get(CPInstance, instance_id)
                 if row is None:
                     return
@@ -1542,7 +1586,6 @@ class ControlPlaneState:
                 )
                 row.recent_events_json = events[:20]
 
-                action = "instance.freeze" if frozen else "instance.unfreeze"
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
@@ -1551,7 +1594,10 @@ class ControlPlaneState:
                         instance_id=instance_id,
                         instance_name=row.customer,
                         timestamp=_now(),
-                        metadata_json={"reason": reason},
+                        metadata_json={
+                            "reason": reason,
+                            "idempotency_key": (idempotency_key or "").strip(),
+                        },
                     )
                 )
                 session.add(
@@ -1646,6 +1692,23 @@ class ControlPlaneState:
         if not values:
             return []
         return [item.strip() for item in values if item and item.strip()]
+
+    @staticmethod
+    def _is_duplicate_action(session, *, action: str, idempotency_key: str | None) -> bool:
+        key = (idempotency_key or "").strip()
+        if not key:
+            return False
+        events = session.scalars(
+            select(CPAuditEvent)
+            .where(CPAuditEvent.action == action)
+            .order_by(CPAuditEvent.timestamp.desc())
+            .limit(500)
+        ).all()
+        for event in events:
+            metadata = event.metadata_json or {}
+            if metadata.get("idempotency_key") == key:
+                return True
+        return False
 
     def _tenant_admin_request(
         self,

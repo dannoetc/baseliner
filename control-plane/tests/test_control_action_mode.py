@@ -76,3 +76,40 @@ def test_set_freeze_raises_for_tenant_action_failure(
             frozen=True,
             reason="test",
         )
+
+
+def test_set_freeze_idempotency_key_deduplicates_action(cp_state: ControlPlaneState) -> None:
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    target = next(item for item in items if item.environment == "prod")
+    key = "freeze-idem-1"
+
+    cp_state.set_freeze(
+        instance_id=target.id,
+        frozen=True,
+        reason="first call",
+        idempotency_key=key,
+    )
+    cp_state.set_freeze(
+        instance_id=target.id,
+        frozen=True,
+        reason="duplicate call",
+        idempotency_key=key,
+    )
+
+    entries, _ = cp_state.audit(
+        search=None,
+        action="instance.freeze",
+        instance=target.id,
+        page=1,
+        page_size=100,
+    )
+    matches = [entry for entry in entries if (entry.metadata or {}).get("idempotency_key") == key]
+    assert len(matches) == 1

@@ -210,6 +210,7 @@ class PaginatedAudit(BaseModel):
 class SyncRequest(BaseModel):
     reason: str = Field(min_length=1)
     force: bool = False
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class EnvironmentSyncRequest(BaseModel):
@@ -219,6 +220,7 @@ class EnvironmentSyncRequest(BaseModel):
     includeFrozen: bool = False
     includeInstanceIds: list[str] = Field(default_factory=list, max_length=500)
     excludeInstanceIds: list[str] = Field(default_factory=list, max_length=500)
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class EnvironmentSyncResult(BaseModel):
@@ -228,12 +230,14 @@ class EnvironmentSyncResult(BaseModel):
     skippedFrozen: int
     skippedExcluded: int
     failed: int = 0
+    deduplicated: bool = False
     updatedInstanceIds: list[str] = Field(default_factory=list)
 
 
 class FreezeRequest(BaseModel):
     frozen: bool
     reason: str = Field(min_length=1)
+    idempotencyKey: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class DeleteInstancePayload(BaseModel):
