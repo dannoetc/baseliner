@@ -165,7 +165,9 @@ class ControlPlaneState:
         return state
 
     def _ensure_bootstrap_node(self, session, region_hint: str | None = None) -> CPNode:
-        target_region = (region_hint or self.bootstrap_node_region).strip() or self.bootstrap_node_region
+        target_region = (
+            region_hint or self.bootstrap_node_region
+        ).strip() or self.bootstrap_node_region
         existing = session.scalars(
             select(CPNode).where(
                 (CPNode.name == self.bootstrap_node_name)
@@ -198,7 +200,9 @@ class ControlPlaneState:
             return node
 
         existing.region = target_region
-        existing.max_instances = max(existing.current_instances + 1, self.bootstrap_node_max_instances)
+        existing.max_instances = max(
+            existing.current_instances + 1, self.bootstrap_node_max_instances
+        )
         labels = dict(existing.labels_json or {})
         labels.setdefault("role", "bootstrap")
         labels.setdefault("provider", "local")
@@ -1921,7 +1925,9 @@ class ControlPlaneState:
     ) -> ProvisionPreflightResult:
         self._refresh_stale_node_statuses(session)
         rows = session.scalars(select(CPNode).order_by(CPNode.name.asc())).all()
-        selected = self._pick_node(session=session, region=region, preferred_node_id=preferred_node_id)
+        selected = self._pick_node(
+            session=session, region=region, preferred_node_id=preferred_node_id
+        )
 
         reasons: list[str] = []
         active_nodes = [row for row in rows if row.status == "active"]
@@ -1941,7 +1947,9 @@ class ControlPlaneState:
             if preferred is None:
                 reasons.append(f"preferred node {preferred_node_id} was not found")
             elif preferred.status != "active":
-                reasons.append(f"preferred node {preferred_node_id} is {preferred.status} (not active)")
+                reasons.append(
+                    f"preferred node {preferred_node_id} is {preferred.status} (not active)"
+                )
             elif not self._has_schedulable_capacity(preferred):
                 reasons.append(
                     f"preferred node {preferred_node_id} is at capacity "
@@ -2118,7 +2126,11 @@ class ControlPlaneState:
                     session=session, region=region, preferred_node_id=preferred_node_id
                 )
                 if not preflight.schedulable:
-                    detail = "; ".join(preflight.reasons) if preflight.reasons else "no schedulable nodes"
+                    detail = (
+                        "; ".join(preflight.reasons)
+                        if preflight.reasons
+                        else "no schedulable nodes"
+                    )
                     raise ValueError(f"preflight failed: {detail}")
                 job = CPProvisioningJob(
                     id=job_id,

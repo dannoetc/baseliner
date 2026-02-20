@@ -28,6 +28,9 @@ class Settings:
     bootstrap_node_address: str
     bootstrap_node_region: str
     bootstrap_node_max_instances: int
+    control_session_secret: str
+    control_session_ttl_seconds: int
+    control_session_cookie_secure: bool
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -76,14 +79,23 @@ def load_settings() -> Settings:
             os.getenv("CONTROL_BOOTSTRAP_NODE_AUTO_REGISTER", "false")
         ),
         bootstrap_node_name=(os.getenv("CONTROL_BOOTSTRAP_NODE_NAME", "k3s-localhost").strip()),
-        bootstrap_node_address=(
-            os.getenv("CONTROL_BOOTSTRAP_NODE_ADDRESS", "127.0.0.1").strip()
-        ),
+        bootstrap_node_address=(os.getenv("CONTROL_BOOTSTRAP_NODE_ADDRESS", "127.0.0.1").strip()),
         bootstrap_node_region=(
-            os.getenv("CONTROL_BOOTSTRAP_NODE_REGION", os.getenv("CONTROL_REGION", "us-east-1"))
-            .strip()
+            os.getenv(
+                "CONTROL_BOOTSTRAP_NODE_REGION", os.getenv("CONTROL_REGION", "us-east-1")
+            ).strip()
         ),
         bootstrap_node_max_instances=max(
             1, int(os.getenv("CONTROL_BOOTSTRAP_NODE_MAX_INSTANCES", "200") or "200")
+        ),
+        control_session_secret=(
+            os.getenv("CONTROL_SESSION_SECRET", "").strip()
+            or os.getenv("CONTROL_ADMIN_KEY", "change-me-control")
+        ),
+        control_session_ttl_seconds=max(
+            300, int(os.getenv("CONTROL_SESSION_TTL_SECONDS", "43200") or "43200")
+        ),
+        control_session_cookie_secure=_as_bool(
+            os.getenv("CONTROL_SESSION_COOKIE_SECURE", "true"), default=True
         ),
     )

@@ -2335,11 +2335,7 @@ def list_devices(
     else:
         order_by = [nullslast(desc(Device.last_seen_at)), desc(Device.enrolled_at)]
 
-    stmt = (
-        stmt.order_by(*order_by)
-        .offset(offset)
-        .limit(limit)
-    )
+    stmt = stmt.order_by(*order_by).offset(offset).limit(limit)
 
     devices = list(db.scalars(stmt).all())
 
@@ -2410,9 +2406,7 @@ def list_devices(
             .subquery()
         )
 
-        for row in db.execute(
-            select(runs_any_ranked).where(runs_any_ranked.c.rn == 1)
-        ).all():
+        for row in db.execute(select(runs_any_ranked).where(runs_any_ranked.c.rn == 1)).all():
             m = row._mapping
             runs_any_by_device_id[m.get("device_id")] = m
 
@@ -2458,7 +2452,9 @@ def list_devices(
                 ended_at=ended_at,
                 status=_status(any_run_row.get("status") if any_run_row else None),
                 agent_version=any_run_row.get("agent_version") if any_run_row else None,
-                effective_policy_hash=any_run_row.get("effective_policy_hash") if any_run_row else None,
+                effective_policy_hash=any_run_row.get("effective_policy_hash")
+                if any_run_row
+                else None,
                 summary=(any_run_row.get("summary") or {}) if any_run_row else {},
             )
 

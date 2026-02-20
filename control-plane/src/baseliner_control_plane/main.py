@@ -4,7 +4,13 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import __version__
-from .auth import require_admin_key
+from .auth import (
+    attach_session_cookie,
+    authenticated,
+    clear_session_cookie,
+    issue_session,
+    require_admin_key,
+)
 from .config import Settings, load_settings
 from .data import ControlPlaneState
 from .db import ControlPlaneDatabase
@@ -12,6 +18,8 @@ from .models import (
     ActivityItem,
     AlertItem,
     ApiTokenInfo,
+    AuthLoginPayload,
+    AuthStatus,
     CreateRevisionPayload,
     DashboardMetrics,
     DatabaseOverview,
@@ -110,6 +118,33 @@ app = create_app()
 @app.on_event("shutdown")
 def shutdown_event() -> None:
     app.state.cp_state.shutdown()
+
+
+@app.post("/auth/login", response_model=AuthStatus)
+def auth_login(
+    payload: AuthLoginPayload,
+    response: Response,
+    settings: Settings = Depends(_settings_dep),
+) -> AuthStatus:
+    if payload.password != settings.control_admin_key:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
+    token, expires_at = issue_session(settings)
+    attach_session_cookie(response, token, settings)
+    return AuthStatus(authenticated=True, expiresAt=expires_at)
+
+
+@app.post("/auth/logout", response_model=AuthStatus)
+def auth_logout(response: Response) -> AuthStatus:
+    clear_session_cookie(response)
+    return AuthStatus(authenticated=False, expiresAt=None)
+
+
+@app.get("/auth/me", response_model=AuthStatus)
+def auth_me(request: Request, settings: Settings = Depends(_settings_dep)) -> AuthStatus:
+    ok, expires_at = authenticated(request, settings)
+    if not ok:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
+    return AuthStatus(authenticated=True, expiresAt=expires_at)
 
 
 @app.get("/healthz")

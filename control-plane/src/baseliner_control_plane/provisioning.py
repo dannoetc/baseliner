@@ -6,12 +6,16 @@ import shlex
 from base64 import b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from re import sub
 from subprocess import CompletedProcess, TimeoutExpired, run
 from tempfile import NamedTemporaryFile
 from time import sleep
 from typing import TypedDict, cast
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import psycopg
 from psycopg import sql
@@ -142,6 +146,15 @@ class ProvisioningExecutor:
     dns_delete_hook: str
     dns_retry_attempts: int
     dns_retry_backoff_seconds: int
+    dns_provider: str
+    dns_cloudflare_api_token: str | None
+    dns_cloudflare_zone_id: str | None
+    dns_cloudflare_zone_name: str | None
+    dns_record_type: str
+    dns_target_ip: str | None
+    dns_target_cname: str | None
+    dns_proxied: bool
+    dns_ttl: int
 
     @classmethod
     def default(cls) -> "ProvisioningExecutor":
@@ -222,6 +235,21 @@ class ProvisioningExecutor:
             dns_retry_backoff_seconds=max(
                 1, int(os.getenv("CONTROL_DNS_RETRY_BACKOFF_SECONDS", "2") or "2")
             ),
+            dns_provider=(os.getenv("CONTROL_DNS_PROVIDER", "none").strip().lower()),
+            dns_cloudflare_api_token=(os.getenv("CONTROL_DNS_CLOUDFLARE_API_TOKEN") or "").strip()
+            or None,
+            dns_cloudflare_zone_id=(os.getenv("CONTROL_DNS_CLOUDFLARE_ZONE_ID") or "").strip()
+            or None,
+            dns_cloudflare_zone_name=(os.getenv("CONTROL_DNS_CLOUDFLARE_ZONE_NAME") or "").strip()
+            or None,
+            dns_record_type=(os.getenv("CONTROL_DNS_RECORD_TYPE", "A").strip().upper() or "A"),
+            dns_target_ip=(os.getenv("CONTROL_DNS_TARGET_IP") or "").strip() or None,
+            dns_target_cname=(os.getenv("CONTROL_DNS_TARGET_CNAME") or "").strip() or None,
+            dns_proxied=(
+                os.getenv("CONTROL_DNS_PROXIED", "false").strip().lower()
+                in {"1", "true", "yes", "on"}
+            ),
+            dns_ttl=max(60, int(os.getenv("CONTROL_DNS_TTL", "120") or "120")),
         )
 
     @staticmethod
@@ -302,6 +330,9 @@ class ProvisioningExecutor:
         self, action: str, slug: str, host: str, api_host: str, hook: str
     ) -> tuple[bool, list[dict[str, str]], str | None]:
         step_name = "dns_upsert" if action == "upsert" else "dns_destroy"
+        if self.dns_provider == "cloudflare":
+            return self._run_cloudflare_dns(action=action, slug=slug, host=host, api_host=api_host)
+
         cleaned = hook.strip()
         if cleaned.lower() in {"", "none"}:
             return (
@@ -319,7 +350,17 @@ class ProvisioningExecutor:
                 None,
             )
 
-        cmd = [*shlex.split(cleaned), "--action", action, "--slug", slug, "--host", host, "--api-host", api_host]
+        cmd = [
+            *shlex.split(cleaned),
+            "--action",
+            action,
+            "--slug",
+            slug,
+            "--host",
+            host,
+            "--api-host",
+            api_host,
+        ]
         steps: list[dict[str, str]] = []
         last_error: str | None = None
         for attempt in range(1, self.dns_retry_attempts + 1):
@@ -360,6 +401,163 @@ class ProvisioningExecutor:
                 return False, steps, last_error
 
         return False, steps, last_error or "dns hook failed"
+
+    def _run_cloudflare_dns(
+        self, action: str, slug: str, host: str, api_host: str
+    ) -> tuple[bool, list[dict[str, str]], str | None]:
+        step_name = "dns_upsert" if action == "upsert" else "dns_destroy"
+        if not self.dns_cloudflare_api_token:
+            return (
+                False,
+                [self._step(step_name, "error", "missing CONTROL_DNS_CLOUDFLARE_API_TOKEN")],
+                ("missing cloudflare api token"),
+            )
+        record_type = self.dns_record_type
+        if record_type not in {"A", "CNAME"}:
+            return (
+                False,
+                [self._step(step_name, "error", f"unsupported dns record type {record_type}")],
+                (f"unsupported dns record type {record_type}"),
+            )
+        if record_type == "A":
+            if not self.dns_target_ip:
+                return (
+                    False,
+                    [self._step(step_name, "error", "missing CONTROL_DNS_TARGET_IP")],
+                    ("missing dns target ip"),
+                )
+            try:
+                ip_address(self.dns_target_ip)
+            except ValueError as exc:
+                return (
+                    False,
+                    [self._step(step_name, "error", f"invalid CONTROL_DNS_TARGET_IP: {exc}")],
+                    (f"invalid dns target ip: {exc}"),
+                )
+            content = self.dns_target_ip
+        else:
+            if not self.dns_target_cname:
+                return (
+                    False,
+                    [self._step(step_name, "error", "missing CONTROL_DNS_TARGET_CNAME")],
+                    ("missing dns target cname"),
+                )
+            content = self.dns_target_cname.rstrip(".")
+
+        try:
+            zone_id = self._cloudflare_zone_id_for_host(host)
+            for name in (host, api_host):
+                if action == "upsert":
+                    self._cloudflare_upsert_record(
+                        zone_id=zone_id,
+                        name=name,
+                        record_type=record_type,
+                        content=content,
+                    )
+                else:
+                    self._cloudflare_delete_record(
+                        zone_id=zone_id, name=name, record_type=record_type
+                    )
+            return (
+                True,
+                [
+                    self._step(
+                        step_name, "ok", f"cloudflare {action} complete for {host}, {api_host}"
+                    )
+                ],
+                None,
+            )
+        except RuntimeError as exc:
+            return (
+                False,
+                [self._step(step_name, "error", f"cloudflare {action} failed: {exc}")],
+                str(exc),
+            )
+
+    def _cloudflare_zone_name_for_host(self, host: str) -> str:
+        if self.dns_cloudflare_zone_name:
+            return self.dns_cloudflare_zone_name
+        parts = host.split(".")
+        if len(parts) >= 2:
+            return ".".join(parts[-2:])
+        return host
+
+    def _cloudflare_zone_id_for_host(self, host: str) -> str:
+        if self.dns_cloudflare_zone_id:
+            return self.dns_cloudflare_zone_id
+        zone_name = self._cloudflare_zone_name_for_host(host)
+        payload = self._cloudflare_request(
+            "GET", f"/zones?{urlencode({'name': zone_name, 'status': 'active'})}"
+        )
+        result = payload.get("result")
+        if not isinstance(result, list) or not result:
+            raise RuntimeError(f"cloudflare zone not found for host={host} zone={zone_name}")
+        zone_id = result[0].get("id")
+        if not isinstance(zone_id, str) or not zone_id:
+            raise RuntimeError("cloudflare zone lookup returned invalid id")
+        return zone_id
+
+    def _cloudflare_request(
+        self, method: str, path: str, body: dict[str, object] | None = None
+    ) -> dict[str, object]:
+        if not self.dns_cloudflare_api_token:
+            raise RuntimeError("cloudflare token not configured")
+        url = f"https://api.cloudflare.com/client/v4{path}"
+        payload_bytes: bytes | None = None
+        headers = {
+            "Authorization": f"Bearer {self.dns_cloudflare_api_token}",
+            "Content-Type": "application/json",
+        }
+        if body is not None:
+            payload_bytes = json.dumps(body).encode("utf-8")
+        request = Request(url=url, method=method, data=payload_bytes, headers=headers)
+        try:
+            with urlopen(request, timeout=self.command_timeout_seconds) as response:
+                raw = response.read().decode("utf-8")
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"cloudflare http {exc.code}: {detail or exc.reason}") from exc
+        except URLError as exc:
+            raise RuntimeError(f"cloudflare request failed: {exc.reason}") from exc
+        payload = cast(dict[str, object], json.loads(raw or "{}"))
+        if payload.get("success") is not True:
+            errors = payload.get("errors")
+            raise RuntimeError(f"cloudflare api error: {errors}")
+        return payload
+
+    def _cloudflare_find_record_id(self, zone_id: str, name: str, record_type: str) -> str | None:
+        payload = self._cloudflare_request(
+            "GET", f"/zones/{zone_id}/dns_records?{urlencode({'type': record_type, 'name': name})}"
+        )
+        result = payload.get("result")
+        if not isinstance(result, list) or not result:
+            return None
+        record_id = result[0].get("id")
+        if isinstance(record_id, str) and record_id:
+            return record_id
+        return None
+
+    def _cloudflare_upsert_record(
+        self, zone_id: str, name: str, record_type: str, content: str
+    ) -> None:
+        body: dict[str, object] = {
+            "type": record_type,
+            "name": name,
+            "content": content,
+            "ttl": self.dns_ttl,
+            "proxied": self.dns_proxied,
+        }
+        record_id = self._cloudflare_find_record_id(zone_id, name, record_type)
+        if record_id:
+            self._cloudflare_request("PUT", f"/zones/{zone_id}/dns_records/{record_id}", body=body)
+            return
+        self._cloudflare_request("POST", f"/zones/{zone_id}/dns_records", body=body)
+
+    def _cloudflare_delete_record(self, zone_id: str, name: str, record_type: str) -> None:
+        record_id = self._cloudflare_find_record_id(zone_id, name, record_type)
+        if not record_id:
+            return
+        self._cloudflare_request("DELETE", f"/zones/{zone_id}/dns_records/{record_id}")
 
     def provision(
         self,

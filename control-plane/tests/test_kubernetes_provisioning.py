@@ -287,7 +287,9 @@ def test_kubernetes_backend_records_external_dns_step(monkeypatch, tmp_path: Pat
     )
 
     assert result.ok is True
-    assert any(step["name"] == "dns_upsert" and step["status"] == "ok" for step in result.steps or [])
+    assert any(
+        step["name"] == "dns_upsert" and step["status"] == "ok" for step in result.steps or []
+    )
 
 
 def test_kubernetes_backend_fails_when_dns_hook_fails(monkeypatch, tmp_path: Path) -> None:
@@ -327,4 +329,6 @@ def test_kubernetes_backend_fails_when_dns_hook_fails(monkeypatch, tmp_path: Pat
 
     assert result.ok is False
     assert result.error is not None
-    assert any(step["name"] == "dns_upsert" and step["status"] == "error" for step in result.steps or [])
+    assert any(
+        step["name"] == "dns_upsert" and step["status"] == "error" for step in result.steps or []
+    )

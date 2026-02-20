@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from time import sleep, time
+from typing import cast
 
 import pytest
 from baseliner_control_plane.data import ControlPlaneState
@@ -38,6 +39,7 @@ from baseliner_control_plane.models import (
     ProvisionPreflightPayload,
     RegisterNodePayload,
 )
+from baseliner_control_plane.provisioning import ProvisioningExecutor
 from fastapi import HTTPException
 from pydantic import ValidationError
 
@@ -382,7 +384,7 @@ def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> N
                 },
             )()
 
-    cp_state.provisioning = _FailProvisionExecutor()
+    cp_state.provisioning = cast(ProvisioningExecutor, _FailProvisionExecutor())
 
     failed_job = provision_instance(
         payload=ProvisionInstancePayload(
@@ -398,7 +400,7 @@ def test_retry_failed_provisioning_job(cp_state: ControlPlaneState, cp_app) -> N
     )
     assert failed_job.status == "failed"
 
-    cp_state.provisioning = _CaptureProvisionExecutor()
+    cp_state.provisioning = cast(ProvisioningExecutor, _CaptureProvisionExecutor())
 
     retried = retry_provisioning_job(job_id=failed_job.id, state=cp_state)
     assert retried.status == "succeeded"

@@ -168,6 +168,15 @@ class SettingsInfo(BaseModel):
     controlPlaneVersion: str
 
 
+class AuthLoginPayload(BaseModel):
+    password: str = Field(min_length=1, max_length=512)
+
+
+class AuthStatus(BaseModel):
+    authenticated: bool
+    expiresAt: str | None = None
+
+
 class RolloutImages(BaseModel):
     apiImage: str
     uiImage: str

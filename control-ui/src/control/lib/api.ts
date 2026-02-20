@@ -272,18 +272,28 @@ const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
 const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
 const CONTROL_API_KEY = import.meta.env.VITE_CONTROL_API_KEY?.toString().trim() ?? ''
 
+export class ApiError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (CONTROL_API_KEY.length > 0) {
     headers['X-Control-Admin-Key'] = CONTROL_API_KEY
   }
   const response = await fetch(`${CONTROL_API_BASE_URL}${path}`, {
+    credentials: 'include',
     headers,
     ...options,
   })
   if (!response.ok) {
     const message = await response.text()
-    throw new Error(message || `Request failed (${response.status})`)
+    throw new ApiError(response.status, message || `Request failed (${response.status})`)
   }
   return (await response.json()) as T
 }
@@ -573,6 +583,30 @@ let mockProvisioningReaperStatus: ProvisioningReaperStatus = {
 export const controlApi = {
   isEnabled: CONTROL_API_ENABLED,
   apiTokensEnabled: API_TOKEN_FEATURE,
+
+  async login(password: string): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: true, expiresAt: null }
+    }
+    return requestJson('/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    })
+  },
+
+  async logout(): Promise<{ authenticated: boolean }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: false }
+    }
+    return requestJson('/auth/logout', { method: 'POST' })
+  },
+
+  async me(): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+    if (!CONTROL_API_ENABLED) {
+      return { authenticated: true, expiresAt: null }
+    }
+    return requestJson('/auth/me')
+  },
 
   async getDashboardMetrics(): Promise<DashboardMetrics> {
     if (!CONTROL_API_ENABLED) {

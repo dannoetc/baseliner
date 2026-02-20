@@ -37,6 +37,9 @@ def cp_app(tmp_path: Path):
         bootstrap_node_address="127.0.0.1",
         bootstrap_node_region="us-east-1",
         bootstrap_node_max_instances=200,
+        control_session_secret="test-session-secret",
+        control_session_ttl_seconds=3600,
+        control_session_cookie_secure=False,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
