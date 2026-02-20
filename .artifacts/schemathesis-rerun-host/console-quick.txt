@@ -1,0 +1,15 @@
+Schemathesis v4.10.2
+━━━━━━━━━━━━━━━━━━━━
+
+
+ ✅  Loaded specification from http://127.0.0.1:8000/openapi.json (in 0.62s)   
+
+     Base URL:         http://127.0.0.1:8000/                                  
+     Specification:    Open API 3.1.0                                          
+     Operations:       157 selected / 157 total                                
+
+
+ ✅  API capabilities:                                                         
+
+     Supports NULL byte in headers:    ✘                                       
+

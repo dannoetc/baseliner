@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .state import _apply_restrictive_acl
+
 
 def _env_int(name: str, default: int) -> int:
     raw = os.environ.get(name)
@@ -30,12 +32,14 @@ def local_log_limits() -> int:
 def ensure_run_log_dir(state_dir: str | Path) -> Path:
     d = Path(state_dir) / "logs" / "runs"
     d.mkdir(parents=True, exist_ok=True)
+    _apply_restrictive_acl(d, is_dir=True)
     return d
 
 
 def ensure_agent_log_dir(state_dir: str | Path) -> Path:
     d = Path(state_dir) / "logs"
     d.mkdir(parents=True, exist_ok=True)
+    _apply_restrictive_acl(d, is_dir=True)
     return d
 
 

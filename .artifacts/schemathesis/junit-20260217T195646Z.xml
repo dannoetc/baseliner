@@ -1,0 +1,1871 @@
+<?xml version="1.0" encoding="utf-8"?>
+<testsuites disabled="0" errors="0" failures="51" tests="54" time="497.98900000007416">
+	<testsuite disabled="0" errors="0" failures="51" name="schemathesis" skipped="54" tests="54" time="497.98900000007416" hostname="DESKTOP-FTVVO4A">
+		<testcase name="POST /api/guest/resolve" time="9.390000">
+			<failure type="failure" message="1. Test Case ID: FBLYuZ
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;ap&quot;:null,&quot;ssid&quot;:null,&quot;t&quot;:null,&quot;url&quot;:null,&quot;user_agent&quot;:null}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: null}' http://127.0.0.1:8000/api/guest/resolve
+
+2. Test Case ID: 6eDbZV
+
+- API rejected schema-compliant request
+
+    Valid data should have been accepted
+    Expected: 2xx, 401, 403, 404, 409, 5xx
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;INVALID_MAC&quot;,&quot;message&quot;:&quot;Invalid client MAC address.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;id&quot;: &quot;&quot;, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/resolve"/>
+			<failure type="failure" message="1. Test Case ID: FBLYuZ
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;ap&quot;:null,&quot;ssid&quot;:null,&quot;t&quot;:null,&quot;url&quot;:null,&quot;user_agent&quot;:null}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: null}' http://127.0.0.1:8000/api/guest/resolve
+
+2. Test Case ID: 6eDbZV
+
+- API rejected schema-compliant request
+
+    Valid data should have been accepted
+    Expected: 2xx, 401, 403, 404, 409, 5xx
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;INVALID_MAC&quot;,&quot;message&quot;:&quot;Invalid client MAC address.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;id&quot;: &quot;&quot;, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/resolve"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/login" time="8.313000">
+			<failure type="failure" message="1. Test Case ID: HBQpBi
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;password&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;email&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/login
+
+2. Test Case ID: BAt61U
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;password&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/login"/>
+			<failure type="failure" message="1. Test Case ID: HBQpBi
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;password&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;email&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/login
+
+2. Test Case ID: BAt61U
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;password&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/login"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants" time="9.406000">
+			<failure type="failure" message="1. Test Case ID: Dl0Zfl
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;name&quot;: &quot;&quot;, &quot;status&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null}' http://127.0.0.1:8000/api/admin/tenants"/>
+			<failure type="failure" message="1. Test Case ID: Dl0Zfl
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;name&quot;: &quot;&quot;, &quot;status&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null}' http://127.0.0.1:8000/api/admin/tenants"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/me" time="0.203000">
+			<failure type="failure" message="1. Test Case ID: mpssxT
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/me"/>
+			<failure type="failure" message="1. Test Case ID: mpssxT
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/me"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/sites/options" time="0.219000">
+			<failure type="failure" message="1. Test Case ID: trKkPp
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/sites/options"/>
+			<failure type="failure" message="1. Test Case ID: trKkPp
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/sites/options"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants" time="0.251000">
+			<failure type="failure" message="1. Test Case ID: KEq111
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants"/>
+			<failure type="failure" message="1. Test Case ID: KEq111
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/logout" time="8.938000">
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /healthz" time="0.218000">
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/oidc-providers" time="6.250000">
+			<failure type="failure" message="1. Test Case ID: HTTvmQ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;client_id&quot;: &quot;&quot;, &quot;client_secret&quot;: null, &quot;client_secret_ref&quot;: null, &quot;issuer&quot;: &quot;&quot;, &quot;scopes&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/oidc-providers"/>
+			<failure type="failure" message="1. Test Case ID: HTTvmQ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;client_id&quot;: &quot;&quot;, &quot;client_secret&quot;: null, &quot;client_secret_ref&quot;: null, &quot;issuer&quot;: &quot;&quot;, &quot;scopes&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/oidc-providers"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /readyz" time="0.219000">
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/sites" time="16.079000">
+			<failure type="failure" message="1. Test Case ID: MSGnUz
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;default_data_limit_mb&quot;: null, &quot;default_rx_kbps&quot;: null, &quot;default_time_limit_minutes&quot;: 60, &quot;default_tx_kbps&quot;: null, &quot;display_name&quot;: &quot;&quot;, &quot;enable_tos_only&quot;: false, &quot;enabled&quot;: true, &quot;logo_url&quot;: null, &quot;portal_template_enabled&quot;: false, &quot;portal_template_html&quot;: null, &quot;primary_color&quot;: null, &quot;slug&quot;: &quot;&quot;, &quot;success_url&quot;: null, &quot;support_contact&quot;: null, &quot;terms_html&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null, &quot;unifi_site_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/sites"/>
+			<failure type="failure" message="1. Test Case ID: MSGnUz
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;default_data_limit_mb&quot;: null, &quot;default_rx_kbps&quot;: null, &quot;default_time_limit_minutes&quot;: 60, &quot;default_tx_kbps&quot;: null, &quot;display_name&quot;: &quot;&quot;, &quot;enable_tos_only&quot;: false, &quot;enabled&quot;: true, &quot;logo_url&quot;: null, &quot;portal_template_enabled&quot;: false, &quot;portal_template_html&quot;: null, &quot;primary_color&quot;: null, &quot;slug&quot;: &quot;&quot;, &quot;success_url&quot;: null, &quot;support_contact&quot;: null, &quot;terms_html&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null, &quot;unifi_site_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/sites"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/sites/{site_id}/unifi-test" time="4.640000">
+			<failure type="failure" message="1. Test Case ID: weT4Z1
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/unifi-test"/>
+			<failure type="failure" message="1. Test Case ID: weT4Z1
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/unifi-test"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/admins" time="5.390000">
+			<failure type="failure" message="1. Test Case ID: 5WyDJE
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;0@A.COM&quot;, &quot;password&quot;: &quot;00000000&quot;, &quot;role&quot;: &quot;TENANT_ADMIN&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/admins"/>
+			<failure type="failure" message="1. Test Case ID: 5WyDJE
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;0@A.COM&quot;, &quot;password&quot;: &quot;00000000&quot;, &quot;role&quot;: &quot;TENANT_ADMIN&quot;}' http://127.0.0.1:8000/api/admin/tenants/0/admins"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/sites/provision" time="9.954000">
+			<failure type="failure" message="1. Test Case ID: oLyj53
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;sites&quot;: []}' http://127.0.0.1:8000/api/admin/tenants/0/sites/provision"/>
+			<failure type="failure" message="1. Test Case ID: oLyj53
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;sites&quot;: []}' http://127.0.0.1:8000/api/admin/tenants/0/sites/provision"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/admin/tenants/{tenant_id}/sites/{site_id}/vouchers/batches" time="6.641000">
+			<failure type="failure" message="1. Test Case ID: eGsGV1
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code_length&quot;: 8, &quot;count&quot;: 1, &quot;expires_at&quot;: null, &quot;max_uses_per_code&quot;: 1, &quot;name&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/vouchers/batches"/>
+			<failure type="failure" message="1. Test Case ID: eGsGV1
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code_length&quot;: 8, &quot;count&quot;: 1, &quot;expires_at&quot;: null, &quot;max_uses_per_code&quot;: 1, &quot;name&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/vouchers/batches"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/guest/{tenant_slug}/{site_slug}/otp/verify" time="10.891000">
+			<failure type="failure" message="1. Test Case ID: Lm8ECB
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;code&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;email&quot;:&quot;&quot;,&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/verify
+
+2. Test Case ID: Ev5LWs
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code&quot;: &quot;&quot;, &quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/verify"/>
+			<failure type="failure" message="1. Test Case ID: Lm8ECB
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;code&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;email&quot;:&quot;&quot;,&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/verify
+
+2. Test Case ID: Ev5LWs
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code&quot;: &quot;&quot;, &quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/verify"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/guest/{tenant_slug}/{site_slug}/otp/start" time="11.673000">
+			<failure type="failure" message="1. Test Case ID: LWN4Ky
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;email&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/start
+
+2. Test Case ID: DZXwLA
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/start"/>
+			<failure type="failure" message="1. Test Case ID: LWN4Ky
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;email&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/start
+
+2. Test Case ID: DZXwLA
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/otp/start"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/guest/{tenant_slug}/{site_slug}/tos/accept" time="15.875000">
+			<failure type="failure" message="1. Test Case ID: yEB7Uf
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;portal_session_id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8000/api/guest/0/0/tos/accept
+
+2. Test Case ID: BEMRQQ
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/tos/accept"/>
+			<failure type="failure" message="1. Test Case ID: yEB7Uf
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;portal_session_id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8000/api/guest/0/0/tos/accept
+
+2. Test Case ID: BEMRQQ
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/tos/accept"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/guest/{tenant_slug}/{site_slug}/voucher" time="16.218000">
+			<failure type="failure" message="1. Test Case ID: FxUx32
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;code&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/voucher
+
+2. Test Case ID: nImgAd
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/voucher"/>
+			<failure type="failure" message="1. Test Case ID: FxUx32
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;code&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;portal_session_id&quot;:&quot;&quot;}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/voucher
+
+2. Test Case ID: nImgAd
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;code&quot;: &quot;&quot;, &quot;portal_session_id&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/voucher"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="POST /api/guest/{tenant_slug}/{site_slug}/session/init" time="15.375000">
+			<failure type="failure" message="1. Test Case ID: cHLo7s
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;ap&quot;:null,&quot;ssid&quot;:null,&quot;t&quot;:null,&quot;url&quot;:null,&quot;user_agent&quot;:null}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: null}' http://127.0.0.1:8000/api/guest/0/0/session/init
+
+2. Test Case ID: mo3PRH
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;id&quot;: &quot;&quot;, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/session/init"/>
+			<failure type="failure" message="1. Test Case ID: cHLo7s
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;body&quot;,&quot;id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:{&quot;ap&quot;:null,&quot;ssid&quot;:null,&quot;t&quot;:null,&quot;url&quot;:null,&quot;user_agent&quot;:null}}]}}`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: null}' http://127.0.0.1:8000/api/guest/0/0/session/init
+
+2. Test Case ID: mo3PRH
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X POST -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;ap&quot;: null, &quot;id&quot;: &quot;&quot;, &quot;ssid&quot;: null, &quot;t&quot;: null, &quot;url&quot;: null, &quot;user_agent&quot;: &quot;&quot;}' http://127.0.0.1:8000/api/guest/0/0/session/init"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="PUT /api/admin/tenants/{tenant_id}" time="11.156000">
+			<failure type="failure" message="1. Test Case ID: Dplbdv
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;name&quot;: null, &quot;slug&quot;: null, &quot;status&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<failure type="failure" message="1. Test Case ID: Dplbdv
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;name&quot;: null, &quot;slug&quot;: null, &quot;status&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="PUT /api/admin/tenants/{tenant_id}/admins/{admin_user_id}" time="8.126000">
+			<failure type="failure" message="1. Test Case ID: tm7vua
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: null, &quot;is_superadmin&quot;: null, &quot;password&quot;: null, &quot;role&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/admins/0"/>
+			<failure type="failure" message="1. Test Case ID: tm7vua
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;email&quot;: null, &quot;is_superadmin&quot;: null, &quot;password&quot;: null, &quot;role&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/admins/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="PUT /api/admin/tenants/{tenant_id}/oidc-providers/{provider_id}" time="7.766000">
+			<failure type="failure" message="1. Test Case ID: M2aOnY
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;client_id&quot;: null, &quot;client_secret&quot;: null, &quot;client_secret_ref&quot;: null, &quot;issuer&quot;: null, &quot;scopes&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<failure type="failure" message="1. Test Case ID: M2aOnY
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;client_id&quot;: null, &quot;client_secret&quot;: null, &quot;client_secret_ref&quot;: null, &quot;issuer&quot;: null, &quot;scopes&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="PUT /api/admin/tenants/{tenant_id}/sites/{site_id}/oidc" time="11.578000">
+			<failure type="failure" message="1. Test Case ID: SIZnKk
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;allowed_email_domains&quot;: null, &quot;enabled&quot;: false, &quot;oidc_provider_id&quot;: &quot;e3e70682-c209-4cac-629f-6fbed82c07cd&quot;}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/oidc"/>
+			<failure type="failure" message="1. Test Case ID: SIZnKk
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;allowed_email_domains&quot;: null, &quot;enabled&quot;: false, &quot;oidc_provider_id&quot;: &quot;e3e70682-c209-4cac-629f-6fbed82c07cd&quot;}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0/oidc"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/auth-events" time="9.797000">
+			<failure type="failure" message="1. Test Case ID: tgkOh5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/auth-events?method=&amp;result=&amp;search='"/>
+			<failure type="failure" message="1. Test Case ID: tgkOh5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/auth-events?method=&amp;result=&amp;search='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/dashboard/summary" time="7.391000">
+			<failure type="failure" message="1. Test Case ID: sWwpZ5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/dashboard/summary?site_id=null&amp;x-schemathesis-unknown-property=42'"/>
+			<failure type="failure" message="1. Test Case ID: sWwpZ5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/dashboard/summary?site_id=null&amp;x-schemathesis-unknown-property=42'"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/reports/method-daily" time="10.187000">
+			<failure type="failure" message="1. Test Case ID: rh53Pe
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/method-daily?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: rh53Pe
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/method-daily?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="PUT /api/admin/tenants/{tenant_id}/sites/{site_id}" time="14.360000">
+			<failure type="failure" message="1. Test Case ID: oJSSDo
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;default_data_limit_mb&quot;: null, &quot;default_rx_kbps&quot;: null, &quot;default_time_limit_minutes&quot;: null, &quot;default_tx_kbps&quot;: null, &quot;display_name&quot;: null, &quot;enable_tos_only&quot;: null, &quot;enabled&quot;: null, &quot;logo_url&quot;: null, &quot;portal_template_enabled&quot;: null, &quot;portal_template_html&quot;: null, &quot;primary_color&quot;: null, &quot;slug&quot;: null, &quot;success_url&quot;: null, &quot;support_contact&quot;: null, &quot;terms_html&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null, &quot;unifi_site_id&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<failure type="failure" message="1. Test Case ID: oJSSDo
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X PUT -H 'X-Admin-Key: [Filtered]' -H 'Content-Type: application/json' -d '{&quot;default_data_limit_mb&quot;: null, &quot;default_rx_kbps&quot;: null, &quot;default_time_limit_minutes&quot;: null, &quot;default_tx_kbps&quot;: null, &quot;display_name&quot;: null, &quot;enable_tos_only&quot;: null, &quot;enabled&quot;: null, &quot;logo_url&quot;: null, &quot;portal_template_enabled&quot;: null, &quot;portal_template_html&quot;: null, &quot;primary_color&quot;: null, &quot;slug&quot;: null, &quot;success_url&quot;: null, &quot;support_contact&quot;: null, &quot;terms_html&quot;: null, &quot;unifi_api_key&quot;: null, &quot;unifi_api_key_ref&quot;: null, &quot;unifi_base_url&quot;: null, &quot;unifi_site_id&quot;: null}' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/auth-events/export.csv" time="10.375000">
+			<failure type="failure" message="1. Test Case ID: 4pbVnC
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/auth-events/export.csv?method=&amp;result=&amp;search='"/>
+			<failure type="failure" message="1. Test Case ID: 4pbVnC
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/auth-events/export.csv?method=&amp;result=&amp;search='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/reports/method-daily/export.csv" time="10.015000">
+			<failure type="failure" message="1. Test Case ID: NT7p7G
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/method-daily/export.csv?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: NT7p7G
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/method-daily/export.csv?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/reports/site-comparison" time="9.234000">
+			<failure type="failure" message="1. Test Case ID: TCUUdl
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/site-comparison?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: TCUUdl
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/site-comparison?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/reports/site-comparison/export.csv" time="9.187000">
+			<failure type="failure" message="1. Test Case ID: FkKOh7
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/site-comparison/export.csv?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: FkKOh7
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/reports/site-comparison/export.csv?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}" time="5.140000">
+			<failure type="failure" message="1. Test Case ID: HVxhXG
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<failure type="failure" message="1. Test Case ID: HVxhXG
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/admins" time="3.985000">
+			<failure type="failure" message="1. Test Case ID: 28o0nK
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/admins"/>
+			<failure type="failure" message="1. Test Case ID: 28o0nK
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/admins"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/auth-events" time="5.609000">
+			<failure type="failure" message="1. Test Case ID: G1oPUd
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/auth-events?method=&amp;result=&amp;search='"/>
+			<failure type="failure" message="1. Test Case ID: G1oPUd
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/auth-events?method=&amp;result=&amp;search='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/auth-events/export.csv" time="5.515000">
+			<failure type="failure" message="1. Test Case ID: V4N3CH
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/auth-events/export.csv?method=&amp;result=&amp;search='"/>
+			<failure type="failure" message="1. Test Case ID: V4N3CH
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/auth-events/export.csv?method=&amp;result=&amp;search='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/oidc-providers" time="3.062000">
+			<failure type="failure" message="1. Test Case ID: CTM9jD
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/oidc-providers"/>
+			<failure type="failure" message="1. Test Case ID: CTM9jD
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/oidc-providers"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/dashboard/summary" time="3.140000">
+			<failure type="failure" message="1. Test Case ID: exs6oc
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/dashboard/summary?site_id=null&amp;x-schemathesis-unknown-property=42'"/>
+			<failure type="failure" message="1. Test Case ID: exs6oc
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/dashboard/summary?site_id=null&amp;x-schemathesis-unknown-property=42'"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/oidc-providers/{provider_id}" time="2.751000">
+			<failure type="failure" message="1. Test Case ID: CSPNya
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<failure type="failure" message="1. Test Case ID: CSPNya
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/reports/method-daily" time="4.735000">
+			<failure type="failure" message="1. Test Case ID: jIBRwK
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/method-daily?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: jIBRwK
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/method-daily?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/reports/site-comparison" time="7.548000">
+			<failure type="failure" message="1. Test Case ID: DAXS9d
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/site-comparison?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: DAXS9d
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/site-comparison?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/reports/method-daily/export.csv" time="7.626000">
+			<failure type="failure" message="1. Test Case ID: FnctmI
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/method-daily/export.csv?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: FnctmI
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/method-daily/export.csv?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/reports/site-comparison/export.csv" time="5.172000">
+			<failure type="failure" message="1. Test Case ID: t2u8Jz
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/site-comparison/export.csv?days=30&amp;method='"/>
+			<failure type="failure" message="1. Test Case ID: t2u8Jz
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/reports/site-comparison/export.csv?days=30&amp;method='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/sites" time="3.031000">
+			<failure type="failure" message="1. Test Case ID: 6Sy7R5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/sites"/>
+			<failure type="failure" message="1. Test Case ID: 6Sy7R5
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/sites"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/sites/{site_id}" time="3.015000">
+			<failure type="failure" message="1. Test Case ID: f3Daiw
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<failure type="failure" message="1. Test Case ID: f3Daiw
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/sites/{site_id}/vouchers/batches/{batch_id}/export.csv" time="3.235000">
+			<failure type="failure" message="1. Test Case ID: AtTeNI
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/e3e70682-c209-4cac-629f-6fbed82c07cd/vouchers/batches/0/export.csv"/>
+			<failure type="failure" message="1. Test Case ID: AtTeNI
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/e3e70682-c209-4cac-629f-6fbed82c07cd/vouchers/batches/0/export.csv"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/guest/{tenant_slug}/{site_slug}/config" time="57.750000">
+			<failure type="failure" message="1. Test Case ID: 8TQy2f
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/guest/0/0/config"/>
+			<failure type="failure" message="1. Test Case ID: 8TQy2f
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/guest/0/0/config"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/admin/tenants/{tenant_id}/unifi/sites" time="2.813000">
+			<failure type="failure" message="1. Test Case ID: 8GEXWF
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/unifi/sites"/>
+			<failure type="failure" message="1. Test Case ID: 8GEXWF
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0/unifi/sites"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/oidc/{tenant_slug}/{site_slug}/start" time="59.031000">
+			<failure type="failure" message="1. Test Case ID: pg1wFF
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;query&quot;,&quot;portal_session_id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:null}]}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/oidc/0/0/start
+
+2. Test Case ID: p5Cptu
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/oidc/0/0/start?portal_session_id=%5BFiltered%5D'"/>
+			<failure type="failure" message="1. Test Case ID: pg1wFF
+
+- Undocumented HTTP status code
+
+    Received: 400
+    Documented: 200, 422
+
+[400] Bad Request:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;VALIDATION_ERROR&quot;,&quot;message&quot;:&quot;Validation failed.&quot;,&quot;details&quot;:[{&quot;type&quot;:&quot;missing&quot;,&quot;loc&quot;:[&quot;query&quot;,&quot;portal_session_id&quot;],&quot;msg&quot;:&quot;Field required&quot;,&quot;input&quot;:null}]}}`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/oidc/0/0/start
+
+2. Test Case ID: p5Cptu
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/oidc/0/0/start?portal_session_id=%5BFiltered%5D'"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="GET /api/oidc/callback/{tenant_slug}/{site_slug}" time="18.500000">
+			<failure type="failure" message="1. Test Case ID: ToRqXi
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/oidc/callback/0/0?code=&amp;error=&amp;error_description='"/>
+			<failure type="failure" message="1. Test Case ID: ToRqXi
+
+- Server error
+
+- Undocumented HTTP status code
+
+    Received: 500
+    Documented: 200, 422
+
+[500] Internal Server Error:
+
+    `Internal Server Error`
+
+Reproduce with:
+
+    curl -X GET -H 'X-Admin-Key: [Filtered]' 'http://127.0.0.1:8000/api/oidc/callback/0/0?code=&amp;error=&amp;error_description='"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="DELETE /api/admin/tenants/{tenant_id}/oidc-providers/{provider_id}" time="6.906000">
+			<failure type="failure" message="1. Test Case ID: jdk1gj
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<failure type="failure" message="1. Test Case ID: jdk1gj
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/oidc-providers/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="DELETE /api/admin/tenants/{tenant_id}" time="3.250000">
+			<failure type="failure" message="1. Test Case ID: 3jrvhO
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<failure type="failure" message="1. Test Case ID: 3jrvhO
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="DELETE /api/admin/tenants/{tenant_id}/sites/{site_id}" time="5.251000">
+			<failure type="failure" message="1. Test Case ID: bBpfrQ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<failure type="failure" message="1. Test Case ID: bBpfrQ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/sites/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+		<testcase name="DELETE /api/admin/tenants/{tenant_id}/admins/{admin_user_id}" time="5.609000">
+			<failure type="failure" message="1. Test Case ID: tHbzMJ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/admins/0"/>
+			<failure type="failure" message="1. Test Case ID: tHbzMJ
+
+- Undocumented HTTP status code
+
+    Received: 401
+    Documented: 200, 422
+
+[401] Unauthorized:
+
+    `{&quot;ok&quot;:false,&quot;error&quot;:{&quot;code&quot;:&quot;UNAUTHENTICATED&quot;,&quot;message&quot;:&quot;Login required.&quot;}}`
+
+Reproduce with:
+
+    curl -X DELETE -H 'X-Admin-Key: [Filtered]' http://127.0.0.1:8000/api/admin/tenants/e3e70682-c209-4cac-629f-6fbed82c07cd/admins/0"/>
+			<skipped type="skipped">No examples in schema</skipped>
+		</testcase>
+	</testsuite>
+</testsuites>

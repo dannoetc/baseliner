@@ -120,6 +120,23 @@ Other:
 - `tags` (table/dict of key/value pairs)
 - `state_dir` (string; defaults to `C:\ProgramData\Baseliner`)
 - `winget_path` (string; optional override for `winget.exe` when running as SYSTEM)
+- `winget_diagnostics_verbose` (bool; include richer winget resolution diagnostics)
+- `winget_bootstrap_mode` (string; defaults to `admin_approve`)
+- `winget_bootstrap_url` (string; optional)
+- `winget_bootstrap_sha256` (string; optional)
+- `winget_bootstrap_local_path` (string; optional)
+- `winget_bootstrap_allow_insecure` (bool; defaults `false`)
+
+**Windows Event Log**
+
+- `eventlog_enabled` (bool; defaults `true`)
+- `eventlog_level` (string; defaults `info`)
+- `eventlog_heartbeat_enabled` (bool; defaults `false`)
+- `eventlog_min_run_summary_interval_seconds` (int; defaults `300`)
+
+**Device command hardening**
+
+- `allow_run_library_script_commands` (bool; defaults `false`)
 
 Example:
 
@@ -153,6 +170,17 @@ These override config file values when set:
 - `BASELINER_STATE_DIR`
 - `BASELINER_TAGS` (comma-separated `k=v` pairs)
 - `BASELINER_WINGET_PATH`
+- `BASELINER_WINGET_DIAGNOSTICS_VERBOSE`
+- `BASELINER_WINGET_BOOTSTRAP_MODE`
+- `BASELINER_WINGET_BOOTSTRAP_URL`
+- `BASELINER_WINGET_BOOTSTRAP_SHA256`
+- `BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH`
+- `BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE`
+- `BASELINER_EVENTLOG_ENABLED`
+- `BASELINER_EVENTLOG_LEVEL`
+- `BASELINER_EVENTLOG_HEARTBEAT_ENABLED`
+- `BASELINER_EVENTLOG_MIN_RUN_SUMMARY_INTERVAL_SECONDS`
+- `BASELINER_ALLOW_RUN_LIBRARY_SCRIPT_COMMANDS`
 
 The agent also supports:
 

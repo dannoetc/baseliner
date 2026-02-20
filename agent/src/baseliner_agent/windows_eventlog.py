@@ -35,6 +35,7 @@ from typing import Any
 # Throttling state: prevent spamming identical events in tight loops
 _last_event_times: dict[tuple[int, str], float] = {}
 _throttle_warned = False
+_backend_notice_emitted = False
 
 # Pywin32 imports (optional)
 try:
@@ -155,15 +156,18 @@ def _emit_via_eventcreate(event_type: str, event_id: int, message: str) -> bool:
     """Fallback: emit event using eventcreate.exe. Returns True on success."""
     try:
         # eventcreate only supports IDs 1-1000.
-        if event_id < 1 or event_id > 1000:
-            return False
+        event_id_clamped = event_id
+        if event_id_clamped < 1:
+            event_id_clamped = 1
+        if event_id_clamped > 1000:
+            event_id_clamped = 1000
         # eventcreate.exe is available on Windows by default
         cmd = [
             "eventcreate",
             "/T",
             event_type,  # INFORMATION, WARNING, ERROR
             "/ID",
-            str(event_id),
+            str(event_id_clamped),
             "/L",
             EVENT_LOG,
             "/SO",
@@ -202,6 +206,28 @@ def _file_log_warning(msg: str) -> None:
         pass
 
 
+def _file_log_event(level: str, event_id: int, message: str) -> None:
+    """Persist event details to fallback file when EventLog backends are unavailable."""
+    try:
+        programdata = os.environ.get("ProgramData", r"C:\ProgramData")
+        log_file = os.path.join(programdata, "Baseliner", "logs", "eventlog-fallback.log")
+        os.makedirs(os.path.dirname(log_file), exist_ok=True)
+        with open(log_file, "a", encoding="utf-8") as f:
+            f.write(
+                f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{level}] event_id={event_id} {message}\n"
+            )
+    except Exception:
+        pass
+
+
+def _note_backend_fallback() -> None:
+    global _backend_notice_emitted
+    if _backend_notice_emitted:
+        return
+    _backend_notice_emitted = True
+    _file_log_warning("pywin32 EventLog backend unavailable; using fallback logging")
+
+
 def emit_info(event_id: int, message: str, data: dict[str, Any] | None = None) -> None:
     """Emit an informational event to Windows Event Log."""
     if not _should_emit("info"):
@@ -223,11 +249,14 @@ def emit_info(event_id: int, message: str, data: dict[str, Any] | None = None) -
     if win32evtlog is not None:
         if _emit_via_pywin32(win32evtlog.EVENTLOG_INFORMATION_TYPE, event_id, formatted):
             return
+    else:
+        _note_backend_fallback()
 
     # Fallback to eventcreate
     if _emit_via_eventcreate("INFORMATION", event_id, formatted):
         return
 
+    _file_log_event("INFO", event_id, formatted)
     _file_log_warning(f"Failed to emit info event {event_id}")
 
 
@@ -242,11 +271,14 @@ def emit_warning(event_id: int, message: str, data: dict[str, Any] | None = None
     if win32evtlog is not None:
         if _emit_via_pywin32(win32evtlog.EVENTLOG_WARNING_TYPE, event_id, formatted):
             return
+    else:
+        _note_backend_fallback()
 
     # Fallback to eventcreate
     if _emit_via_eventcreate("WARNING", event_id, formatted):
         return
 
+    _file_log_event("WARNING", event_id, formatted)
     _file_log_warning(f"Failed to emit warning event {event_id}")
 
 
@@ -271,9 +303,12 @@ def emit_error(
     if win32evtlog is not None:
         if _emit_via_pywin32(win32evtlog.EVENTLOG_ERROR_TYPE, event_id, formatted):
             return
+    else:
+        _note_backend_fallback()
 
     # Fallback to eventcreate
     if _emit_via_eventcreate("ERROR", event_id, formatted):
         return
 
+    _file_log_event("ERROR", event_id, formatted)
     _file_log_warning(f"Failed to emit error event {event_id}")

@@ -9,7 +9,8 @@ The Baseliner agent is a Windows-first MVP that:
 
 ## Install and update (Windows)
 
-For MVP, installation uses a Scheduled Task (a Windows service can come later).
+Installation is service-first: the installer configures and manages the
+`BaselinerAgent` Windows service.
 
 The packaging bundle contains:
 
@@ -58,17 +59,16 @@ pwsh -File .\Install-BaselinerAgent.ps1 `
   -BulkSecret "<bulk-secret>" `
   -DeviceKey $env:COMPUTERNAME
 ```
-```
 
 By default this installs:
 
 - Binaries: `C:\\Program Files\\Baseliner\\`
 - State/config/logs: `C:\\ProgramData\\Baseliner\\`
-- Scheduled Task: `Baseliner Agent` (runs as SYSTEM by default)
+- Windows Service: `BaselinerAgent` (runs as `LocalSystem` by default)
 
-### What the Scheduled Task runs
+### What the service runs
 
-The installed Scheduled Task launches a **single long-lived** agent process at startup:
+The installed service launches a **single long-lived** agent process:
 
 - `baseliner-agent run-loop`
 
@@ -82,13 +82,13 @@ The cadence is controlled by `C:\\ProgramData\\Baseliner\\agent.toml`:
 To change the schedule:
 
 1. Edit `C:\\ProgramData\\Baseliner\\agent.toml`
-2. Restart the Scheduled Task (`Baseliner Agent`) or reboot
+2. Restart the service (`Restart-Service -Name BaselinerAgent`) or reboot
 
 ## Logs
 
 There are two useful logs:
 
-- Run-loop stdout/stderr (what the Scheduled Task captures):
+- Run-loop stdout/stderr (captured by service supervision):
   - `C:\\ProgramData\\Baseliner\\logs\\run-loop.log`
 - Structured agent event log (local troubleshooting / support bundles):
   - `C:\\ProgramData\\Baseliner\\logs\\agent.log`
@@ -100,6 +100,12 @@ Default locations:
 - Config: `C:\\ProgramData\\Baseliner\\agent.toml`
 - Encrypted device token: `C:\\ProgramData\\Baseliner\\device_token.dpapi`
 - Health file: `C:\\ProgramData\\Baseliner\\health.json`
+
+### Token protection model
+
+`device_token.dpapi` is protected with Windows DPAPI machine scope (`LocalMachine`), which allows
+the agent to run as `LocalSystem` while still reading the token. This protection depends on NTFS ACLs:
+the token file and queue/log directories must be restricted to `SYSTEM` and `Administrators`.
 
 The agent supports overriding configuration via environment variables; see `docs\\reference\\configuration.md`.
 

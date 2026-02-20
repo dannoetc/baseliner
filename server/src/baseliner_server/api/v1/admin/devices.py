@@ -111,6 +111,10 @@ from baseliner_server.schemas.run_detail import RunItemDetail
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.script_library import (
+    resolve_visible_script_library_item,
+    resolved_script_content,
+)
 
 from ._common import (
     _audit_actor,
@@ -737,7 +741,13 @@ def _command_to_record(
     )
 
 
-def _validate_command_payload(cmd_type: str, payload: dict[str, Any]) -> dict[str, Any]:
+def _validate_command_payload(
+    cmd_type: str,
+    payload: dict[str, Any],
+    *,
+    tenant_id: uuid.UUID,
+    db: Session,
+) -> dict[str, Any]:
     payload = payload or {}
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Payload must be an object")
@@ -748,9 +758,43 @@ def _validate_command_payload(cmd_type: str, payload: dict[str, Any]) -> dict[st
             raise HTTPException(
                 status_code=400, detail="script_id is required for run_library_script"
             )
+        try:
+            script_uuid = uuid.UUID(script_id.strip())
+        except Exception:
+            raise HTTPException(status_code=400, detail="script_id must be a UUID") from None
+
+        item = resolve_visible_script_library_item(
+            db, tenant_id=tenant_id, item_id=script_uuid, include_inactive=False
+        )
+        if item is None:
+            raise HTTPException(status_code=400, detail="script_id not found or not visible")
+
+        _body, script_sha256, script_version_id = resolved_script_content(item)
+
         params = payload.get("params")
         if params is not None and not isinstance(params, dict):
             raise HTTPException(status_code=400, detail="params must be an object when provided")
+        timeout_seconds = payload.get("timeout_seconds")
+        if timeout_seconds is not None:
+            if isinstance(timeout_seconds, bool):
+                raise HTTPException(status_code=400, detail="timeout_seconds must be an integer")
+            if isinstance(timeout_seconds, str):
+                if not timeout_seconds.strip().isdigit():
+                    raise HTTPException(
+                        status_code=400, detail="timeout_seconds must be an integer"
+                    )
+                timeout_seconds = int(timeout_seconds.strip())
+            if not isinstance(timeout_seconds, int):
+                raise HTTPException(status_code=400, detail="timeout_seconds must be an integer")
+            if timeout_seconds <= 0:
+                raise HTTPException(
+                    status_code=400, detail="timeout_seconds must be greater than 0"
+                )
+
+        payload = dict(payload)
+        payload["script_id"] = str(script_uuid)
+        payload["script_sha256"] = script_sha256
+        payload["script_version_id"] = script_version_id or str(item.id)
 
     return payload
 
@@ -779,7 +823,9 @@ def enqueue_device_command(
     if cmd_type not in {t.value for t in DeviceCommandType}:
         raise HTTPException(status_code=400, detail="Invalid command type")
 
-    payload_dict = _validate_command_payload(cmd_type, payload.payload or {})
+    payload_dict = _validate_command_payload(
+        cmd_type, payload.payload or {}, tenant_id=tenant.id, db=db
+    )
 
     expires_at: datetime | None = None
     if payload.ttl_seconds:

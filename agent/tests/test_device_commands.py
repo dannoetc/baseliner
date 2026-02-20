@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
@@ -152,13 +153,22 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
 
     cmd_id = "33333333-3333-3333-3333-333333333333"
     script_id = "script-123"
+    script_body = "Write-Output 'ok'"
+    script_sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
+    captured_timeout = {"value": None}
     client = _FakeClient(
         responses={
             ("GET", "/api/v1/device/commands/next"): ApiResponse(
                 data={
                     "id": cmd_id,
                     "type": "run_library_script",
-                    "payload": {"script_id": script_id, "params": {"foo": "bar"}},
+                    "payload": {
+                        "script_id": script_id,
+                        "script_sha256": script_sha,
+                        "script_version_id": "ver-1",
+                        "timeout_seconds": 99999,
+                        "params": {"foo": "bar"},
+                    },
                 },
                 status=200,
                 headers={},
@@ -168,7 +178,10 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
                 data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
             ),
             ("GET", f"/api/v1/device/script-library/{script_id}/body"): ApiResponse(
-                data={"body": "Write-Output 'ok'"}, status=200, headers={}, request_id=None
+                data={"body": script_body, "sha256": script_sha},
+                status=200,
+                headers={},
+                request_id=None,
             ),
             ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
                 data={"id": cmd_id, "status": "succeeded"},
@@ -187,12 +200,17 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
             self.stderr = ""
             self.engine = "pwsh"
 
-    monkeypatch.setattr(
-        "baseliner_agent.device_commands.run_ps", lambda script, timeout_s=300: _Res()
-    )
+    def _run_ps(script, timeout_s=300):
+        captured_timeout["value"] = timeout_s
+        return _Res()
+
+    monkeypatch.setattr("baseliner_agent.device_commands.run_ps", _run_ps)
 
     processed = process_device_commands_once(
-        server="http://example", state_dir=str(tmp_path), client=client
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+        allow_run_library_script_commands=True,
     )
     assert processed is True
 
@@ -201,7 +219,11 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
     assert body["status"] == "succeeded"
     out = json.loads(body["output"])
     assert out["script_id"] == script_id
+    assert out["script_sha256"] == script_sha
+    assert out["script_version_id"] == "ver-1"
+    assert out["timeout_seconds"] == 1800
     assert out["exit_code"] == 0
+    assert captured_timeout["value"] == 1800
 
 
 def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_path):
@@ -219,7 +241,11 @@ def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_p
                 data={
                     "id": cmd_id,
                     "type": "run_library_script",
-                    "payload": {"script_id": script_id},
+                    "payload": {
+                        "script_id": script_id,
+                        "script_sha256": "0" * 64,
+                        "script_version_id": "ver-missing",
+                    },
                 },
                 status=200,
                 headers={},
@@ -239,7 +265,10 @@ def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_p
     )
 
     processed = process_device_commands_once(
-        server="http://example", state_dir=str(tmp_path), client=client
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+        allow_run_library_script_commands=True,
     )
     assert processed is True
 
@@ -247,6 +276,112 @@ def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_p
     body = complete_call[2]
     assert body["status"] == "failed"
     assert "not found" in body.get("error", "")
+
+
+def test_process_device_commands_run_library_script_disabled_by_default(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "44444444-4444-4444-4444-444444444440"
+    script_id = "script-1"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "run_library_script",
+                    "payload": {
+                        "script_id": script_id,
+                        "script_sha256": "0" * 64,
+                        "script_version_id": "ver-1",
+                    },
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"}, status=200, headers={}, request_id=None
+            ),
+        },
+        calls=[],
+    )
+
+    processed = process_device_commands_once(
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "failed"
+    assert "disabled" in body.get("error", "")
+    assert not any("/device/script-library/" in c[1] for c in client.calls)
+
+
+def test_process_device_commands_run_library_script_hash_mismatch(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "44444444-4444-4444-4444-444444444441"
+    script_id = "script-1"
+    script_body = "Write-Output 'hello'"
+    server_sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "run_library_script",
+                    "payload": {
+                        "script_id": script_id,
+                        "script_sha256": "f" * 64,
+                        "script_version_id": "ver-1",
+                    },
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("GET", f"/api/v1/device/script-library/{script_id}/body"): ApiResponse(
+                data={"body": script_body, "sha256": server_sha},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"}, status=200, headers={}, request_id=None
+            ),
+        },
+        calls=[],
+    )
+
+    processed = process_device_commands_once(
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+        allow_run_library_script_commands=True,
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "failed"
+    assert "sha256 mismatch" in body.get("error", "")
 
 
 def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path):

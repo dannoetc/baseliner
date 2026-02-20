@@ -13,8 +13,13 @@ from baseliner_server.db.models import (
     DeviceCommand,
     DeviceCommandStatus,
     DeviceCommandType,
+    ScriptLibraryItem,
+    ScriptLibraryScope,
+    ScriptLibraryVersion,
+    ScriptVersionStatus,
     Tenant,
 )
+from baseliner_server.services.script_library import script_sha256
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -226,6 +231,55 @@ def test_enqueue_fetch_lease_complete_happy_path(client: TestClient, db):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert none.status_code == 204, none.text
+
+
+def test_enqueue_run_library_script_populates_hash_and_version(client: TestClient, db):
+    token = "cmd-token-script"
+    device = _create_device(db, token=token)
+
+    body = "Write-Output 'hello'"
+    body_sha = script_sha256(body)
+    item = ScriptLibraryItem(
+        tenant_id=device.tenant_id,
+        scope=ScriptLibraryScope.local,
+        name="Test Script",
+        body="Write-Output 'fallback'",
+        sha256=script_sha256("Write-Output 'fallback'"),
+        language="powershell",
+        active=True,
+        created_by_actor_type="admin_key",
+        created_by_actor_id="test",
+    )
+    db.add(item)
+    db.flush()
+
+    version = ScriptLibraryVersion(
+        script_item_id=item.id,
+        content=body,
+        content_sha256=body_sha,
+        status=ScriptVersionStatus.published,
+        created_by="test",
+    )
+    db.add(version)
+    db.flush()
+    item.latest_published_version_id = version.id
+    db.add(item)
+    db.commit()
+
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    resp = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={
+            "type": "run_library_script",
+            "payload": {"script_id": str(item.id), "params": {"x": 1}},
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()["payload"]
+    assert payload["script_id"] == str(item.id)
+    assert payload["script_sha256"] == body_sha
+    assert payload["script_version_id"] == str(version.id)
 
 
 def test_command_output_truncated(client: TestClient, db):

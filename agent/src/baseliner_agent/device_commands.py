@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from typing import Any, Callable
@@ -19,6 +20,8 @@ from .winget_bootstrap import needs_winget_bootstrap
 
 # Keep in sync with server-side max_output_bytes/defaults.
 _MAX_TEXT_BYTES = 64 * 1024
+_RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS = 300
+_RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 
 
 def _truncate_utf8(text: str, limit_bytes: int = _MAX_TEXT_BYTES) -> str:
@@ -171,7 +174,9 @@ def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
     }
 
 
-def _fetch_script_library_body(client: ApiClient, script_id: str, correlation_id: str) -> str:
+def _fetch_script_library_body(
+    client: ApiClient, script_id: str, correlation_id: str
+) -> tuple[str, str | None]:
     resp = client.request_json(
         "GET",
         f"/api/v1/device/script-library/{script_id}/body",
@@ -184,10 +189,14 @@ def _fetch_script_library_body(client: ApiClient, script_id: str, correlation_id
     body = data.get("body") if isinstance(data, dict) else None
     if not isinstance(body, str) or not body.strip():
         raise RuntimeError(f"script {script_id!r} body missing")
-    return body
+    sha256 = data.get("sha256") if isinstance(data, dict) else None
+    sha256_str = str(sha256).strip().lower() if sha256 is not None else None
+    return body, (sha256_str or None)
 
 
-def _run_library_script(script_body: str, params: dict[str, Any]) -> dict[str, Any]:
+def _run_library_script(
+    script_body: str, params: dict[str, Any], *, timeout_s: int
+) -> dict[str, Any]:
     params_json = json.dumps(params or {}, sort_keys=True)
     ps_script = (
         "$BaselinerParamsJson = @'\n"
@@ -198,7 +207,7 @@ def _run_library_script(script_body: str, params: dict[str, Any]) -> dict[str, A
         + script_body
     )
 
-    res = run_ps(ps_script, timeout_s=300)
+    res = run_ps(ps_script, timeout_s=timeout_s)
     return {
         "exit_code": res.exit_code,
         "stdout": res.stdout,
@@ -207,12 +216,36 @@ def _run_library_script(script_body: str, params: dict[str, Any]) -> dict[str, A
     }
 
 
+def _normalize_timeout_seconds(payload: dict[str, Any]) -> int:
+    raw = payload.get("timeout_seconds")
+    if raw is None:
+        return _RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS
+
+    timeout: int
+    if isinstance(raw, bool):
+        raise RuntimeError("timeout_seconds must be an integer when provided")
+    if isinstance(raw, int):
+        timeout = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            timeout = int(raw.strip())
+        except Exception:
+            raise RuntimeError("timeout_seconds must be an integer when provided") from None
+    else:
+        raise RuntimeError("timeout_seconds must be an integer when provided")
+
+    if timeout <= 0:
+        raise RuntimeError("timeout_seconds must be greater than 0")
+    return min(timeout, _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS)
+
+
 def process_device_commands_once(
     *,
     server: str,
     state_dir: str,
     client: ApiClient | None = None,
     trigger_run_fn: Callable[[str, str], None] | None = None,
+    allow_run_library_script_commands: bool = False,
 ) -> bool:
     """Fetch at most one queued command, lease it, execute, and report completion.
 
@@ -279,20 +312,51 @@ def process_device_commands_once(
             else:
                 raise RuntimeError(f"Unsupported one_off op: {op!r}")
         elif ctype == "run_library_script":
+            if not allow_run_library_script_commands:
+                raise RuntimeError(
+                    "run_library_script is disabled by agent configuration "
+                    "(allow_run_library_script_commands=false)"
+                )
             script_id = payload.get("script_id") if isinstance(payload, dict) else None
             if not isinstance(script_id, str) or not script_id.strip():
                 raise RuntimeError("script_id is required for run_library_script")
+            script_sha256 = payload.get("script_sha256") if isinstance(payload, dict) else None
+            if not isinstance(script_sha256, str) or not script_sha256.strip():
+                raise RuntimeError("script_sha256 is required for run_library_script")
+            expected_sha256 = script_sha256.strip().lower()
+            if len(expected_sha256) != 64 or any(c not in "0123456789abcdef" for c in expected_sha256):
+                raise RuntimeError("script_sha256 must be a 64-character lowercase hex digest")
+
+            script_version_id = (
+                payload.get("script_version_id") if isinstance(payload, dict) else None
+            )
+            if not isinstance(script_version_id, str) or not script_version_id.strip():
+                raise RuntimeError("script_version_id is required for run_library_script")
 
             params = payload.get("params") if isinstance(payload, dict) else {}
             params = params if isinstance(params, dict) else {}
+            timeout_seconds = _normalize_timeout_seconds(payload)
 
-            script_body = _fetch_script_library_body(client, script_id.strip(), corr)
-            res = _run_library_script(script_body, params)
+            script_body, server_sha256 = _fetch_script_library_body(client, script_id.strip(), corr)
+            body_sha256 = hashlib.sha256(script_body.encode("utf-8")).hexdigest().lower()
+            if server_sha256 and server_sha256 != body_sha256:
+                raise RuntimeError(
+                    "fetched script body sha256 mismatch (server metadata vs content)"
+                )
+            if expected_sha256 != body_sha256:
+                raise RuntimeError(
+                    "fetched script body sha256 mismatch (command payload vs content)"
+                )
+
+            res = _run_library_script(script_body, params, timeout_s=timeout_seconds)
 
             status = "succeeded" if int(res.get("exit_code") or 0) == 0 else "failed"
             output = json.dumps(
                 {
                     "script_id": script_id,
+                    "script_version_id": script_version_id,
+                    "script_sha256": expected_sha256,
+                    "timeout_seconds": timeout_seconds,
                     "exit_code": res.get("exit_code"),
                     "stdout": res.get("stdout"),
                     "stderr": res.get("stderr"),

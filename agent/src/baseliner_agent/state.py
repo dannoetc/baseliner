@@ -4,7 +4,9 @@ import base64
 import importlib.metadata
 import json
 import os
+import re
 import shutil
+import subprocess
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +21,110 @@ def default_state_dir() -> Path:
 
 def _ensure_dir(p: Path) -> None:
     p.mkdir(parents=True, exist_ok=True)
+
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def _apply_restrictive_acl(path: Path, *, is_dir: bool) -> bool:
+    """
+    Restrict ACLs to SYSTEM + Administrators.
+
+    Best-effort: never raises.
+    """
+    if not _is_windows() or not path.exists():
+        return False
+    try:
+        if is_dir:
+            grants = ["SYSTEM:(OI)(CI)(F)", "Administrators:(OI)(CI)(F)"]
+        else:
+            grants = ["SYSTEM:(F)", "Administrators:(F)"]
+        cmd = ["icacls", str(path), "/inheritance:r", "/grant:r", *grants]
+        res = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            shell=False,
+            check=False,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def _token_acl_allowed_principals() -> set[str]:
+    return {
+        "nt authority\\system",
+        "builtin\\administrators",
+        "administrators",
+    }
+
+
+def _token_acl_ignored_principals() -> set[str]:
+    return {
+        "mandatory label\\high mandatory level",
+        "mandatory label\\system mandatory level",
+    }
+
+
+def _token_acl_principals(path: Path) -> set[str]:
+    if not _is_windows() or not path.exists():
+        return set()
+    try:
+        res = subprocess.run(
+            ["icacls", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            shell=False,
+            check=False,
+        )
+    except Exception:
+        return set()
+    if res.returncode != 0:
+        return set()
+
+    principals: set[str] = set()
+    for line in (res.stdout or "").splitlines():
+        if ":(" not in line:
+            continue
+        if "Successfully processed" in line or "Failed processing" in line:
+            continue
+        lhs = line.split(":(", 1)[0].strip()
+        if not lhs:
+            continue
+        # On the first line icacls often includes "<path> <principal>:(...)"
+        if " " in lhs:
+            lhs = lhs.split()[-1]
+        principal = re.sub(r"\s+", " ", lhs.strip()).lower()
+        if principal:
+            principals.add(principal)
+    return principals
+
+
+def check_device_token_acl(state_dir: str | Path) -> dict[str, object]:
+    """
+    Inspect token-file ACL and return whether it is restricted to expected principals.
+    """
+    token_path = Path(state_dir) / "device_token.dpapi"
+    if not _is_windows():
+        return {"ok": True, "exists": token_path.exists(), "principals": [], "unexpected": []}
+    if not token_path.exists():
+        return {"ok": True, "exists": False, "principals": [], "unexpected": []}
+
+    principals = _token_acl_principals(token_path)
+    allowed = _token_acl_allowed_principals()
+    ignored = _token_acl_ignored_principals()
+    unexpected = sorted([p for p in principals if p not in allowed and p not in ignored])
+    return {
+        "ok": len(unexpected) == 0,
+        "exists": True,
+        "path": str(token_path),
+        "principals": sorted(principals),
+        "unexpected": unexpected,
+    }
 
 
 def get_installed_agent_version() -> str | None:
@@ -325,6 +431,7 @@ class AgentState:
 
         path = self._token_path(sd)
         path.write_text(b64, encoding="ascii")
+        _apply_restrictive_acl(path, is_dir=False)
 
     def load_device_token(self, state_dir: str | Path) -> str:
         """
@@ -362,8 +469,10 @@ def ensure_queue_dir(state_dir: str | Path) -> Path:
     for name in ("queue", "queued_reports", "report_queue"):
         p = sd / name
         if p.exists() and p.is_dir():
+            _apply_restrictive_acl(p, is_dir=True)
             return p
 
     q = sd / "queue"
     _ensure_dir(q)
+    _apply_restrictive_acl(q, is_dir=True)
     return q

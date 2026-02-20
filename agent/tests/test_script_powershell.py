@@ -57,3 +57,35 @@ def test_script_powershell_absent_compliance(monkeypatch) -> None:
     assert result.item["compliant_after"] is True
     assert result.item["status_detect"] == "fail"
     assert result.item["status_validate"] == "ok"
+
+
+def test_script_powershell_missing_detect_uses_canonical_fields() -> None:
+    handler = PowerShellScriptHandler()
+    result = handler.run({"id": "abc", "name": "Test Script"}, ordinal=1, mode="enforce")
+
+    assert result.success is False
+    assert result.item["status"] == "skipped"
+    assert result.item["name"] == "Test Script"
+    assert "resource_name" not in result.item
+
+
+def test_script_powershell_compliant_marks_steps_as_skipped(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps",
+        lambda script, timeout_s: _Result(exit_code=0),
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps_file",
+        lambda path, timeout_s: _Result(exit_code=0),
+    )
+
+    handler = PowerShellScriptHandler()
+    result = handler.run(
+        {"id": "abc", "name": "Script", "detect": "exit 0"}, ordinal=1, mode="enforce"
+    )
+
+    assert result.success is True
+    assert result.item["status_remediate"] == "skipped"
+    assert result.item["status_validate"] == "skipped"
+    assert result.item["name"] == "Script"
+    assert "resource_name" not in result.item

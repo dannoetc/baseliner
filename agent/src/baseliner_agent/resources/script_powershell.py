@@ -82,9 +82,9 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
-                "status": "skip",
+                "status": "skipped",
                 "changed": False,
                 "compliant_before": None,
                 "compliant_after": None,
@@ -106,7 +106,7 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
                 "status": "fail",
                 "changed": False,
@@ -151,15 +151,15 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
                 "status": "ok",
                 "changed": False,
                 "compliant_before": True,
                 "compliant_after": True,
                 "status_detect": status_detect,
-                "status_remediate": "skip",
-                "status_validate": "skip",
+                "status_remediate": "skipped",
+                "status_validate": "skipped",
                 "evidence": evidence,
             }
             return ItemResult(item=item, logs=[], success=True)
@@ -169,15 +169,15 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
                 "status": "fail",
                 "changed": False,
                 "compliant_before": compliant_before,
                 "compliant_after": None,
                 "status_detect": status_detect,
-                "status_remediate": "skip",
-                "status_validate": "skip",
+                "status_remediate": "skipped",
+                "status_validate": "skipped",
                 "evidence": evidence,
             }
             return ItemResult(item=item, logs=[], success=False)
@@ -187,7 +187,7 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
                 "status": "fail",
                 "changed": False,
@@ -195,7 +195,7 @@ class PowerShellScriptHandler:
                 "compliant_after": None,
                 "status_detect": status_detect,
                 "status_remediate": "fail",
-                "status_validate": "skip",
+                "status_validate": "skipped",
                 "evidence": {
                     **evidence,
                     "error": {
@@ -228,7 +228,7 @@ class PowerShellScriptHandler:
             item = {
                 "resource_type": self.resource_type,
                 "resource_id": rid,
-                "resource_name": name,
+                "name": name,
                 "ordinal": ordinal,
                 "status": "fail",
                 "changed": False,
@@ -236,7 +236,7 @@ class PowerShellScriptHandler:
                 "compliant_after": None,
                 "status_detect": status_detect,
                 "status_remediate": "fail",
-                "status_validate": "skip",
+                "status_validate": "skipped",
                 "evidence": {
                     **evidence,
                     "error": {"type": "timeout", "message": "remediate script timed out"},
@@ -274,7 +274,7 @@ class PowerShellScriptHandler:
         item = {
             "resource_type": self.resource_type,
             "resource_id": rid,
-            "resource_name": name,
+            "name": name,
             "ordinal": ordinal,
             "status": "ok" if success else "fail",
             "changed": changed,

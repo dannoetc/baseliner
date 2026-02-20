@@ -2,6 +2,8 @@ import logging
 import os
 import subprocess
 import sys
+import threading
+import time
 from logging.handlers import RotatingFileHandler
 
 try:
@@ -21,6 +23,9 @@ except Exception:
 SERVICE_NAME = "BaselinerAgent"
 SERVICE_DISPLAY = "Baseliner Agent"
 SERVICE_DESC = "Baseliner device agent (Python)."
+RUN_LOOP_LOG_MAX_BYTES = 10 * 1024 * 1024
+RUN_LOOP_LOG_BACKUP_COUNT = 5
+CHILD_RESTART_MAX_BACKOFF_SECONDS = 300
 
 
 def _ensure_log_dir():
@@ -48,6 +53,43 @@ def _run_loop_log_path() -> str:
     return os.path.join(programdata, "Baseliner", "logs", "run-loop.log")
 
 
+def _setup_run_loop_logger(path: str) -> logging.Logger:
+    logger = logging.getLogger("baseliner.service.run_loop")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not logger.handlers:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        handler = RotatingFileHandler(
+            path,
+            maxBytes=RUN_LOOP_LOG_MAX_BYTES,
+            backupCount=RUN_LOOP_LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        fmt = logging.Formatter("%(asctime)s %(message)s")
+        handler.setFormatter(fmt)
+        logger.addHandler(handler)
+    return logger
+
+
+def _pump_child_output(stream, logger: logging.Logger) -> None:
+    try:
+        if stream is None:
+            return
+        while True:
+            line = stream.readline()
+            if line == "":
+                break
+            logger.info(line.rstrip("\r\n"))
+    except Exception:
+        pass
+    finally:
+        try:
+            if stream is not None:
+                stream.close()
+        except Exception:
+            pass
+
+
 class BaselinerService(win32serviceutil.ServiceFramework):
     _svc_name_ = SERVICE_NAME
     _svc_display_name_ = SERVICE_DISPLAY
@@ -58,8 +100,10 @@ class BaselinerService(win32serviceutil.ServiceFramework):
         self.hWaitStop = win32event.CreateEvent(None, 0, 0, None)
         self.proc = None
         self.child_log = None
+        self.child_output_thread: threading.Thread | None = None
         logpath = _ensure_log_dir()
         self.logger = _setup_logger(logpath)
+        self.run_loop_logger = _setup_run_loop_logger(_run_loop_log_path())
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
@@ -102,41 +146,98 @@ class BaselinerService(win32serviceutil.ServiceFramework):
             cmd.append("run-loop")
             # If the binary supports --service to run as service and handoff, avoid recursion.
             # We explicitly spawn run-loop to keep stop semantics simple.
-            self.logger.info("Spawning child: %s", " ".join(cmd))
+            self.logger.info("Service child command: %s", " ".join(cmd))
             child_env = os.environ.copy()
             child_env.pop("BASELINER_RUN_AS_SERVICE", None)
-
-            child_log_path = _run_loop_log_path()
-            try:
-                self.child_log = open(child_log_path, "a", encoding="utf-8")
-                self.logger.info("Child stdout/stderr -> %s", child_log_path)
-            except Exception:
-                self.child_log = None
-                self.logger.warning("Failed to open child log file: %s", child_log_path)
-
-            self.proc = subprocess.Popen(
-                cmd,
-                stdout=self.child_log or subprocess.DEVNULL,
-                stderr=subprocess.STDOUT,
-                env=child_env,
-            )
+            restart_attempt = 0
 
             while True:
-                rc = win32event.WaitForSingleObject(self.hWaitStop, 1000)
-                if self.proc and self.proc.poll() is not None:
-                    self.logger.info("Child process exited with code %s", str(self.proc.returncode))
-                    break
-                if rc == win32event.WAIT_OBJECT_0:
-                    self.logger.info("Stop event set; terminating child if running")
-                    if self.proc and self.proc.poll() is None:
-                        try:
-                            self.proc.terminate()
-                            self.proc.wait(timeout=10)
-                        except Exception:
+                self.logger.info("Spawning child run-loop process")
+                self.proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    env=child_env,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                )
+                self.child_output_thread = threading.Thread(
+                    target=_pump_child_output,
+                    args=(self.proc.stdout, self.run_loop_logger),
+                    daemon=True,
+                )
+                self.child_output_thread.start()
+                child_started_at = time.time()
+
+                stop_requested = False
+                while True:
+                    rc = win32event.WaitForSingleObject(self.hWaitStop, 1000)
+                    if rc == win32event.WAIT_OBJECT_0:
+                        stop_requested = True
+                        self.logger.info("Stop event set; terminating child if running")
+                        if self.proc and self.proc.poll() is None:
                             try:
-                                self.proc.kill()
+                                self.proc.terminate()
+                                self.proc.wait(timeout=10)
                             except Exception:
-                                pass
+                                try:
+                                    self.proc.kill()
+                                except Exception:
+                                    pass
+                        break
+
+                    if self.proc and self.proc.poll() is not None:
+                        self.logger.warning(
+                            "Child process exited unexpectedly with code %s",
+                            str(self.proc.returncode),
+                        )
+                        break
+
+                if self.child_output_thread is not None:
+                    try:
+                        self.child_output_thread.join(timeout=5)
+                    except Exception:
+                        pass
+                    self.child_output_thread = None
+
+                if stop_requested:
+                    break
+
+                # Child crashed: restart with bounded exponential backoff.
+                uptime_s = max(0, int(time.time() - child_started_at))
+                if uptime_s >= 60:
+                    restart_attempt = 0
+                else:
+                    restart_attempt += 1
+                backoff_s = min(
+                    CHILD_RESTART_MAX_BACKOFF_SECONDS,
+                    5 * (2 ** min(max(restart_attempt - 1, 0), 5)),
+                )
+                self.logger.warning(
+                    "Restarting child in %ss (attempt=%s, uptime=%ss)",
+                    backoff_s,
+                    restart_attempt,
+                    uptime_s,
+                )
+                if windows_eventlog:
+                    try:
+                        windows_eventlog.emit_warning(
+                            1002,
+                            "Agent run-loop process crashed; scheduling restart",
+                            {
+                                "exit_code": self.proc.returncode if self.proc else None,
+                                "backoff_seconds": backoff_s,
+                                "attempt": restart_attempt,
+                                "uptime_seconds": uptime_s,
+                            },
+                        )
+                    except Exception:
+                        pass
+                rc = win32event.WaitForSingleObject(self.hWaitStop, int(backoff_s * 1000))
+                if rc == win32event.WAIT_OBJECT_0:
+                    self.logger.info("Stop requested during restart backoff")
                     break
         except Exception as e:
             try:
@@ -145,8 +246,8 @@ class BaselinerService(win32serviceutil.ServiceFramework):
                 pass
         finally:
             try:
-                if self.child_log:
-                    self.child_log.close()
+                if self.child_output_thread is not None:
+                    self.child_output_thread.join(timeout=2)
             except Exception:
                 pass
             self.logger.info("Service stopped")

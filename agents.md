@@ -133,6 +133,30 @@ For Postgres migrations:
 Prevention (optional):
 Always validate `alembic upgrade head` on a fresh Postgres database and on a DB at a realistic pre-migration revision (branch/merge point), not only on an already-upgraded local DB.
 
+Host port 8000 is shadowed by a local Uvicorn process
+Symptom:
+Docker `api` container is healthy, but requests to `http://127.0.0.1:8000/openapi.json` return a different API (wrong title/routes), and auth checks appear to fail unexpectedly.
+Cause:
+Another local process is already listening on port `8000` (for example `python -m uvicorn app.main:app --port 8000`), so local requests hit that process instead of the intended Baseliner containerized API.
+Fix:
+Verify listeners and process command lines, then either stop the conflicting process or run Baseliner on a different host port / execute tests from inside the API container:
+- `Get-NetTCPConnection -LocalPort 8000 -State Listen`
+- `Get-CimInstance Win32_Process -Filter "ProcessId = <pid>" | Select-Object CommandLine`
+- `docker exec baseliner-api schemathesis run http://127.0.0.1:8000/openapi.json ...`
+Prevention (optional):
+Before fuzzing or contract checks, confirm the live schema identity first:
+- `curl http://127.0.0.1:8000/openapi.json` and validate `info.title` is `Baseliner API`.
+
+Fast-path heartbeat posts to wrong device report endpoint
+Symptom:
+Agent logs show 404 or HTTP errors during policy-unchanged runs, often followed by run-loop interruption/crash behavior.
+Cause:
+Fast-path policy-not-modified reporting used `POST /api/v1/device/report` (singular) instead of the real endpoint `POST /api/v1/device/reports` (plural), and used a non-canonical payload shape.
+Fix:
+Upgrade to the fixed agent build; the fast-path now posts `SubmitReportRequest`-compatible payloads to `/api/v1/device/reports`, contains post failures, and queues fallback report payloads when needed.
+Prevention (optional):
+Add regression coverage for policy-not-modified fast-path reporting and run-loop exception containment so endpoint/payload regressions fail in CI.
+
 When to update this file
 Update agents.md when:
 

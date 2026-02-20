@@ -43,6 +43,7 @@ class AgentConfig:
     eventlog_level: str = "info"
     eventlog_heartbeat_enabled: bool = False
     eventlog_min_run_summary_interval_seconds: int = 300
+    allow_run_library_script_commands: bool = False
 
 
 def default_config_path() -> Path:
@@ -164,6 +165,9 @@ def load_config(
         cfg.eventlog_min_run_summary_interval_seconds = raw[
             "eventlog_min_run_summary_interval_seconds"
         ]
+    parsed_allow_run_library_script = _parse_bool(raw.get("allow_run_library_script_commands"))
+    if parsed_allow_run_library_script is not None:
+        cfg.allow_run_library_script_commands = parsed_allow_run_library_script
 
     tags_val = raw.get("tags")
     if isinstance(tags_val, dict):
@@ -261,6 +265,11 @@ def load_config(
             )
         except Exception:
             pass
+
+    if env.get("BASELINER_ALLOW_RUN_LIBRARY_SCRIPT_COMMANDS"):
+        parsed = _parse_bool(env.get("BASELINER_ALLOW_RUN_LIBRARY_SCRIPT_COMMANDS"))
+        if parsed is not None:
+            cfg.allow_run_library_script_commands = parsed
 
     return cfg
 

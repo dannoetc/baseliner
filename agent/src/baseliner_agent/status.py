@@ -98,7 +98,16 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
     service = _query_service_status()
 
     # Enrollment status
-    enrolled = bool(state.device_id)
+    token_present = (sd / "device_token.dpapi").is_file()
+    enrolled = bool(state.device_id) or token_present
+    if state.device_id and token_present:
+        enrollment_source = "device_id_and_token"
+    elif state.device_id:
+        enrollment_source = "device_id_only"
+    elif token_present:
+        enrollment_source = "token_file_only"
+    else:
+        enrollment_source = "none"
 
     # Queued reports
     queued_count = _count_queued_reports(sd)
@@ -118,6 +127,8 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
             "enrolled": enrolled,
             "device_id": state.device_id,
             "device_key": state.device_key,
+            "token_present": token_present,
+            "enrollment_source": enrollment_source,
         },
         "policy": {
             "last_applied_hash": state.last_applied_policy_hash,
@@ -176,8 +187,10 @@ def format_status_human(data: dict[str, Any]) -> str:
     enroll = data["enrollment"]
     if enroll["enrolled"]:
         lines.append("Enrollment: ✓ Enrolled")
-        lines.append(f"  Device ID: {enroll['device_id']}")
-        lines.append(f"  Device Key: {enroll['device_key']}")
+        lines.append(f"  Device ID: {enroll.get('device_id') or '(missing)'}")
+        lines.append(f"  Device Key: {enroll.get('device_key') or '(missing)'}")
+        lines.append(f"  Token Present: {bool(enroll.get('token_present'))}")
+        lines.append(f"  Source: {enroll.get('enrollment_source')}")
     else:
         lines.append("Enrollment: ✗ Not enrolled")
     lines.append("")

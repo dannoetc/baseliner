@@ -320,11 +320,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "run-once":
             _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
+            _warn_if_token_acl_broad(state_dir)
             run_once(server=args.server, state_dir=state_dir, force=bool(args.force))
             return 0
 
         if args.cmd == "run-loop":
             _auto_enroll_if_needed(server=args.server, state_dir=state_dir, cfg=cfg)
+            _warn_if_token_acl_broad(state_dir)
             _run_loop(
                 server=args.server,
                 state_dir=state_dir,
@@ -333,6 +335,9 @@ def main(argv: list[str] | None = None) -> int:
                 command_poll_interval=int(args.command_poll_interval),
                 jitter=int(args.jitter),
                 force=bool(args.force),
+                allow_run_library_script_commands=bool(
+                    getattr(cfg, "allow_run_library_script_commands", False)
+                ),
             )
             return 0
 
@@ -377,6 +382,7 @@ def _run_loop(
     command_poll_interval: int,
     jitter: int,
     force: bool,
+    allow_run_library_script_commands: bool,
 ) -> None:
     apply_interval = max(1, int(apply_interval))
     heartbeat_interval = max(0, int(heartbeat_interval))
@@ -400,6 +406,7 @@ def _run_loop(
     next_apply = time.time()
     next_hb: float | None = time.time() if heartbeat_interval > 0 else None
     next_cmd: float = time.time()
+    apply_failures = 0
 
     while True:
         now = time.time()
@@ -409,7 +416,11 @@ def _run_loop(
             try:
                 from baseliner_agent.device_commands import process_device_commands_once
 
-                process_device_commands_once(server=server, state_dir=state_dir)
+                process_device_commands_once(
+                    server=server,
+                    state_dir=state_dir,
+                    allow_run_library_script_commands=allow_run_library_script_commands,
+                )
             except Exception:
                 pass
             next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
@@ -424,8 +435,19 @@ def _run_loop(
         now = time.time()
 
         if now >= next_apply:
-            run_once(server=server, state_dir=state_dir, force=force)
-            next_apply = time.time() + _sleep_with_jitter(apply_interval, jitter)
+            try:
+                run_once(server=server, state_dir=state_dir, force=force)
+                apply_failures = 0
+                next_apply = time.time() + _sleep_with_jitter(apply_interval, jitter)
+            except Exception as e:
+                apply_failures += 1
+                backoff = min(300, 5 * (2 ** min(apply_failures - 1, 5)))
+                print(
+                    f"[baseliner-agent] run-loop: run_once failed "
+                    f"(attempt={apply_failures}, backoff={backoff}s): {e}",
+                    file=sys.stderr,
+                )
+                next_apply = time.time() + backoff
 
         # Update scheduler metadata for local visibility (health.json, support bundles, etc.)
         st = AgentState.load(state_dir)
@@ -536,7 +558,39 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "winget_bootstrap_sha256": getattr(cfg, "winget_bootstrap_sha256", None),
         "winget_bootstrap_local_path": getattr(cfg, "winget_bootstrap_local_path", None),
         "winget_bootstrap_allow_insecure": getattr(cfg, "winget_bootstrap_allow_insecure", False),
+        "eventlog_enabled": getattr(cfg, "eventlog_enabled", True),
+        "eventlog_level": getattr(cfg, "eventlog_level", "info"),
+        "eventlog_heartbeat_enabled": getattr(cfg, "eventlog_heartbeat_enabled", False),
+        "eventlog_min_run_summary_interval_seconds": getattr(
+            cfg, "eventlog_min_run_summary_interval_seconds", 300
+        ),
+        "allow_run_library_script_commands": getattr(
+            cfg, "allow_run_library_script_commands", False
+        ),
     }
+
+
+def _warn_if_token_acl_broad(state_dir: str) -> None:
+    try:
+        from .state import check_device_token_acl
+
+        acl = check_device_token_acl(state_dir)
+        if not acl.get("exists") or acl.get("ok", True):
+            return
+
+        msg = (
+            "device_token.dpapi ACL is broader than expected; token file should be limited "
+            "to SYSTEM/Administrators."
+        )
+        print(f"[WARN] {msg}", file=sys.stderr)
+        try:
+            from . import windows_eventlog
+
+            windows_eventlog.emit_warning(1602, "Insecure token file ACL detected", acl)
+        except Exception:
+            pass
+    except Exception:
+        pass
 
 
 def _sleep_with_jitter(base_seconds: int, jitter_seconds: int) -> int:

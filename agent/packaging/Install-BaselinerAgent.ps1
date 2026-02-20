@@ -33,7 +33,7 @@ param(
     # If set, re-enroll even if a device token exists.
     [switch]$ReEnroll = $false,
 
-    # Start the Scheduled Task immediately after install.
+    # Start the Windows service immediately after install.
     [switch]$StartNow = $false,
 
     # If set, do not attempt to enroll (useful if you are just updating files).
@@ -62,6 +62,25 @@ function Ensure-Dir {
     param([Parameter(Mandatory)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) {
         New-Item -ItemType Directory -Path $Path -Force | Out-Null
+    }
+}
+
+function Set-RestrictedAcl {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [switch]$Directory
+    )
+    if (-not (Test-Path -LiteralPath $Path)) { return }
+    try {
+        if ($Directory) {
+            icacls $Path /inheritance:r /grant:r "SYSTEM:(OI)(CI)(F)" "Administrators:(OI)(CI)(F)" | Out-Null
+        }
+        else {
+            icacls $Path /inheritance:r /grant:r "SYSTEM:(F)" "Administrators:(F)" | Out-Null
+        }
+    }
+    catch {
+        Write-Host "[WARN] Failed to harden ACL on $Path: $_"
     }
 }
 
@@ -240,6 +259,8 @@ if (-not $programData) { $programData = "C:\ProgramData" }
 $stateDir = Join-Path $programData "Baseliner"
 $configPath = Join-Path $stateDir "agent.toml"
 $logsDir = Join-Path $stateDir "logs"
+$queueDir = Join-Path $stateDir "queue"
+$runLogsDir = Join-Path $logsDir "runs"
 $runLoopLog = Join-Path $logsDir "run-loop.log"
 $taskName = "Baseliner Agent"
 
@@ -252,6 +273,11 @@ Write-Host "[INFO] TaskName:     $taskName"
 Ensure-Dir -Path $installDir
 Ensure-Dir -Path $stateDir
 Ensure-Dir -Path $logsDir
+Ensure-Dir -Path $queueDir
+Ensure-Dir -Path $runLogsDir
+Set-RestrictedAcl -Path $logsDir -Directory
+Set-RestrictedAcl -Path $queueDir -Directory
+Set-RestrictedAcl -Path $runLogsDir -Directory
 
 # Migrate old Scheduled Task if present: stop and remove it.
 Stop-ExistingTaskIfAny -TaskName $taskName
@@ -266,7 +292,7 @@ Write-Host "[OK] Copied agent payload: $installDir"
 if (-not (Test-Path -LiteralPath $configPath)) {
     $base = @"
 # Baseliner agent configuration
-# Edit this file and restart the Scheduled Task to apply changes.
+# Edit this file and restart the BaselinerAgent service to apply changes.
 
 server_url = $(Toml-StringLiteral -Value $ServerUrl)
 poll_interval_seconds = $IntervalSeconds
@@ -391,6 +417,10 @@ if (-not $SkipEnroll) {
 }
 else {
     Write-Host "[INFO] SkipEnroll set; not enrolling."
+}
+
+if (Test-Path -LiteralPath $tokenPath) {
+    Set-RestrictedAcl -Path $tokenPath
 }
 
 # Install Windows Service instead of Scheduled Task

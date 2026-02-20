@@ -7,7 +7,7 @@ Goals:
 - Provide install/uninstall PowerShell scripts suitable for:
   - RMM execution
   - Intune Win32 app install/uninstall command lines
-- Run the agent via a **Scheduled Task** for MVP (a Windows service can come later).
+- Run the agent via a **Windows service** (`BaselinerAgent`).
 
 ## Build (PyInstaller)
 
@@ -71,11 +71,11 @@ pwsh -File .\Install-BaselinerAgent.ps1 `
 Installs:
 - Binaries: `C:\\Program Files\\Baseliner\\`
 - State/config/logs: `C:\\ProgramData\\Baseliner\\`
-- Scheduled task: `Baseliner Agent` (SYSTEM by default)
+- Windows service: `BaselinerAgent` (LocalSystem by default)
 
-### What the Scheduled Task runs
+### What the service runs
 
-The installed Scheduled Task launches a **single long-lived** agent process at startup using:
+The installed service launches a **single long-lived** agent process using:
 
 - `baseliner-agent run-loop`
 
@@ -88,13 +88,13 @@ The cadence is controlled by `C:\\ProgramData\\Baseliner\\agent.toml`:
 To change cadence:
 
 1. Edit `agent.toml`
-2. Restart the Scheduled Task (`Baseliner Agent`) or reboot
+2. Restart the service (`Restart-Service -Name BaselinerAgent`) or reboot
 
 ### Logs
 
 There are two useful logs:
 
-- Run-loop stdout/stderr captured by the Scheduled Task:
+- Run-loop stdout/stderr captured by service supervision:
   - `C:\\ProgramData\\Baseliner\\logs\\run-loop.log`
 - Structured agent event log (used by support bundles):
   - `C:\\ProgramData\\Baseliner\\logs\\agent.log`

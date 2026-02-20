@@ -937,28 +937,96 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             },
         )
 
-        # Still report liveness to the server so UI can show the device is active.
-        client.post_json(
-            "/api/v1/device/report",
-            {
-                "kind": "heartbeat",
-                "status": "success",
-                "started_at": started,
-                "finished_at": utcnow_iso(),
+        ended = utcnow_iso()
+        fast_path_report: dict[str, Any] = {
+            "correlation_id": local_run_id,
+            "started_at": started,
+            "ended_at": ended,
+            "status": "succeeded",
+            "run_kind": "heartbeat",
+            "agent_version": state.agent_version,
+            "effective_policy_hash": policy_hash,
+            "policy_snapshot": {
                 "effective_policy_hash": policy_hash,
-                "items_total": 0,
-                "items_success": 0,
-                "items_failed": 0,
-                "summary": {
-                    "reason": "policy_not_modified",
-                    "etag": policy_etag,
-                },
             },
-            log_fn=http_log,
-            correlation_id=local_run_id,
-        )
-        tracked_http_requests += 1
-        state.last_success_at = utcnow_iso()
+            "summary": {
+                "run_kind": "heartbeat",
+                "reason": "policy_not_modified",
+                "policy_etag": policy_etag,
+                "items_total": 0,
+                "items_failed": 0,
+                "items_changed": 0,
+            },
+            "items": [],
+            "logs": [
+                {
+                    "ts": ended,
+                    "level": "info",
+                    "message": "Policy unchanged; skipped apply run",
+                    "data": {"policy_etag": policy_etag, "effective_policy_hash": policy_hash},
+                }
+            ],
+        }
+
+        # Still report liveness to the server so UI can show the device is active.
+        try:
+            client.post_json(
+                "/api/v1/device/reports",
+                fast_path_report,
+                log_fn=http_log,
+                correlation_id=local_run_id,
+            )
+            tracked_http_requests += 1
+            state.last_http_ok_at = ended
+        except Exception as e:
+            log_event(
+                run_log,
+                {
+                    "ts": utcnow_iso(),
+                    "level": "warning",
+                    "event": "policy_not_modified_report_failed",
+                    "local_run_id": local_run_id,
+                    "correlation_id": local_run_id,
+                    "error": str(e),
+                },
+            )
+            try:
+                mf, mb = queue_limits()
+                prune_queue(state_dir, max_files=mf, max_bytes=mb)
+                path = queue_report(state_dir, fast_path_report)
+                log_event(
+                    run_log,
+                    {
+                        "ts": utcnow_iso(),
+                        "level": "warning",
+                        "event": "offline_report_queued",
+                        "local_run_id": local_run_id,
+                        "correlation_id": local_run_id,
+                        "queued_path": str(path),
+                    },
+                )
+            except Exception as qe:
+                log_event(
+                    run_log,
+                    {
+                        "ts": utcnow_iso(),
+                        "level": "warning",
+                        "event": "offline_report_queue_failed",
+                        "local_run_id": local_run_id,
+                        "correlation_id": local_run_id,
+                        "error": str(qe),
+                    },
+                )
+
+        state.last_run_at = ended
+        state.last_success_at = ended
+        state.last_run_status = "succeeded"
+        state.last_run_exit = 0
+        state.save(state_dir)
+        try:
+            write_health(state_dir, state=state)
+        except Exception:
+            pass
         return
 
     # A 304 means "snapshot unchanged", but if we haven't applied the current
@@ -1178,7 +1246,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         },
     )
 
-    report = {
+    report: dict[str, Any] = {
         "correlation_id": local_run_id,
         "started_at": started,
         "ended_at": ended,
