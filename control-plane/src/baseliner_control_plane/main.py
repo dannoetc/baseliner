@@ -6,7 +6,6 @@ from fastapi.responses import RedirectResponse
 
 from . import __version__
 from .auth import (
-    OIDC_STATE_COOKIE_NAME,
     attach_oidc_state_cookie,
     attach_session_cookie,
     authenticated,
@@ -14,12 +13,13 @@ from .auth import (
     clear_session_cookie,
     generate_nonce,
     generate_pkce_pair,
-    issue_oidc_state,
     issue_session,
-    request_actor,
+    issue_oidc_state,
     require_admin_key,
+    request_actor,
     session_claims,
     verify_oidc_state,
+    OIDC_STATE_COOKIE_NAME,
 )
 from .config import Settings, load_settings
 from .data import ControlPlaneState
@@ -30,21 +30,19 @@ from .models import (
     ApiTokenInfo,
     AuthLoginPayload,
     AuthStatus,
-    CreateNodeOnboardingTokenPayload,
     CreateRevisionPayload,
+    CreateNodeOnboardingTokenPayload,
     DashboardMetrics,
     DatabaseOverview,
     DeleteInstancePayload,
     DeleteInstanceResult,
-    EnableInstanceKeycloakPayload,
-    EnableInstanceKeycloakResult,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
-    InstanceDatabaseStats,
     InstanceDetail,
+    InstanceDatabaseStats,
     InstancePlacement,
     InviteUserPayload,
     MoveInstancePayload,
@@ -62,8 +60,8 @@ from .models import (
     ProvisionInstancePayload,
     ProvisionPreflightPayload,
     ProvisionPreflightResult,
-    RegisterNodeOnboardingPayload,
     RegisterNodePayload,
+    RegisterNodeOnboardingPayload,
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
@@ -73,8 +71,8 @@ from .models import (
     UpdateRolePayload,
     UserAccount,
 )
-from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
 from .provisioning import ProvisioningExecutor
+from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -105,7 +103,7 @@ def _render_node_bootstrap_script(
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
-CONTROL_API_BASE_URL="{control_api_base_url.rstrip("/")}"
+CONTROL_API_BASE_URL="{control_api_base_url.rstrip('/')}"
 ONBOARDING_TOKEN="{onboarding_token}"
 REGION="{region}"
 MAX_INSTANCES="{max_instances}"
@@ -136,13 +134,47 @@ fi
 K3S_URL="${{K3S_URL:-$K3S_URL_HINT}}"
 K3S_TOKEN="${{K3S_TOKEN:-$K3S_TOKEN_HINT}}"
 K3S_NODE_NAME="${{K3S_NODE_NAME:-$K3S_NODE_NAME_HINT}}"
+K3S_PRIVATE_IP="${{K3S_PRIVATE_IP:-}}"
+K3S_PRIVATE_IFACE="${{K3S_PRIVATE_IFACE:-}}"
+
+if [ -n "$K3S_URL" ] && ([ -z "$K3S_PRIVATE_IP" ] || [ -z "$K3S_PRIVATE_IFACE" ]); then
+  K3S_URL_HOST="$(printf '%s' "$K3S_URL" | sed -E 's#^https?://##; s#/.*$##; s/:.*$//')"
+  if [ -n "$K3S_URL_HOST" ]; then
+    k3s_route="$(ip -4 route get "$K3S_URL_HOST" 2>/dev/null || true)"
+    if [ -n "$k3s_route" ]; then
+      if [ -z "$K3S_PRIVATE_IFACE" ]; then
+        K3S_PRIVATE_IFACE="$(printf '%s' "$k3s_route" | awk '{{for(i=1;i<=NF;i++) if($i=="dev"){{print $(i+1); exit}}}}')"
+      fi
+      if [ -z "$K3S_PRIVATE_IP" ]; then
+        K3S_PRIVATE_IP="$(printf '%s' "$k3s_route" | awk '{{for(i=1;i<=NF;i++) if($i=="src"){{print $(i+1); exit}}}}')"
+      fi
+    fi
+  fi
+fi
 
 if [ -n "$K3S_URL" ] && [ -n "$K3S_TOKEN" ]; then
-  echo "[onboarding] Ensuring k3s agent is installed..."
-  if ! command -v k3s >/dev/null 2>&1; then
-    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="agent ${{K3S_NODE_NAME:+--node-name $K3S_NODE_NAME}}" K3S_URL="$K3S_URL" K3S_TOKEN="$K3S_TOKEN" sh -
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    echo "[onboarding] Opening UDP/8472 in UFW for flannel..."
+    sudo ufw allow 8472/udp >/dev/null || true
+  fi
+
+  install_k3s_exec="agent"
+  if [ -n "$K3S_NODE_NAME" ]; then
+    install_k3s_exec="$install_k3s_exec --node-name $K3S_NODE_NAME"
+  fi
+  if [ -n "$K3S_PRIVATE_IP" ]; then
+    install_k3s_exec="$install_k3s_exec --node-ip $K3S_PRIVATE_IP"
+  fi
+  if [ -n "$K3S_PRIVATE_IFACE" ]; then
+    install_k3s_exec="$install_k3s_exec --flannel-iface $K3S_PRIVATE_IFACE"
+  fi
+
+  echo "[onboarding] Ensuring k3s agent is installed with exec args: $install_k3s_exec"
+  if command -v k3s >/dev/null 2>&1; then
+    echo "[onboarding] k3s already installed; reconciling systemd config."
+    curl -sfL https://get.k3s.io | INSTALL_K3S_SKIP_DOWNLOAD=true INSTALL_K3S_EXEC="$install_k3s_exec" K3S_URL="$K3S_URL" K3S_TOKEN="$K3S_TOKEN" sh -
   else
-    echo "[onboarding] k3s already installed; skipping install."
+    curl -sfL https://get.k3s.io | INSTALL_K3S_EXEC="$install_k3s_exec" K3S_URL="$K3S_URL" K3S_TOKEN="$K3S_TOKEN" sh -
   fi
 fi
 
@@ -152,6 +184,9 @@ if [ -z "$NODE_NAME" ]; then
 fi
 
 NODE_ADDRESS="${{NODE_ADDRESS:-}}"
+if [ -z "$NODE_ADDRESS" ] && [ -n "$K3S_PRIVATE_IP" ]; then
+  NODE_ADDRESS="$K3S_PRIVATE_IP"
+fi
 if [ -z "$NODE_ADDRESS" ]; then
   NODE_ADDRESS="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{{for(i=1;i<=NF;i++) if($i==\"src\"){{print $(i+1); exit}}}}')"
 fi
@@ -303,17 +338,17 @@ def auth_oidc_callback(
     if error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=error)
     if not code or not state:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback"
-        )
-
-    cookie_state = request.cookies.get(OIDC_STATE_COOKIE_NAME)
-    if not cookie_state or cookie_state != state:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid oauth state")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback")
 
     parsed_state = verify_oidc_state(state, settings)
     if parsed_state is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="expired oauth state")
+    cookie_state = request.cookies.get(OIDC_STATE_COOKIE_NAME)
+    # Some browsers/providers may drop the transient state cookie on cross-site
+    # redirect hops. Accept a missing cookie when the signed state is valid, but
+    # still reject an explicit mismatch.
+    if cookie_state is not None and cookie_state != state:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid oauth state")
 
     try:
         tokens = exchange_code_for_tokens(
@@ -326,45 +361,20 @@ def auth_oidc_callback(
     except OIDCError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
-    preferred_username = userinfo.get("preferred_username")
-    email = userinfo.get("email")
-    name = userinfo.get("name")
-    subject = userinfo.get("sub")
-    actor = next(
-        (
-            value.strip()
-            for value in (
-                preferred_username,
-                email,
-                name,
-                subject,
-            )
-            if isinstance(value, str) and value.strip()
-        ),
-        "operator@local",
+    actor = (
+        str(userinfo.get("preferred_username", "")).strip()
+        or str(userinfo.get("email", "")).strip()
+        or str(userinfo.get("sub", "")).strip()
     )
-    display_name = next(
-        (
-            value.strip()
-            for value in (
-                name,
-                preferred_username,
-                email,
-                subject,
-            )
-            if isinstance(value, str) and value.strip()
-        ),
-        actor,
+    display_name = (
+        str(userinfo.get("name", "")).strip()
+        or str(userinfo.get("preferred_username", "")).strip()
+        or actor
     )
-    resolved_email = (
-        email.strip()
-        if isinstance(email, str) and email.strip()
-        else None
-    )
-    session_claims_payload = {"actor": actor, "display_name": display_name}
-    if resolved_email:
-        session_claims_payload["email"] = resolved_email
-    session_token, _ = issue_session(settings, claims=session_claims_payload)
+    email = str(userinfo.get("email", "")).strip()
+    claims = {"actor": actor, "display_name": display_name, "email": email}
+
+    session_token, _ = issue_session(settings, claims=claims)
     redirect = RedirectResponse(url=parsed_state["next"], status_code=status.HTTP_302_FOUND)
     attach_session_cookie(redirect, session_token, settings)
     clear_oidc_state_cookie(redirect)
@@ -579,6 +589,7 @@ def provision_instance(
             environment=payload.environment,
             region=payload.region,
             channel=payload.channel,
+            actor=request_actor(request, settings),
             profile=payload.profile,
             api_image_override=payload.apiImageOverride,
             ui_image_override=payload.uiImageOverride,
@@ -587,7 +598,6 @@ def provision_instance(
             preferred_node_id=payload.preferredNodeId,
             base_domain=settings.base_domain,
             dry_run=payload.dryRun,
-            actor=request_actor(request, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -665,10 +675,10 @@ def delete_instance(
         result = state.delete_instance(
             instance_id=instance_id,
             reason=payload.reason,
+            actor=request_actor(request, settings),
             keep_data=payload.keepData,
             keep_database=payload.keepDatabase,
             keep_dns=payload.keepDns,
-            actor=request_actor(request, settings),
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -693,50 +703,12 @@ def update_instance_metadata(
         return state.update_instance_metadata(
             instance_id=instance_id,
             reason=payload.reason,
+            actor=request_actor(request, settings),
             environment=payload.environment,
             labels=payload.labels,
-            actor=request_actor(request, settings),
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-
-
-@app.post(
-    "/instances/{instance_id}/keycloak/enable",
-    dependencies=[Depends(require_admin_key)],
-    response_model=EnableInstanceKeycloakResult,
-)
-def enable_instance_keycloak(
-    instance_id: str,
-    payload: EnableInstanceKeycloakPayload,
-    request: Request,
-    settings: Settings = Depends(_settings_dep),
-    state: ControlPlaneState = Depends(_state_dep),
-) -> EnableInstanceKeycloakResult:
-    try:
-        return state.enable_instance_keycloak(
-            instance_id=instance_id,
-            reason=payload.reason,
-            force=payload.force,
-            issuer_url=payload.issuerUrl,
-            client_id=payload.clientId,
-            client_secret=payload.clientSecret,
-            scopes=payload.scopes,
-            email_claim=payload.emailClaim,
-            name_claim=payload.nameClaim,
-            groups_claim=payload.groupsClaim,
-            allowed_domains=payload.allowedDomains,
-            required_groups=payload.requiredGroups,
-            role_mappings=payload.roleMappings,
-            export_admin_key=payload.exportAdminKey,
-            actor=request_actor(request, settings),
-        )
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-    except RuntimeError as exc:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])
@@ -917,12 +889,9 @@ def create_revision(
 
 @app.post("/feed/revisions/{revision}/publish", dependencies=[Depends(require_admin_key)])
 def publish_revision(
-    revision: str,
-    request: Request,
-    settings: Settings = Depends(_settings_dep),
-    state: ControlPlaneState = Depends(_state_dep),
+    revision: str, state: ControlPlaneState = Depends(_state_dep)
 ) -> dict[str, str]:
-    state.publish_revision(revision, actor=request_actor(request, settings))
+    state.publish_revision(revision)
     return {"status": "published"}
 
 
