@@ -10,25 +10,43 @@ import {
   Text,
   TextInput,
 } from '@mantine/core'
+import { useDebouncedValue } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
-import { EmptyState, ErrorState, LoadingState } from '../components/States'
+import { EmptyState, ErrorState, LoadingState, TableSkeleton } from '../components/States'
 import { controlApi } from '../lib/api'
 
 export default function AuditPage() {
-  const [search, setSearch] = useState('')
-  const [action, setAction] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  // Read from URL or use defaults
+  const [search, setSearch] = useState(searchParams.get('search') || '')
+  const [action, setAction] = useState<string | null>(searchParams.get('action') || null)
+  const [page, setPage] = useState(Number(searchParams.get('page')) || 1)
   const pageSize = 10
 
+  // Debounce search to avoid excessive URL updates
+  const [debouncedSearch] = useDebouncedValue(search, 300)
+
+  // Sync state to URL
+  useEffect(() => {
+    const params = new URLSearchParams()
+    if (debouncedSearch) params.set('search', debouncedSearch)
+    if (action) params.set('action', action)
+    if (page > 1) params.set('page', String(page))
+
+    setSearchParams(params, { replace: true })
+  }, [debouncedSearch, action, page, setSearchParams])
+
   const query = useQuery({
-    queryKey: ['control', 'audit', search, action, page],
+    queryKey: ['control', 'audit', debouncedSearch, action, page],
     queryFn: () =>
       controlApi.getAuditEntries({
-        search,
+        search: debouncedSearch,
         action: action || undefined,
         page,
         pageSize,
@@ -93,12 +111,28 @@ export default function AuditPage() {
         </SimpleGrid>
       </Card>
 
-      {query.isLoading && <LoadingState message="Loading audit entries..." />}
-      {query.isError && <ErrorState message="Unable to load audit entries." />}
+      {query.isLoading && <TableSkeleton rows={pageSize} columns={4} />}
+      {query.isError && (
+        <ErrorState
+          title="Failed to load audit entries"
+          message="Unable to connect to the control plane API."
+          errorCode={query.error instanceof Error ? query.error.name : undefined}
+          details={query.error instanceof Error ? query.error.message : undefined}
+          onRetry={() => void query.refetch()}
+        />
+      )}
       {query.isSuccess && (
         <Card padding="md">
           {query.data.items.length === 0 ? (
-            <EmptyState message="No audit entries matched your filters." />
+            <EmptyState
+              title="No audit entries found"
+              message={
+                debouncedSearch || action
+                  ? 'No entries matched your filters. Try adjusting your search criteria.'
+                  : 'No audit entries recorded yet.'
+              }
+              isFiltered={Boolean(debouncedSearch || action)}
+            />
           ) : (
             <CompactTable>
               <Table.Thead>

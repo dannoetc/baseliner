@@ -19,7 +19,7 @@ import {
   TextInput,
   Textarea,
 } from '@mantine/core'
-import { useDisclosure, useMediaQuery } from '@mantine/hooks'
+import { useDebouncedValue, useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import {
   IconArrowBack,
@@ -34,12 +34,12 @@ import {
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { ChannelBadge, HealthBadge, SyncBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
-import { EmptyState, ErrorState, LoadingState } from '../components/States'
+import { EmptyState, ErrorState, LoadingState, TableSkeleton } from '../components/States'
 import { controlApi, type InstanceSummary } from '../lib/api'
 
 type FreezeModalState = {
@@ -51,15 +51,43 @@ type QuickFilter = 'all' | 'offline' | 'failed' | 'frozen'
 
 export default function InstancesPage() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const isLargeLayout = useMediaQuery('(min-width: 1200px)')
-  const [search, setSearch] = useState('')
-  const [health, setHealth] = useState<InstanceSummary['health'] | null>(null)
-  const [syncStatus, setSyncStatus] = useState<InstanceSummary['syncStatus'] | null>(null)
-  const [channel, setChannel] = useState<InstanceSummary['channel'] | null>(null)
-  const [region, setRegion] = useState<string | null>(null)
-  const [page, setPage] = useState(1)
-  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all')
+
+  // Read from URL or use defaults
+  const [search, setSearch] = useState(searchParams.get('search') || '')
+  const [health, setHealth] = useState<InstanceSummary['health'] | null>(
+    (searchParams.get('health') as InstanceSummary['health']) || null
+  )
+  const [syncStatus, setSyncStatus] = useState<InstanceSummary['syncStatus'] | null>(
+    (searchParams.get('syncStatus') as InstanceSummary['syncStatus']) || null
+  )
+  const [channel, setChannel] = useState<InstanceSummary['channel'] | null>(
+    (searchParams.get('channel') as InstanceSummary['channel']) || null
+  )
+  const [region, setRegion] = useState<string | null>(searchParams.get('region') || null)
+  const [page, setPage] = useState(Number(searchParams.get('page')) || 1)
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>(
+    (searchParams.get('filter') as QuickFilter) || 'all'
+  )
   const pageSize = 10
+
+  // Debounce search to avoid excessive URL updates
+  const [debouncedSearch] = useDebouncedValue(search, 300)
+
+  // Sync state to URL
+  useEffect(() => {
+    const params = new URLSearchParams()
+    if (debouncedSearch) params.set('search', debouncedSearch)
+    if (health) params.set('health', health)
+    if (syncStatus) params.set('syncStatus', syncStatus)
+    if (channel) params.set('channel', channel)
+    if (region) params.set('region', region)
+    if (page > 1) params.set('page', String(page))
+    if (quickFilter !== 'all') params.set('filter', quickFilter)
+
+    setSearchParams(params, { replace: true })
+  }, [debouncedSearch, health, syncStatus, channel, region, page, quickFilter, setSearchParams])
 
   const [freezeModalState, setFreezeModalState] = useState<FreezeModalState | null>(null)
   const [freezeReason, setFreezeReason] = useState('')
@@ -79,10 +107,10 @@ export default function InstancesPage() {
   const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null)
 
   const query = useQuery({
-    queryKey: ['control', 'instances', search, health, syncStatus, channel, region, page, quickFilter],
+    queryKey: ['control', 'instances', debouncedSearch, health, syncStatus, channel, region, page, quickFilter],
     queryFn: () =>
       controlApi.getInstances({
-        search,
+        search: debouncedSearch,
         health: health ?? undefined,
         syncStatus: syncStatus ?? undefined,
         channel: channel ?? undefined,
@@ -356,12 +384,30 @@ export default function InstancesPage() {
         </Stack>
       </Card>
 
-      {query.isLoading && <LoadingState message="Loading instances..." />}
-      {query.isError && <ErrorState message="Unable to load instances." />}
+      {query.isLoading && <TableSkeleton rows={pageSize} columns={6} />}
+      {query.isError && (
+        <ErrorState
+          title="Failed to load instances"
+          message="Unable to connect to the control plane API."
+          errorCode={query.error instanceof Error ? query.error.name : undefined}
+          details={query.error instanceof Error ? query.error.message : undefined}
+          onRetry={() => void query.refetch()}
+        />
+      )}
       {query.isSuccess && (
         <Card padding="md">
           {filteredItems.length === 0 ? (
-            <EmptyState message="No instances matched your filters." />
+            <EmptyState
+              title="No instances found"
+              message={
+                debouncedSearch || health || syncStatus || channel || region || quickFilter !== 'all'
+                  ? 'No instances matched your filters. Try clearing some filters.'
+                  : 'No instances provisioned yet.'
+              }
+              isFiltered={Boolean(
+                debouncedSearch || health || syncStatus || channel || region || quickFilter !== 'all'
+              )}
+            />
           ) : (
             <Grid gutter="md" align="stretch">
               <Grid.Col span={{ base: 12, lg: 7 }} style={{ display: 'flex' }}>
@@ -467,7 +513,11 @@ export default function InstancesPage() {
                   ) : selectedInstanceDetailQuery.isLoading ? (
                     <LoadingState message="Loading instance details..." />
                   ) : selectedInstanceDetailQuery.isError || !selectedInstanceDetailQuery.data ? (
-                    <ErrorState message="Unable to load selected instance details." />
+                    <ErrorState
+                      title="Failed to load details"
+                      message="Unable to load selected instance details."
+                      onRetry={() => void selectedInstanceDetailQuery.refetch()}
+                    />
                   ) : (
                     <Stack gap="sm">
                       <Group justify="space-between" align="flex-start">
