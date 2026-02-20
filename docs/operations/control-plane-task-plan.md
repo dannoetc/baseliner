@@ -33,7 +33,7 @@ Source of truth: `docs/architecture/control-plane-spec.md`.
 
 3. Control actions integration
 - [ ] Add adapter client(s) from control-plane to Baseliner server/admin APIs.
-- [ ] Implement real `sync`/`freeze` orchestration per instance instead of local state mutation.
+- [x] Implement real `sync`/`freeze` orchestration mode per instance (`CONTROL_ACTION_MODE=tenant_api`) with tenant API execution and failure reporting.
 - [ ] Add idempotency key handling for publish/sync/freeze mutations.
 - [ ] Persist control-action job state (`pending`, `running`, `failed`, `succeeded`).
 
