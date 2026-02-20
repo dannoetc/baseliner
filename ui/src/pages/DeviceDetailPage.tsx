@@ -153,35 +153,7 @@ export default function DeviceDetailPage() {
     queryFn: () => api.listRuns({ device_id: deviceId, limit: 50, offset: 0 }),
   })
 
-  useEffect(() => {
-    if (debugQuery.data?.detail !== undefined) {
-      console.debug('Device debug detail', debugQuery.data.detail)
-    }
-  }, [debugQuery.data?.detail])
-
-  // Early returns (prevents "cannot read properties of undefined")
-  if (debugQuery.isLoading) return <div>Loading…</div>
-  if (debugQuery.isError) return <pre>{JSON.stringify(debugQuery.error, null, 2)}</pre>
-  if (!debugQuery.data) return <div>No device data.</div>
-
-  // Derived data (safe now)
-  const data = debugQuery.data
-  const device = data.device
-  const tenantId = (device as any)?.tenant_id as string | undefined
-  const health = device?.health ?? null
-  const title = device?.hostname ?? device?.device_key ?? 'Device'
-  const healthUnavailable = health === null
-  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
-  const tags = coerceStringArray((device as any)?.tags)
-  const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
-
-  const effectivePolicyName =
-    (data as any)?.effective_policy?.policy?.name ??
-    (data as any)?.effective_policy?.policy_name ??
-    (data as any)?.effective_policy?.sources?.[0]?.policy_name ??
-    '(unknown)'
-
-  const effectivePolicyMode = (data as any)?.effective_policy?.mode ?? '—'
+  const lastRunItems = (debugQuery.data?.last_run_items ?? []) as DeviceLastRunItem[]
 
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
@@ -204,6 +176,35 @@ export default function DeviceDetailPage() {
       return { policyName, status: overall, checks: items.length }
     })
   }, [lastRunItems])
+
+  useEffect(() => {
+    if (debugQuery.data?.detail !== undefined) {
+      console.debug('Device debug detail', debugQuery.data.detail)
+    }
+  }, [debugQuery.data?.detail])
+
+  // Early returns (prevents "cannot read properties of undefined")
+  if (debugQuery.isLoading) return <div>Loading…</div>
+  if (debugQuery.isError) return <pre>{JSON.stringify(debugQuery.error, null, 2)}</pre>
+  if (!debugQuery.data) return <div>No device data.</div>
+
+  // Derived data (safe now)
+  const data = debugQuery.data
+  const device = data.device
+  const tenantId = (device as any)?.tenant_id as string | undefined
+  const health = device?.health ?? null
+  const title = device?.hostname ?? device?.device_key ?? 'Device'
+  const healthUnavailable = health === null
+  const tags = coerceStringArray((device as any)?.tags)
+  const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
+
+  const effectivePolicyName =
+    (data as any)?.effective_policy?.policy?.name ??
+    (data as any)?.effective_policy?.policy_name ??
+    (data as any)?.effective_policy?.sources?.[0]?.policy_name ??
+    '(unknown)'
+
+  const effectivePolicyMode = (data as any)?.effective_policy?.mode ?? '—'
 
   const pillStyles = {
     root: {
