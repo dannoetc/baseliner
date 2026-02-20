@@ -56,7 +56,7 @@ export function InstanceContextSelector({ instances, loading, onSelect }: Instan
                     rightSection={<IconChevronDown size={12} />}
                     styles={{
                         root: {
-                            borderColor: 'rgba(255,255,255,0.20)',
+                            borderColor: 'var(--mantine-color-gray-4)',
                         },
                     }}
                 >
@@ -79,7 +79,7 @@ export function InstanceContextSelector({ instances, loading, onSelect }: Instan
                         leftSection={<IconServer size={14} />}
                         styles={{
                             item: {
-                                backgroundColor: instance.id === selectedId ? 'rgba(140,145,119,0.12)' : undefined,
+                                backgroundColor: instance.id === selectedId ? 'var(--mantine-color-olive-0)' : undefined,
                             },
                         }}
                     >
@@ -152,7 +152,7 @@ export function TenantContextSelector({ tenants, loading, onSelect }: TenantCont
                     rightSection={<IconChevronDown size={12} />}
                     styles={{
                         root: {
-                            borderColor: 'rgba(255,255,255,0.20)',
+                            borderColor: 'var(--mantine-color-gray-4)',
                         },
                     }}
                 >
@@ -170,7 +170,7 @@ export function TenantContextSelector({ tenants, loading, onSelect }: TenantCont
                         leftSection={<IconBuilding size={14} />}
                         styles={{
                             item: {
-                                backgroundColor: tenant.id === selectedId ? 'rgba(140,145,119,0.12)' : undefined,
+                                backgroundColor: tenant.id === selectedId ? 'var(--mantine-color-olive-0)' : undefined,
                             },
                         }}
                     >

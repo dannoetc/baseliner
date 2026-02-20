@@ -322,6 +322,14 @@ export type EnableInstanceKeycloakResult = {
   message: string
 }
 
+export type ControlAuthMe = {
+  authenticated: boolean
+  expiresAt?: string | null
+  actor?: string | null
+  displayName?: string | null
+  email?: string | null
+}
+
 const CONTROL_API_BASE_URL =
   import.meta.env.VITE_CONTROL_API_BASE_URL?.toString().replace(/\/$/, '') ?? ''
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
@@ -658,9 +666,9 @@ export const controlApi = {
     return requestJson('/auth/logout', { method: 'POST' })
   },
 
-  async me(): Promise<{ authenticated: boolean; expiresAt?: string | null }> {
+  async me(): Promise<ControlAuthMe> {
     if (!CONTROL_API_ENABLED) {
-      return { authenticated: true, expiresAt: null }
+      return { authenticated: true, expiresAt: null, actor: 'operator@local', displayName: 'Operator' }
     }
     return requestJson('/auth/me')
   },

@@ -5,13 +5,13 @@ import type { ReactNode } from 'react'
 
 function StateLayout({ title, message, icon }: { title: string; message: string; icon?: ReactNode }) {
   return (
-    <Center style={{ minHeight: 220, border: '1px dashed rgba(255,255,255,0.12)', borderRadius: rem(12) }}>
+    <Center style={{ minHeight: 220, border: '1px dashed rgba(81,87,81,0.20)', borderRadius: rem(12) }}>
       <Stack align="center" gap={8}>
         {icon}
-        <Text fw={600} c="rgba(255,255,255,0.92)">
+        <Text fw={600} c="gray.9">
           {title}
         </Text>
-        <Text size="sm" c="rgba(255,255,255,0.54)">
+        <Text size="sm" c="gray.7">
           {message}
         </Text>
       </Stack>
@@ -54,21 +54,21 @@ export function ErrorState({
 
   return (
     <Center
-      style={{ minHeight: 220, border: '1px solid rgba(217, 77, 64, 0.3)', borderRadius: rem(12), padding: rem(24) }}
+      style={{ minHeight: 220, border: '1px solid rgba(217,77,64,0.24)', borderRadius: rem(12), padding: rem(24) }}
     >
       <Stack align="center" gap="md" style={{ maxWidth: 480 }}>
         <ThemeIcon radius="xl" size={40} variant="light" color="red">
           <IconAlertCircle size={20} />
         </ThemeIcon>
         <Stack align="center" gap={4}>
-          <Text fw={600} size="lg" c="rgba(255,255,255,0.92)">
+          <Text fw={600} size="lg" c="gray.9">
             {title}
           </Text>
-          <Text size="sm" c="rgba(255,255,255,0.72)" ta="center">
+          <Text size="sm" c="gray.8" ta="center">
             {message}
           </Text>
           {errorCode ? (
-            <Text size="xs" c="rgba(255,255,255,0.54)" ff="mono">
+            <Text size="xs" c="gray.7" ff="mono">
               Error code: {errorCode}
             </Text>
           ) : null}
@@ -104,11 +104,11 @@ export function ErrorState({
             <Text
               size="xs"
               ff="mono"
-              c="rgba(255,255,255,0.54)"
+              c="gray.8"
               p="sm"
               style={{
-                backgroundColor: 'var(--mantine-color-dark-8)',
-                border: '1px solid rgba(255,255,255,0.12)',
+                backgroundColor: 'var(--mantine-color-gray-1)',
+                border: '1px solid var(--mantine-color-gray-3)',
                 borderRadius: rem(8),
                 whiteSpace: 'pre-wrap',
                 wordBreak: 'break-word',
@@ -137,18 +137,18 @@ export function EmptyState({ title, message, icon, action, isFiltered = false }:
   const defaultIcon = isFiltered ? <IconInbox size={20} /> : <IconInbox size={20} />
 
   return (
-    <Center style={{ minHeight: 220, border: '1px dashed rgba(255,255,255,0.12)', borderRadius: rem(12) }}>
+    <Center style={{ minHeight: 220, border: '1px dashed rgba(81,87,81,0.20)', borderRadius: rem(12) }}>
       <Stack align="center" gap="md">
         <ThemeIcon radius="xl" size={40} variant="light" color="gray">
           {icon ?? defaultIcon}
         </ThemeIcon>
         <Stack align="center" gap={4}>
           {title ? (
-            <Text fw={600} size="lg" c="rgba(255,255,255,0.92)">
+            <Text fw={600} size="lg" c="gray.9">
               {title}
             </Text>
           ) : null}
-          <Text size="sm" c="rgba(255,255,255,0.54)" ta="center" style={{ maxWidth: 320 }}>
+          <Text size="sm" c="gray.7" ta="center" style={{ maxWidth: 320 }}>
             {message}
           </Text>
         </Stack>
@@ -181,7 +181,7 @@ export function TableSkeleton({ rows = 5, columns = 4 }: TableSkeletonProps) {
           style={{
             padding: rem(12),
             borderRadius: rem(8),
-            backgroundColor: rowIdx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.03)',
+            backgroundColor: rowIdx % 2 === 0 ? 'transparent' : 'var(--mantine-color-gray-1)',
           }}
         >
           {Array.from({ length: columns }).map((_, colIdx) => (
@@ -206,7 +206,7 @@ export function CardSkeleton({ count = 3 }: CardSkeletonProps) {
           gap="sm"
           p="md"
           style={{
-            border: '1px solid rgba(255,255,255,0.12)',
+            border: '1px solid var(--mantine-color-gray-3)',
             borderRadius: rem(8),
           }}
         >

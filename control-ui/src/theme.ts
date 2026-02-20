@@ -1,5 +1,33 @@
 import { createTheme, rem } from '@mantine/core'
 
+export const semanticColors = {
+  success: {
+    base: 'olive.6',
+    strong: 'olive.7',
+    surface: 'olive.0',
+    border: 'olive.3',
+  },
+  warning: {
+    base: 'orange.5',
+    strong: 'orange.7',
+    surface: 'orange.0',
+    border: 'orange.3',
+  },
+  critical: {
+    base: 'red.7',
+    strong: 'red.8',
+    surface: 'red.0',
+    border: 'red.3',
+  },
+  neutral: {
+    pageBg: 'gray.0',
+    title: 'gray.9',
+    text: 'gray.8',
+    mutedText: 'gray.7',
+    border: 'gray.4',
+  },
+} as const
+
 export const theme = createTheme({
   primaryColor: 'olive',
   primaryShade: 6,
@@ -72,12 +100,13 @@ export const theme = createTheme({
       '#657066',
       '#465048',
       '#2C342F',
-      '#1B241F',
-      '#151C18',
-      '#0F1412',
+      '#1B241F', // surface2
+      '#151C18', // surface
+      '#0F1412', // bg
     ],
   },
 
+  // Mantine uses this for default text/icon contrasts.
   black: '#0F1412',
   defaultRadius: 'md',
 
@@ -106,14 +135,30 @@ export const theme = createTheme({
         },
       },
     },
+    Tabs: {
+      styles: {
+        list: {
+          gap: rem(8),
+        },
+        tab: {
+          height: rem(32),
+          paddingInline: rem(14),
+          fontSize: rem(13),
+          fontWeight: 600,
+        },
+      },
+    },
     Table: {
       defaultProps: {
-        verticalSpacing: 'sm',
+        verticalSpacing: 'md',
       },
       styles: {
         th: {
-          fontSize: rem(12),
+          fontSize: rem(13),
           fontWeight: 700,
+        },
+        td: {
+          fontSize: rem(14),
         },
       },
     },

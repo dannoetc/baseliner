@@ -16,7 +16,9 @@ from .auth import (
     generate_pkce_pair,
     issue_oidc_state,
     issue_session,
+    request_actor,
     require_admin_key,
+    session_claims,
     verify_oidc_state,
 )
 from .config import Settings, load_settings
@@ -320,11 +322,49 @@ def auth_oidc_callback(
         access_token = tokens.get("access_token")
         if not isinstance(access_token, str) or not access_token:
             raise OIDCError("oidc token response missing access_token")
-        fetch_userinfo(settings, access_token=access_token)
+        userinfo = fetch_userinfo(settings, access_token=access_token)
     except OIDCError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
 
-    session_token, _ = issue_session(settings)
+    preferred_username = userinfo.get("preferred_username")
+    email = userinfo.get("email")
+    name = userinfo.get("name")
+    subject = userinfo.get("sub")
+    actor = next(
+        (
+            value.strip()
+            for value in (
+                preferred_username,
+                email,
+                name,
+                subject,
+            )
+            if isinstance(value, str) and value.strip()
+        ),
+        "operator@local",
+    )
+    display_name = next(
+        (
+            value.strip()
+            for value in (
+                name,
+                preferred_username,
+                email,
+                subject,
+            )
+            if isinstance(value, str) and value.strip()
+        ),
+        actor,
+    )
+    resolved_email = (
+        email.strip()
+        if isinstance(email, str) and email.strip()
+        else None
+    )
+    session_claims_payload = {"actor": actor, "display_name": display_name}
+    if resolved_email:
+        session_claims_payload["email"] = resolved_email
+    session_token, _ = issue_session(settings, claims=session_claims_payload)
     redirect = RedirectResponse(url=parsed_state["next"], status_code=status.HTTP_302_FOUND)
     attach_session_cookie(redirect, session_token, settings)
     clear_oidc_state_cookie(redirect)
@@ -343,7 +383,14 @@ def auth_me(request: Request, settings: Settings = Depends(_settings_dep)) -> Au
     ok, expires_at = authenticated(request, settings)
     if not ok:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
-    return AuthStatus(authenticated=True, expiresAt=expires_at)
+    claims = session_claims(request, settings)
+    return AuthStatus(
+        authenticated=True,
+        expiresAt=expires_at,
+        actor=claims.get("actor"),
+        displayName=claims.get("display_name"),
+        email=claims.get("email"),
+    )
 
 
 @app.get("/healthz")
@@ -479,6 +526,8 @@ def get_instance_provisioning_job(
 def move_instance(
     instance_id: str,
     payload: MoveInstancePayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> InstancePlacement:
     try:
@@ -486,6 +535,7 @@ def move_instance(
             instance_id=instance_id,
             target_node_id=payload.targetNodeId,
             reason=payload.reason,
+            actor=request_actor(request, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -518,6 +568,7 @@ def provision_preflight(
 )
 def provision_instance(
     payload: ProvisionInstancePayload,
+    request: Request,
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> ProvisioningJob:
@@ -536,6 +587,7 @@ def provision_instance(
             preferred_node_id=payload.preferredNodeId,
             base_domain=settings.base_domain,
             dry_run=payload.dryRun,
+            actor=request_actor(request, settings),
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
@@ -543,9 +595,18 @@ def provision_instance(
 
 @app.post("/instances/{instance_id}/sync", dependencies=[Depends(require_admin_key)])
 def trigger_sync(
-    instance_id: str, payload: SyncRequest, state: ControlPlaneState = Depends(_state_dep)
+    instance_id: str,
+    payload: SyncRequest,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
-    state.trigger_sync(instance_id=instance_id, reason=payload.reason, force=payload.force)
+    state.trigger_sync(
+        instance_id=instance_id,
+        reason=payload.reason,
+        force=payload.force,
+        actor=request_actor(request, settings),
+    )
     return {"status": "accepted"}
 
 
@@ -556,12 +617,15 @@ def trigger_sync(
 )
 def trigger_environment_sync(
     payload: EnvironmentSyncRequest,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> EnvironmentSyncResult:
     return state.trigger_environment_sync(
         environment=payload.environment,
         reason=payload.reason,
         force=payload.force,
+        actor=request_actor(request, settings),
         include_frozen=payload.includeFrozen,
         include_instance_ids=payload.includeInstanceIds,
         exclude_instance_ids=payload.excludeInstanceIds,
@@ -570,9 +634,18 @@ def trigger_environment_sync(
 
 @app.post("/instances/{instance_id}/freeze", dependencies=[Depends(require_admin_key)])
 def set_freeze(
-    instance_id: str, payload: FreezeRequest, state: ControlPlaneState = Depends(_state_dep)
+    instance_id: str,
+    payload: FreezeRequest,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
-    state.set_freeze(instance_id=instance_id, frozen=payload.frozen, reason=payload.reason)
+    state.set_freeze(
+        instance_id=instance_id,
+        frozen=payload.frozen,
+        reason=payload.reason,
+        actor=request_actor(request, settings),
+    )
     return {"status": "updated"}
 
 
@@ -584,6 +657,8 @@ def set_freeze(
 def delete_instance(
     instance_id: str,
     payload: DeleteInstancePayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> DeleteInstanceResult:
     try:
@@ -593,6 +668,7 @@ def delete_instance(
             keep_data=payload.keepData,
             keep_database=payload.keepDatabase,
             keep_dns=payload.keepDns,
+            actor=request_actor(request, settings),
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -609,6 +685,8 @@ def delete_instance(
 def update_instance_metadata(
     instance_id: str,
     payload: UpdateInstanceMetadataPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> InstanceDetail:
     try:
@@ -617,6 +695,7 @@ def update_instance_metadata(
             reason=payload.reason,
             environment=payload.environment,
             labels=payload.labels,
+            actor=request_actor(request, settings),
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -630,6 +709,8 @@ def update_instance_metadata(
 def enable_instance_keycloak(
     instance_id: str,
     payload: EnableInstanceKeycloakPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> EnableInstanceKeycloakResult:
     try:
@@ -648,6 +729,7 @@ def enable_instance_keycloak(
             required_groups=payload.requiredGroups,
             role_mappings=payload.roleMappings,
             export_admin_key=payload.exportAdminKey,
+            actor=request_actor(request, settings),
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
@@ -835,9 +917,12 @@ def create_revision(
 
 @app.post("/feed/revisions/{revision}/publish", dependencies=[Depends(require_admin_key)])
 def publish_revision(
-    revision: str, state: ControlPlaneState = Depends(_state_dep)
+    revision: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
-    state.publish_revision(revision)
+    state.publish_revision(revision, actor=request_actor(request, settings))
     return {"status": "published"}
 
 

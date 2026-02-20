@@ -176,6 +176,9 @@ class AuthLoginPayload(BaseModel):
 class AuthStatus(BaseModel):
     authenticated: bool
     expiresAt: str | None = None
+    actor: str | None = None
+    displayName: str | None = None
+    email: str | None = None
 
 
 class RolloutImages(BaseModel):

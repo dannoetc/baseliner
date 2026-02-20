@@ -1,10 +1,9 @@
 import type { ElementType } from 'react'
-import { NavLink, Outlet, useLocation } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import {
   ActionIcon,
   AppShell,
   Box,
-  Burger,
   Group,
   ScrollArea,
   Stack,
@@ -20,13 +19,13 @@ import {
   IconBroadcast,
   IconDatabase,
   IconLayoutDashboard,
-  IconLayoutSidebarLeftCollapse,
-  IconLayoutSidebarLeftExpand,
+  IconMenu2,
   IconNetwork,
   IconServer,
   IconSettings,
   IconUsers,
 } from '@tabler/icons-react'
+import { AppLogo } from '../../components/AppLogo'
 import ControlHeader from '../components/ControlHeader'
 
 type NavItem = { label: string; icon: ElementType; to: string }
@@ -59,8 +58,10 @@ function NavEntry({
   onNavigate?: () => void
 }) {
   const Icon = item.icon
+  const iconSize = compact ? 24 : 18
+  const iconStroke = compact ? 2.5 : 2.2
 
-  const content = (
+  const button = (
     <UnstyledButton
       component={NavLink}
       to={item.to}
@@ -68,46 +69,47 @@ function NavEntry({
       aria-label={item.label}
       aria-current={active ? 'page' : undefined}
       style={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: compact ? rem(0) : rem(10),
-        justifyContent: compact ? 'center' : 'flex-start',
         width: '100%',
-        minHeight: rem(40),
-        paddingInline: rem(12),
+        display: 'block',
+        overflow: 'hidden',
+        padding: compact ? rem(12) : `${rem(10)} ${rem(12)}`,
         borderRadius: rem(10),
-        background: active ? 'rgba(255,255,255,0.16)' : 'transparent',
-        color: active ? 'rgba(255,255,255,0.92)' : 'rgba(255,255,255,0.72)',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.20)' : 'transparent'}`,
-        transition: 'background 150ms ease, border-color 150ms ease',
-      }}
-      styles={{
-        root: {
-          '&:hover': {
-            background: active ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.08)',
-          },
-          '&:focus-visible': {
-            outline: '2px solid rgba(140,145,119,0.60)',
-            outlineOffset: '2px',
-          },
-        },
+        textDecoration: 'none',
+        background: active ? 'rgba(255,255,255,0.10)' : 'transparent',
+        color: active ? 'var(--mantine-color-gray-0)' : 'rgba(255,255,255,0.78)',
+        border: `1px solid ${active ? 'rgba(255,255,255,0.14)' : 'transparent'}`,
       }}
     >
-      <Icon size={compact ? 20 : 17} stroke={2} />
-      {!compact ? (
-        <Text size="sm" fw={active ? 600 : 500} style={{ whiteSpace: 'nowrap' }}>
-          {item.label}
-        </Text>
-      ) : null}
+      <Group
+        gap={compact ? 0 : 10}
+        wrap="nowrap"
+        justify={compact ? 'center' : 'flex-start'}
+        style={{ width: '100%', minWidth: 0 }}
+      >
+        <Icon
+          size={iconSize}
+          stroke={iconStroke}
+          color={active ? 'rgba(255,255,255,0.90)' : 'rgba(255,255,255,0.80)'}
+        />
+        {!compact ? (
+          <Text
+            c={active ? 'gray.0' : 'rgba(255,255,255,0.78)'}
+            fw={active ? 600 : 500}
+            style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            {item.label}
+          </Text>
+        ) : null}
+      </Group>
     </UnstyledButton>
   )
 
   return compact ? (
     <Tooltip label={item.label} position="right" withArrow>
-      {content}
+      {button}
     </Tooltip>
   ) : (
-    content
+    button
   )
 }
 
@@ -126,75 +128,63 @@ export default function ControlShell() {
   return (
     <AppShell
       padding="lg"
-      header={{ height: 68 }}
+      header={{ height: 64 }}
       navbar={{ width: navWidth, breakpoint: 'md', collapsed: { mobile: !mobileOpened } }}
       styles={{
         header: {
-          borderBottom: '1px solid rgba(255,255,255,0.20)',
-          background: 'var(--mantine-color-dark-7)',
+          background: 'var(--mantine-color-gray-0)',
+          borderBottom: 'none',
+          boxShadow: 'inset 0 -1px 0 rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.50)',
         },
         navbar: {
-          background: 'var(--mantine-color-dark-7)',
+          background:
+            'linear-gradient(180deg, rgba(62,68,64,0.98) 0%, rgba(86,92,88,0.98) 58%, rgba(74,80,76,0.98) 100%)',
           color: 'rgba(255,255,255,0.92)',
-          borderRight: '1px solid rgba(255,255,255,0.16)',
+          borderRight: '1px solid rgba(255,255,255,0.06)',
+        },
+        main: {
+          background: 'var(--mantine-color-gray-2)',
         },
       }}
     >
-      <AppShell.Header px="lg">
-        <Group h="100%" justify="space-between" wrap="nowrap">
-          <Group gap="xs" wrap="nowrap">
-            <Burger
-              opened={mobileOpened}
-              onClick={toggleMobile}
-              hiddenFrom="md"
-              size="sm"
-              aria-label={mobileOpened ? 'Close navigation menu' : 'Open navigation menu'}
-            />
-            <Tooltip
-              label={navCompact ? 'Expand navigation' : 'Collapse navigation'}
-              position="bottom"
-              withArrow
+      <AppShell.Header>
+        <Box
+          style={{
+            height: 64,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            paddingLeft: rem(8),
+            paddingRight: rem(14),
+            background: 'var(--mantine-color-gray-0)',
+            boxShadow: 'inset 0 -1px 0 rgba(0,0,0,0.04), inset 0 1px 0 rgba(255,255,255,0.50)',
+          }}
+        >
+          <Group gap={8} wrap="nowrap" align="center">
+            <ActionIcon
+              variant="subtle"
+              size="md"
+              onClick={() => {
+                if (isMobile) toggleMobile()
+                else setNavCompact((v) => !v)
+              }}
+              aria-label="Toggle navigation"
             >
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                visibleFrom="md"
-                onClick={() => setNavCompact((v) => !v)}
-                aria-label={navCompact ? 'Expand navigation' : 'Collapse navigation'}
-              >
-                {navCompact ? (
-                  <IconLayoutSidebarLeftExpand size={18} />
-                ) : (
-                  <IconLayoutSidebarLeftCollapse size={18} />
-                )}
-              </ActionIcon>
-            </Tooltip>
+              <IconMenu2 size={20} stroke={2.3} />
+            </ActionIcon>
+
+            <UnstyledButton component={Link} to="/dashboard" style={{ display: 'flex' }}>
+              <AppLogo collapsed={navCompact && !isMobile} markH={34} wordmarkH={22} />
+            </UnstyledButton>
           </Group>
           <Box style={{ flex: 1, minWidth: 0 }}>
             <ControlHeader />
           </Box>
-        </Group>
+        </Box>
       </AppShell.Header>
 
       <AppShell.Navbar p="md">
-        <Stack h="100%" gap="md">
-          {!navCompact || isMobile ? (
-            <Box px={6} pt={2} pb={4}>
-              <Text
-                size="xs"
-                fw={700}
-                tt="uppercase"
-                c="rgba(255,255,255,0.54)"
-                style={{ letterSpacing: rem(0.55) }}
-              >
-                Baseliner Ops
-              </Text>
-              <Text size="sm" fw={600} c="rgba(255,255,255,0.92)">
-                Control Plane
-              </Text>
-            </Box>
-          ) : null}
-
+        <Stack h="100%" gap={6}>
           <ScrollArea type="never" offsetScrollbars>
             <Stack gap={6}>
               {navItems.map((item) => (
@@ -210,14 +200,6 @@ export default function ControlShell() {
               ))}
             </Stack>
           </ScrollArea>
-
-          {!navCompact || isMobile ? (
-            <Box mt="auto" px={6}>
-              <Text size="xs" c="rgba(255,255,255,0.54)">
-                Fleet operations and tenant lifecycle orchestration.
-              </Text>
-            </Box>
-          ) : null}
         </Stack>
       </AppShell.Navbar>
 

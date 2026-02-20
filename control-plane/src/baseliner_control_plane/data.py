@@ -1405,7 +1405,7 @@ class ControlPlaneState:
             return None
         return row.revision
 
-    def trigger_sync(self, instance_id: str, reason: str, force: bool) -> None:
+    def trigger_sync(self, instance_id: str, reason: str, force: bool, actor: str) -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPInstance, instance_id)
@@ -1416,6 +1416,7 @@ class ControlPlaneState:
                     row=row,
                     reason=reason,
                     force=force,
+                    actor=actor,
                     scope="instance",
                 )
 
@@ -1424,6 +1425,7 @@ class ControlPlaneState:
         environment: Literal["dev", "prod"],
         reason: str,
         force: bool,
+        actor: str,
         include_frozen: bool = False,
         include_instance_ids: list[str] | None = None,
         exclude_instance_ids: list[str] | None = None,
@@ -1458,6 +1460,7 @@ class ControlPlaneState:
                         row=row,
                         reason=reason,
                         force=force,
+                        actor=actor,
                         scope=f"environment:{environment}",
                     )
                     updated_instance_ids.append(row.id)
@@ -1471,7 +1474,7 @@ class ControlPlaneState:
             updatedInstanceIds=updated_instance_ids,
         )
 
-    def set_freeze(self, instance_id: str, frozen: bool, reason: str) -> None:
+    def set_freeze(self, instance_id: str, frozen: bool, reason: str, actor: str) -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPInstance, instance_id)
@@ -1496,7 +1499,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="operator@local",
+                        actor=actor,
                         action=action,
                         instance_id=instance_id,
                         instance_name=row.customer,
@@ -1520,6 +1523,7 @@ class ControlPlaneState:
         self,
         instance_id: str,
         reason: str,
+        actor: str,
         environment: str | None = None,
         labels: dict[str, str] | None = None,
     ) -> InstanceDetail:
@@ -1553,7 +1557,7 @@ class ControlPlaneState:
                     session.add(
                         CPAuditEvent(
                             id=str(uuid4()),
-                            actor="operator@local",
+                            actor=actor,
                             action="instance.metadata.update",
                             instance_id=row.id,
                             instance_name=row.customer,
@@ -1643,6 +1647,7 @@ class ControlPlaneState:
         *,
         instance_id: str,
         reason: str,
+        actor: str,
         force: bool,
         issuer_url: str | None,
         client_id: str | None,
@@ -1780,7 +1785,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="operator@local",
+                        actor=actor,
                         action="instance.keycloak.enable",
                         instance_id=row.id,
                         instance_name=row.customer,
@@ -1834,6 +1839,7 @@ class ControlPlaneState:
         self,
         instance_id: str,
         reason: str,
+        actor: str,
         keep_data: bool,
         keep_database: bool = False,
         keep_dns: bool = False,
@@ -1912,7 +1918,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="operator@local",
+                        actor=actor,
                         action="instance.deprovision",
                         instance_id=None,
                         instance_name=customer,
@@ -2029,7 +2035,7 @@ class ControlPlaneState:
                 )
             return revision
 
-    def publish_revision(self, revision: str) -> None:
+    def publish_revision(self, revision: str, actor: str = "publisher@local") -> None:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPFeedRevision, revision)
@@ -2041,7 +2047,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="publisher@local",
+                        actor=actor,
                         action="feed.publish",
                         instance_id=None,
                         instance_name=None,
@@ -2519,7 +2525,7 @@ class ControlPlaneState:
             )
 
     def move_instance(
-        self, instance_id: str, target_node_id: str, reason: str
+        self, instance_id: str, target_node_id: str, reason: str, actor: str
     ) -> InstancePlacement | None:
         with self.lock:
             with self.db.session() as session:
@@ -2573,7 +2579,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="operator@local",
+                        actor=actor,
                         action="instance.move",
                         instance_id=instance_id,
                         instance_name=instance.customer,
@@ -2600,6 +2606,7 @@ class ControlPlaneState:
         environment: str,
         region: str,
         channel: str,
+        actor: str,
         profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
@@ -2621,6 +2628,7 @@ class ControlPlaneState:
                 "region": region,
                 "channel": channel,
                 "profile": profile,
+                "actor": actor,
                 "api_image_override": (api_image_override or "").strip() or None,
                 "ui_image_override": (ui_image_override or "").strip() or None,
                 "approval_ref": (approval_ref or "").strip() or None,
@@ -2713,6 +2721,7 @@ class ControlPlaneState:
                 payload = dict(job.request_json or {})
                 slug = str(payload.get("slug", job.slug))
                 customer = str(payload.get("customer", "Unknown Customer"))
+                actor = str(payload.get("actor", "operator@local"))
                 environment = self._normalize_environment(str(payload.get("environment", "prod")))
                 region = str(payload.get("region", "us-east"))
                 channel = str(payload.get("channel", "stable"))
@@ -3015,7 +3024,7 @@ class ControlPlaneState:
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
-                        actor="operator@local",
+                        actor=actor,
                         action="instance.provision",
                         instance_id=instance_id,
                         instance_name=customer,

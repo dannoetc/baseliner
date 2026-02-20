@@ -1,10 +1,30 @@
-import { Badge, Button, Group, Menu, Stack, Text } from '@mantine/core'
+import { Badge, Button, Group, Menu, Text } from '@mantine/core'
 import { IconChevronDown, IconLogout, IconPlus, IconUser } from '@tabler/icons-react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AppLogo } from '../../components/AppLogo'
 import { controlApi } from '../lib/api'
 
 export default function ControlHeader() {
+  const [actorLabel, setActorLabel] = useState('Operator')
+
+  useEffect(() => {
+    let active = true
+    const loadAuth = async () => {
+      try {
+        const me = await controlApi.me()
+        if (!active) return
+        const nextLabel = me.displayName || me.actor || me.email || 'Operator'
+        setActorLabel(nextLabel)
+      } catch {
+        if (active) setActorLabel('Operator')
+      }
+    }
+    void loadAuth()
+    return () => {
+      active = false
+    }
+  }, [])
+
   const handleSignOut = async () => {
     try {
       await controlApi.logout()
@@ -15,17 +35,7 @@ export default function ControlHeader() {
 
   return (
     <Group justify="space-between" align="center" wrap="nowrap" style={{ width: '100%' }}>
-      <Group gap="sm" wrap="nowrap">
-        <AppLogo collapsed markH={24} wordmarkH={18} />
-        <Stack gap={0}>
-          <Text fw={700} size="sm">
-            Baseliner Control Plane
-          </Text>
-          <Text size="xs" c="dimmed">
-            Tenant orchestration and cluster operations
-          </Text>
-        </Stack>
-      </Group>
+      <Group />
 
       <Group gap="xs" wrap="nowrap">
         <Button component={Link} to="/nodes" size="xs" leftSection={<IconPlus size={14} />} variant="light">
@@ -45,7 +55,9 @@ export default function ControlHeader() {
               leftSection={<IconUser size={14} />}
               rightSection={<IconChevronDown size={12} />}
             >
-              Operator
+              <Text size="xs" fw={600} truncate="end" maw={180}>
+                {actorLabel}
+              </Text>
             </Button>
           </Menu.Target>
           <Menu.Dropdown>

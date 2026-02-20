@@ -26,12 +26,12 @@ export default function CompactTable({ children, ...props }: CompactTableProps) 
         th: {
           paddingTop: 8,
           paddingBottom: 8,
-          borderBottom: '1px solid rgba(120,132,147,0.25)',
+          borderBottom: '1px solid var(--mantine-color-gray-4)',
         },
         td: {
           paddingTop: 10,
           paddingBottom: 10,
-          borderBottom: '1px solid rgba(120,132,147,0.16)',
+          borderBottom: '1px solid var(--mantine-color-gray-3)',
           verticalAlign: 'top',
         },
         tr: {

@@ -65,7 +65,7 @@ export function SlidePanel({ opened, onClose, title, description, children, foot
                 style={{
                     position: 'fixed',
                     inset: 0,
-                    backgroundColor: 'rgba(0,0,0,0.4)',
+                    backgroundColor: 'rgba(15,20,18,0.36)',
                     zIndex: 200,
                     animation: 'fadeIn 200ms ease-out',
                 }}
@@ -81,8 +81,8 @@ export function SlidePanel({ opened, onClose, title, description, children, foot
                     bottom: 0,
                     width: panelWidth,
                     maxWidth: '100vw',
-                    backgroundColor: 'var(--mantine-color-dark-7)',
-                    borderLeft: '1px solid rgba(255,255,255,0.16)',
+                    backgroundColor: 'var(--mantine-color-gray-0)',
+                    borderLeft: '1px solid rgba(0,0,0,0.08)',
                     display: 'flex',
                     flexDirection: 'column',
                     zIndex: 201,
@@ -95,7 +95,7 @@ export function SlidePanel({ opened, onClose, title, description, children, foot
                     align="flex-start"
                     p="lg"
                     style={{
-                        borderBottom: '1px solid rgba(255,255,255,0.12)',
+                        borderBottom: '1px solid rgba(0,0,0,0.08)',
                         flexShrink: 0,
                     }}
                 >
@@ -131,7 +131,7 @@ export function SlidePanel({ opened, onClose, title, description, children, foot
                     <Box
                         p="lg"
                         style={{
-                            borderTop: '1px solid rgba(255,255,255,0.12)',
+                            borderTop: '1px solid rgba(0,0,0,0.08)',
                             flexShrink: 0,
                         }}
                     >

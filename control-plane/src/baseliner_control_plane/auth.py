@@ -34,10 +34,17 @@ def _sign(value: str, *, secret: str) -> str:
     return hmac.new(secret.encode("utf-8"), value.encode("ascii"), hashlib.sha256).hexdigest()
 
 
-def _create_session_token(settings: Settings) -> tuple[str, str]:
+def _create_session_token(
+    settings: Settings, *, claims: dict[str, str] | None = None
+) -> tuple[str, str]:
     expires_epoch = int(time.time()) + settings.control_session_ttl_seconds
-    payload = f"exp={expires_epoch}".encode("utf-8")
-    payload_b64 = _b64url_encode(payload)
+    payload: dict[str, int | str] = {"exp": expires_epoch}
+    for key in ("actor", "display_name", "email"):
+        value = (claims or {}).get(key, "").strip()
+        if value:
+            payload[key] = value
+    payload_raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    payload_b64 = _b64url_encode(payload_raw)
     signature = _sign(payload_b64, secret=settings.control_session_secret)
     expires_at = (
         datetime.fromtimestamp(expires_epoch, tz=UTC)
@@ -48,37 +55,56 @@ def _create_session_token(settings: Settings) -> tuple[str, str]:
     return f"{payload_b64}.{signature}", expires_at
 
 
-def _verify_session_token(token: str, settings: Settings) -> tuple[bool, str | None]:
+def _verify_session_token(
+    token: str, settings: Settings
+) -> tuple[bool, str | None, dict[str, str] | None]:
     try:
         payload_b64, signature = token.split(".", 1)
     except ValueError:
-        return False, None
+        return False, None, None
     expected_sig = _sign(payload_b64, secret=settings.control_session_secret)
     if not hmac.compare_digest(expected_sig, signature):
-        return False, None
+        return False, None, None
     try:
-        payload = _b64url_decode(payload_b64).decode("utf-8")
+        decoded = _b64url_decode(payload_b64).decode("utf-8")
     except Exception:
-        return False, None
-    if not payload.startswith("exp="):
-        return False, None
-    try:
-        expires_epoch = int(payload.split("=", 1)[1])
-    except ValueError:
-        return False, None
+        return False, None, None
+    claims: dict[str, str] = {}
+    if decoded.startswith("exp="):
+        try:
+            expires_epoch = int(decoded.split("=", 1)[1])
+        except ValueError:
+            return False, None, None
+    else:
+        try:
+            payload = json.loads(decoded)
+        except json.JSONDecodeError:
+            return False, None, None
+        if not isinstance(payload, dict):
+            return False, None, None
+        exp_value = payload.get("exp")
+        if not isinstance(exp_value, int):
+            return False, None, None
+        expires_epoch = exp_value
+        for key in ("actor", "display_name", "email"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                claims[key] = value.strip()
     if expires_epoch <= int(time.time()):
-        return False, None
+        return False, None, None
     expires_at = (
         datetime.fromtimestamp(expires_epoch, tz=UTC)
         .replace(microsecond=0)
         .isoformat()
         .replace("+00:00", "Z")
     )
-    return True, expires_at
+    return True, expires_at, claims
 
 
-def issue_session(settings: Settings) -> tuple[str, str]:
-    return _create_session_token(settings)
+def issue_session(
+    settings: Settings, *, claims: dict[str, str] | None = None
+) -> tuple[str, str]:
+    return _create_session_token(settings, claims=claims)
 
 
 def clear_session_cookie(response) -> None:
@@ -191,7 +217,30 @@ def authenticated(request: Request, settings: Settings) -> tuple[bool, str | Non
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
         return False, None
-    return _verify_session_token(token, settings)
+    ok, expires_at, _ = _verify_session_token(token, settings)
+    return ok, expires_at
+
+
+def session_claims(request: Request, settings: Settings) -> dict[str, str]:
+    key = request.headers.get("X-Control-Admin-Key")
+    if key and key == settings.control_admin_key:
+        return {"actor": "admin-key", "display_name": "Admin Key"}
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        return {}
+    ok, _, claims = _verify_session_token(token, settings)
+    if not ok:
+        return {}
+    return claims or {}
+
+
+def request_actor(request: Request, settings: Settings) -> str:
+    claims = session_claims(request, settings)
+    for key in ("actor", "display_name", "email"):
+        value = claims.get(key, "").strip()
+        if value:
+            return value
+    return "operator@local"
 
 
 def require_admin_key(request: Request, settings: Settings = Depends(_settings_dep)) -> None:
