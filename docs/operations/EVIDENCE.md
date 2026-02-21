@@ -22,7 +22,7 @@ curl -X GET "${BASE_URL}/api/v1/admin/runs/${RUN_ID}/evidence.txt" \
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "generated_at": "2026-02-10T12:00:00Z",
   "instance_id": "https://baseliner.example.com",
   "environment": "production",
@@ -71,7 +71,15 @@ curl -X GET "${BASE_URL}/api/v1/admin/runs/${RUN_ID}/evidence.txt" \
       "outcome": {
         "compliant_before": false,
         "compliant_after": true
-      }
+      },
+      "controls": [
+        {
+          "framework": "NIST-800-53",
+          "control_id": "AC-2",
+          "title": "Account Management",
+          "severity": "high"
+        }
+      ]
     }
   ],
   "logs": [

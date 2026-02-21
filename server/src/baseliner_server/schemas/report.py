@@ -4,6 +4,16 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 
+class ReportControl(BaseModel):
+    framework: str
+    control_id: str
+    title: str
+    severity: str
+    description: str | None = None
+    references: list[str] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+
+
 class ReportRunItem(BaseModel):
     resource_type: str
     resource_id: str
@@ -23,6 +33,7 @@ class ReportRunItem(BaseModel):
     ended_at: datetime | None = None
 
     evidence: dict[str, Any] = Field(default_factory=dict)
+    controls: list[ReportControl] = Field(default_factory=list)
     error: dict[str, Any] = Field(default_factory=dict)
 
 

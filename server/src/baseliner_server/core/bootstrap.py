@@ -8,6 +8,7 @@ from sqlalchemy import select
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
 from baseliner_server.db.models import AdminKey, AdminScope
+from baseliner_server.services.compliance_controls import ensure_default_controls_seed
 
 
 def _hash_admin_key(admin_key: str) -> str:
@@ -52,6 +53,14 @@ def ensure_bootstrap_admin_key(db) -> None:
         )
     )
     if existing is not None:
+        try:
+            ensure_default_controls_seed(db, tenant_id=DEFAULT_TENANT_ID)
+            db.commit()
+        except Exception:
+            try:
+                db.rollback()
+            except Exception:
+                pass
         return
 
     db.add(
@@ -64,6 +73,14 @@ def ensure_bootstrap_admin_key(db) -> None:
     )
 
     try:
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    try:
+        ensure_default_controls_seed(db, tenant_id=DEFAULT_TENANT_ID)
         db.commit()
     except Exception:
         try:

@@ -135,6 +135,17 @@ Supported command types:
 - `GET /api/v1/admin/runs/{run_id}/logs`
 - `GET /api/v1/admin/devices/{device_id}/runs`
 
+### Compliance
+
+- `GET /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/compliance-snapshot`
+- `GET /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions`
+- `POST /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions`
+- `POST /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions/{exception_id}/approve`
+- `POST /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions/{exception_id}/revoke`
+- `POST /api/v1/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exports`
+- `GET /api/v1/exports/{export_id}`
+- `GET /api/v1/exports/{export_id}/download`
+
 ### Enroll tokens
 
 - `POST /api/v1/admin/enroll-tokens`

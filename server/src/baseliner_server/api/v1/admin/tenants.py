@@ -64,6 +64,7 @@ from baseliner_server.schemas.tenancy_admin import (
     UpdateTenantResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.compliance_controls import ensure_default_controls_seed
 from baseliner_server.services.identity import (
     MultipleUsersFound,
     find_user_by_email,
@@ -212,6 +213,11 @@ def create_tenant(
         target_id=str(tenant.id),
         data={"name": tenant.name, "is_active": tenant.is_active},
     )
+    try:
+        ensure_default_controls_seed(db, tenant_id=tenant.id)
+    except Exception:
+        # Controls table may not exist before migration; tenant creation should still succeed.
+        pass
     db.commit()
 
     return CreateTenantResponse(

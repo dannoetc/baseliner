@@ -1,0 +1,418 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, Query, Request, Response
+from sqlalchemy import desc, select
+
+from baseliner_server.api.deps import (
+    get_admin_tenant_context,
+    get_scoped_session,
+    require_admin,
+    require_admin_actor,
+    require_admin_scope,
+)
+from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
+from baseliner_server.db.models import (
+    AdminScope,
+    ComplianceException,
+    ComplianceExceptionStatus,
+    ComplianceWaiverType,
+    EvidenceExport,
+    EvidenceExportStatus,
+    Policy,
+)
+from baseliner_server.schemas.compliance import (
+    ComplianceSnapshotResponse,
+    CreateExceptionRequest,
+    ExceptionSummary,
+    ExceptionsListResponse,
+    ExportCreateRequest,
+    ExportJobResponse,
+)
+from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.compliance import (
+    build_monthly_audit_pack,
+    compute_compliance_snapshot,
+    write_export_bundle,
+)
+
+router = APIRouter(tags=["compliance"])
+
+
+def _require_tenant_match(path_tenant_id: uuid.UUID, tenant: TenantContext) -> None:
+    if path_tenant_id != tenant.id:
+        raise HTTPException(status_code=403, detail="Tenant mismatch")
+
+
+def _to_exception_summary(exc: ComplianceException) -> ExceptionSummary:
+    return ExceptionSummary(
+        exception_id=str(exc.id),
+        tenant_id=str(exc.tenant_id),
+        baseline_pack_id=str(exc.baseline_pack_id),
+        framework=exc.framework,
+        control_id=exc.control_id,
+        device_id=str(exc.device_id) if exc.device_id else None,
+        all_devices=bool(exc.all_devices),
+        resource_type=exc.resource_type,
+        resource_id=exc.resource_id,
+        status=getattr(exc.status, "value", str(exc.status)),
+        waiver_type=getattr(exc.waiver_type, "value", str(exc.waiver_type)),
+        created_by=exc.created_by,
+        approved_by=exc.approved_by,
+        reason=exc.reason,
+        attachments=[str(x) for x in (exc.attachments or [])],
+        created_at=exc.created_at,
+        approved_at=exc.approved_at,
+        expires_at=exc.expires_at,
+        revoked_at=exc.revoked_at,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/compliance-snapshot",
+    response_model=ComplianceSnapshotResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_snapshot(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    as_of: datetime | None = Query(default=None),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    include_exceptions: bool = Query(default=True),
+    device_group: str | None = Query(default=None),
+    device_ids: str | None = Query(default=None),
+    level: str = Query(default="both", pattern="^(control|device|both)$"),
+    page: int = Query(default=1, ge=1),
+    per_page: int = Query(default=50, ge=1, le=500),
+) -> ComplianceSnapshotResponse:
+    _require_tenant_match(tenant_id, tenant)
+    parsed_device_ids: list[uuid.UUID] | None = None
+    if device_ids:
+        parsed_device_ids = []
+        for raw in device_ids.split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            try:
+                parsed_device_ids.append(uuid.UUID(raw))
+            except Exception as exc:  # pragma: no cover - defensive
+                raise HTTPException(status_code=400, detail=f"Invalid device_ids value: {raw}") from exc
+    parsed_group_id: uuid.UUID | None = None
+    if device_group:
+        try:
+            parsed_group_id = uuid.UUID(device_group)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid device_group") from exc
+
+    try:
+        return compute_compliance_snapshot(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+            as_of=as_of,
+            framework=framework,
+            severity=severity,
+            include_exceptions=include_exceptions,
+            device_ids=parsed_device_ids,
+            device_group_id=parsed_group_id,
+            level=level,
+            page=page,
+            per_page=per_page,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions",
+    response_model=ExceptionSummary,
+)
+def create_exception(
+    request: Request,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    payload: CreateExceptionRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ExceptionSummary:
+    _require_tenant_match(tenant_id, tenant)
+    policy = db.scalar(select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id))
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Baseline pack not found")
+
+    if payload.all_devices and payload.device_id is not None:
+        raise HTTPException(status_code=400, detail="device_id must be null when all_devices=true")
+
+    exc = ComplianceException(
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        framework=payload.framework.strip(),
+        control_id=payload.control_id.strip(),
+        device_id=uuid.UUID(payload.device_id) if payload.device_id else None,
+        all_devices=payload.all_devices,
+        resource_type=payload.resource_type,
+        resource_id=payload.resource_id,
+        status=ComplianceExceptionStatus.pending,
+        waiver_type=ComplianceWaiverType(payload.waiver_type),
+        reason=payload.reason,
+        attachments=[str(x) for x in payload.attachments],
+        created_by=admin_actor,
+        expires_at=payload.expires_at,
+    )
+    db.add(exc)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="exception.requested",
+        target_type="compliance_exception",
+        target_id=str(exc.id),
+        data={
+            "baseline_pack_id": str(baseline_pack_id),
+            "framework": payload.framework,
+            "control_id": payload.control_id,
+        },
+    )
+    db.commit()
+    db.refresh(exc)
+    return _to_exception_summary(exc)
+
+
+@router.get(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions",
+    response_model=ExceptionsListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_exceptions(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> ExceptionsListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    stmt = select(ComplianceException).where(
+        ComplianceException.tenant_id == tenant.id,
+        ComplianceException.baseline_pack_id == baseline_pack_id,
+    )
+    if status_filter:
+        try:
+            status_enum = ComplianceExceptionStatus(status_filter)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid status") from exc
+        stmt = stmt.where(ComplianceException.status == status_enum)
+
+    all_rows = list(db.scalars(stmt.order_by(desc(ComplianceException.created_at))).all())
+    rows = all_rows[offset : offset + limit]
+    return ExceptionsListResponse(
+        items=[_to_exception_summary(x) for x in rows],
+        total=len(all_rows),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions/{exception_id}/approve",
+    response_model=ExceptionSummary,
+)
+def approve_exception(
+    request: Request,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    exception_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ExceptionSummary:
+    _require_tenant_match(tenant_id, tenant)
+    exc = db.scalar(
+        select(ComplianceException).where(
+            ComplianceException.id == exception_id,
+            ComplianceException.tenant_id == tenant.id,
+            ComplianceException.baseline_pack_id == baseline_pack_id,
+        )
+    )
+    if exc is None:
+        raise HTTPException(status_code=404, detail="Exception not found")
+    exc.status = ComplianceExceptionStatus.approved
+    exc.approved_by = admin_actor
+    exc.approved_at = datetime.now(timezone.utc)
+    db.add(exc)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="exception.approved",
+        target_type="compliance_exception",
+        target_id=str(exc.id),
+        data={"baseline_pack_id": str(baseline_pack_id)},
+    )
+    db.commit()
+    db.refresh(exc)
+    return _to_exception_summary(exc)
+
+
+@router.post(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exceptions/{exception_id}/revoke",
+    response_model=ExceptionSummary,
+)
+def revoke_exception(
+    request: Request,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    exception_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ExceptionSummary:
+    _require_tenant_match(tenant_id, tenant)
+    exc = db.scalar(
+        select(ComplianceException).where(
+            ComplianceException.id == exception_id,
+            ComplianceException.tenant_id == tenant.id,
+            ComplianceException.baseline_pack_id == baseline_pack_id,
+        )
+    )
+    if exc is None:
+        raise HTTPException(status_code=404, detail="Exception not found")
+    exc.status = ComplianceExceptionStatus.revoked
+    exc.revoked_at = datetime.now(timezone.utc)
+    db.add(exc)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="exception.revoked",
+        target_type="compliance_exception",
+        target_id=str(exc.id),
+        data={"baseline_pack_id": str(baseline_pack_id)},
+    )
+    db.commit()
+    db.refresh(exc)
+    return _to_exception_summary(exc)
+
+
+@router.post(
+    "/tenants/{tenant_id}/baseline-packs/{baseline_pack_id}/exports",
+    response_model=ExportJobResponse,
+)
+def create_export(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    payload: ExportCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ExportJobResponse:
+    _require_tenant_match(tenant_id, tenant)
+    policy = db.scalar(select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id))
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Baseline pack not found")
+
+    month = payload.month.astimezone(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    export = EvidenceExport(
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        month_start=month,
+        include_exceptions=payload.include_exceptions,
+        status=EvidenceExportStatus.pending,
+        requested_by=admin_actor,
+    )
+    db.add(export)
+    db.commit()
+    db.refresh(export)
+
+    export.status = EvidenceExportStatus.running
+    db.add(export)
+    db.commit()
+    try:
+        bundle = build_monthly_audit_pack(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+            month_start=month,
+            include_exceptions=payload.include_exceptions,
+        )
+        export.file_path = write_export_bundle(export_id=export.id, payload=bundle)
+        export.status = EvidenceExportStatus.completed
+        export.completed_at = datetime.now(timezone.utc)
+        db.add(export)
+        db.commit()
+    except Exception as exc:
+        export.status = EvidenceExportStatus.failed
+        export.error = str(exc)
+        db.add(export)
+        db.commit()
+        raise
+
+    return ExportJobResponse(
+        export_id=str(export.id),
+        status=getattr(export.status, "value", str(export.status)),
+        download_url=f"/api/v1/exports/{export.id}/download",
+        error=export.error,
+    )
+
+
+@router.get(
+    "/exports/{export_id}",
+    response_model=ExportJobResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_export_status(
+    export_id: uuid.UUID = ApiPath(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ExportJobResponse:
+    export = db.scalar(
+        select(EvidenceExport).where(EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id)
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    return ExportJobResponse(
+        export_id=str(export.id),
+        status=getattr(export.status, "value", str(export.status)),
+        download_url=f"/api/v1/exports/{export.id}/download"
+        if export.status == EvidenceExportStatus.completed
+        else None,
+        error=export.error,
+    )
+
+
+@router.get(
+    "/exports/{export_id}/download",
+    dependencies=[Depends(require_admin)],
+)
+def download_export(
+    export_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> Response:
+    export = db.scalar(
+        select(EvidenceExport).where(EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id)
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    if export.status != EvidenceExportStatus.completed or not export.file_path:
+        raise HTTPException(status_code=409, detail="Export not ready")
+    path = Path(export.file_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Export bundle not found")
+    headers = {"Content-Disposition": f'attachment; filename="monthly-audit-pack-{export.id}.zip"'}
+    return Response(content=path.read_bytes(), media_type="application/zip", headers=headers)

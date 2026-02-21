@@ -13,6 +13,7 @@ import AdminDashboardPage from './pages/AdminDashboardPage'
 import Shell from './layout/Shell'
 import LibraryCenterPage from './pages/LibraryCenterPage'
 import LogsPage from './pages/LogsPage'
+import CompliancePage from './pages/CompliancePage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const session = loadSession()
@@ -43,6 +44,7 @@ export default function App() {
         <Route path="script-library" element={<Navigate to="/library?tab=scripts" replace />} />
         <Route path="reports" element={<ReportsPage />} />
         <Route path="logs" element={<LogsPage />} />
+        <Route path="compliance" element={<CompliancePage />} />
         <Route path="settings" element={<SettingsPage />} />
         {/* Not in navbar yet: visit /admin-dashboard */}
         <Route path="admin-dashboard" element={<AdminDashboardPage />} />

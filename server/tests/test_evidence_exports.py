@@ -56,6 +56,14 @@ def test_build_evidence_payload(db):
         status_remediate=StepStatus.fail,
         status_validate=StepStatus.fail,
         evidence={"observed": "bad", "desired": "good"},
+        controls_json=[
+            {
+                "framework": "NIST-800-53",
+                "control_id": "AC-2",
+                "title": "Account Management",
+                "severity": "high",
+            }
+        ],
         error={"type": "remediation_failed"},
     )
     db.add(item)
@@ -78,10 +86,11 @@ def test_build_evidence_payload(db):
         now=datetime(2026, 2, 10, 12, 0, tzinfo=timezone.utc),
     )
 
-    assert payload["schema_version"] == 1
+    assert payload["schema_version"] == 2
     assert payload["policy"]["hash"] == "hash123"
     assert payload["device"]["device_key"] == "HOST-ABC"
     assert payload["summary"]["items_failed"] == 1
     assert payload["items"][0]["observed"] == "bad"
     assert payload["items"][0]["desired"] == "good"
+    assert payload["items"][0]["controls"][0]["control_id"] == "AC-2"
     assert payload["links"]["evidence_json"].endswith(f"/api/v1/admin/runs/{run.id}/evidence.json")

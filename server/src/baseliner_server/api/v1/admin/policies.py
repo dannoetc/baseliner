@@ -58,6 +58,7 @@ from baseliner_server.schemas.policy_admin import (
     UpsertPolicyResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.compliance_controls import sync_policy_resource_controls
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import validate_policy_script_library_refs
 
@@ -802,6 +803,9 @@ def upsert_policy(
         existing.updated_at = utcnow()
         db.add(existing)
         policy_id = str(existing.id)
+        sync_policy_resource_controls(
+            db, tenant_id=tenant.id, policy_id=existing.id, document=normalized_doc
+        )
     else:
         created = True
         policy = Policy(
@@ -817,6 +821,9 @@ def upsert_policy(
         db.add(policy)
         db.flush()
         policy_id = str(policy.id)
+        sync_policy_resource_controls(
+            db, tenant_id=tenant.id, policy_id=policy.id, document=normalized_doc
+        )
 
     emit_admin_audit(
         db,

@@ -59,6 +59,10 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
 
         nr: dict[str, Any] = dict(r)
 
+        # Backwards-compatible alias used by some UI payloads.
+        if "resource_id" in nr and "id" not in nr and nr.get("resource_id") is not None:
+            nr["id"] = nr.get("resource_id")
+
         rtype = str(nr.get("type") or "").strip().lower()
         if not rtype:
             errors.append(PolicyDocError(f"{pfx}.type", "is required"))
@@ -80,6 +84,57 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
             errors.append(PolicyDocError(f"{pfx}.id", "is required"))
         else:
             nr["id"] = rid_str
+
+        controls_raw = nr.get("controls")
+        if controls_raw is not None:
+            if not isinstance(controls_raw, list):
+                errors.append(PolicyDocError(f"{pfx}.controls", "must be a list when present"))
+            else:
+                controls_out: list[dict[str, Any]] = []
+                for ci, c in enumerate(controls_raw):
+                    cpfx = f"{pfx}.controls[{ci}]"
+                    if not isinstance(c, dict):
+                        errors.append(PolicyDocError(cpfx, "must be an object"))
+                        continue
+                    framework = str(c.get("framework") or "").strip()
+                    control_id = str(c.get("control_id") or c.get("controlId") or "").strip()
+                    title = str(c.get("title") or "").strip()
+                    severity = str(c.get("severity") or "").strip().lower()
+                    if not framework:
+                        errors.append(PolicyDocError(f"{cpfx}.framework", "is required"))
+                    if not control_id:
+                        errors.append(PolicyDocError(f"{cpfx}.control_id", "is required"))
+                    if not title:
+                        errors.append(PolicyDocError(f"{cpfx}.title", "is required"))
+                    if severity not in {"critical", "high", "medium", "low"}:
+                        errors.append(
+                            PolicyDocError(
+                                f"{cpfx}.severity",
+                                "must be one of critical|high|medium|low",
+                            )
+                        )
+                    entry = {
+                        "framework": framework,
+                        "control_id": control_id,
+                        "title": title,
+                        "severity": severity if severity else "medium",
+                    }
+                    if c.get("description") is not None:
+                        entry["description"] = str(c.get("description") or "")
+                    refs = c.get("references")
+                    if refs is not None:
+                        if isinstance(refs, list):
+                            entry["references"] = [str(x) for x in refs]
+                        else:
+                            errors.append(PolicyDocError(f"{cpfx}.references", "must be a list"))
+                    tags = c.get("tags")
+                    if tags is not None:
+                        if isinstance(tags, list):
+                            entry["tags"] = [str(x) for x in tags]
+                        else:
+                            errors.append(PolicyDocError(f"{cpfx}.tags", "must be a list"))
+                    controls_out.append(entry)
+                nr["controls"] = controls_out
 
         # Normalize ensure (if present)
         if "ensure" in nr and nr["ensure"] is not None:

@@ -126,6 +126,7 @@ def get_run_detail(
                 started_at=i.started_at,
                 ended_at=i.ended_at,
                 evidence=i.evidence or {},
+                controls=i.controls_json or [],
                 error=i.error or {},
             )
             for i in items

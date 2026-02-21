@@ -92,6 +92,7 @@ def build_evidence_payload(
                     "compliant_after": item.compliant_after,
                 },
                 "evidence": evidence,
+                "controls": item.controls_json or [],
                 "error": item.error or {},
                 "started_at": item.started_at.isoformat() if item.started_at else None,
                 "ended_at": item.ended_at.isoformat() if item.ended_at else None,
@@ -118,7 +119,7 @@ def build_evidence_payload(
         )
 
     payload = {
-        "schema_version": 1,
+        "schema_version": 2,
         "generated_at": generated_at.isoformat(),
         "instance_id": base or "baseliner",
         "environment": settings.webhook_environment,

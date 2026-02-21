@@ -53,6 +53,7 @@ class EvidenceItem(BaseModel):
     desired: Any | None = None
     outcome: dict[str, Any] = Field(default_factory=dict)
     evidence: dict[str, Any] = Field(default_factory=dict)
+    controls: list[dict[str, Any]] = Field(default_factory=list)
     error: dict[str, Any] = Field(default_factory=dict)
     started_at: datetime | None = None
     ended_at: datetime | None = None
@@ -74,7 +75,7 @@ class EvidenceLinks(BaseModel):
 
 
 class EvidencePayload(BaseModel):
-    schema_version: int = 1
+    schema_version: int = 2
     generated_at: datetime
     instance_id: str
     environment: str

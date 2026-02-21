@@ -31,6 +31,7 @@ import {
   IconListDetails,
   IconMenu2,
   IconPlus,
+  IconShieldCheck,
   IconSearch,
   IconSettings,
 } from '@tabler/icons-react'
@@ -90,6 +91,7 @@ const navItems: NavItem[] = [
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
   { label: 'Runs & Logs', icon: IconListDetails, to: '/logs' },
+  { label: 'Compliance', icon: IconShieldCheck, to: '/compliance' },
   { label: 'Library', icon: IconLibrary, to: '/library' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]

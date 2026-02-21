@@ -194,6 +194,31 @@ class WebhookDeliveryStatus(str, enum.Enum):
     permanent_failed = "permanent_failed"
 
 
+class ControlSeverity(str, enum.Enum):
+    critical = "critical"
+    high = "high"
+    medium = "medium"
+    low = "low"
+
+
+class ComplianceExceptionStatus(str, enum.Enum):
+    pending = "pending"
+    approved = "approved"
+    revoked = "revoked"
+
+
+class ComplianceWaiverType(str, enum.Enum):
+    temporary = "temporary"
+    indefinite = "indefinite"
+
+
+class EvidenceExportStatus(str, enum.Enum):
+    pending = "pending"
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -216,6 +241,14 @@ class Tenant(Base):
     runs: Mapped[list["Run"]] = relationship(back_populates="tenant")
     run_items: Mapped[list["RunItem"]] = relationship(back_populates="tenant")
     log_events: Mapped[list["LogEvent"]] = relationship(back_populates="tenant")
+    controls: Mapped[list["Control"]] = relationship(back_populates="tenant")
+    policy_resource_controls: Mapped[list["PolicyResourceControl"]] = relationship(
+        back_populates="tenant"
+    )
+    compliance_exceptions: Mapped[list["ComplianceException"]] = relationship(
+        back_populates="tenant"
+    )
+    evidence_exports: Mapped[list["EvidenceExport"]] = relationship(back_populates="tenant")
     oidc_settings: Mapped["TenantOIDCSettings | None"] = relationship(
         back_populates="tenant", uselist=False
     )
@@ -1333,6 +1366,85 @@ class Policy(Base):
     )
 
 
+class Control(Base):
+    __tablename__ = "controls"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    framework: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    severity: Mapped[ControlSeverity] = mapped_column(
+        Enum(ControlSeverity), nullable=False, default=ControlSeverity.medium
+    )
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    references: Mapped[list] = mapped_column(JSON_COL, nullable=False, default=list)
+    tags: Mapped[list] = mapped_column(JSON_COL, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="controls")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "framework", "control_id", name="uq_controls_tenant_framework_id"),
+        Index("ix_controls_tenant_framework_control_id", "tenant_id", "framework", "control_id"),
+    )
+
+
+class PolicyResourceControl(Base):
+    __tablename__ = "policy_resource_controls"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    control_pk: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("controls.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="policy_resource_controls")
+    control: Mapped["Control"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "policy_id",
+            "resource_type",
+            "resource_id",
+            "control_pk",
+            name="uq_policy_resource_controls",
+        ),
+        Index("ix_policy_resource_controls_control_pk", "control_pk"),
+        Index(
+            "ix_policy_resource_controls_tenant_policy_resource",
+            "tenant_id",
+            "policy_id",
+            "resource_type",
+            "resource_id",
+        ),
+    )
+
+
 class PolicyAssignment(Base):
     __tablename__ = "policy_assignments"
 
@@ -1489,6 +1601,7 @@ class RunItem(Base):
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     evidence: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    controls_json: Mapped[list] = mapped_column(JSON_COL, nullable=False, default=list)
     error: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
 
     run: Mapped["Run"] = relationship(back_populates="items")
@@ -1501,6 +1614,98 @@ class RunItem(Base):
         Index("ix_run_items_run_id", "run_id"),
         Index("ix_run_items_run_id_ordinal", "run_id", "ordinal"),
         Index("ix_run_items_resource_type_id", "resource_type", "resource_id"),
+        Index("ix_run_items_tenant_resource", "tenant_id", "resource_type", "resource_id"),
+    )
+
+
+class ComplianceException(Base):
+    __tablename__ = "compliance_exceptions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    baseline_pack_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
+    )
+    framework: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=True
+    )
+    all_devices: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    resource_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    resource_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    status: Mapped[ComplianceExceptionStatus] = mapped_column(
+        Enum(ComplianceExceptionStatus), nullable=False, default=ComplianceExceptionStatus.pending
+    )
+    waiver_type: Mapped[ComplianceWaiverType] = mapped_column(
+        Enum(ComplianceWaiverType), nullable=False, default=ComplianceWaiverType.temporary
+    )
+    reason: Mapped[str] = mapped_column(Text, nullable=False)
+    attachments: Mapped[list] = mapped_column(JSON_COL, nullable=False, default=list)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="compliance_exceptions")
+
+    __table_args__ = (
+        CheckConstraint(
+            "(all_devices = true AND device_id IS NULL) OR (all_devices = false)",
+            name="ck_compliance_exceptions_scope",
+        ),
+        Index(
+            "ix_compliance_exceptions_lookup",
+            "tenant_id",
+            "baseline_pack_id",
+            "framework",
+            "control_id",
+            "device_id",
+            "status",
+            "expires_at",
+        ),
+    )
+
+
+class EvidenceExport(Base):
+    __tablename__ = "evidence_exports"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    baseline_pack_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
+    )
+    month_start: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    include_exceptions: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[EvidenceExportStatus] = mapped_column(
+        Enum(EvidenceExportStatus), nullable=False, default=EvidenceExportStatus.pending
+    )
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="evidence_exports")
+
+    __table_args__ = (
+        Index("ix_evidence_exports_lookup", "tenant_id", "baseline_pack_id", "month_start"),
     )
 
 

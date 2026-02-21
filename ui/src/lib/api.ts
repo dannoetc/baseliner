@@ -55,7 +55,92 @@ export type RunItemDetail = {
   started_at?: string | null
   ended_at?: string | null
   evidence?: Record<string, unknown>
+  controls?: Array<{
+    framework: string
+    control_id: string
+    title: string
+    severity: 'critical' | 'high' | 'medium' | 'low' | string
+    description?: string | null
+    references?: string[]
+    tags?: string[]
+  }>
   error?: Record<string, unknown>
+}
+
+export type ComplianceControlSummary = {
+  framework: string
+  control_id: string
+  title: string
+  severity: 'critical' | 'high' | 'medium' | 'low' | string
+  total_devices: number
+  compliant: number
+  noncompliant: number
+  unknown: number
+  exceptions: number
+  last_evidence_at?: string | null
+}
+
+export type ComplianceDeviceControl = {
+  framework: string
+  control_id: string
+  title?: string | null
+  severity?: 'critical' | 'high' | 'medium' | 'low' | string | null
+  status: 'compliant' | 'noncompliant' | 'unknown' | 'waived' | string
+  last_evidence_at?: string | null
+  evidence_id?: string | null
+}
+
+export type ComplianceDeviceSummary = {
+  device_id: string
+  controls: ComplianceDeviceControl[]
+}
+
+export type ComplianceSnapshotResponse = {
+  baseline_pack_id: string
+  baseline_pack_version?: string | null
+  as_of: string
+  control_summary: ComplianceControlSummary[]
+  device_summary: ComplianceDeviceSummary[]
+  totals: {
+    devices_scanned: number
+    controls_scanned: number
+  }
+}
+
+export type ComplianceException = {
+  exception_id: string
+  tenant_id: string
+  baseline_pack_id: string
+  framework: string
+  control_id: string
+  device_id?: string | null
+  all_devices: boolean
+  resource_type?: string | null
+  resource_id?: string | null
+  status: 'pending' | 'approved' | 'revoked' | string
+  waiver_type: 'temporary' | 'indefinite' | string
+  created_by: string
+  approved_by?: string | null
+  reason: string
+  attachments: string[]
+  created_at: string
+  approved_at?: string | null
+  expires_at?: string | null
+  revoked_at?: string | null
+}
+
+export type ComplianceExceptionsListResponse = {
+  items: ComplianceException[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export type ComplianceExportJob = {
+  export_id: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | string
+  download_url?: string | null
+  error?: string | null
 }
 
 export type RunLogEvent = {
@@ -203,6 +288,23 @@ export async function fetchInstallerZip(path: string, payload: any = {}): Promis
     body: JSON.stringify(payload || {}),
     credentials: 'include'
   })
+  if (!resp.ok) {
+    const detail = await parseJsonSafe(resp)
+    const err: ApiError = { status: resp.status, detail }
+    throw err
+  }
+  return resp.blob()
+}
+
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const s = loadSession()
+  if (!s) throw new Error('Not logged in')
+  const headers = new Headers()
+  if (s.adminKey) headers.set('X-Admin-Key', s.adminKey)
+  if (s.tenantId) headers.set('X-Tenant-ID', s.tenantId)
+  headers.set('Accept', 'application/zip')
+  const url = s.apiBaseUrl.replace(/\/$/, '') + path
+  const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' })
   if (!resp.ok) {
     const detail = await parseJsonSafe(resp)
     const err: ApiError = { status: resp.status, detail }
@@ -623,6 +725,53 @@ export const api = {
   listPolicies: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/policies${buildQueryString(params)}`)
   },
+  getComplianceSnapshot: (
+    tenantId: string,
+    baselinePackId: string,
+    params: Record<string, any> = {}
+  ) =>
+    apiFetch<ComplianceSnapshotResponse>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/compliance-snapshot${buildQueryString(params)}`
+    ),
+  listComplianceExceptions: (
+    tenantId: string,
+    baselinePackId: string,
+    params: Record<string, any> = {}
+  ) =>
+    apiFetch<ComplianceExceptionsListResponse>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exceptions${buildQueryString(params)}`
+    ),
+  createComplianceException: (
+    tenantId: string,
+    baselinePackId: string,
+    payload: Record<string, any>
+  ) =>
+    apiFetch<ComplianceException>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exceptions`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  approveComplianceException: (tenantId: string, baselinePackId: string, exceptionId: string) =>
+    apiFetch<ComplianceException>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exceptions/${exceptionId}/approve`,
+      { method: 'POST' }
+    ),
+  revokeComplianceException: (tenantId: string, baselinePackId: string, exceptionId: string) =>
+    apiFetch<ComplianceException>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exceptions/${exceptionId}/revoke`,
+      { method: 'POST' }
+    ),
+  createComplianceExport: (
+    tenantId: string,
+    baselinePackId: string,
+    payload: { month: string; include_exceptions?: boolean }
+  ) =>
+    apiFetch<ComplianceExportJob>(
+      `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exports`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getComplianceExport: (exportId: string) =>
+    apiFetch<ComplianceExportJob>(`/api/v1/exports/${exportId}`),
+  downloadComplianceExport: (exportId: string) => apiFetchBlob(`/api/v1/exports/${exportId}/download`),
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),

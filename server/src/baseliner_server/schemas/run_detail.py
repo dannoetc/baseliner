@@ -24,6 +24,7 @@ class RunItemDetail(BaseModel):
     ended_at: datetime | None = None
 
     evidence: dict[str, Any] = {}
+    controls: list[dict[str, Any]] = []
     error: dict[str, Any] = {}
 
 

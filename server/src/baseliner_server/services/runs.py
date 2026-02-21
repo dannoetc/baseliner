@@ -114,6 +114,7 @@ def get_run(db: Session, run_id: str) -> RunOutFull:
                 started_at=it.started_at,
                 ended_at=it.ended_at,
                 evidence=it.evidence or {},
+                controls=it.controls_json or [],
                 error=it.error or {},
             )
         )

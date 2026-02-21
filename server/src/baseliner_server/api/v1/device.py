@@ -39,6 +39,7 @@ from baseliner_server.schemas.report import SubmitReportRequest, SubmitReportRes
 from baseliner_server.schemas.script_library import ScriptLibraryBodyResponse
 from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.compliance_controls import resolve_run_item_controls
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
     build_policy_cache_fingerprint,
@@ -514,6 +515,14 @@ def _submit_report_impl(
     # Items (we store ordinal so logs can reference it)
     ordinal_to_item_id: dict[int, uuid.UUID] = {}
     for item in payload.items or []:
+        policy_id: uuid.UUID | None = None
+        raw_policy_id = snapshot.get("policy_id")
+        if raw_policy_id:
+            try:
+                policy_id = uuid.UUID(str(raw_policy_id))
+            except Exception:
+                policy_id = None
+
         run_item = RunItem(
             tenant_id=run.tenant_id,
             run_id=run.id,
@@ -531,6 +540,17 @@ def _submit_report_impl(
             started_at=item.started_at,
             ended_at=item.ended_at,
             evidence=item.evidence or {},
+            controls_json=resolve_run_item_controls(
+                db,
+                tenant_id=run.tenant_id,
+                policy_id=policy_id,
+                policy_snapshot=snapshot,
+                resource_type=item.resource_type,
+                resource_id=item.resource_id,
+                reported_controls=[
+                    c.model_dump() if hasattr(c, "model_dump") else c for c in (item.controls or [])
+                ],
+            ),
             error=item.error or {},
         )
         db.add(run_item)
