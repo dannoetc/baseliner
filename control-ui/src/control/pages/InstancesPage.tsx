@@ -566,6 +566,29 @@ export default function InstancesPage() {
                             {new Date(selectedInstance.lastHeartbeat).toLocaleTimeString()}
                           </Text>
                         </Card>
+                        <Card padding="sm">
+                          <Text size="xs" c="dimmed">
+                            Last sync
+                          </Text>
+                          <Text fw={700} size="sm">
+                            {selectedInstance.lastSyncAt
+                              ? new Date(selectedInstance.lastSyncAt).toLocaleString()
+                              : 'Unknown'}
+                          </Text>
+                        </Card>
+                        <Card padding="sm">
+                          <Text size="xs" c="dimmed">
+                            Auth / DB
+                          </Text>
+                          <Group gap={6}>
+                            <Badge size="xs" variant="light" color={selectedInstance.keycloakEnabled ? 'blue' : 'gray'}>
+                              {selectedInstance.keycloakEnabled ? 'SSO On' : 'SSO Off'}
+                            </Badge>
+                            <Badge size="xs" variant="light" color={selectedInstance.databaseStatus === 'healthy' ? 'green' : selectedInstance.databaseStatus === 'degraded' ? 'orange' : selectedInstance.databaseStatus === 'offline' ? 'red' : 'gray'}>
+                              DB {selectedInstance.databaseStatus ?? 'unknown'}
+                            </Badge>
+                          </Group>
+                        </Card>
                       </SimpleGrid>
 
                       <Text size="xs" c="dimmed">

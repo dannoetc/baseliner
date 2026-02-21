@@ -11,11 +11,10 @@ export function HealthBadge({ status }: { status: HealthStatus }) {
 }
 
 export function SyncBadge({ status }: { status: SyncStatus }) {
-  const color = status === 'synced' ? 'green' : status === 'pending' ? 'orange' : 'red'
-  const label =
-    status === 'synced' ? 'OK' : status === 'failed' ? 'Failed' : status === 'frozen' ? 'Frozen' : 'Pending'
+  const color = status === 'synced' ? 'green' : status === 'pending' ? 'orange' : status === 'frozen' ? 'gray' : 'red'
+  const label = status === 'synced' ? 'OK' : status === 'failed' ? 'Failed' : status === 'frozen' ? 'Frozen' : 'Pending'
   return (
-    <Badge color={status === 'frozen' ? 'gray' : color} variant="light">
+    <Badge color={color} variant="light">
       {label}
     </Badge>
   )

@@ -197,6 +197,8 @@ export default function InstanceDetailPage() {
           { label: 'Failures 24h', value: instance.metrics.failures24h },
           { label: 'Node Assigned', value: placementQuery.data?.nodeId ? 1 : 0 },
           { label: 'Frozen', value: instance.frozen ? 1 : 0 },
+          { label: 'SSO Enabled', value: instance.keycloakEnabled ? 1 : 0 },
+          { label: 'DB Healthy', value: instance.databaseStatus === 'healthy' ? 1 : 0 },
         ]}
       />
 

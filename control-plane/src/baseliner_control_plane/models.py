@@ -5,7 +5,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, model_validator
 
 HealthStatus = Literal["healthy", "degraded", "offline"]
-SyncStatus = Literal["synced", "pending", "failed", "frozen"]
+SyncStatus = Literal["synced", "pending", "failed", "frozen", "running", "succeeded"]
 FeedChannel = Literal["stable", "beta"]
 SupportTier = Literal["supported", "community", "local"]
 
@@ -49,6 +49,9 @@ class InstanceSummary(BaseModel):
     frozen: bool
     tenantUrl: str
     labels: dict[str, str] = Field(default_factory=dict)
+    lastSyncAt: str | None = None
+    keycloakEnabled: bool = False
+    databaseStatus: Literal["healthy", "degraded", "offline", "unknown"] = "unknown"
 
 
 class InstanceEvent(BaseModel):

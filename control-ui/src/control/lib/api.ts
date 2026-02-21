@@ -76,6 +76,9 @@ export type InstanceSummary = {
   frozen: boolean
   tenantUrl: string
   labels: Record<string, string>
+  lastSyncAt?: string | null
+  keycloakEnabled?: boolean
+  databaseStatus?: 'healthy' | 'degraded' | 'offline' | 'unknown'
 }
 
 export type InstanceEvent = {
@@ -291,6 +294,8 @@ export type EnvironmentSyncResult = {
   updated: number
   skippedFrozen: number
   skippedExcluded: number
+  failed?: number
+  deduplicated?: boolean
   updatedInstanceIds: string[]
 }
 
@@ -335,6 +340,33 @@ const CONTROL_API_BASE_URL =
 const CONTROL_API_ENABLED = import.meta.env.VITE_CONTROL_API_ENABLED === 'true'
 const API_TOKEN_FEATURE = import.meta.env.VITE_CONTROL_API_TOKENS === 'true'
 const CONTROL_API_KEY = import.meta.env.VITE_CONTROL_API_KEY?.toString().trim() ?? ''
+
+function normalizeEnvironment(value: string): ControlEnvironment {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'prod' || normalized === 'production' || normalized === 'live') return 'prod'
+  if (normalized === 'dev' || normalized === 'development' || normalized === 'staging' || normalized === 'stage')
+    return 'dev'
+  return 'prod'
+}
+
+function normalizeSyncStatus(value: string): SyncStatus {
+  const normalized = value.trim().toLowerCase()
+  if (normalized === 'succeeded' || normalized === 'success' || normalized === 'ok') return 'synced'
+  if (normalized === 'running' || normalized === 'queued') return 'pending'
+  if (normalized === 'error') return 'failed'
+  if (normalized === 'synced' || normalized === 'pending' || normalized === 'failed' || normalized === 'frozen') {
+    return normalized
+  }
+  return 'pending'
+}
+
+function normalizeInstance<T extends InstanceSummary>(instance: T): T {
+  return {
+    ...instance,
+    environment: normalizeEnvironment(instance.environment),
+    syncStatus: normalizeSyncStatus(instance.syncStatus),
+  } as T
+}
 
 export class ApiError extends Error {
   status: number
@@ -467,7 +499,7 @@ const mockInstances: InstanceSummary[] = [
     id: 'inst-003',
     slug: 'contoso',
     customer: 'Contoso',
-    environment: 'staging',
+    environment: 'dev',
     region: 'us-west',
     health: 'offline',
     lastHeartbeat: '2025-02-07T03:41:00Z',
@@ -772,12 +804,12 @@ export const controlApi = {
         )
       }
       if (filters?.health) items = items.filter((i) => i.health === filters.health)
-      if (filters?.syncStatus) items = items.filter((i) => i.syncStatus === filters.syncStatus)
+      if (filters?.syncStatus) items = items.filter((i) => normalizeSyncStatus(i.syncStatus) === filters.syncStatus)
       if (filters?.channel) items = items.filter((i) => i.channel === filters.channel)
       if (filters?.region) items = items.filter((i) => i.region === filters.region)
       const page = filters?.page ?? 1
       const pageSize = filters?.pageSize ?? 10
-      return paginate(items, page, pageSize)
+      return paginate(items.map(normalizeInstance), page, pageSize)
     }
 
     const params = new URLSearchParams()
@@ -788,14 +820,18 @@ export const controlApi = {
     if (filters?.region) params.set('region', filters.region)
     if (filters?.page) params.set('page', filters.page.toString())
     if (filters?.pageSize) params.set('pageSize', filters.pageSize.toString())
-    return requestJson(`/instances?${params.toString()}`)
+    const response = await requestJson<{ items: InstanceSummary[]; total: number }>(`/instances?${params.toString()}`)
+    return {
+      total: response.total,
+      items: response.items.map(normalizeInstance),
+    }
   },
 
   async getInstanceDetail(instanceId: string): Promise<InstanceDetail> {
     if (!CONTROL_API_ENABLED) {
       const base = mockInstances.find((i) => i.id === instanceId) ?? mockInstances[0]
       return {
-        ...base,
+        ...normalizeInstance(base),
         metrics: { devices: 1240, policies: 38, runs24h: 512, failures24h: 9 },
         recentEvents: [
           {
@@ -818,7 +854,8 @@ export const controlApi = {
         },
       }
     }
-    return requestJson(`/instances/${instanceId}`)
+    const detail = await requestJson<InstanceDetail>(`/instances/${instanceId}`)
+    return normalizeInstance(detail)
   },
 
   async getInstancePlacement(instanceId: string): Promise<InstancePlacement | null> {
@@ -884,7 +921,8 @@ export const controlApi = {
       const exclude = new Set((payload.excludeInstanceIds ?? []).filter(Boolean))
       const targeted = mockInstances.filter(
         (item) =>
-          item.environment === payload.environment && (include.size === 0 || include.has(item.id))
+          normalizeEnvironment(item.environment) === payload.environment &&
+          (include.size === 0 || include.has(item.id))
       )
       const survivors = targeted.filter((item) => !exclude.has(item.id))
       const updated = survivors.filter((item) => !item.frozen || payload.includeFrozen)

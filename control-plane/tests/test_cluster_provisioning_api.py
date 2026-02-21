@@ -426,11 +426,18 @@ def test_enable_instance_keycloak_dev_only(
     captured: list[tuple[str, str]] = []
 
     def _fake_tenant_admin_request(
-        *, base_url: str, path: str, method: str, admin_key: str, body=None
+        *,
+        base_url: str,
+        path: str,
+        method: str,
+        admin_key: str,
+        body=None,
+        host_header: str | None = None,
     ):
         captured.append((method, path))
         assert base_url.startswith("https://api-")
         assert admin_key == "tenant-admin-key"
+        assert host_header is None
         if method == "GET" and path == "/v1/admin/tenants":
             return {"items": [{"id": "00000000-0000-0000-0000-000000000001"}]}
         if method == "PUT" and path.startswith("/v1/admin/tenants/"):

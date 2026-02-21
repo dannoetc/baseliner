@@ -83,6 +83,19 @@ def _parse_timestamp(ts: str) -> datetime:
     return datetime.fromisoformat(normalized)
 
 
+def _normalize_sync_status(status: str) -> str:
+    normalized = (status or "").strip().lower()
+    if normalized in {"succeeded", "success", "ok"}:
+        return "synced"
+    if normalized in {"running", "queued"}:
+        return "pending"
+    if normalized in {"error"}:
+        return "failed"
+    if normalized in {"synced", "pending", "failed", "frozen"}:
+        return normalized
+    return "pending"
+
+
 T = TypeVar("T")
 
 
@@ -741,7 +754,27 @@ class ControlPlaneState:
             ]:
                 session.add(CPActivity(**activity))
 
-    def _instance_summary(self, row: CPInstance) -> InstanceSummary:
+    @staticmethod
+    def _last_sync_at(row: CPInstance) -> str | None:
+        for event in row.recent_events_json or []:
+            if not isinstance(event, dict):
+                continue
+            if event.get("type") != "sync":
+                continue
+            timestamp = event.get("timestamp")
+            if isinstance(timestamp, str) and timestamp.strip():
+                return timestamp
+        return None
+
+    @staticmethod
+    def _keycloak_enabled(row: CPInstance) -> bool:
+        labels = row.labels_json or {}
+        enabled = str(labels.get("auth.oidc.enabled", "")).strip().lower()
+        return enabled in {"1", "true", "yes", "on"}
+
+    def _instance_summary(
+        self, row: CPInstance, database_status: str | None = None
+    ) -> InstanceSummary:
         return InstanceSummary(
             id=row.id,
             slug=row.slug,
@@ -752,10 +785,13 @@ class ControlPlaneState:
             lastHeartbeat=row.last_heartbeat,
             channel=row.channel,
             lastRevision=row.last_revision,
-            syncStatus=row.sync_status,
+            syncStatus=_normalize_sync_status(row.sync_status),  # type: ignore[arg-type]
             frozen=row.frozen,
             tenantUrl=row.tenant_url,
             labels=dict(row.labels_json or {}),
+            lastSyncAt=self._last_sync_at(row),
+            keycloakEnabled=self._keycloak_enabled(row),
+            databaseStatus=(database_status or "unknown"),  # type: ignore[arg-type]
         )
 
     @staticmethod
@@ -767,9 +803,11 @@ class ControlPlaneState:
             return "dev"
         return normalized or "prod"
 
-    def _instance_detail(self, row: CPInstance) -> InstanceDetail:
+    def _instance_detail(
+        self, row: CPInstance, database_status: str | None = None
+    ) -> InstanceDetail:
         return InstanceDetail(
-            **self._instance_summary(row).model_dump(),
+            **self._instance_summary(row, database_status=database_status).model_dump(),
             metrics=InstanceMetrics.model_validate(row.metrics_json),
             recentEvents=[InstanceEvent.model_validate(event) for event in row.recent_events_json],
             feedStatus=InstanceFeedStatus.model_validate(row.feed_status_json),
@@ -1172,8 +1210,12 @@ class ControlPlaneState:
             totalInstances=len(items),
             healthyInstances=len([i for i in items if i.health == "healthy"]),
             offlineInstances=len([i for i in items if i.health == "offline"]),
-            outOfDateFeed=len([i for i in items if i.sync_status in {"pending", "failed"}]),
-            syncFailures24h=len([i for i in items if i.sync_status == "failed"]),
+            outOfDateFeed=len(
+                [i for i in items if _normalize_sync_status(i.sync_status) in {"pending", "failed"}]
+            ),
+            syncFailures24h=len(
+                [i for i in items if _normalize_sync_status(i.sync_status) == "failed"]
+            ),
         )
 
     def list_instance_databases(self, refresh: bool = True) -> list[InstanceDatabaseStats]:
@@ -1254,7 +1296,7 @@ class ControlPlaneState:
                         instanceId=item.id,
                     )
                 )
-            elif item.sync_status == "pending":
+            elif _normalize_sync_status(item.sync_status) == "pending":
                 alerts.append(
                     AlertItem(
                         id=f"alert-sync-{item.id}",
@@ -1314,8 +1356,13 @@ class ControlPlaneState:
         page_size: int,
     ) -> tuple[list[InstanceSummary], int]:
         with self.db.session() as session:
+            db_status_by_instance = {
+                row.instance_id: row.status
+                for row in session.scalars(select(CPInstanceDatabase)).all()
+            }
             items = [
-                self._instance_summary(row) for row in session.scalars(select(CPInstance)).all()
+                self._instance_summary(row, database_status=db_status_by_instance.get(row.id))
+                for row in session.scalars(select(CPInstance)).all()
             ]
 
         if search:
@@ -1331,7 +1378,8 @@ class ControlPlaneState:
         if health:
             items = [i for i in items if i.health == health]
         if sync_status:
-            items = [i for i in items if i.syncStatus == sync_status]
+            normalized_sync_status = _normalize_sync_status(sync_status)
+            items = [i for i in items if i.syncStatus == normalized_sync_status]
         if channel:
             items = [i for i in items if i.channel == channel]
         if region:
@@ -1345,7 +1393,11 @@ class ControlPlaneState:
                 row = session.scalars(select(CPInstance).order_by(CPInstance.id.asc())).first()
                 if row is None:
                     raise LookupError("no instances available")
-            return self._instance_detail(row)
+            db_row = session.get(CPInstanceDatabase, row.id)
+            return self._instance_detail(
+                row,
+                database_status=(db_row.status if db_row is not None else None),
+            )
 
     def _apply_sync_request(
         self,
