@@ -200,3 +200,14 @@ a common test failure has a known fix
 you introduce a new repo-wide convention that affects how others work (naming, structure, patterns)
 
 This is a living document.
+
+---
+
+## Task backlog (`TODO.md`)
+
+Track deferred implementation work in `TODO.md` at the repo root.
+
+Rules:
+- Add operational/security follow-ups there when discovered during coding, reviews, or incident/debug work.
+- Keep items actionable with a short scope, owner (if known), and acceptance criteria.
+- When an item is completed, remove it from `TODO.md` in the same PR that implements it.
