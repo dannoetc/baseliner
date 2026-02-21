@@ -5,7 +5,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
 SeverityValue = Literal["critical", "high", "medium", "low"]
 ComplianceLevel = Literal["control", "device", "both"]
 DeviceControlStatus = Literal["compliant", "noncompliant", "unknown", "waived"]

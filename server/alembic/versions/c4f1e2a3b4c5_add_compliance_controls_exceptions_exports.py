@@ -5,7 +5,6 @@ Revises: 1e9c7f65bd41, 4f9d3e1a0c21, 6b7c8d9e0f1a, 9a3b1c4d5e6f, ab12cd34ef56, b
 Create Date: 2026-02-21 16:10:00.000000
 """
 
-from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -69,7 +68,9 @@ def upgrade() -> None:
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         sa.PrimaryKeyConstraint("id"),
-        sa.UniqueConstraint("tenant_id", "framework", "control_id", name="uq_controls_tenant_framework_id"),
+        sa.UniqueConstraint(
+            "tenant_id", "framework", "control_id", name="uq_controls_tenant_framework_id"
+        ),
     )
     op.create_index(
         "ix_controls_tenant_framework_control_id",
@@ -162,7 +163,15 @@ def upgrade() -> None:
     op.create_index(
         "ix_compliance_exceptions_lookup",
         "compliance_exceptions",
-        ["tenant_id", "baseline_pack_id", "framework", "control_id", "device_id", "status", "expires_at"],
+        [
+            "tenant_id",
+            "baseline_pack_id",
+            "framework",
+            "control_id",
+            "device_id",
+            "status",
+            "expires_at",
+        ],
         unique=False,
     )
 

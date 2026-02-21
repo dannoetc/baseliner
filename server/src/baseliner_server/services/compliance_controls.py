@@ -8,18 +8,27 @@ from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import Control, ControlSeverity, PolicyResourceControl
 
-
 VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 
 DEFAULT_CONTROL_SEED = [
     ("NIST-800-53", "AC-2", "Account Management", "high"),
     ("NIST-800-53", "IA-5", "Authenticator Management", "high"),
     ("NIST-800-53", "CM-6", "Configuration Settings", "medium"),
-    ("CIS-Controls-v8", "1.1", "Establish and Maintain Detailed Enterprise Asset Inventory", "medium"),
+    (
+        "CIS-Controls-v8",
+        "1.1",
+        "Establish and Maintain Detailed Enterprise Asset Inventory",
+        "medium",
+    ),
     ("CIS-Controls-v8", "4.1", "Establish and Maintain a Secure Configuration Process", "high"),
     ("ISO-27001", "A.5.15", "Access control", "high"),
     ("ISO-27001", "A.8.8", "Management of technical vulnerabilities", "high"),
-    ("PCI-DSS-4.0", "7.2", "Access to system components and cardholder data is appropriately defined and assigned", "high"),
+    (
+        "PCI-DSS-4.0",
+        "7.2",
+        "Access to system components and cardholder data is appropriately defined and assigned",
+        "high",
+    ),
     ("PCI-DSS-4.0", "10.2", "Audit logs are implemented", "medium"),
 ]
 
@@ -74,7 +83,9 @@ def extract_policy_resource_controls(document: dict[str, Any] | None) -> list[di
         controls = resource.get("controls")
         if not isinstance(controls, list):
             continue
-        norm_controls = [x for x in (normalize_control_item(c) for c in controls if isinstance(c, dict)) if x]
+        norm_controls = [
+            x for x in (normalize_control_item(c) for c in controls if isinstance(c, dict)) if x
+        ]
         if not norm_controls:
             continue
         out.append(
@@ -206,7 +217,9 @@ def lookup_controls_from_policy_snapshot(
         controls = resource.get("controls")
         if not isinstance(controls, list):
             return []
-        return [x for x in (normalize_control_item(c) for c in controls if isinstance(c, dict)) if x]
+        return [
+            x for x in (normalize_control_item(c) for c in controls if isinstance(c, dict)) if x
+        ]
     return []
 
 
@@ -222,7 +235,9 @@ def resolve_run_item_controls(
 ) -> list[dict[str, Any]]:
     if isinstance(reported_controls, list):
         normalized = [
-            x for x in (normalize_control_item(c) for c in reported_controls if isinstance(c, dict)) if x
+            x
+            for x in (normalize_control_item(c) for c in reported_controls if isinstance(c, dict))
+            if x
         ]
         if normalized:
             return normalized

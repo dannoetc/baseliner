@@ -101,9 +101,7 @@ def _verify_session_token(
     return True, expires_at, claims
 
 
-def issue_session(
-    settings: Settings, *, claims: dict[str, str] | None = None
-) -> tuple[str, str]:
+def issue_session(settings: Settings, *, claims: dict[str, str] | None = None) -> tuple[str, str]:
     return _create_session_token(settings, claims=claims)
 
 

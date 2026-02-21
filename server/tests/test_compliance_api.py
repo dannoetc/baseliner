@@ -9,12 +9,12 @@ from io import BytesIO
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     Device,
+    Policy,
     Run,
     RunItem,
     RunKind,
     RunStatus,
     StepStatus,
-    Policy,
 )
 from baseliner_server.services.compliance_controls import sync_policy_resource_controls
 
@@ -89,7 +89,9 @@ def test_compliance_snapshot_and_exceptions_flow(client, db, admin_headers):
     )
     db.add(policy)
     db.flush()
-    sync_policy_resource_controls(db, tenant_id=DEFAULT_TENANT_ID, policy_id=policy.id, document=policy.document)
+    sync_policy_resource_controls(
+        db, tenant_id=DEFAULT_TENANT_ID, policy_id=policy.id, document=policy.document
+    )
     d1 = _mk_device(db, "A")
     d2 = _mk_device(db, "B")
     _mk_run(db, device=d1, policy_id=policy.id, compliant_after=True)
@@ -163,7 +165,9 @@ def test_monthly_export_contains_schema_v2_controls(client, db, admin_headers):
     )
     db.add(policy)
     db.flush()
-    sync_policy_resource_controls(db, tenant_id=DEFAULT_TENANT_ID, policy_id=policy.id, document=policy.document)
+    sync_policy_resource_controls(
+        db, tenant_id=DEFAULT_TENANT_ID, policy_id=policy.id, document=policy.document
+    )
     d1 = _mk_device(db, "X")
     _mk_run(db, device=d1, policy_id=policy.id, compliant_after=False)
     db.commit()

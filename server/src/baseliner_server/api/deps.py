@@ -355,7 +355,9 @@ def _build_user_principal_from_session(
 
         tenant = _get_tenant(db, effective_tenant_id)
         _enforce_tenant_active(tenant, admin_scope="superadmin")
-        request.state.tenant_context = TenantContext(id=effective_tenant_id, admin_scope="superadmin")
+        request.state.tenant_context = TenantContext(
+            id=effective_tenant_id, admin_scope="superadmin"
+        )
         request.state.principal_type = "admin"
         request.state.user_id = str(user.id)
         request.state.requested_tenant_id = str(x_tenant_id) if x_tenant_id else None
@@ -849,7 +851,9 @@ def require_admin_scope(required: AdminScope):
             # OIDC-authenticated admin principal.
             tenant_ctx = getattr(request.state, "tenant_context", None)
             admin_scope = getattr(tenant_ctx, "admin_scope", "tenant_admin")
-            scope = AdminScope.superadmin if admin_scope == "superadmin" else AdminScope.tenant_admin
+            scope = (
+                AdminScope.superadmin if admin_scope == "superadmin" else AdminScope.tenant_admin
+            )
 
         if scope not in allowed.get(required, {required}):
             raise HTTPException(

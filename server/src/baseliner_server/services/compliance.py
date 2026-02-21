@@ -143,7 +143,13 @@ def compute_compliance_snapshot(
             control_meta[key] = c
             control_resources.setdefault(key, []).append((str(resource_type), str(resource_id)))
 
-    devices = list(db.scalars(_build_device_filter_stmt(tenant_id=tenant_id, device_ids=device_ids, device_group_id=device_group_id)).all())
+    devices = list(
+        db.scalars(
+            _build_device_filter_stmt(
+                tenant_id=tenant_id, device_ids=device_ids, device_group_id=device_group_id
+            )
+        ).all()
+    )
     if not devices or not control_resources:
         return ComplianceSnapshotResponse(
             baseline_pack_id=str(baseline_pack_id),
@@ -241,10 +247,12 @@ def compute_compliance_snapshot(
                         status = "waived"
                         break
 
-            device_control_evals[(device.id, framework_value, control_id_value)] = DeviceControlEval(
-                status=status,
-                last_evidence_at=last_evidence_at,
-                evidence_id=evidence_id,
+            device_control_evals[(device.id, framework_value, control_id_value)] = (
+                DeviceControlEval(
+                    status=status,
+                    last_evidence_at=last_evidence_at,
+                    evidence_id=evidence_id,
+                )
             )
 
     control_summary: list[ControlSummaryItem] = []
@@ -266,7 +274,9 @@ def compute_compliance_snapshot(
                 noncompliant=sum(1 for s in statuses if s.status == "noncompliant"),
                 unknown=sum(1 for s in statuses if s.status == "unknown"),
                 exceptions=sum(1 for s in statuses if s.status == "waived"),
-                last_evidence_at=max((s.last_evidence_at for s in statuses if s.last_evidence_at), default=None),
+                last_evidence_at=max(
+                    (s.last_evidence_at for s in statuses if s.last_evidence_at), default=None
+                ),
             )
         )
 
@@ -319,7 +329,9 @@ def build_monthly_audit_pack(
     month_start: datetime,
     include_exceptions: bool,
 ) -> bytes:
-    month_start_aware = _as_aware(month_start).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month_start_aware = _as_aware(month_start).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
     if month_start_aware.month == 12:
         month_end = month_start_aware.replace(year=month_start_aware.year + 1, month=1)
     else:

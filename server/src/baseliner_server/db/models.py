@@ -1395,7 +1395,9 @@ class Control(Base):
     tenant: Mapped["Tenant"] = relationship(back_populates="controls")
 
     __table_args__ = (
-        UniqueConstraint("tenant_id", "framework", "control_id", name="uq_controls_tenant_framework_id"),
+        UniqueConstraint(
+            "tenant_id", "framework", "control_id", name="uq_controls_tenant_framework_id"
+        ),
         Index("ix_controls_tenant_framework_control_id", "tenant_id", "framework", "control_id"),
     )
 

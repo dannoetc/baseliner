@@ -82,7 +82,9 @@ def _normalize_groups(value: str | list[str] | None) -> list[str]:
 
 
 def _is_oidc_superadmin(groups: list[str]) -> bool:
-    groups_cfg = [g.strip() for g in (settings.oidc_superadmin_groups or "").split(",") if g.strip()]
+    groups_cfg = [
+        g.strip() for g in (settings.oidc_superadmin_groups or "").split(",") if g.strip()
+    ]
     if groups_cfg:
         return bool(set(groups_cfg) & set(groups))
     return False

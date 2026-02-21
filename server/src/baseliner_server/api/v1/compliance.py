@@ -4,7 +4,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Path as ApiPath, Query, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import Path as ApiPath
 from sqlalchemy import desc, select
 
 from baseliner_server.api.deps import (
@@ -27,8 +28,8 @@ from baseliner_server.db.models import (
 from baseliner_server.schemas.compliance import (
     ComplianceSnapshotResponse,
     CreateExceptionRequest,
-    ExceptionSummary,
     ExceptionsListResponse,
+    ExceptionSummary,
     ExportCreateRequest,
     ExportJobResponse,
 )
@@ -102,7 +103,9 @@ def get_compliance_snapshot(
             try:
                 parsed_device_ids.append(uuid.UUID(raw))
             except Exception as exc:  # pragma: no cover - defensive
-                raise HTTPException(status_code=400, detail=f"Invalid device_ids value: {raw}") from exc
+                raise HTTPException(
+                    status_code=400, detail=f"Invalid device_ids value: {raw}"
+                ) from exc
     parsed_group_id: uuid.UUID | None = None
     if device_group:
         try:
@@ -144,7 +147,9 @@ def create_exception(
     _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
 ) -> ExceptionSummary:
     _require_tenant_match(tenant_id, tenant)
-    policy = db.scalar(select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id))
+    policy = db.scalar(
+        select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id)
+    )
     if policy is None:
         raise HTTPException(status_code=404, detail="Baseline pack not found")
 
@@ -322,11 +327,15 @@ def create_export(
     _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
 ) -> ExportJobResponse:
     _require_tenant_match(tenant_id, tenant)
-    policy = db.scalar(select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id))
+    policy = db.scalar(
+        select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant.id)
+    )
     if policy is None:
         raise HTTPException(status_code=404, detail="Baseline pack not found")
 
-    month = payload.month.astimezone(timezone.utc).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    month = payload.month.astimezone(timezone.utc).replace(
+        day=1, hour=0, minute=0, second=0, microsecond=0
+    )
     export = EvidenceExport(
         tenant_id=tenant.id,
         baseline_pack_id=baseline_pack_id,
@@ -381,7 +390,9 @@ def get_export_status(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> ExportJobResponse:
     export = db.scalar(
-        select(EvidenceExport).where(EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id)
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id
+        )
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")
@@ -405,7 +416,9 @@ def download_export(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> Response:
     export = db.scalar(
-        select(EvidenceExport).where(EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id)
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id
+        )
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")

@@ -1560,7 +1560,9 @@ class ProvisioningExecutor:
         tmp.close()
         return tmp.name
 
-    def _instance_env(self, slug: str, database_url: str, host: str, api_host: str) -> dict[str, str]:
+    def _instance_env(
+        self, slug: str, database_url: str, host: str, api_host: str
+    ) -> dict[str, str]:
         token_pepper = (
             os.getenv("CONTROL_K8S_BASELINER_TOKEN_PEPPER")
             or os.getenv("BASELINER_TOKEN_PEPPER")
@@ -1616,7 +1618,9 @@ class ProvisioningExecutor:
         base_labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/part-of": "baseliner"}
         api_labels = {**base_labels, "app.kubernetes.io/component": "api"}
         ui_labels = {**base_labels, "app.kubernetes.io/component": "ui"}
-        env_vars = self._instance_env(slug=slug, database_url=database_url, host=host, api_host=api_host)
+        env_vars = self._instance_env(
+            slug=slug, database_url=database_url, host=host, api_host=api_host
+        )
         profile_spec = self._resolve_profile(profile)
         secret_name = f"{app_name}-env"
         api_service_name = f"{app_name}-api"
