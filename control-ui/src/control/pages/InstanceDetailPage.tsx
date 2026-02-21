@@ -10,11 +10,12 @@ import {
   Group,
   Modal,
   Progress,
+  ScrollArea,
   rem,
+  SegmentedControl,
   Select,
   SimpleGrid,
   Stack,
-  Tabs,
   Text,
   Textarea,
   TextInput,
@@ -88,6 +89,10 @@ export default function InstanceDetailPage() {
   const [keycloakForceProd, setKeycloakForceProd] = useState(false)
   const [keycloakExportAdminKey, setKeycloakExportAdminKey] = useState(false)
   const [targetNodeId, setTargetNodeId] = useState<string | null>(null)
+  const paneMinHeight = isLargeLayout ? 620 : 460
+  const [activePanel, setActivePanel] = useState<'overview' | 'feed' | 'provisioning' | 'metrics' | 'audit'>(
+    'overview'
+  )
 
   const query = useQuery({
     queryKey: ['control', 'instances', instanceId],
@@ -252,390 +257,331 @@ export default function InstanceDetailPage() {
         ]}
       />
 
-      <Grid gutter="md" align="stretch">
-        <Grid.Col span={{ base: 12, lg: 7 }}>
-          <Tabs defaultValue="overview">
-            <Tabs.List>
-              <Tabs.Tab value="overview">Overview</Tabs.Tab>
-              <Tabs.Tab value="feed">Feed & Library</Tabs.Tab>
-              <Tabs.Tab value="metrics">Metrics</Tabs.Tab>
-              <Tabs.Tab value="audit">Audit</Tabs.Tab>
-            </Tabs.List>
+      <Card padding="md">
+        <Grid gutter="md" align="stretch">
+          <Grid.Col span={{ base: 12, lg: 7 }} style={{ display: 'flex' }}>
+            <Card withBorder padding="sm" radius="md" style={{ flex: 1, minHeight: paneMinHeight }}>
+              <Stack gap="sm">
+                <SegmentedControl
+                  size="xs"
+                  value={activePanel}
+                  onChange={(value) =>
+                    setActivePanel(value as 'overview' | 'feed' | 'provisioning' | 'metrics' | 'audit')
+                  }
+                  data={[
+                    { label: 'Overview', value: 'overview' },
+                    { label: 'Feed', value: 'feed' },
+                    { label: 'Provisioning', value: 'provisioning' },
+                    { label: 'Metrics', value: 'metrics' },
+                    { label: 'Audit', value: 'audit' },
+                  ]}
+                />
 
-            <Tabs.Panel value="overview" pt="md">
-              <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }} spacing="md">
-                <Card padding="md">
-                  <Text size="xs" c="dimmed">
-                    Devices
-                  </Text>
-                  <Text fw={700} size="lg">
-                    {instance.metrics.devices}
-                  </Text>
-                </Card>
-                <Card padding="md">
-                  <Text size="xs" c="dimmed">
-                    Policies
-                  </Text>
-                  <Text fw={700} size="lg">
-                    {instance.metrics.policies}
-                  </Text>
-                </Card>
-                <Card padding="md">
-                  <Text size="xs" c="dimmed">
-                    Runs (24h)
-                  </Text>
-                  <Text fw={700} size="lg">
-                    {instance.metrics.runs24h}
-                  </Text>
-                </Card>
-                <Card padding="md">
-                  <Text size="xs" c="dimmed">
-                    Failures (24h)
-                  </Text>
-                  <Text fw={700} size="lg">
-                    {instance.metrics.failures24h}
-                  </Text>
-                </Card>
-              </SimpleGrid>
+                {activePanel === 'overview' ? (
+                  <>
+                    <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }} spacing="sm">
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">Devices</Text>
+                        <Text fw={700} size="lg">{instance.metrics.devices}</Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">Policies</Text>
+                        <Text fw={700} size="lg">{instance.metrics.policies}</Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">Runs (24h)</Text>
+                        <Text fw={700} size="lg">{instance.metrics.runs24h}</Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">Failures (24h)</Text>
+                        <Text fw={700} size="lg">{instance.metrics.failures24h}</Text>
+                      </Card>
+                    </SimpleGrid>
 
-              <Card padding="md" mt="md">
-                <Group justify="space-between" mb="sm">
-                  <Text fw={600}>Recent events</Text>
-                  <Text size="xs" c="dimmed">
-                    {instance.recentEvents.length} events
-                  </Text>
-                </Group>
-                {instance.recentEvents.length === 0 ? (
-                  <EmptyState message="No recent events." />
-                ) : (
-                  <Timeline bulletSize={20} lineWidth={2} active={-1}>
-                    {instance.recentEvents.map((event) => {
-                      const presentation = eventPresentation(event.type)
-                      return (
-                        <Timeline.Item
-                          key={event.id}
-                          bullet={
-                            <ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>
-                              {presentation.icon}
-                            </ThemeIcon>
-                          }
-                          title={
-                            <Group gap={8}>
-                              <Text fw={600}>{event.message}</Text>
-                              <Badge size="xs" variant="light" color={presentation.color}>
-                                {presentation.label}
-                              </Badge>
-                            </Group>
-                          }
-                        >
-                          <Text size="xs" c="dimmed" mt={2}>
-                            {new Date(event.timestamp).toLocaleString()}
-                          </Text>
-                        </Timeline.Item>
-                      )
-                    })}
-                  </Timeline>
-                )}
-              </Card>
-
-              <Card padding="md" mt="md">
-                <Group justify="space-between" mb="sm">
-                  <Text fw={600}>Placement & capacity</Text>
-                  <Badge variant="light" color={placementQuery.data?.nodeId ? 'blue' : 'gray'}>
-                    {placementQuery.data?.nodeId ? 'assigned' : 'unassigned'}
-                  </Badge>
-                </Group>
-                {!placementQuery.data?.nodeId ? (
-                  <EmptyState message="Instance is not currently assigned to a node." />
-                ) : placedNodeDetailQuery.isLoading ? (
-                  <LoadingState message="Loading node utilization..." />
-                ) : placedNodeDetailQuery.isError || !placedNodeDetailQuery.data ? (
-                  <ErrorState message="Unable to load placement node details." />
-                ) : (
-                  <Stack gap="sm">
-                    <Group justify="space-between">
-                      <Group gap="xs">
-                        <IconServer size={16} />
-                        <Text fw={600}>{placedNodeDetailQuery.data.name}</Text>
+                    <Card padding="sm">
+                      <Group justify="space-between" mb="sm">
+                        <Text fw={600}>Placement & capacity</Text>
+                        <Badge variant="light" color={placementQuery.data?.nodeId ? 'blue' : 'gray'}>
+                          {placementQuery.data?.nodeId ? 'assigned' : 'unassigned'}
+                        </Badge>
                       </Group>
-                      <Badge>{placedNodeDetailQuery.data.region}</Badge>
-                    </Group>
-                    {(() => {
-                      const cap =
-                        placedNodeDetailQuery.data.latestCapacity ??
-                        placedNodeDetailQuery.data.capacitySnapshots?.[0] ??
-                        null
-                      if (!cap) {
-                        return (
-                          <Alert color="yellow" variant="light">
-                            Node has not reported utilization snapshots yet.
-                          </Alert>
-                        )
-                      }
-                      return (
+                      {!placementQuery.data?.nodeId ? (
+                        <EmptyState message="Instance is not currently assigned to a node." />
+                      ) : placedNodeDetailQuery.isLoading ? (
+                        <LoadingState message="Loading node utilization..." />
+                      ) : placedNodeDetailQuery.isError || !placedNodeDetailQuery.data ? (
+                        <ErrorState message="Unable to load placement node details." />
+                      ) : (
                         <Stack gap="sm">
+                          <Group justify="space-between" gap={6}>
+                            <Group gap={6}>
+                              <IconServer size={15} />
+                              <Text fw={600} size="sm">{placedNodeDetailQuery.data.name}</Text>
+                            </Group>
+                            <Group gap={6}>
+                              <Badge size="xs">{placedNodeDetailQuery.data.region}</Badge>
+                              <Anchor size="xs" component={Link} to={`/nodes?node=${encodeURIComponent(placedNodeDetailQuery.data.id)}`}>
+                                Node history
+                              </Anchor>
+                            </Group>
+                          </Group>
                           {(() => {
+                            const cap = placedNodeDetailQuery.data.latestCapacity ?? placedNodeDetailQuery.data.capacitySnapshots?.[0] ?? null
+                            if (!cap) return <Alert color="yellow" variant="light">Node has not reported utilization snapshots yet.</Alert>
                             const cpuPct = ratioPercent(cap.cpuUsedMillicores, cap.cpuAllocatableMillicores)
                             const memoryPct = ratioPercent(cap.memoryUsedMb, cap.memoryAllocatableMb)
                             const diskPct = ratioPercent(cap.diskUsedGb, cap.diskAllocatableGb)
                             return (
-                              <>
+                              <Stack gap={6}>
                                 <Group justify="space-between" gap="xs">
-                                  <Text size="sm" fw={600}>
-                                    CPU
-                                  </Text>
-                                  <Text size="sm">
-                                    {cap.cpuUsedMillicores}/{cap.cpuAllocatableMillicores}m ({cpuPct}%)
-                                  </Text>
+                                  <Text size="xs" fw={600}>CPU</Text>
+                                  <Text size="xs">{cap.cpuUsedMillicores}/{cap.cpuAllocatableMillicores}m ({cpuPct}%)</Text>
                                 </Group>
                                 <Progress value={cpuPct} color={cpuPct >= 90 ? 'red' : cpuPct >= 75 ? 'orange' : 'green'} />
                                 <Group justify="space-between" gap="xs">
-                                  <Text size="sm" fw={600}>
-                                    Memory
-                                  </Text>
-                                  <Text size="sm">
-                                    {cap.memoryUsedMb}/{cap.memoryAllocatableMb} MB ({memoryPct}%)
-                                  </Text>
+                                  <Text size="xs" fw={600}>Memory</Text>
+                                  <Text size="xs">{cap.memoryUsedMb}/{cap.memoryAllocatableMb} MB ({memoryPct}%)</Text>
                                 </Group>
-                                <Progress
-                                  value={memoryPct}
-                                  color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'green'}
-                                />
+                                <Progress value={memoryPct} color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'green'} />
                                 <Group justify="space-between" gap="xs">
-                                  <Text size="sm" fw={600}>
-                                    Disk
-                                  </Text>
-                                  <Text size="sm">
-                                    {cap.diskUsedGb}/{cap.diskAllocatableGb} GB ({diskPct}%)
-                                  </Text>
+                                  <Text size="xs" fw={600}>Disk</Text>
+                                  <Text size="xs">{cap.diskUsedGb}/{cap.diskAllocatableGb} GB ({diskPct}%)</Text>
                                 </Group>
                                 <Progress value={diskPct} color={diskPct >= 90 ? 'red' : diskPct >= 75 ? 'orange' : 'green'} />
-                              </>
+                                <Text size="xs" c="dimmed">Snapshot {new Date(cap.timestamp).toLocaleString()}</Text>
+                              </Stack>
                             )
                           })()}
-                          <Text size="xs" c="dimmed">
-                            Snapshot {new Date(cap.timestamp).toLocaleString()}
-                          </Text>
                         </Stack>
-                      )
-                    })()}
-                  </Stack>
-                )}
-              </Card>
+                      )}
+                    </Card>
 
-              <Card padding="md" mt="md">
-                <Group justify="space-between" mb="sm">
-                  <Text fw={600}>Provisioning step timeline</Text>
+                    <Card padding="sm">
+                      <Group justify="space-between" mb="sm">
+                        <Text fw={600}>Recent events</Text>
+                        <Text size="xs" c="dimmed">{instance.recentEvents.length} events</Text>
+                      </Group>
+                      {instance.recentEvents.length === 0 ? (
+                        <EmptyState message="No recent events." />
+                      ) : (
+                        <ScrollArea h={340}>
+                          <Timeline bulletSize={20} lineWidth={2} active={-1}>
+                            {instance.recentEvents.map((event) => {
+                              const presentation = eventPresentation(event.type)
+                              return (
+                                <Timeline.Item
+                                  key={event.id}
+                                  bullet={<ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>{presentation.icon}</ThemeIcon>}
+                                  title={
+                                    <Group gap={8}>
+                                      <Text fw={600}>{event.message}</Text>
+                                      <Badge size="xs" variant="light" color={presentation.color}>{presentation.label}</Badge>
+                                    </Group>
+                                  }
+                                >
+                                  <Text size="xs" c="dimmed" mt={2}>{new Date(event.timestamp).toLocaleString()}</Text>
+                                </Timeline.Item>
+                              )
+                            })}
+                          </Timeline>
+                        </ScrollArea>
+                      )}
+                    </Card>
+                  </>
+                ) : null}
+
+                {activePanel === 'feed' ? (
+                  <Card padding="sm">
+                    <Stack gap="sm">
+                      <Group justify="space-between">
+                        <Text fw={600}>Feed status</Text>
+                        <Button size="xs" variant="light" onClick={syncModal.open}>Sync now</Button>
+                      </Group>
+                      <Text size="sm">Last checked: {new Date(instance.feedStatus.lastCheckedAt).toLocaleString()}</Text>
+                      <Text size="sm">Last applied revision: {instance.feedStatus.lastAppliedRevision}</Text>
+                      {instance.feedStatus.lastError ? <Text size="sm" c="red">Error: {instance.feedStatus.lastError}</Text> : null}
+                    </Stack>
+                  </Card>
+                ) : null}
+
+                {activePanel === 'metrics' ? (
+                  <Card padding="sm">
+                    <Text size="sm" c="dimmed">Metrics summary (MVP-lite)</Text>
+                    <Divider my="sm" />
+                    <Group>
+                      <Text size="sm">Runs (24h): {instance.metrics.runs24h}</Text>
+                      <Text size="sm">Failures (24h): {instance.metrics.failures24h}</Text>
+                    </Group>
+                  </Card>
+                ) : null}
+
+                {activePanel === 'provisioning' ? (
+                  <Card padding="sm">
+                    <Group justify="space-between" mb="sm">
+                      <Text fw={600}>Provisioning step timeline</Text>
+                      {provisioningJobQuery.data ? (
+                        <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
+                          Open full history
+                        </Anchor>
+                      ) : null}
+                    </Group>
+                    {!provisioningJobQuery.data ? (
+                      <EmptyState message="No provisioning job is currently linked to this instance." />
+                    ) : provisioningStepsQuery.isLoading ? (
+                      <LoadingState message="Loading provisioning steps..." />
+                    ) : provisioningStepsQuery.isError ? (
+                      <ErrorState message="Unable to load provisioning step timeline." />
+                    ) : (provisioningStepsQuery.data ?? []).length === 0 ? (
+                      <EmptyState message="No step events yet for this job." />
+                    ) : (
+                      <ScrollArea h={560}>
+                        <Timeline bulletSize={20} lineWidth={2} active={-1}>
+                          {(provisioningStepsQuery.data ?? []).map((step) => {
+                            const presentation = stepPresentation(step.status)
+                            return (
+                              <Timeline.Item
+                                key={step.id}
+                                bullet={<ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>{presentation.icon}</ThemeIcon>}
+                                title={
+                                  <Group gap={8}>
+                                    <Text fw={600}>{step.name}</Text>
+                                    <Badge size="xs" variant="light" color={presentation.color}>{step.status}</Badge>
+                                  </Group>
+                                }
+                              >
+                                <Text size="sm">{step.message}</Text>
+                                <Text size="xs" c="dimmed" mt={2}>{new Date(step.timestamp).toLocaleString()}</Text>
+                              </Timeline.Item>
+                            )
+                          })}
+                        </Timeline>
+                      </ScrollArea>
+                    )}
+                  </Card>
+                ) : null}
+
+                {activePanel === 'audit' ? (
+                  <Card padding="sm">
+                    <Text size="sm" c="dimmed">Audit trail filtering will appear here.</Text>
+                  </Card>
+                ) : null}
+              </Stack>
+            </Card>
+          </Grid.Col>
+
+          <Grid.Col span={{ base: 12, lg: 5 }} style={{ display: 'flex' }}>
+            <Card padding="md" withBorder radius="md" style={{ flex: 1, minHeight: paneMinHeight }}>
+              <Stack gap="sm">
+                <Group justify="space-between" align="flex-start">
+                  <Stack gap={2}>
+                    <Text fw={700}>{instance.customer}</Text>
+                    <Text size="sm" c="dimmed">{instance.id}</Text>
+                  </Stack>
+                  <Group gap={6}>
+                    <HealthBadge status={instance.health} />
+                    <SyncBadge status={instance.syncStatus} />
+                  </Group>
+                </Group>
+
+                <Group gap="xs">
+                  <ChannelBadge channel={instance.channel} />
+                  {instance.frozen ? <Badge color="gray">Frozen</Badge> : null}
+                </Group>
+
+                <SimpleGrid cols={2} spacing="sm">
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Environment</Text>
+                    <Text fw={700} size="sm">{instance.environment}</Text>
+                  </Card>
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Region</Text>
+                    <Text fw={700} size="sm">{instance.region}</Text>
+                  </Card>
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Last revision</Text>
+                    <Text fw={700} size="sm">{instance.lastRevision}</Text>
+                  </Card>
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Last heartbeat</Text>
+                    <Text fw={700} size="sm">{new Date(instance.lastHeartbeat).toLocaleTimeString()}</Text>
+                  </Card>
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Last sync</Text>
+                    <Text fw={700} size="sm">{new Date(instance.feedStatus.lastCheckedAt).toLocaleTimeString()}</Text>
+                  </Card>
+                  <Card padding="sm">
+                    <Text size="xs" c="dimmed">Placement</Text>
+                    <Text fw={700} size="sm">{placementQuery.data?.nodeId ?? 'unassigned'}</Text>
+                  </Card>
+                </SimpleGrid>
+
+                <Text size="xs" c="dimmed">Provisioning job:</Text>
+                <Text size="sm">
                   {provisioningJobQuery.data ? (
                     <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
-                      Open in Nodes
+                      {provisioningJobQuery.data.id} ({provisioningJobQuery.data.status})
                     </Anchor>
-                  ) : null}
-                </Group>
-                {!provisioningJobQuery.data ? (
-                  <EmptyState message="No provisioning job is currently linked to this instance." />
-                ) : provisioningStepsQuery.isLoading ? (
-                  <LoadingState message="Loading provisioning steps..." />
-                ) : provisioningStepsQuery.isError ? (
-                  <ErrorState message="Unable to load provisioning step timeline." />
-                ) : (provisioningStepsQuery.data ?? []).length === 0 ? (
-                  <EmptyState message="No step events yet for this job." />
-                ) : (
-                  <Timeline bulletSize={20} lineWidth={2} active={-1}>
-                    {(provisioningStepsQuery.data ?? []).map((step) => {
-                      const presentation = stepPresentation(step.status)
-                      return (
-                        <Timeline.Item
-                          key={step.id}
-                          bullet={
-                            <ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>
-                              {presentation.icon}
-                            </ThemeIcon>
-                          }
-                          title={
-                            <Group gap={8}>
-                              <Text fw={600}>{step.name}</Text>
-                              <Badge size="xs" variant="light" color={presentation.color}>
-                                {step.status}
-                              </Badge>
-                            </Group>
-                          }
-                        >
-                          <Text size="sm">{step.message}</Text>
-                          <Text size="xs" c="dimmed" mt={2}>
-                            {new Date(step.timestamp).toLocaleString()}
-                          </Text>
-                        </Timeline.Item>
-                      )
-                    })}
-                  </Timeline>
-                )}
-              </Card>
-            </Tabs.Panel>
-
-            <Tabs.Panel value="feed" pt="md">
-              <Card padding="md">
-                <Stack gap="sm">
-                  <Group justify="space-between">
-                    <Text fw={600}>Feed status</Text>
-                    <Button size="xs" variant="light" onClick={syncModal.open}>
-                      Sync now
-                    </Button>
-                  </Group>
-                  <Text size="sm">
-                    Last checked: {new Date(instance.feedStatus.lastCheckedAt).toLocaleString()}
-                  </Text>
-                  <Text size="sm">Last applied revision: {instance.feedStatus.lastAppliedRevision}</Text>
-                  {instance.feedStatus.lastError && (
-                    <Text size="sm" c="red">
-                      Error: {instance.feedStatus.lastError}
-                    </Text>
+                  ) : (
+                    'n/a'
                   )}
-                </Stack>
-              </Card>
-            </Tabs.Panel>
-
-            <Tabs.Panel value="metrics" pt="md">
-              <Card padding="md">
-                <Text size="sm" c="dimmed">
-                  Metrics summary (MVP-lite)
                 </Text>
-                <Divider my="sm" />
-                <Group>
-                  <Text size="sm">Runs (24h): {instance.metrics.runs24h}</Text>
-                  <Text size="sm">Failures (24h): {instance.metrics.failures24h}</Text>
-                </Group>
-              </Card>
-            </Tabs.Panel>
 
-            <Tabs.Panel value="audit" pt="md">
-              <Card padding="md">
-                <Text size="sm" c="dimmed">
-                  Audit trail filtering will appear here.
-                </Text>
-              </Card>
-            </Tabs.Panel>
-          </Tabs>
-        </Grid.Col>
-
-        <Grid.Col
-          span={{ base: 12, lg: 5 }}
-          style={isLargeLayout ? { position: 'sticky', top: rem(84), alignSelf: 'flex-start' } : undefined}
-        >
-          <Card padding="md" withBorder radius="md">
-            <Stack gap="sm">
-              <Group justify="space-between" align="flex-start">
-                <Stack gap={2}>
-                  <Text fw={700}>{instance.customer}</Text>
-                  <Text size="sm" c="dimmed">
-                    {instance.id}
-                  </Text>
-                </Stack>
+                <Text size="xs" c="dimmed">Tags:</Text>
                 <Group gap={6}>
-                  <HealthBadge status={instance.health} />
-                  <SyncBadge status={instance.syncStatus} />
+                  {Object.keys(instance.labels ?? {}).length === 0 ? (
+                    <Text size="xs" c="dimmed">none</Text>
+                  ) : (
+                    Object.entries(instance.labels).map(([key, value]) => (
+                      <Badge key={key} size="xs" variant="light" color="gray">{key}:{value}</Badge>
+                    ))
+                  )}
                 </Group>
-              </Group>
 
-              <Group gap="xs">
-                <ChannelBadge channel={instance.channel} />
-                {instance.frozen ? <Badge color="gray">Frozen</Badge> : null}
-              </Group>
-
-              <Text size="xs" c="dimmed">
-                Last heartbeat: {new Date(instance.lastHeartbeat).toLocaleString()}
-              </Text>
-              <Text size="xs" c="dimmed">
-                Node placement: {placementQuery.data?.nodeId ?? 'unassigned'}
-              </Text>
-              <Text size="xs" c="dimmed">
-                Provisioning job:{' '}
-                {provisioningJobQuery.data ? (
-                  <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
-                    {provisioningJobQuery.data.id} ({provisioningJobQuery.data.status})
-                  </Anchor>
-                ) : (
-                  'n/a'
-                )}
-              </Text>
-
-              <Group gap={6}>
-                <Text size="xs" c="dimmed">
-                  Tags:
-                </Text>
-                {Object.keys(instance.labels ?? {}).length === 0 ? (
-                  <Text size="xs" c="dimmed">
-                    none
-                  </Text>
-                ) : (
-                  Object.entries(instance.labels).map(([key, value]) => (
-                    <Badge key={key} size="xs" variant="light" color="gray">
-                      {key}:{value}
-                    </Badge>
-                  ))
-                )}
-              </Group>
-
-              <Divider my={4} />
-              <Text fw={600}>Instance actions</Text>
-              <Group wrap="wrap">
-                <Button leftSection={<IconRefresh size={16} />} onClick={syncModal.open} size="xs">
-                  Trigger Sync
-                </Button>
-                <Button
-                  leftSection={<IconLock size={16} />}
-                  variant="light"
-                  color={instance.frozen ? 'gray' : 'red'}
-                  onClick={freezeModal.open}
-                  size="xs"
-                >
-                  {instance.frozen ? 'Unfreeze' : 'Freeze'}
-                </Button>
-                <Button variant="light" onClick={moveModal.open} size="xs">
-                  Move Node
-                </Button>
-                <Button
-                  variant="light"
-                  size="xs"
-                  leftSection={<IconShieldLock size={16} />}
-                  color={instance.environment === 'dev' ? 'blue' : 'gray'}
-                  onClick={() => {
-                    setKeycloakForceProd(false)
-                    setKeycloakExportAdminKey(false)
-                    keycloakModal.open()
-                  }}
-                >
-                  Wire Keycloak SSO
-                </Button>
-                <Button
-                  variant="light"
-                  size="xs"
-                  onClick={() => {
-                    setMetadataEnvironment(instance.environment === 'dev' ? 'dev' : 'prod')
-                    setMetadataLabels(
-                      Object.entries(instance.labels ?? {})
-                        .map(([key, value]) => `${key}=${value}`)
-                        .join('\n')
-                    )
-                    metadataModal.open()
-                  }}
-                >
-                  Edit Metadata
-                </Button>
-                <Button
-                  leftSection={<IconTrash size={16} />}
-                  variant="light"
-                  color="red"
-                  onClick={deleteModal.open}
-                  size="xs"
-                >
-                  Deprovision
-                </Button>
-              </Group>
-            </Stack>
-          </Card>
-        </Grid.Col>
-      </Grid>
+                <Divider my={4} />
+                <Text fw={600}>Instance actions</Text>
+                <Group wrap="wrap">
+                  <Button leftSection={<IconRefresh size={16} />} onClick={syncModal.open} size="xs">Trigger Sync</Button>
+                  <Button leftSection={<IconLock size={16} />} variant="light" color={instance.frozen ? 'gray' : 'red'} onClick={freezeModal.open} size="xs">
+                    {instance.frozen ? 'Unfreeze' : 'Freeze'}
+                  </Button>
+                  <Button variant="light" onClick={moveModal.open} size="xs">Move Node</Button>
+                  <Button
+                    variant="light"
+                    size="xs"
+                    leftSection={<IconShieldLock size={16} />}
+                    color={instance.environment === 'dev' ? 'blue' : 'gray'}
+                    onClick={() => {
+                      setKeycloakForceProd(false)
+                      setKeycloakExportAdminKey(false)
+                      keycloakModal.open()
+                    }}
+                  >
+                    Wire Keycloak SSO
+                  </Button>
+                  <Button
+                    variant="light"
+                    size="xs"
+                    onClick={() => {
+                      setMetadataEnvironment(instance.environment === 'dev' ? 'dev' : 'prod')
+                      setMetadataLabels(
+                        Object.entries(instance.labels ?? {})
+                          .map(([key, value]) => `${key}=${value}`)
+                          .join('\n')
+                      )
+                      metadataModal.open()
+                    }}
+                  >
+                    Edit Metadata
+                  </Button>
+                  <Button leftSection={<IconTrash size={16} />} variant="light" color="red" onClick={deleteModal.open} size="xs">
+                    Deprovision
+                  </Button>
+                </Group>
+              </Stack>
+            </Card>
+          </Grid.Col>
+        </Grid>
+      </Card>
 
       <Modal opened={syncModalOpen} onClose={syncModal.close} title="Trigger sync">
         <Stack>

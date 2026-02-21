@@ -208,6 +208,7 @@ export default function NodesPage() {
   })
 
   const selectedJobFromQuery = searchParams.get('job')
+  const selectedNodeFromQuery = searchParams.get('node')
   const nodes = nodesQuery.data ?? []
   const jobs = jobsQuery.data?.items ?? []
 
@@ -231,6 +232,15 @@ export default function NodesPage() {
       setWorkspaceMode('jobs')
     }
   }, [jobs, selectedJobFromQuery])
+
+  useEffect(() => {
+    if (!selectedNodeFromQuery) return
+    const exists = nodes.some((node) => node.id === selectedNodeFromQuery)
+    if (exists) {
+      setSelectedNodeId(selectedNodeFromQuery)
+      setWorkspaceMode('nodes')
+    }
+  }, [nodes, selectedNodeFromQuery])
 
   const selectedNodeSummary = useMemo(
     () => nodes.find((node) => node.id === selectedNodeId) ?? null,

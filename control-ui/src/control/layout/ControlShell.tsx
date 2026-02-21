@@ -33,6 +33,7 @@ type NavItem = { label: string; icon: ElementType; to: string }
 const NAV_W = 252
 const NAV_W_COMPACT = 76
 const NAV_W_MOBILE = 232
+const CONTROL_UI_VERSION = __CONTROL_UI_VERSION__
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
@@ -176,6 +177,11 @@ export default function ControlShell() {
             <UnstyledButton component={Link} to="/dashboard" style={{ display: 'flex' }}>
               <AppLogo collapsed={navCompact && !isMobile} markH={34} wordmarkH={22} />
             </UnstyledButton>
+            {!navCompact || isMobile ? (
+              <Text c="dimmed" size="xs" fw={500} style={{ letterSpacing: '0.01em' }}>
+                {`Control Plane v${CONTROL_UI_VERSION}`}
+              </Text>
+            ) : null}
           </Group>
           <Box style={{ flex: 1, minWidth: 0 }}>
             <ControlHeader />

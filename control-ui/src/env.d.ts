@@ -10,4 +10,8 @@ interface ImportMeta {
   readonly env: ImportMetaEnv
 }
 
+declare global {
+  const __CONTROL_UI_VERSION__: string
+}
+
 export {}
