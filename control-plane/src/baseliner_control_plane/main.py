@@ -6,6 +6,7 @@ from fastapi.responses import RedirectResponse
 
 from . import __version__
 from .auth import (
+    OIDC_STATE_COOKIE_NAME,
     attach_oidc_state_cookie,
     attach_session_cookie,
     authenticated,
@@ -13,13 +14,12 @@ from .auth import (
     clear_session_cookie,
     generate_nonce,
     generate_pkce_pair,
-    issue_session,
     issue_oidc_state,
-    require_admin_key,
+    issue_session,
     request_actor,
+    require_admin_key,
     session_claims,
     verify_oidc_state,
-    OIDC_STATE_COOKIE_NAME,
 )
 from .config import Settings, load_settings
 from .data import ControlPlaneState
@@ -30,8 +30,10 @@ from .models import (
     ApiTokenInfo,
     AuthLoginPayload,
     AuthStatus,
-    CreateRevisionPayload,
+    CreateLibraryItemPayload,
+    CreateLibraryVersionPayload,
     CreateNodeOnboardingTokenPayload,
+    CreateRevisionPayload,
     DashboardMetrics,
     DatabaseOverview,
     DeleteInstancePayload,
@@ -43,15 +45,17 @@ from .models import (
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
-    InstanceDetail,
     InstanceDatabaseStats,
+    InstanceDetail,
     InstancePlacement,
     InviteUserPayload,
+    LibraryItem,
     MoveInstancePayload,
     NodeActionPayload,
     NodeDetail,
     NodeHeartbeatPayload,
     NodeOnboardingTokenResponse,
+    NodeOnboardingTokenSummary,
     NodeSummary,
     PaginatedAudit,
     PaginatedInstances,
@@ -62,19 +66,21 @@ from .models import (
     ProvisionInstancePayload,
     ProvisionPreflightPayload,
     ProvisionPreflightResult,
-    RegisterNodePayload,
     RegisterNodeOnboardingPayload,
+    RegisterNodePayload,
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
+    SetLibraryLatestPayload,
     SettingsInfo,
     SyncRequest,
     UpdateInstanceMetadataPayload,
+    UpdateLibraryItemPayload,
     UpdateRolePayload,
     UserAccount,
 )
-from .provisioning import ProvisioningExecutor
 from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
+from .provisioning import ProvisioningExecutor
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -111,7 +117,7 @@ def _render_node_bootstrap_script(
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
-CONTROL_API_BASE_URL="{control_api_base_url.rstrip('/')}"
+CONTROL_API_BASE_URL="{control_api_base_url.rstrip("/")}"
 ONBOARDING_TOKEN="{onboarding_token}"
 REGION="{region}"
 MAX_INSTANCES="{max_instances}"
@@ -351,7 +357,9 @@ def auth_oidc_callback(
     if error:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=error)
     if not code or not state:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="missing oauth callback"
+        )
 
     parsed_state = verify_oidc_state(state, settings)
     if parsed_state is None:
@@ -849,6 +857,33 @@ def register_node_onboarding(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
 
+@app.get(
+    "/nodes/onboarding/tokens",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[NodeOnboardingTokenSummary],
+)
+def get_node_onboarding_tokens(
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[NodeOnboardingTokenSummary]:
+    return state.list_node_onboarding_tokens()
+
+
+@app.post(
+    "/nodes/onboarding/tokens/{token_id}/revoke",
+    dependencies=[Depends(require_admin_key)],
+    response_model=NodeOnboardingTokenSummary,
+)
+def revoke_node_onboarding_token(
+    token_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> NodeOnboardingTokenSummary:
+    try:
+        return state.revoke_node_onboarding_token(token_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
 @app.post("/nodes/{node_id}/drain", dependencies=[Depends(require_admin_key)])
 def drain_node(
     node_id: str, payload: NodeActionPayload, state: ControlPlaneState = Depends(_state_dep)
@@ -908,6 +943,142 @@ def get_library_detail(
     item_type: str, item_id: str, state: ControlPlaneState = Depends(_state_dep)
 ):
     return state.library_detail(item_type, item_id)
+
+
+@app.post(
+    "/library/{item_type}", dependencies=[Depends(require_admin_key)], response_model=LibraryItem
+)
+def create_library_item(
+    item_type: str,
+    payload: CreateLibraryItemPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> LibraryItem:
+    try:
+        return state.create_library_item(
+            item_type=item_type,
+            name=payload.name,
+            support_tier=payload.supportTier,
+            description=payload.description,
+            deprecated=payload.deprecated,
+            tags=payload.tags,
+            version=payload.version,
+            status=payload.status,
+            sha256_value=payload.sha256,
+            notes=payload.notes,
+            content=payload.content,
+            language=payload.language,
+            actor=_request_actor(request, settings),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.patch(
+    "/library/{item_type}/{item_id}",
+    dependencies=[Depends(require_admin_key)],
+    response_model=LibraryItem,
+)
+def update_library_item(
+    item_type: str,
+    item_id: str,
+    payload: UpdateLibraryItemPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> LibraryItem:
+    try:
+        return state.update_library_item(
+            item_type=item_type,
+            item_id=item_id,
+            name=payload.name,
+            support_tier=payload.supportTier,
+            description=payload.description,
+            deprecated=payload.deprecated,
+            tags=payload.tags,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.post(
+    "/library/{item_type}/{item_id}/versions",
+    dependencies=[Depends(require_admin_key)],
+    response_model=LibraryItem,
+)
+def create_library_version(
+    item_type: str,
+    item_id: str,
+    payload: CreateLibraryVersionPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> LibraryItem:
+    try:
+        return state.create_library_version(
+            item_type=item_type,
+            item_id=item_id,
+            version=payload.version,
+            status=payload.status,
+            sha256_value=payload.sha256,
+            notes=payload.notes,
+            content=payload.content,
+            language=payload.language,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.post(
+    "/library/{item_type}/{item_id}/set-latest",
+    dependencies=[Depends(require_admin_key)],
+    response_model=LibraryItem,
+)
+def set_library_latest(
+    item_type: str,
+    item_id: str,
+    payload: SetLibraryLatestPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> LibraryItem:
+    try:
+        return state.set_library_latest(
+            item_type=item_type,
+            item_id=item_id,
+            version=payload.version,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.delete("/library/{item_type}/{item_id}", dependencies=[Depends(require_admin_key)])
+def delete_library_item(
+    item_type: str,
+    item_id: str,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, str]:
+    try:
+        state.delete_library_item(
+            item_type=item_type,
+            item_id=item_id,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {"status": "deleted"}
 
 
 @app.get(

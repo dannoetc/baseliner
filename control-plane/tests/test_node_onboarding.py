@@ -1,12 +1,18 @@
 from __future__ import annotations
 
 import pytest
-from baseliner_control_plane.main import create_node_onboarding_token, register_node_onboarding
+from baseliner_control_plane.main import (
+    create_node_onboarding_token,
+    get_node_onboarding_tokens,
+    register_node_onboarding,
+    revoke_node_onboarding_token,
+)
 from baseliner_control_plane.models import (
     CreateNodeOnboardingTokenPayload,
     RegisterNodeOnboardingPayload,
 )
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 
 def test_create_onboarding_token_returns_bootstrap_script(cp_app, cp_state) -> None:
@@ -28,6 +34,9 @@ def test_create_onboarding_token_returns_bootstrap_script(cp_app, cp_state) -> N
     assert "CONTROL_API_BASE_URL" in result.bootstrapScript
     assert result.token in result.bootstrapScript
     assert "cp-node-01" in result.bootstrapScript
+    assert "K3S_PRIVATE_IP" in result.bootstrapScript
+    assert "--flannel-iface" in result.bootstrapScript
+    assert "ufw allow 8472/udp" in result.bootstrapScript
 
 
 def test_register_node_onboarding_marks_draining_and_applies_labels(cp_app, cp_state) -> None:
@@ -96,3 +105,37 @@ def test_onboarding_token_is_single_use(cp_app, cp_state) -> None:
 
     assert exc.value.status_code == 401
     assert "already used" in str(exc.value.detail)
+
+
+def test_onboarding_token_list_and_revoke(cp_app, cp_state) -> None:
+    token_result = create_node_onboarding_token(
+        payload=CreateNodeOnboardingTokenPayload(
+            region="us-west-sea",
+            maxInstances=10,
+            labels={"provider": "linode"},
+            ttlSeconds=900,
+        ),
+        state=cp_state,
+        settings=cp_app.state.settings,
+    )
+
+    tokens = get_node_onboarding_tokens(state=cp_state)
+    created = next(item for item in tokens if item.expiresAt == token_result.expiresAt)
+    assert created.status == "active"
+    assert created.region == "us-west-sea"
+    assert created.maxInstances == 10
+    assert created.labels["provider"] == "linode"
+
+    revoked = revoke_node_onboarding_token(token_id=created.id, state=cp_state)
+    assert revoked.status == "revoked"
+    assert revoked.usedAt is not None
+
+
+def test_onboarding_token_payload_requires_k3s_pair() -> None:
+    with pytest.raises(ValidationError):
+        CreateNodeOnboardingTokenPayload(
+            region="us-west-sea",
+            maxInstances=50,
+            labels={},
+            k3sUrl="https://control.baseliner.online:6443",
+        )

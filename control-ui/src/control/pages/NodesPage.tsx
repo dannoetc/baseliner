@@ -41,7 +41,12 @@ import { useSearchParams } from 'react-router-dom'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
-import { controlApi, type NodeSummary, type ProvisioningJob } from '../lib/api'
+import {
+  controlApi,
+  type NodeOnboardingTokenSummary,
+  type NodeSummary,
+  type ProvisioningJob,
+} from '../lib/api'
 
 type WorkspaceMode = 'nodes' | 'jobs'
 
@@ -56,6 +61,13 @@ function jobStatusColor(status: ProvisioningJob['status']) {
   if (status === 'succeeded') return 'green'
   if (status === 'failed') return 'red'
   if (status === 'running') return 'olive'
+  return 'blue'
+}
+
+function readinessStatusColor(status: ProvisioningJob['readinessStatus'] | ProvisioningJob['dnsStatus']) {
+  if (status === 'ok') return 'green'
+  if (status === 'skipped') return 'gray'
+  if (status === 'error') return 'red'
   return 'blue'
 }
 
@@ -180,6 +192,12 @@ export default function NodesPage() {
   const settingsQuery = useQuery({
     queryKey: ['control', 'settings'],
     queryFn: controlApi.getSettings,
+  })
+
+  const onboardingTokensQuery = useQuery({
+    queryKey: ['control', 'node-onboarding-tokens'],
+    queryFn: controlApi.getNodeOnboardingTokens,
+    refetchInterval: onboardingOpen ? 5000 : false,
   })
 
   const selectedJobFromQuery = searchParams.get('job')
@@ -365,27 +383,44 @@ export default function NodesPage() {
   }
 
   const handleGenerateOnboardingScript = async () => {
-    const result = await controlApi.createNodeOnboardingToken({
-      region: onboardingRegion,
-      maxInstances: Math.max(1, Number(onboardingMaxInstances) || 1),
-      ttlSeconds: Math.max(60, Number(onboardingTtlSeconds) || 900),
-      labels: parseLabelPairs(onboardingLabels),
-      bootstrapNodeName: onboardingBootstrapNodeName.trim() || undefined,
-      k3sUrl: onboardingK3sUrl.trim() || undefined,
-      k3sToken: onboardingK3sToken.trim() || undefined,
-      k3sNodeName: onboardingK3sNodeName.trim() || undefined,
-    })
-    setOnboardingResult(result)
-    notifications.show({
-      title: 'Onboarding token generated',
-      message: `Expires ${new Date(result.expiresAt).toLocaleString()}`,
-    })
+    try {
+      const result = await controlApi.createNodeOnboardingToken({
+        region: onboardingRegion,
+        maxInstances: Math.max(1, Number(onboardingMaxInstances) || 1),
+        ttlSeconds: Math.max(60, Number(onboardingTtlSeconds) || 900),
+        labels: parseLabelPairs(onboardingLabels),
+        bootstrapNodeName: onboardingBootstrapNodeName.trim() || undefined,
+        k3sUrl: onboardingK3sUrl.trim() || undefined,
+        k3sToken: onboardingK3sToken.trim() || undefined,
+        k3sNodeName: onboardingK3sNodeName.trim() || undefined,
+      })
+      setOnboardingResult(result)
+      notifications.show({
+        title: 'Onboarding token generated',
+        message: `Expires ${new Date(result.expiresAt).toLocaleString()}`,
+      })
+      await queryClient.invalidateQueries({ queryKey: ['control', 'node-onboarding-tokens'] })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Failed to generate onboarding token.'
+      notifications.show({ color: 'red', title: 'Onboarding failed', message })
+    }
   }
 
   const handleCopyOnboardingScript = async () => {
     if (!onboardingResult) return
     await navigator.clipboard.writeText(onboardingResult.bootstrapScript)
     notifications.show({ title: 'Copied', message: 'Bootstrap script copied to clipboard.' })
+  }
+
+  const handleRevokeOnboardingToken = async (token: NodeOnboardingTokenSummary) => {
+    try {
+      await controlApi.revokeNodeOnboardingToken(token.id)
+      notifications.show({ title: 'Onboarding token revoked', message: token.id })
+      await queryClient.invalidateQueries({ queryKey: ['control', 'node-onboarding-tokens'] })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to revoke token.'
+      notifications.show({ color: 'red', title: 'Revoke failed', message })
+    }
   }
 
   if (nodesQuery.isLoading || jobsQuery.isLoading) {
@@ -579,6 +614,7 @@ export default function NodesPage() {
                               <Table.Th>Job</Table.Th>
                               <Table.Th>Status</Table.Th>
                               <Table.Th>Target</Table.Th>
+                              <Table.Th>Gate</Table.Th>
                               <Table.Th>Created</Table.Th>
                               <Table.Th>Mode</Table.Th>
                             </Table.Tr>
@@ -632,6 +668,16 @@ export default function NodesPage() {
                                     <Text size="xs" c="dimmed">
                                       profile {job.profile}
                                     </Text>
+                                  </Table.Td>
+                                  <Table.Td>
+                                    <Group gap={6}>
+                                      <Badge size="xs" color={readinessStatusColor(job.dnsStatus)}>
+                                        DNS {job.dnsStatus ?? '-'}
+                                      </Badge>
+                                      <Badge size="xs" color={readinessStatusColor(job.readinessStatus)}>
+                                        Ready {job.readinessStatus ?? '-'}
+                                      </Badge>
+                                    </Group>
                                   </Table.Td>
                                   <Table.Td>
                                     <Text size="sm">{new Date(job.createdAt).toLocaleString()}</Text>
@@ -776,6 +822,26 @@ export default function NodesPage() {
                       <HealthMetric label="Node" value={selectedJob.nodeId ?? '-'} />
                       <HealthMetric label="Instance" value={selectedJob.instanceId ?? '-'} />
                     </SimpleGrid>
+                    <SimpleGrid cols={2} spacing="sm">
+                      <HealthMetric
+                        label="DNS gate"
+                        value={selectedJob.dnsStatus ?? 'unknown'}
+                      />
+                      <HealthMetric
+                        label="Readiness gate"
+                        value={selectedJob.readinessStatus ?? 'unknown'}
+                      />
+                    </SimpleGrid>
+                    {selectedJob.readinessPolicy ? (
+                      <Text size="xs" c="dimmed">
+                        Policy: {selectedJob.readinessPolicy}
+                      </Text>
+                    ) : null}
+                    {selectedJob.verificationSummary ? (
+                      <Alert color={selectedJob.readinessStatus === 'error' ? 'red' : 'blue'} variant="light">
+                        {selectedJob.verificationSummary}
+                      </Alert>
+                    ) : null}
 
                     <Group wrap="wrap">
                       <Button
@@ -967,6 +1033,81 @@ export default function NodesPage() {
               </Group>
             </Stack>
           ) : null}
+
+          <Divider my="xs" />
+          <Stack gap="xs">
+            <Group justify="space-between">
+              <Text fw={600} size="sm">
+                Issued onboarding tokens
+              </Text>
+              <Button
+                size="compact-xs"
+                variant="subtle"
+                onClick={() =>
+                  queryClient.invalidateQueries({ queryKey: ['control', 'node-onboarding-tokens'] })
+                }
+              >
+                Refresh
+              </Button>
+            </Group>
+            {onboardingTokensQuery.isLoading ? (
+              <LoadingState message="Loading onboarding tokens..." />
+            ) : onboardingTokensQuery.isError ? (
+              <ErrorState message="Unable to load onboarding tokens." />
+            ) : (onboardingTokensQuery.data ?? []).length === 0 ? (
+              <EmptyState message="No onboarding tokens issued yet." />
+            ) : (
+              <ScrollArea h={220}>
+                <CompactTable>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Region</Table.Th>
+                      <Table.Th>Capacity</Table.Th>
+                      <Table.Th>Expires</Table.Th>
+                      <Table.Th />
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(onboardingTokensQuery.data ?? []).map((token) => (
+                      <Table.Tr key={token.id}>
+                        <Table.Td>
+                          <Badge
+                            size="xs"
+                            color={
+                              token.status === 'active'
+                                ? 'green'
+                                : token.status === 'expired'
+                                  ? 'red'
+                                  : token.status === 'revoked'
+                                    ? 'gray'
+                                    : 'blue'
+                            }
+                          >
+                            {token.status}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>{token.region}</Table.Td>
+                        <Table.Td>{token.maxInstances}</Table.Td>
+                        <Table.Td>{new Date(token.expiresAt).toLocaleString()}</Table.Td>
+                        <Table.Td>
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            color="red"
+                            disabled={token.status !== 'active'}
+                            onClick={() => handleRevokeOnboardingToken(token)}
+                          >
+                            Revoke
+                          </Button>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </CompactTable>
+              </ScrollArea>
+            )}
+          </Stack>
         </Stack>
       </Modal>
 

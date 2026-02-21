@@ -59,6 +59,7 @@ from .models import (
     LibraryVersion,
     NodeCapacitySnapshot,
     NodeDetail,
+    NodeOnboardingTokenSummary,
     NodeSummary,
     PaginatedProvisioningJobs,
     ProvisioningJob,
@@ -118,6 +119,24 @@ def _prom_sample(metric: str, value: float | int, labels: dict[str, str] | None 
 
 def _hash_onboarding_token(token: str) -> str:
     return sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_library_type(item_type: str) -> str:
+    normalized = (item_type or "").strip().lower()
+    if normalized in {"software", "script"}:
+        return normalized
+    raise ValueError("unsupported library type")
+
+
+def _parse_compact_labels(raw_labels: str) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    if not raw_labels:
+        return parsed
+    for part in raw_labels.split(","):
+        key, sep, value = part.partition("=")
+        if sep and key.strip():
+            parsed[key.strip()] = value.strip()
+    return parsed
 
 
 @dataclass
@@ -964,6 +983,16 @@ class ControlPlaneState:
         return checked_at
 
     def _library_item(self, row: CPLibraryItem) -> LibraryItem:
+        versions = [LibraryVersion.model_validate(item) for item in row.versions_json]
+        latest = next((item for item in versions if item.version == row.latest_version), None)
+        metadata = {}
+        if versions:
+            raw_latest = next(
+                (item for item in row.versions_json if item.get("version") == row.latest_version),
+                None,
+            )
+            if isinstance(raw_latest, dict):
+                metadata = raw_latest
         return LibraryItem(
             id=row.id,
             name=row.name,
@@ -971,7 +1000,15 @@ class ControlPlaneState:
             supportTier=row.support_tier,
             deprecated=row.deprecated,
             latestVersion=row.latest_version,
-            versions=[LibraryVersion.model_validate(item) for item in row.versions_json],
+            versions=versions,
+            description=(row.versions_json[-1].get("description") if row.versions_json else None),
+            tags=(
+                [str(tag) for tag in row.versions_json[-1].get("tags", [])]
+                if row.versions_json and isinstance(row.versions_json[-1].get("tags"), list)
+                else []
+            ),
+            latestStatus=(latest.status if latest else None),
+            latestSha256=(str(metadata.get("sha256")) if metadata.get("sha256") else None),
         )
 
     def _revision_detail(self, row: CPFeedRevision) -> FeedRevisionDetail:
@@ -1075,6 +1112,40 @@ class ControlPlaneState:
 
     def _provisioning_job(self, row: CPProvisioningJob) -> ProvisioningJob:
         request_data = dict(row.request_json or {})
+        dns_status: Literal["ok", "error", "skipped"] | None = None
+        readiness_status: Literal["ok", "error", "skipped"] | None = None
+        verification_summary: str | None = None
+        for raw_line in list(row.logs_json or []):
+            if not raw_line.startswith("STEP|"):
+                continue
+            parts = {}
+            for token in raw_line.split("|")[1:]:
+                if "=" not in token:
+                    continue
+                key, value = token.split("=", 1)
+                parts[key] = value
+            name = parts.get("name", "")
+            status = parts.get("status", "")
+            message = parts.get("msg", "")
+            if name in {"dns_upsert", "dns_destroy"}:
+                dns_status = "error" if status == "error" else "ok"
+            if name == "verify_endpoints":
+                if status == "error":
+                    readiness_status = "error"
+                elif status == "ok":
+                    readiness_status = "skipped" if "skipped endpoint checks" in message else "ok"
+                if message:
+                    verification_summary = message
+            if name == "readiness_gate":
+                if status == "error":
+                    readiness_status = "error"
+                elif status == "ok":
+                    readiness_status = "ok"
+                if message:
+                    verification_summary = message
+        if row.dry_run:
+            dns_status = dns_status or "skipped"
+            readiness_status = readiness_status or "skipped"
         return ProvisioningJob(
             id=row.id,
             slug=row.slug,
@@ -1091,6 +1162,10 @@ class ControlPlaneState:
             cancelRequested=row.cancel_requested,
             logs=list(row.logs_json),
             error=row.error,
+            dnsStatus=dns_status,
+            readinessStatus=readiness_status,
+            readinessPolicy=(str(request_data.get("readiness_policy", "")).strip() or None),
+            verificationSummary=verification_summary,
         )
 
     @staticmethod
@@ -2214,26 +2289,272 @@ class ControlPlaneState:
                 return {"status": "deleted", "instanceId": instance_id, "slug": slug, "logs": logs}
 
     def library(self, item_type: str) -> list[LibraryItem]:
+        normalized_type = _normalize_library_type(item_type)
         with self.db.session() as session:
             rows = session.scalars(
-                select(CPLibraryItem).where(CPLibraryItem.type == item_type)
+                select(CPLibraryItem).where(CPLibraryItem.type == normalized_type)
             ).all()
         return [self._library_item(row) for row in rows]
 
     def library_detail(self, item_type: str, item_id: str) -> LibraryItem:
+        normalized_type = _normalize_library_type(item_type)
         with self.db.session() as session:
             row = session.get(CPLibraryItem, item_id)
-            if row is not None and row.type == item_type:
+            if row is not None and row.type == normalized_type:
                 return self._library_item(row)
 
             fallback = session.scalars(
                 select(CPLibraryItem)
-                .where(CPLibraryItem.type == item_type)
+                .where(CPLibraryItem.type == normalized_type)
                 .order_by(CPLibraryItem.id.asc())
             ).first()
             if fallback is None:
                 raise LookupError("library item not found")
             return self._library_item(fallback)
+
+    @staticmethod
+    def _library_default_language(item_type: str) -> str:
+        return "powershell" if item_type == "script" else "generic"
+
+    @staticmethod
+    def _library_version_sha(
+        content: str | None, explicit_sha: str | None, item_id: str, version: str
+    ) -> str:
+        if explicit_sha and explicit_sha.strip():
+            return explicit_sha.strip()
+        basis = content if isinstance(content, str) and content else f"{item_id}:{version}:{_now()}"
+        return sha256(basis.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _library_row_metadata(row: CPLibraryItem) -> tuple[str | None, list[str]]:
+        versions_json = row.versions_json or []
+        if not versions_json:
+            return None, []
+        latest = versions_json[-1]
+        description = latest.get("description")
+        tags = latest.get("tags")
+        parsed_tags: list[str] = []
+        if isinstance(tags, list):
+            parsed_tags = [str(item).strip() for item in tags if str(item).strip()]
+        return (
+            str(description) if isinstance(description, str) and description.strip() else None
+        ), parsed_tags
+
+    def create_library_item(
+        self,
+        *,
+        item_type: str,
+        name: str,
+        support_tier: str,
+        description: str | None,
+        deprecated: bool,
+        tags: list[str],
+        version: str,
+        status: str,
+        sha256_value: str | None,
+        notes: str | None,
+        content: str | None,
+        language: str | None,
+        actor: str = "operator@local",
+    ) -> LibraryItem:
+        normalized_type = _normalize_library_type(item_type)
+        normalized_name = name.strip()
+        normalized_tags = [tag.strip() for tag in tags if tag.strip()]
+        with self.lock:
+            with self.db.session() as session:
+                base = normalized_name.lower().replace(" ", "-")
+                slug = "".join(ch for ch in base if ch.isalnum() or ch in {"-", "_"})
+                slug = slug.strip("-_") or uuid4().hex[:8]
+                item_id = f"{normalized_type}-{slug}"
+                if session.get(CPLibraryItem, item_id) is not None:
+                    item_id = f"{normalized_type}-{slug}-{uuid4().hex[:6]}"
+                created_at = _now()
+                entry = {
+                    "id": f"{item_id}:{version}",
+                    "version": version,
+                    "createdAt": created_at,
+                    "status": status,
+                    "sha256": self._library_version_sha(content, sha256_value, item_id, version),
+                    "notes": notes,
+                    "content": content,
+                    "language": (language or self._library_default_language(normalized_type)),
+                    "description": description,
+                    "tags": normalized_tags,
+                }
+                row = CPLibraryItem(
+                    id=item_id,
+                    name=normalized_name,
+                    type=normalized_type,
+                    support_tier=support_tier,
+                    deprecated=deprecated,
+                    latest_version=version,
+                    versions_json=[entry],
+                )
+                session.add(row)
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.item.create",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=created_at,
+                        metadata_json={"id": item_id, "type": normalized_type, "version": version},
+                    )
+                )
+                return self._library_item(row)
+
+    def update_library_item(
+        self,
+        *,
+        item_type: str,
+        item_id: str,
+        name: str | None = None,
+        support_tier: str | None = None,
+        description: str | None = None,
+        deprecated: bool | None = None,
+        tags: list[str] | None = None,
+        actor: str = "operator@local",
+    ) -> LibraryItem:
+        normalized_type = _normalize_library_type(item_type)
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPLibraryItem, item_id)
+                if row is None or row.type != normalized_type:
+                    raise LookupError("library item not found")
+                if name is not None and name.strip():
+                    row.name = name.strip()
+                if support_tier is not None:
+                    row.support_tier = support_tier
+                if deprecated is not None:
+                    row.deprecated = deprecated
+                current_description, current_tags = self._library_row_metadata(row)
+                next_description = (
+                    current_description if description is None else description.strip() or None
+                )
+                next_tags = (
+                    current_tags if tags is None else [tag.strip() for tag in tags if tag.strip()]
+                )
+                if row.versions_json:
+                    row.versions_json[-1]["description"] = next_description
+                    row.versions_json[-1]["tags"] = next_tags
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.item.update",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={"id": item_id, "type": normalized_type},
+                    )
+                )
+                return self._library_item(row)
+
+    def create_library_version(
+        self,
+        *,
+        item_type: str,
+        item_id: str,
+        version: str,
+        status: str,
+        sha256_value: str | None = None,
+        notes: str | None = None,
+        content: str | None = None,
+        language: str | None = None,
+        actor: str = "operator@local",
+    ) -> LibraryItem:
+        normalized_type = _normalize_library_type(item_type)
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPLibraryItem, item_id)
+                if row is None or row.type != normalized_type:
+                    raise LookupError("library item not found")
+                if any(entry.get("version") == version for entry in (row.versions_json or [])):
+                    raise ValueError("version already exists")
+                description, tags = self._library_row_metadata(row)
+                created_at = _now()
+                row.versions_json.append(
+                    {
+                        "id": f"{item_id}:{version}",
+                        "version": version,
+                        "createdAt": created_at,
+                        "status": status,
+                        "sha256": self._library_version_sha(
+                            content, sha256_value, item_id, version
+                        ),
+                        "notes": notes,
+                        "content": content,
+                        "language": (language or self._library_default_language(normalized_type)),
+                        "description": description,
+                        "tags": tags,
+                    }
+                )
+                row.latest_version = version
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.version.create",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=created_at,
+                        metadata_json={"id": item_id, "type": normalized_type, "version": version},
+                    )
+                )
+                return self._library_item(row)
+
+    def set_library_latest(
+        self,
+        *,
+        item_type: str,
+        item_id: str,
+        version: str,
+        actor: str = "operator@local",
+    ) -> LibraryItem:
+        normalized_type = _normalize_library_type(item_type)
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPLibraryItem, item_id)
+                if row is None or row.type != normalized_type:
+                    raise LookupError("library item not found")
+                if not any(entry.get("version") == version for entry in (row.versions_json or [])):
+                    raise ValueError("version not found")
+                row.latest_version = version
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.latest.set",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={"id": item_id, "type": normalized_type, "version": version},
+                    )
+                )
+                return self._library_item(row)
+
+    def delete_library_item(
+        self, *, item_type: str, item_id: str, actor: str = "operator@local"
+    ) -> None:
+        normalized_type = _normalize_library_type(item_type)
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPLibraryItem, item_id)
+                if row is None or row.type != normalized_type:
+                    raise LookupError("library item not found")
+                session.delete(row)
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.item.delete",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={"id": item_id, "type": normalized_type},
+                    )
+                )
 
     def revisions(self, channel: str | None) -> list[FeedRevision]:
         with self.db.session() as session:
@@ -2492,6 +2813,60 @@ class ControlPlaneState:
                 )
         return token, expires_at
 
+    def _node_onboarding_token_summary(
+        self, row: CPNodeOnboardingToken
+    ) -> NodeOnboardingTokenSummary:
+        metadata = dict(row.metadata_json or {})
+        now = datetime.now(tz=UTC)
+        used_at = row.used_at
+        is_expired = _parse_timestamp(row.expires_at) < now
+        is_revoked = (metadata.get("revoked") or "").strip().lower() == "true"
+        if is_revoked:
+            status = "revoked"
+        elif used_at:
+            status = "used"
+        elif is_expired:
+            status = "expired"
+        else:
+            status = "active"
+        try:
+            max_instances = max(1, int(metadata.get("max_instances", "1")))
+        except (TypeError, ValueError):
+            max_instances = 1
+        return NodeOnboardingTokenSummary(
+            id=row.id,
+            createdAt=row.created_at,
+            expiresAt=row.expires_at,
+            usedAt=used_at,
+            status=status,
+            region=(metadata.get("region") or "").strip() or "unknown",
+            maxInstances=max_instances,
+            labels=_parse_compact_labels((metadata.get("labels") or "").strip()),
+        )
+
+    def list_node_onboarding_tokens(self) -> list[NodeOnboardingTokenSummary]:
+        with self.db.session() as session:
+            rows = session.scalars(
+                select(CPNodeOnboardingToken).order_by(CPNodeOnboardingToken.created_at.desc())
+            ).all()
+        return [self._node_onboarding_token_summary(row) for row in rows]
+
+    def revoke_node_onboarding_token(self, token_id: str) -> NodeOnboardingTokenSummary:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPNodeOnboardingToken, token_id)
+                if row is None:
+                    raise LookupError("onboarding token not found")
+                metadata = dict(row.metadata_json or {})
+                if row.used_at is not None and (metadata.get("revoked") or "").lower() != "true":
+                    raise ValueError("onboarding token already used")
+                metadata["revoked"] = "true"
+                metadata["revoked_at"] = _now()
+                row.metadata_json = metadata
+                if row.used_at is None:
+                    row.used_at = _now()
+                return self._node_onboarding_token_summary(row)
+
     def register_node_with_onboarding_token(
         self, token: str, name: str, address: str, labels: dict[str, str]
     ) -> NodeDetail:
@@ -2505,12 +2880,14 @@ class ControlPlaneState:
                 ).first()
                 if row is None:
                     raise ValueError("invalid onboarding token")
+                metadata = dict(row.metadata_json or {})
+                if (metadata.get("revoked") or "").strip().lower() == "true":
+                    raise ValueError("onboarding token revoked")
                 if row.used_at is not None:
                     raise ValueError("onboarding token already used")
                 if _parse_timestamp(row.expires_at) < datetime.now(tz=UTC):
                     raise ValueError("onboarding token expired")
                 row.used_at = _now()
-                metadata = dict(row.metadata_json or {})
 
         region = (metadata.get("region") or "").strip()
         if not region:
@@ -2520,13 +2897,7 @@ class ControlPlaneState:
         except ValueError as exc:
             raise ValueError("onboarding token missing max_instances") from exc
 
-        token_labels: dict[str, str] = {}
-        raw_labels = (metadata.get("labels") or "").strip()
-        if raw_labels:
-            for part in raw_labels.split(","):
-                key, sep, value = part.partition("=")
-                if sep and key.strip():
-                    token_labels[key.strip()] = value.strip()
+        token_labels = _parse_compact_labels((metadata.get("labels") or "").strip())
         merged_labels = dict(token_labels)
         merged_labels.update(labels or {})
         merged_labels.setdefault("onboarded", "true")
@@ -2908,6 +3279,12 @@ class ControlPlaneState:
                 "base_domain": base_domain,
                 "tenant_url": tenant_url,
                 "dry_run": dry_run,
+                "readiness_policy": str(
+                    getattr(self.provisioning, "readiness_policy", "prod_strict")
+                ),
+                "readiness_envs": ",".join(
+                    tuple(getattr(self.provisioning, "readiness_envs", ("prod",)))
+                ),
             }
             with self.db.session() as session:
                 normalized_idempotency = (idempotency_key or "").strip() or None
@@ -3118,6 +3495,7 @@ class ControlPlaneState:
                     base_url=tenant_url,
                     dry_run=dry_run,
                     channel=channel,
+                    environment=environment,
                     profile=profile,
                     api_image_override=effective_api_override,
                     ui_image_override=effective_ui_override,

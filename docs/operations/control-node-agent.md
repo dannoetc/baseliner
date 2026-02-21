@@ -32,3 +32,14 @@ Provisioning supports optional DNS lifecycle hooks:
 - `CONTROL_DNS_RETRY_BACKOFF_SECONDS`
 
 When hooks are `none`, control-plane records DNS as externally managed and still emits DNS steps in provisioning logs for visibility.
+
+## Node onboarding token lifecycle
+
+Control-plane now supports token lifecycle visibility and revocation for safer node joins:
+
+- `POST /nodes/onboarding/tokens` issues one-time onboarding token + bootstrap script.
+- `GET /nodes/onboarding/tokens` lists issued tokens with status:
+  - `active`, `expired`, `used`, `revoked`
+- `POST /nodes/onboarding/tokens/{token_id}/revoke` revokes an unused/active token.
+
+The Nodes UI surfaces this directly in the onboarding modal so stale tokens can be cleaned up before host handoff.

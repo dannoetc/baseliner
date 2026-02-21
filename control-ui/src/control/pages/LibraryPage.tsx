@@ -1,164 +1,624 @@
 import {
-  Anchor,
+  Alert,
+  Badge,
   Button,
   Card,
+  Checkbox,
+  Grid,
   Group,
+  Modal,
+  ScrollArea,
   SegmentedControl,
-  SimpleGrid,
+  Select,
   Stack,
-  Switch,
   Table,
   Text,
   TextInput,
+  Textarea,
 } from '@mantine/core'
-import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useDisclosure } from '@mantine/hooks'
+import { notifications } from '@mantine/notifications'
+import { IconPlus, IconTrash } from '@tabler/icons-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { SupportTierBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
-import { controlApi } from '../lib/api'
+import { controlApi, type LibraryItem, type SupportTier } from '../lib/api'
+import { useRevisionDraft } from '../lib/draft'
+
+type LibraryTab = 'software' | 'scripts'
+
+function normalizeTab(raw: string | null): LibraryTab {
+  return raw === 'scripts' ? 'scripts' : 'software'
+}
+
+function validateScriptContent(content: string): string[] {
+  const warnings: string[] = []
+  const lower = content.toLowerCase()
+  const risky = [
+    'invoke-expression',
+    'downloadstring(',
+    'start-process',
+    'remove-item -recurse -force',
+    'set-executionpolicy bypass',
+  ]
+  for (const token of risky) {
+    if (lower.includes(token)) warnings.push(`Contains risky pattern: ${token}`)
+  }
+  if (content.length > 100000) warnings.push('Large script body (>100KB) may slow review/publish.')
+  return warnings
+}
 
 export default function LibraryPage() {
+  const queryClient = useQueryClient()
+  const { addItem } = useRevisionDraft()
   const [searchParams, setSearchParams] = useSearchParams()
-  const tab = (searchParams.get('tab') as 'software' | 'scripts') ?? 'software'
-  const [search, setSearch] = useState('')
-  const [supportTier, setSupportTier] = useState('')
-  const [showDeprecated, setShowDeprecated] = useState(false)
+  const tab = normalizeTab(searchParams.get('tab'))
+  const itemType = tab === 'software' ? 'software' : 'script'
 
-  const query = useQuery({
-    queryKey: ['control', 'library', tab],
-    queryFn: () => controlApi.getLibraryItems(tab === 'software' ? 'software' : 'script'),
+  const [search, setSearch] = useState('')
+  const [showDeprecated, setShowDeprecated] = useState(true)
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null)
+
+  const [createOpen, createModal] = useDisclosure(false)
+  const [versionOpen, versionModal] = useDisclosure(false)
+  const [deleteOpen, deleteModal] = useDisclosure(false)
+
+  const [formName, setFormName] = useState('')
+  const [formSupportTier, setFormSupportTier] = useState<SupportTier>('supported')
+  const [formDescription, setFormDescription] = useState('')
+  const [formTags, setFormTags] = useState('')
+  const [formDeprecated, setFormDeprecated] = useState(false)
+
+  const [createName, setCreateName] = useState('')
+  const [createSupportTier, setCreateSupportTier] = useState<SupportTier>('supported')
+  const [createDescription, setCreateDescription] = useState('')
+  const [createTags, setCreateTags] = useState('')
+  const [createVersion, setCreateVersion] = useState('1.0.0')
+  const [createStatus, setCreateStatus] = useState<'published' | 'draft' | 'deprecated'>('draft')
+  const [createNotes, setCreateNotes] = useState('')
+  const [createContent, setCreateContent] = useState('')
+
+  const [versionValue, setVersionValue] = useState('')
+  const [versionStatus, setVersionStatus] = useState<'published' | 'draft' | 'deprecated'>('draft')
+  const [versionNotes, setVersionNotes] = useState('')
+  const [versionContent, setVersionContent] = useState('')
+  const [setLatestValue, setSetLatestValue] = useState('')
+
+  const listQuery = useQuery({
+    queryKey: ['control', 'library', itemType],
+    queryFn: () => controlApi.getLibraryItems(itemType),
   })
 
-  const filtered = useMemo(() => {
-    if (!query.data) return []
-    return query.data.filter((item) => {
-      if (search && !item.name.toLowerCase().includes(search.toLowerCase())) return false
-      if (supportTier && item.supportTier !== supportTier) return false
-      if (!showDeprecated && item.deprecated) return false
-      return true
-    })
-  }, [query.data, search, supportTier, showDeprecated])
+  const items = listQuery.data ?? []
+  const filteredItems = useMemo(() => {
+    return items
+      .filter((item) => item.type === itemType)
+      .filter((item) => (showDeprecated ? true : !item.deprecated))
+      .filter((item) => {
+        if (!search.trim()) return true
+        const q = search.trim().toLowerCase()
+        return (
+          item.name.toLowerCase().includes(q) ||
+          item.id.toLowerCase().includes(q) ||
+          item.tags.some((tag) => tag.toLowerCase().includes(q))
+        )
+      })
+  }, [items, itemType, showDeprecated, search])
+
+  useEffect(() => {
+    if (!filteredItems.length) {
+      setSelectedItemId(null)
+      return
+    }
+    if (!selectedItemId || !filteredItems.some((item) => item.id === selectedItemId)) {
+      setSelectedItemId(filteredItems[0].id)
+    }
+  }, [filteredItems, selectedItemId])
+
+  const selectedItem: LibraryItem | null = useMemo(
+    () => filteredItems.find((item) => item.id === selectedItemId) ?? null,
+    [filteredItems, selectedItemId]
+  )
+
+  useEffect(() => {
+    if (!selectedItem) return
+    setFormName(selectedItem.name)
+    setFormSupportTier(selectedItem.supportTier)
+    setFormDescription(selectedItem.description ?? '')
+    setFormTags(selectedItem.tags.join(', '))
+    setFormDeprecated(selectedItem.deprecated)
+    setSetLatestValue(selectedItem.latestVersion)
+  }, [selectedItem?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const parsedFormTags = useMemo(
+    () =>
+      formTags
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    [formTags]
+  )
+
+  const parsedCreateTags = useMemo(
+    () =>
+      createTags
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    [createTags]
+  )
+
+  const scriptWarnings = useMemo(
+    () => (itemType === 'script' ? validateScriptContent(versionContent) : []),
+    [itemType, versionContent]
+  )
+
+  const refresh = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['control', 'library', itemType] })
+  }
+
+  const handleSaveMetadata = async () => {
+    if (!selectedItem) return
+    try {
+      await controlApi.updateLibraryItem(itemType, selectedItem.id, {
+        name: formName.trim(),
+        supportTier: formSupportTier,
+        description: formDescription.trim() || undefined,
+        deprecated: formDeprecated,
+        tags: parsedFormTags,
+      })
+      notifications.show({ title: 'Library item saved', message: selectedItem.id })
+      await refresh()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Save failed',
+        message: error instanceof Error ? error.message : 'Unable to save metadata.',
+      })
+    }
+  }
+
+  const handleCreateItem = async () => {
+    try {
+      const created = await controlApi.createLibraryItem(itemType, {
+        name: createName.trim(),
+        supportTier: createSupportTier,
+        description: createDescription.trim() || undefined,
+        tags: parsedCreateTags,
+        version: createVersion.trim(),
+        status: createStatus,
+        notes: createNotes.trim() || undefined,
+        content: itemType === 'script' ? createContent : undefined,
+        language: itemType === 'script' ? 'powershell' : 'generic',
+      })
+      setSelectedItemId(created.id)
+      createModal.close()
+      setCreateName('')
+      setCreateDescription('')
+      setCreateTags('')
+      setCreateVersion('1.0.0')
+      setCreateStatus('draft')
+      setCreateNotes('')
+      setCreateContent('')
+      notifications.show({ title: 'Library item created', message: created.id })
+      await refresh()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Create failed',
+        message: error instanceof Error ? error.message : 'Unable to create item.',
+      })
+    }
+  }
+
+  const handleCreateVersion = async () => {
+    if (!selectedItem) return
+    try {
+      await controlApi.createLibraryVersion(itemType, selectedItem.id, {
+        version: versionValue.trim(),
+        status: versionStatus,
+        notes: versionNotes.trim() || undefined,
+        content: itemType === 'script' ? versionContent : undefined,
+        language: itemType === 'script' ? 'powershell' : 'generic',
+      })
+      versionModal.close()
+      setVersionValue('')
+      setVersionStatus('draft')
+      setVersionNotes('')
+      setVersionContent('')
+      notifications.show({ title: 'Version created', message: `${selectedItem.id}@${versionValue}` })
+      await refresh()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Version create failed',
+        message: error instanceof Error ? error.message : 'Unable to create version.',
+      })
+    }
+  }
+
+  const handleSetLatest = async () => {
+    if (!selectedItem || !setLatestValue.trim()) return
+    try {
+      await controlApi.setLibraryLatest(itemType, selectedItem.id, setLatestValue.trim())
+      notifications.show({ title: 'Latest version updated', message: `${selectedItem.id} -> ${setLatestValue}` })
+      await refresh()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Set latest failed',
+        message: error instanceof Error ? error.message : 'Unable to set latest.',
+      })
+    }
+  }
+
+  const handleDelete = async () => {
+    if (!selectedItem) return
+    try {
+      await controlApi.deleteLibraryItem(itemType, selectedItem.id)
+      deleteModal.close()
+      notifications.show({ title: 'Library item deleted', message: selectedItem.id })
+      await refresh()
+    } catch (error) {
+      notifications.show({
+        color: 'red',
+        title: 'Delete failed',
+        message: error instanceof Error ? error.message : 'Unable to delete item.',
+      })
+    }
+  }
+
+  if (listQuery.isLoading) return <LoadingState message="Loading global library..." />
+  if (listQuery.isError) return <ErrorState message="Unable to load global library." />
 
   return (
     <Stack gap="md">
       <PageHeader
         title="Global library"
-        description="Read-only GLOBAL software and scripts shared across instances."
+        description="Manage global software and scripts used by feed revisions."
         rightSection={
-          <Button variant="light" onClick={() => void query.refetch()}>
-            Refresh
-          </Button>
+          <Group>
+            <Button variant="light" onClick={() => void refresh()}>
+              Refresh
+            </Button>
+            <Button leftSection={<IconPlus size={15} />} onClick={createModal.open}>
+              New {itemType}
+            </Button>
+          </Group>
         }
       />
 
-      {query.data ? (
-        <SummaryChips
-          items={[
-            { label: 'Total', value: query.data.length },
-            {
-              label: 'Supported',
-              value: query.data.filter((item) => item.supportTier === 'supported').length,
-            },
-            {
-              label: 'Community',
-              value: query.data.filter((item) => item.supportTier === 'community').length,
-            },
-            {
-              label: 'Local',
-              value: query.data.filter((item) => item.supportTier === 'local').length,
-            },
-            {
-              label: 'Deprecated',
-              value: query.data.filter((item) => item.deprecated).length,
-            },
-            {
-              label: 'Filtered',
-              value: filtered.length,
-            },
-          ]}
-        />
-      ) : null}
+      <SummaryChips
+        items={[
+          { label: 'Total', value: filteredItems.length },
+          { label: 'Active', value: filteredItems.filter((item) => !item.deprecated).length },
+          { label: 'Deprecated', value: filteredItems.filter((item) => item.deprecated).length },
+          { label: 'Draft latest', value: filteredItems.filter((item) => item.latestStatus === 'draft').length },
+          {
+            label: 'Published latest',
+            value: filteredItems.filter((item) => item.latestStatus === 'published').length,
+          },
+          { label: 'Scripts', value: items.filter((item) => item.type === 'script').length },
+        ]}
+      />
 
       <Card padding="md">
-        <Group justify="space-between" align="flex-end" wrap="wrap">
+        <Group justify="space-between" wrap="wrap">
           <SegmentedControl
-            size="xs"
             value={tab}
             onChange={(value) => setSearchParams({ tab: value })}
             data={[
-              { label: 'Software', value: 'software' },
-              { label: 'Scripts', value: 'scripts' },
+              { value: 'software', label: 'Software' },
+              { value: 'scripts', label: 'Scripts' },
             ]}
           />
-          <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+          <Group>
             <TextInput
-              label="Search"
-              placeholder="Search library"
+              placeholder="Search name/id/tag"
               value={search}
               onChange={(event) => setSearch(event.currentTarget.value)}
             />
-            <TextInput
-              label="Support tier"
-              placeholder="supported/community/local"
-              value={supportTier}
-              onChange={(event) => setSupportTier(event.currentTarget.value)}
-            />
-            <Switch
-              label="Include deprecated"
+            <Checkbox
+              label="Show deprecated"
               checked={showDeprecated}
               onChange={(event) => setShowDeprecated(event.currentTarget.checked)}
             />
-          </SimpleGrid>
+          </Group>
         </Group>
       </Card>
 
-      {query.isLoading && <LoadingState message="Loading library..." />}
-      {query.isError && <ErrorState message="Unable to load library." />}
-      {query.isSuccess && (
-        <Card padding="md">
-          {filtered.length === 0 ? (
-            <EmptyState message="No library items matched your filters." />
-          ) : (
-            <CompactTable>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Name</Table.Th>
-                  <Table.Th>Support tier</Table.Th>
-                  <Table.Th>Latest version</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {filtered.map((item) => (
-                  <Table.Tr key={item.id}>
-                    <Table.Td>
-                      <Anchor
-                        component={Link}
-                        to={tab === 'software' ? `/library/software/${item.id}` : `/library/scripts/${item.id}`}
+      <Grid gutter="md">
+        <Grid.Col span={{ base: 12, lg: 6 }}>
+          <Card withBorder padding="sm" style={{ minHeight: 680 }}>
+            {filteredItems.length === 0 ? (
+              <EmptyState message="No library items matched your filters." />
+            ) : (
+              <ScrollArea h={650}>
+                <CompactTable>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Tier</Table.Th>
+                      <Table.Th>Latest</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {filteredItems.map((item) => (
+                      <Table.Tr
+                        key={item.id}
+                        onClick={() => setSelectedItemId(item.id)}
+                        style={{
+                          cursor: 'pointer',
+                          background:
+                            selectedItemId === item.id ? 'var(--mantine-color-olive-0)' : undefined,
+                        }}
                       >
-                        {item.name}
-                      </Anchor>
-                    </Table.Td>
-                    <Table.Td>
-                      <SupportTierBadge tier={item.supportTier} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{item.latestVersion}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{item.deprecated ? 'Deprecated' : 'Active'}</Text>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </CompactTable>
-          )}
-        </Card>
-      )}
+                        <Table.Td>
+                          <Text fw={700}>{item.name}</Text>
+                          <Text size="xs" c="dimmed">
+                            {item.id}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <SupportTierBadge tier={item.supportTier} />
+                        </Table.Td>
+                        <Table.Td>{item.latestVersion}</Table.Td>
+                        <Table.Td>
+                          <Group gap={6}>
+                            <Badge size="xs">{item.latestStatus ?? 'unknown'}</Badge>
+                            {item.deprecated ? <Badge size="xs" color="red">deprecated</Badge> : null}
+                          </Group>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </CompactTable>
+              </ScrollArea>
+            )}
+          </Card>
+        </Grid.Col>
+
+        <Grid.Col span={{ base: 12, lg: 6 }}>
+          <Card withBorder padding="md" style={{ minHeight: 680 }}>
+            {!selectedItem ? (
+              <EmptyState message="Select an item to manage metadata, versions, and draft inclusion." />
+            ) : (
+              <Stack gap="sm">
+                <Group justify="space-between">
+                  <Text fw={700}>{selectedItem.name}</Text>
+                  <Group>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      onClick={() =>
+                        addItem(tab === 'software' ? 'software' : 'scripts', {
+                          id: selectedItem.id,
+                          name: selectedItem.name,
+                          version: selectedItem.latestVersion,
+                        })
+                      }
+                    >
+                      Add to revision draft
+                    </Button>
+                    <Button size="xs" variant="light" onClick={versionModal.open}>
+                      New version
+                    </Button>
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      leftSection={<IconTrash size={14} />}
+                      onClick={deleteModal.open}
+                    >
+                      Delete
+                    </Button>
+                  </Group>
+                </Group>
+
+                <TextInput label="Name" value={formName} onChange={(event) => setFormName(event.currentTarget.value)} />
+                <Select
+                  label="Support tier"
+                  data={['supported', 'community', 'local']}
+                  value={formSupportTier}
+                  onChange={(value) => setFormSupportTier((value as SupportTier | null) ?? 'supported')}
+                />
+                <Textarea
+                  label="Description"
+                  minRows={2}
+                  value={formDescription}
+                  onChange={(event) => setFormDescription(event.currentTarget.value)}
+                />
+                <TextInput
+                  label="Tags (comma-separated)"
+                  value={formTags}
+                  onChange={(event) => setFormTags(event.currentTarget.value)}
+                />
+                <Checkbox
+                  label="Deprecated"
+                  checked={formDeprecated}
+                  onChange={(event) => setFormDeprecated(event.currentTarget.checked)}
+                />
+                <Group justify="flex-end">
+                  <Button size="xs" onClick={handleSaveMetadata}>
+                    Save metadata
+                  </Button>
+                </Group>
+
+                <Group align="flex-end">
+                  <Select
+                    label="Set latest to version"
+                    value={setLatestValue}
+                    data={selectedItem.versions.map((entry) => entry.version)}
+                    onChange={(value) => setSetLatestValue(value ?? selectedItem.latestVersion)}
+                    style={{ flex: 1 }}
+                  />
+                  <Button size="xs" variant="light" onClick={handleSetLatest}>
+                    Set latest
+                  </Button>
+                </Group>
+
+                <Text fw={600} mt="sm">
+                  Versions
+                </Text>
+                <ScrollArea h={260}>
+                  <CompactTable>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Version</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Created</Table.Th>
+                        <Table.Th>SHA</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {selectedItem.versions.map((entry) => (
+                        <Table.Tr key={entry.id}>
+                          <Table.Td>{entry.version}</Table.Td>
+                          <Table.Td>{entry.status}</Table.Td>
+                          <Table.Td>{new Date(entry.createdAt).toLocaleString()}</Table.Td>
+                          <Table.Td>
+                            <Text size="xs" c="dimmed">
+                              {entry.sha256}
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </CompactTable>
+                </ScrollArea>
+              </Stack>
+            )}
+          </Card>
+        </Grid.Col>
+      </Grid>
+
+      <Modal opened={createOpen} onClose={createModal.close} title={`Create ${itemType}`} size="lg">
+        <Stack>
+          <TextInput label="Name" value={createName} onChange={(event) => setCreateName(event.currentTarget.value)} />
+          <Select
+            label="Support tier"
+            data={['supported', 'community', 'local']}
+            value={createSupportTier}
+            onChange={(value) => setCreateSupportTier((value as SupportTier | null) ?? 'supported')}
+          />
+          <TextInput
+            label="Initial version"
+            value={createVersion}
+            onChange={(event) => setCreateVersion(event.currentTarget.value)}
+          />
+          <Select
+            label="Initial status"
+            data={['draft', 'published', 'deprecated']}
+            value={createStatus}
+            onChange={(value) =>
+              setCreateStatus((value as 'published' | 'draft' | 'deprecated' | null) ?? 'draft')
+            }
+          />
+          <Textarea
+            label="Description"
+            minRows={2}
+            value={createDescription}
+            onChange={(event) => setCreateDescription(event.currentTarget.value)}
+          />
+          <TextInput
+            label="Tags (comma-separated)"
+            value={createTags}
+            onChange={(event) => setCreateTags(event.currentTarget.value)}
+          />
+          <Textarea
+            label="Version notes"
+            minRows={2}
+            value={createNotes}
+            onChange={(event) => setCreateNotes(event.currentTarget.value)}
+          />
+          {itemType === 'script' ? (
+            <Textarea
+              label="Script content"
+              minRows={10}
+              value={createContent}
+              onChange={(event) => setCreateContent(event.currentTarget.value)}
+            />
+          ) : null}
+          <Group justify="flex-end">
+            <Button variant="light" onClick={createModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleCreateItem} disabled={!createName.trim() || !createVersion.trim()}>
+              Create
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={versionOpen} onClose={versionModal.close} title="Create version" size="lg">
+        <Stack>
+          <TextInput
+            label="Version"
+            placeholder="1.2.0"
+            value={versionValue}
+            onChange={(event) => setVersionValue(event.currentTarget.value)}
+          />
+          <Select
+            label="Status"
+            data={['draft', 'published', 'deprecated']}
+            value={versionStatus}
+            onChange={(value) =>
+              setVersionStatus((value as 'published' | 'draft' | 'deprecated' | null) ?? 'draft')
+            }
+          />
+          <Textarea
+            label="Notes"
+            minRows={2}
+            value={versionNotes}
+            onChange={(event) => setVersionNotes(event.currentTarget.value)}
+          />
+          {itemType === 'script' ? (
+            <>
+              <Textarea
+                label="Script content"
+                minRows={12}
+                value={versionContent}
+                onChange={(event) => setVersionContent(event.currentTarget.value)}
+              />
+              {scriptWarnings.length > 0 ? (
+                <Alert color="orange" variant="light">
+                  {scriptWarnings.join(' ')}
+                </Alert>
+              ) : null}
+            </>
+          ) : null}
+          <Group justify="flex-end">
+            <Button variant="light" onClick={versionModal.close}>
+              Cancel
+            </Button>
+            <Button onClick={handleCreateVersion} disabled={!versionValue.trim()}>
+              Create version
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
+      <Modal opened={deleteOpen} onClose={deleteModal.close} title="Delete library item">
+        <Stack>
+          <Text size="sm" c="dimmed">
+            Delete <strong>{selectedItem?.name}</strong>? This removes all versions from the global library.
+          </Text>
+          <Group justify="flex-end">
+            <Button variant="light" onClick={deleteModal.close}>
+              Cancel
+            </Button>
+            <Button color="red" onClick={handleDelete}>
+              Delete
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   )
 }

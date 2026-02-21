@@ -109,6 +109,9 @@ export type LibraryVersion = {
   createdAt: string
   status: 'published' | 'draft' | 'deprecated'
   sha256: string
+  notes?: string | null
+  content?: string | null
+  language?: string | null
 }
 
 export type LibraryItem = {
@@ -119,6 +122,41 @@ export type LibraryItem = {
   deprecated: boolean
   latestVersion: string
   versions: LibraryVersion[]
+  description?: string | null
+  tags: string[]
+  latestStatus?: 'published' | 'draft' | 'deprecated' | null
+  latestSha256?: string | null
+}
+
+export type CreateLibraryItemPayload = {
+  name: string
+  supportTier: SupportTier
+  description?: string
+  deprecated?: boolean
+  tags?: string[]
+  version: string
+  status: 'published' | 'draft' | 'deprecated'
+  sha256?: string
+  notes?: string
+  content?: string
+  language?: string
+}
+
+export type UpdateLibraryItemPayload = {
+  name?: string
+  supportTier?: SupportTier
+  description?: string
+  deprecated?: boolean
+  tags?: string[]
+}
+
+export type CreateLibraryVersionPayload = {
+  version: string
+  status: 'published' | 'draft' | 'deprecated'
+  sha256?: string
+  notes?: string
+  content?: string
+  language?: string
 }
 
 export type FeedRevision = {
@@ -224,6 +262,17 @@ export type NodeOnboardingTokenResponse = {
   bootstrapScript: string
 }
 
+export type NodeOnboardingTokenSummary = {
+  id: string
+  createdAt: string
+  expiresAt: string
+  usedAt?: string | null
+  status: 'active' | 'used' | 'expired' | 'revoked'
+  region: string
+  maxInstances: number
+  labels: Record<string, string>
+}
+
 export type InstancePlacement = {
   instanceId: string
   nodeId: string
@@ -247,6 +296,10 @@ export type ProvisioningJob = {
   cancelRequested?: boolean
   logs: string[]
   error?: string | null
+  dnsStatus?: 'ok' | 'error' | 'skipped' | null
+  readinessStatus?: 'ok' | 'error' | 'skipped' | null
+  readinessPolicy?: string | null
+  verificationSummary?: string | null
 }
 
 export type ProvisioningJobStep = {
@@ -433,6 +486,10 @@ const mockLibraryItems: LibraryItem[] = [
     supportTier: 'supported',
     deprecated: false,
     latestVersion: '1.2.0',
+    description: 'Core Baseliner endpoint agent package.',
+    tags: ['agent', 'baseline'],
+    latestStatus: 'published',
+    latestSha256: 'f19f...92c1',
     versions: mockLibraryVersions,
   },
   {
@@ -442,6 +499,10 @@ const mockLibraryItems: LibraryItem[] = [
     supportTier: 'community',
     deprecated: false,
     latestVersion: '2.8.1',
+    description: 'Community-maintained endpoint telemetry sensor.',
+    tags: ['sensor', 'community'],
+    latestStatus: 'published',
+    latestSha256: 'f19f...92c1',
     versions: mockLibraryVersions,
   },
   {
@@ -451,6 +512,10 @@ const mockLibraryItems: LibraryItem[] = [
     supportTier: 'supported',
     deprecated: false,
     latestVersion: '3.4.0',
+    description: 'Collects disk health and storage pressure diagnostics.',
+    tags: ['storage', 'ops'],
+    latestStatus: 'published',
+    latestSha256: 'f19f...92c1',
     versions: mockLibraryVersions,
   },
   {
@@ -460,6 +525,10 @@ const mockLibraryItems: LibraryItem[] = [
     supportTier: 'local',
     deprecated: true,
     latestVersion: '2.0.0',
+    description: 'Legacy baseline audit script retained for compatibility.',
+    tags: ['legacy', 'audit'],
+    latestStatus: 'deprecated',
+    latestSha256: 'f19f...92c1',
     versions: mockLibraryVersions,
   },
 ]
@@ -1050,6 +1119,135 @@ export const controlApi = {
     return requestJson(`/library/${type}/${itemId}`)
   },
 
+  async createLibraryItem(
+    type: 'software' | 'script',
+    payload: CreateLibraryItemPayload
+  ): Promise<LibraryItem> {
+    if (!CONTROL_API_ENABLED) {
+      const item: LibraryItem = {
+        id: `${type}-${Math.random().toString(16).slice(2, 10)}`,
+        name: payload.name,
+        type,
+        supportTier: payload.supportTier,
+        deprecated: Boolean(payload.deprecated),
+        latestVersion: payload.version,
+        description: payload.description ?? null,
+        tags: payload.tags ?? [],
+        latestStatus: payload.status,
+        latestSha256: payload.sha256 ?? null,
+        versions: [
+          {
+            id: `${type}:${payload.version}`,
+            version: payload.version,
+            createdAt: new Date().toISOString(),
+            status: payload.status,
+            sha256: payload.sha256 ?? `mock-${Math.random().toString(16).slice(2, 14)}`,
+            notes: payload.notes ?? null,
+            content: payload.content ?? null,
+            language: payload.language ?? (type === 'script' ? 'powershell' : 'generic'),
+          },
+        ],
+      }
+      mockLibraryItems.unshift(item)
+      return item
+    }
+    return requestJson(`/library/${type}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async updateLibraryItem(
+    type: 'software' | 'script',
+    itemId: string,
+    payload: UpdateLibraryItemPayload
+  ): Promise<LibraryItem> {
+    if (!CONTROL_API_ENABLED) {
+      const idx = mockLibraryItems.findIndex((item) => item.id === itemId && item.type === type)
+      if (idx < 0) throw new Error('Item not found')
+      const current = mockLibraryItems[idx]
+      mockLibraryItems[idx] = {
+        ...current,
+        ...payload,
+        tags: payload.tags ?? current.tags,
+      }
+      return mockLibraryItems[idx]
+    }
+    return requestJson(`/library/${type}/${itemId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async createLibraryVersion(
+    type: 'software' | 'script',
+    itemId: string,
+    payload: CreateLibraryVersionPayload
+  ): Promise<LibraryItem> {
+    if (!CONTROL_API_ENABLED) {
+      const idx = mockLibraryItems.findIndex((item) => item.id === itemId && item.type === type)
+      if (idx < 0) throw new Error('Item not found')
+      const version: LibraryVersion = {
+        id: `${itemId}:${payload.version}`,
+        version: payload.version,
+        createdAt: new Date().toISOString(),
+        status: payload.status,
+        sha256: payload.sha256 ?? `mock-${Math.random().toString(16).slice(2, 14)}`,
+        notes: payload.notes ?? null,
+        content: payload.content ?? null,
+        language: payload.language ?? (type === 'script' ? 'powershell' : 'generic'),
+      }
+      const current = mockLibraryItems[idx]
+      mockLibraryItems[idx] = {
+        ...current,
+        latestVersion: payload.version,
+        latestStatus: payload.status,
+        latestSha256: version.sha256,
+        versions: [...current.versions, version],
+      }
+      return mockLibraryItems[idx]
+    }
+    return requestJson(`/library/${type}/${itemId}/versions`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async setLibraryLatest(
+    type: 'software' | 'script',
+    itemId: string,
+    version: string
+  ): Promise<LibraryItem> {
+    if (!CONTROL_API_ENABLED) {
+      const idx = mockLibraryItems.findIndex((item) => item.id === itemId && item.type === type)
+      if (idx < 0) throw new Error('Item not found')
+      const match = mockLibraryItems[idx].versions.find((entry) => entry.version === version)
+      if (!match) throw new Error('Version not found')
+      mockLibraryItems[idx] = {
+        ...mockLibraryItems[idx],
+        latestVersion: version,
+        latestStatus: match.status,
+        latestSha256: match.sha256,
+      }
+      return mockLibraryItems[idx]
+    }
+    return requestJson(`/library/${type}/${itemId}/set-latest`, {
+      method: 'POST',
+      body: JSON.stringify({ version }),
+    })
+  },
+
+  async deleteLibraryItem(type: 'software' | 'script', itemId: string): Promise<void> {
+    if (!CONTROL_API_ENABLED) {
+      const idx = mockLibraryItems.findIndex((item) => item.id === itemId && item.type === type)
+      if (idx >= 0) mockLibraryItems.splice(idx, 1)
+      return
+    }
+    await requestJson(`/library/${type}/${itemId}`, {
+      method: 'DELETE',
+    })
+  },
+
   async getNodes(): Promise<NodeSummary[]> {
     if (!CONTROL_API_ENABLED) return mockNodes
     return requestJson('/nodes')
@@ -1106,6 +1304,29 @@ export const controlApi = {
     return requestJson('/nodes/onboarding/tokens', {
       method: 'POST',
       body: JSON.stringify(payload),
+    })
+  },
+
+  async getNodeOnboardingTokens(): Promise<NodeOnboardingTokenSummary[]> {
+    if (!CONTROL_API_ENABLED) return []
+    return requestJson('/nodes/onboarding/tokens')
+  },
+
+  async revokeNodeOnboardingToken(tokenId: string): Promise<NodeOnboardingTokenSummary> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        id: tokenId,
+        createdAt: new Date().toISOString(),
+        expiresAt: new Date().toISOString(),
+        usedAt: new Date().toISOString(),
+        status: 'revoked',
+        region: 'us-west-sea',
+        maxInstances: 50,
+        labels: {},
+      }
+    }
+    return requestJson(`/nodes/onboarding/tokens/${tokenId}/revoke`, {
+      method: 'POST',
     })
   },
 
@@ -1229,6 +1450,12 @@ export const controlApi = {
         idempotencyKey: payload.idempotencyKey?.trim() || null,
         cancelRequested: false,
         logs: ['mock provisioning complete'],
+        dnsStatus: payload.dryRun ? 'skipped' : 'ok',
+        readinessStatus: payload.dryRun ? 'skipped' : 'ok',
+        readinessPolicy: 'prod_strict',
+        verificationSummary: payload.dryRun
+          ? 'dry-run skips readiness verification'
+          : 'readiness checks satisfied for provisioning completion',
       }
       mockProvisioningJobs.unshift(job)
       mockProvisioningJobSteps[job.id] = [

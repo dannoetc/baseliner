@@ -117,6 +117,9 @@ class LibraryVersion(BaseModel):
     createdAt: str
     status: Literal["published", "draft", "deprecated"]
     sha256: str
+    notes: str | None = None
+    content: str | None = None
+    language: str | None = None
 
 
 class LibraryItem(BaseModel):
@@ -127,6 +130,45 @@ class LibraryItem(BaseModel):
     deprecated: bool
     latestVersion: str
     versions: list[LibraryVersion]
+    description: str | None = None
+    tags: list[str] = Field(default_factory=list)
+    latestStatus: Literal["published", "draft", "deprecated"] | None = None
+    latestSha256: str | None = None
+
+
+class CreateLibraryItemPayload(BaseModel):
+    name: str = Field(min_length=2, max_length=256)
+    supportTier: SupportTier = "supported"
+    description: str | None = Field(default=None, max_length=2048)
+    deprecated: bool = False
+    tags: list[str] = Field(default_factory=list, max_length=32)
+    version: str = Field(min_length=1, max_length=128)
+    status: Literal["published", "draft", "deprecated"] = "published"
+    sha256: str | None = Field(default=None, min_length=8, max_length=256)
+    notes: str | None = Field(default=None, max_length=2048)
+    content: str | None = Field(default=None, max_length=200000)
+    language: str | None = Field(default=None, max_length=64)
+
+
+class UpdateLibraryItemPayload(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=256)
+    supportTier: SupportTier | None = None
+    description: str | None = Field(default=None, max_length=2048)
+    deprecated: bool | None = None
+    tags: list[str] | None = Field(default=None, max_length=32)
+
+
+class CreateLibraryVersionPayload(BaseModel):
+    version: str = Field(min_length=1, max_length=128)
+    status: Literal["published", "draft", "deprecated"] = "draft"
+    sha256: str | None = Field(default=None, min_length=8, max_length=256)
+    notes: str | None = Field(default=None, max_length=2048)
+    content: str | None = Field(default=None, max_length=200000)
+    language: str | None = Field(default=None, max_length=64)
+
+
+class SetLibraryLatestPayload(BaseModel):
+    version: str = Field(min_length=1, max_length=128)
 
 
 class FeedRevision(BaseModel):
@@ -357,11 +399,28 @@ class CreateNodeOnboardingTokenPayload(BaseModel):
     k3sToken: str | None = Field(default=None, min_length=8, max_length=512)
     k3sNodeName: str | None = Field(default=None, min_length=2, max_length=128)
 
+    @model_validator(mode="after")
+    def validate_k3s_join(self) -> "CreateNodeOnboardingTokenPayload":
+        if bool(self.k3sUrl) != bool(self.k3sToken):
+            raise ValueError("k3sUrl and k3sToken must be provided together")
+        return self
+
 
 class NodeOnboardingTokenResponse(BaseModel):
     token: str
     expiresAt: str
     bootstrapScript: str
+
+
+class NodeOnboardingTokenSummary(BaseModel):
+    id: str
+    createdAt: str
+    expiresAt: str
+    usedAt: str | None = None
+    status: Literal["active", "used", "expired", "revoked"]
+    region: str
+    maxInstances: int
+    labels: dict[str, str] = Field(default_factory=dict)
 
 
 class RegisterNodeOnboardingPayload(BaseModel):
@@ -449,6 +508,10 @@ class ProvisioningJob(BaseModel):
     cancelRequested: bool = False
     logs: list[str] = Field(default_factory=list)
     error: str | None = None
+    dnsStatus: Literal["ok", "error", "skipped"] | None = None
+    readinessStatus: Literal["ok", "error", "skipped"] | None = None
+    readinessPolicy: str | None = None
+    verificationSummary: str | None = None
 
 
 class PaginatedProvisioningJobs(BaseModel):

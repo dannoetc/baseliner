@@ -41,7 +41,7 @@ class CPLibraryItem(Base):
     support_tier: Mapped[str] = mapped_column(String(32), nullable=False)
     deprecated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     latest_version: Mapped[str] = mapped_column(String(64), nullable=False)
-    versions_json: Mapped[list[dict[str, str]]] = mapped_column(JSON, nullable=False)
+    versions_json: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
 
 
 class CPFeedRevision(Base):
