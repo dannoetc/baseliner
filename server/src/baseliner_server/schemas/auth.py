@@ -36,7 +36,8 @@ class AdminPrincipalOut(BaseModel):
     effective_tenant_id: str
     requested_tenant_id: str | None = None
     tenant_mismatch: bool = False
-    admin_key: AdminKeySummary
+    admin_key: AdminKeySummary | None = None
+    oidc_admin: dict[str, str | None] | None = None
 
 
 class ServiceKeyPrincipalOut(BaseModel):

@@ -8,14 +8,19 @@ export interface AdminWhoAmI {
   effective_tenant_id: string;
   requested_tenant_id?: string | null;
   tenant_mismatch?: boolean;
-  admin_key: {
+  admin_key?: {
     id: string;
     tenant_id: string;
     scope: AdminScope;
     created_at: string;
     revoked_at?: string | null;
     note?: string | null;
-  };
+  } | null;
+  oidc_admin?: {
+    user_id: string;
+    email?: string | null;
+    display_name?: string | null;
+  } | null;
 }
 
 export interface TenantSummary {

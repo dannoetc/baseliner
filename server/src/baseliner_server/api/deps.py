@@ -323,7 +323,8 @@ def _build_user_principal_from_session(
     db: Session,
     *,
     session_token: str,
-) -> UserPrincipal:
+    x_tenant_id: Optional[str] = None,
+) -> UserPrincipal | AdminPrincipal:
     try:
         payload = decode_session(session_token, secret=settings.session_secret_key)
     except SessionTokenError as exc:
@@ -331,6 +332,7 @@ def _build_user_principal_from_session(
 
     user_id_raw = payload.get("sub")
     tenant_id_raw = payload.get("tenant_id")
+    is_superadmin = bool(payload.get("is_superadmin", False))
     if not user_id_raw:
         raise HTTPException(status_code=401, detail="Invalid session subject")
 
@@ -342,6 +344,33 @@ def _build_user_principal_from_session(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status_code=401, detail="Unknown session user")
+
+    if is_superadmin:
+        effective_tenant_id = DEFAULT_TENANT_ID
+        if x_tenant_id:
+            try:
+                effective_tenant_id = uuid.UUID(str(x_tenant_id))
+            except Exception as exc:
+                raise HTTPException(status_code=400, detail=f"Invalid X-Tenant-ID: {exc}") from exc
+
+        tenant = _get_tenant(db, effective_tenant_id)
+        _enforce_tenant_active(tenant, admin_scope="superadmin")
+        request.state.tenant_context = TenantContext(id=effective_tenant_id, admin_scope="superadmin")
+        request.state.principal_type = "admin"
+        request.state.user_id = str(user.id)
+        request.state.requested_tenant_id = str(x_tenant_id) if x_tenant_id else None
+        request.state.effective_tenant_id = str(effective_tenant_id)
+        request.state.tenant_mismatch = False
+
+        return AdminPrincipal(
+            admin_key=None,
+            requested_tenant_id=str(x_tenant_id) if x_tenant_id else None,
+            effective_tenant_id=str(effective_tenant_id),
+            tenant_mismatch=False,
+            user_id=user.id,
+            user_email=user.email,
+            user_display_name=user.display_name,
+        )
 
     memberships = list_memberships(db, user.id)
     selected_tenant_id = None
@@ -700,22 +729,6 @@ def get_admin_key(
     return admin_key
 
 
-def require_admin(request: Request, admin_key: AdminKey = Depends(get_admin_key)) -> AdminPrincipal:
-    return _build_admin_principal(request, admin_key)
-
-
-def get_admin_tenant_context(
-    request: Request, _admin_key: AdminKey = Depends(get_admin_key)
-) -> TenantContext:
-    """Resolve tenant context after admin key auth.
-
-    Ensures the tenant context uses the effective tenant from admin key validation,
-    even if other dependencies would otherwise read X-Tenant-ID first.
-    """
-
-    return get_tenant_context(request)
-
-
 def get_principal(
     request: Request,
     db: Session = Depends(get_db),
@@ -757,7 +770,9 @@ def get_principal(
         )
 
     if baseliner_session:
-        return _build_user_principal_from_session(request, db, session_token=baseliner_session)
+        return _build_user_principal_from_session(
+            request, db, session_token=baseliner_session, x_tenant_id=x_tenant_id
+        )
 
     try:
         if x_admin_key == settings.baseliner_admin_key:
@@ -787,6 +802,24 @@ def get_principal(
     return _build_admin_principal(request, fallback_key)
 
 
+def require_admin(
+    principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+) -> AdminPrincipal:
+    if not isinstance(principal, AdminPrincipal):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin authentication required",
+        )
+    return principal
+
+
+def get_admin_tenant_context(
+    request: Request, _principal: AdminPrincipal = Depends(require_admin)
+) -> TenantContext:
+    """Resolve tenant context after admin auth."""
+    return get_tenant_context(request)
+
+
 def require_admin_scope(required: AdminScope):
     """Require at least the given admin scope.
 
@@ -799,15 +832,31 @@ def require_admin_scope(required: AdminScope):
         AdminScope.tenant_admin: {AdminScope.tenant_admin, AdminScope.superadmin},
     }
 
-    def _dep(admin_key: AdminKey = Depends(get_admin_key)) -> AdminKey:
-        scope_val = getattr(admin_key, "scope", AdminScope.tenant_admin)
-        scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
+    def _dep(
+        request: Request,
+        principal: AdminPrincipal | UserPrincipal | ServiceKeyPrincipal = Depends(get_principal),
+    ) -> AdminKey | None:
+        if not isinstance(principal, AdminPrincipal):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Admin authentication required",
+            )
+
+        if principal.admin_key is not None:
+            scope_val = getattr(principal.admin_key, "scope", AdminScope.tenant_admin)
+            scope = scope_val if isinstance(scope_val, AdminScope) else AdminScope(str(scope_val))
+        else:
+            # OIDC-authenticated admin principal.
+            tenant_ctx = getattr(request.state, "tenant_context", None)
+            admin_scope = getattr(tenant_ctx, "admin_scope", "tenant_admin")
+            scope = AdminScope.superadmin if admin_scope == "superadmin" else AdminScope.tenant_admin
+
         if scope not in allowed.get(required, {required}):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient admin scope",
             )
-        return admin_key
+        return principal.admin_key
 
     return _dep
 

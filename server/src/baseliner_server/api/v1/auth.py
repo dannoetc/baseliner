@@ -33,20 +33,31 @@ _SESSION_COOKIE = "baseliner_session"
 def whoami(principal=Depends(get_principal)) -> WhoAmIResponse:
     if isinstance(principal, AdminPrincipal):
         admin_key = principal.admin_key
+        admin_key_out = None
+        if admin_key is not None:
+            admin_key_out = {
+                "id": str(admin_key.id),
+                "tenant_id": str(admin_key.tenant_id),
+                "scope": admin_key.scope,
+                "created_at": admin_key.created_at,
+                "revoked_at": admin_key.revoked_at,
+                "note": admin_key.note,
+            }
+        oidc_admin_out = None
+        if principal.user_id is not None and admin_key is None:
+            oidc_admin_out = {
+                "user_id": str(principal.user_id),
+                "email": principal.user_email,
+                "display_name": principal.user_display_name,
+            }
         return WhoAmIResponse(
             principal_type="admin",
             admin=AdminPrincipalOut(
                 effective_tenant_id=principal.effective_tenant_id,
                 requested_tenant_id=principal.requested_tenant_id,
                 tenant_mismatch=principal.tenant_mismatch,
-                admin_key={
-                    "id": str(admin_key.id),
-                    "tenant_id": str(admin_key.tenant_id),
-                    "scope": admin_key.scope,
-                    "created_at": admin_key.created_at,
-                    "revoked_at": admin_key.revoked_at,
-                    "note": admin_key.note,
-                },
+                admin_key=admin_key_out,
+                oidc_admin=oidc_admin_out,
             ),
         )
 

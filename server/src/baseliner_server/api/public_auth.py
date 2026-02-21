@@ -81,6 +81,13 @@ def _normalize_groups(value: str | list[str] | None) -> list[str]:
     return []
 
 
+def _is_oidc_superadmin(groups: list[str]) -> bool:
+    groups_cfg = [g.strip() for g in (settings.oidc_superadmin_groups or "").split(",") if g.strip()]
+    if groups_cfg:
+        return bool(set(groups_cfg) & set(groups))
+    return False
+
+
 def _resolve_membership_role(
     groups: list[str], role_mappings: dict[str, str]
 ) -> tuple[MembershipRole, bool]:
@@ -329,6 +336,7 @@ def oidc_callback(
         {
             "sub": str(user.id),
             "tenant_id": str(tenant_uuid),
+            "is_superadmin": _is_oidc_superadmin(groups),
         },
         ttl_seconds=settings.oidc_session_ttl_seconds,
         secret=settings.session_secret_key,

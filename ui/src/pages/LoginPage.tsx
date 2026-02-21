@@ -6,6 +6,8 @@ import { clearSession, saveSession } from '../lib/auth'
 import { apiBaseUrl, STORAGE_KEYS } from '../lib/config'
 import { looksLikeAdminKey } from '../lib/authUtils'
 
+const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001'
+
 export default function LoginPage() {
   const nav = useNavigate()
   const [identifier, setIdentifier] = useState<string>('')
@@ -33,6 +35,15 @@ export default function LoginPage() {
     const url = new URL(joinApiUrl(apiUrl, loginUrl || '/auth/login'), window.location.origin)
     url.searchParams.set('tenant_id', tenantId)
     url.searchParams.set('login_hint', loginHint)
+    url.searchParams.set('next', '/dashboard')
+    window.location.assign(url.toString())
+  }
+
+  const startDefaultOidcRedirect = () => {
+    const apiUrl = baseUrl.replace(/\/$/, '')
+    saveSession({ apiBaseUrl: apiUrl, tenantId: DEFAULT_TENANT_ID, authMode: 'oidc' })
+    const url = new URL(joinApiUrl(apiUrl, '/auth/login'), window.location.origin)
+    url.searchParams.set('tenant_id', DEFAULT_TENANT_ID)
     url.searchParams.set('next', '/dashboard')
     window.location.assign(url.toString())
   }
@@ -107,23 +118,31 @@ export default function LoginPage() {
               Baseliner
             </Title>
             <Text fz={13} c="dimmed" mt={6}>
-              Enter your admin key or email to continue.
+              Sign in with Microsoft to continue.
             </Text>
           </div>
 
+          <Button color="olive" radius="md" disabled={busy} onClick={startDefaultOidcRedirect}>
+            Sign in with Microsoft
+          </Button>
+
+          <Text fz={12} c="dimmed" mt={2}>
+            Or use an admin key (break-glass)
+          </Text>
+
           <TextInput
-            label="Admin key or email"
+            label="Admin key"
             value={identifier}
             onChange={(e) => {
               setIdentifier(e.currentTarget.value)
               if (status) setStatus('')
               if (tenantChoices.length) setTenantChoices([])
             }}
-            placeholder="sk_... or user@example.com"
+            placeholder="sk_..."
           />
 
-          <Button color="olive" radius="md" disabled={busy || !identifier.trim()} onClick={handleContinue}>
-            {busy ? 'Working…' : 'Continue'}
+          <Button color="gray" variant="light" radius="md" disabled={busy || !identifier.trim()} onClick={handleContinue}>
+            {busy ? 'Working…' : 'Continue with admin key'}
           </Button>
 
           {tenantChoices.length ? (

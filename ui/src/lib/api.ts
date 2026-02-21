@@ -583,10 +583,20 @@ export const api = {
     isOidcSession()
       ? apiFetch<{ memberships?: { tenant_id: string; tenant_name?: string | null }[] }>(
           '/api/v1/auth/tenants'
-        )
+        ).catch((err: ApiError) => {
+          if (err?.status !== 403 && err?.status !== 404) throw err
+          return apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
+            '/api/v1/admin/tenants'
+          )
+        })
       : apiFetch<{ items?: TenantSummary[]; tenants?: TenantSummary[]; total?: number }>(
           '/api/v1/admin/tenants'
         ),
+  createTenant: (name: string) =>
+    apiFetch<any>('/api/v1/admin/tenants', {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
   listDevices: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/devices${buildQueryString(params)}`)
   },

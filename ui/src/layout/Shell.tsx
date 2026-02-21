@@ -30,6 +30,7 @@ import {
   IconLayoutDashboard,
   IconListDetails,
   IconMenu2,
+  IconPlus,
   IconSearch,
   IconSettings,
 } from '@tabler/icons-react'
@@ -206,6 +207,7 @@ export default function Shell() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
+  const [creatingTenant, setCreatingTenant] = useState(false)
   const reqIdRef = useRef(0);
   const navBg = makeNavBackground(-HEADER_H)
   const NAV_W = 260;
@@ -278,6 +280,8 @@ export default function Shell() {
 
   const userProfile = useMemo(() => {
     const name =
+      whoami?.admin?.oidc_admin?.display_name ||
+      whoami?.admin?.oidc_admin?.email ||
       whoami?.user?.display_name ||
       whoami?.user?.name ||
       whoami?.user?.email ||
@@ -297,8 +301,15 @@ export default function Shell() {
     return { name, email, initials: initials || 'A' }
   }, [whoami])
 
+  const isSuperadmin = useMemo(() => {
+    if (whoami?.principal_type !== 'admin') return false
+    const scope = whoami?.admin?.admin_key?.scope || whoami?.admin_key?.scope
+    if (scope === 'superadmin') return true
+    return Boolean(whoami?.admin?.oidc_admin || whoami?.oidc_admin)
+  }, [whoami])
+
   const selectedTenantId = isOidc
-    ? whoami?.user?.selected_tenant_id || session?.tenantId
+    ? whoami?.user?.selected_tenant_id || whoami?.admin?.effective_tenant_id || session?.tenantId
     : whoami?.tenant?.id || whoami?.tenant_id || session?.tenantId
   const selectedTenantName = selectedTenantId
     ? whoami?.tenant?.name ||
@@ -429,6 +440,35 @@ export default function Shell() {
     }
     saveSession({ ...activeSession, tenantId })
     window.location.reload()
+  }
+
+  const handleCreateTenant = async () => {
+    if (creatingTenant) return
+    const name = window.prompt('New tenant name')
+    const tenantName = String(name || '').trim()
+    if (!tenantName) return
+
+    setCreatingTenant(true)
+    try {
+      await api.createTenant(tenantName)
+      const data = await api.listTenants()
+      let items: TenantSummary[] = []
+      if ('items' in data || 'tenants' in data) {
+        items = normalizeTenants((data as any)?.items ?? (data as any)?.tenants ?? [])
+      } else if ('memberships' in data && Array.isArray((data as any).memberships)) {
+        items = normalizeTenants(
+          (data as any).memberships.map((membership: any) => ({
+            id: membership.tenant_id,
+            name: membership.tenant_name,
+          }))
+        )
+      }
+      setTenants(items)
+    } catch (err) {
+      console.error('Failed to create tenant', err)
+    } finally {
+      setCreatingTenant(false)
+    }
   }
 
   const handleSearchSelect = (result: SearchResult) => {
@@ -595,6 +635,18 @@ export default function Shell() {
                       {tenant.name}
                     </Menu.Item>
                   ))
+                )}
+                {isSuperadmin && (
+                  <>
+                    <Menu.Divider />
+                    <Menu.Item
+                      leftSection={<IconPlus size={14} />}
+                      disabled={creatingTenant}
+                      onClick={handleCreateTenant}
+                    >
+                      {creatingTenant ? 'Creating…' : 'Create tenant'}
+                    </Menu.Item>
+                  </>
                 )}
               </Menu.Dropdown>
             </Menu>

@@ -20,16 +20,17 @@ export default function AdminDashboardPage() {
   const whoamiQ = useQuery({
     queryKey: ["admin", "whoami"],
     queryFn: adminApi.adminWhoami,
-    enabled: !!session?.adminKey,
+    enabled: !!session,
     staleTime: 30_000,
   });
 
-  const isSuperadmin = (whoamiQ.data?.admin_key?.scope ?? "") === "superadmin";
+  const isSuperadmin =
+    (whoamiQ.data?.admin_key?.scope ?? "") === "superadmin" || !!whoamiQ.data?.oidc_admin;
 
   const tenantsQ = useQuery({
     queryKey: ["admin", "tenants"],
     queryFn: adminApi.listTenants,
-    enabled: !!session?.adminKey && isSuperadmin,
+    enabled: !!session && isSuperadmin,
     staleTime: 15_000,
   });
 
@@ -63,12 +64,11 @@ export default function AdminDashboardPage() {
     [manageTenantId, tenantsQ.data]
   );
 
-  if (!session?.adminKey) {
+  if (!session) {
     return (
       <Box p="lg">
-        <Alert title="Admin key required" color="red">
-          This page requires an admin key. Set it in your session (whatever your app’s existing admin login flow is), then
-          reload.
+        <Alert title="Login required" color="red">
+          Please sign in first.
         </Alert>
       </Box>
     );
@@ -110,7 +110,7 @@ export default function AdminDashboardPage() {
     <Box p="lg">
       <Stack gap="md">
         <AdminHeader
-          adminKeyId={whoamiQ.data?.admin_key?.id}
+          adminKeyId={whoamiQ.data?.admin_key?.id ?? whoamiQ.data?.oidc_admin?.user_id}
           tenantOptions={tenantOptions}
           selectedTenantId={selectedTenantId}
           tenantsLoading={tenantsQ.isLoading}
