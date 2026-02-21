@@ -9,6 +9,7 @@ import {
   Grid,
   Group,
   Modal,
+  Progress,
   ScrollArea,
   SegmentedControl,
   Select,
@@ -86,6 +87,12 @@ function nodeActionIcon(action: 'activate' | 'drain' | 'decommission') {
   if (action === 'activate') return <IconPlayerPlay size={15} />
   if (action === 'drain') return <IconPlayerPause size={15} />
   return <IconServerOff size={15} />
+}
+
+function ratioPercent(used: number, total: number) {
+  if (!Number.isFinite(total) || total <= 0) return 0
+  const raw = (used / total) * 100
+  return Math.max(0, Math.min(100, Math.round(raw)))
 }
 
 function HealthMetric({ label, value }: { label: string; value: string | number }) {
@@ -508,12 +515,6 @@ export default function NodesPage() {
       <Card padding="md">
         <Stack gap="sm">
           <Group justify="space-between" align="flex-end" wrap="wrap">
-            <TextInput
-              label="Action reason"
-              value={nodeActionReason}
-              onChange={(event) => setNodeActionReason(event.currentTarget.value)}
-              style={{ minWidth: 360 }}
-            />
             <SegmentedControl
               value={workspaceMode}
               onChange={(value) => setWorkspaceMode(value as WorkspaceMode)}
@@ -738,28 +739,81 @@ export default function NodesPage() {
                         />
                       </SimpleGrid>
 
-                      {selectedNodeQuery.data.latestCapacity ? (
+                      {selectedNodeQuery.data.latestCapacity || selectedNodeQuery.data.capacitySnapshots[0] ? (
                         <Card padding="sm">
                           <Text size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: 0.45 }}>
                             Current utilization
                           </Text>
-                          <Text size="sm" mt={4}>
-                            CPU {selectedNodeQuery.data.latestCapacity.cpuUsedMillicores}/
-                            {selectedNodeQuery.data.latestCapacity.cpuAllocatableMillicores}m
-                          </Text>
-                          <Text size="sm">
-                            Memory {selectedNodeQuery.data.latestCapacity.memoryUsedMb}/
-                            {selectedNodeQuery.data.latestCapacity.memoryAllocatableMb} MB
-                          </Text>
-                          <Text size="sm">
-                            Disk {selectedNodeQuery.data.latestCapacity.diskUsedGb}/
-                            {selectedNodeQuery.data.latestCapacity.diskAllocatableGb} GB
-                          </Text>
+                          {(() => {
+                            const latestCapacity =
+                              selectedNodeQuery.data.latestCapacity || selectedNodeQuery.data.capacitySnapshots[0]
+                            const cpuPct = ratioPercent(
+                              latestCapacity.cpuUsedMillicores,
+                              latestCapacity.cpuAllocatableMillicores
+                            )
+                            const memoryPct = ratioPercent(
+                              latestCapacity.memoryUsedMb,
+                              latestCapacity.memoryAllocatableMb
+                            )
+                            const diskPct = ratioPercent(
+                              latestCapacity.diskUsedGb,
+                              latestCapacity.diskAllocatableGb
+                            )
+                            return (
+                              <Stack gap={8} mt={6}>
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    CPU
+                                  </Text>
+                                  <Text size="sm">
+                                    {latestCapacity.cpuUsedMillicores}/{latestCapacity.cpuAllocatableMillicores}m ({cpuPct}
+                                    %)
+                                  </Text>
+                                </Group>
+                                <Progress value={cpuPct} color={cpuPct >= 90 ? 'red' : cpuPct >= 75 ? 'orange' : 'green'} />
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    Memory
+                                  </Text>
+                                  <Text size="sm">
+                                    {latestCapacity.memoryUsedMb}/{latestCapacity.memoryAllocatableMb} MB ({memoryPct}%)
+                                  </Text>
+                                </Group>
+                                <Progress
+                                  value={memoryPct}
+                                  color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'green'}
+                                />
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    Disk
+                                  </Text>
+                                  <Text size="sm">
+                                    {latestCapacity.diskUsedGb}/{latestCapacity.diskAllocatableGb} GB ({diskPct}%)
+                                  </Text>
+                                </Group>
+                                <Progress value={diskPct} color={diskPct >= 90 ? 'red' : diskPct >= 75 ? 'orange' : 'green'} />
+                                <Text size="xs" c="dimmed" mt={4}>
+                                  Snapshot {new Date(latestCapacity.timestamp).toLocaleString()}
+                                </Text>
+                              </Stack>
+                            )
+                          })()}
                         </Card>
-                      ) : null}
+                      ) : (
+                        <Alert color="yellow" variant="light">
+                          No capacity metrics yet. Node heartbeat is present, but utilization snapshots have not been reported.
+                        </Alert>
+                      )}
 
                       <Divider my={4} />
                       <Text fw={600}>Node actions</Text>
+                      <Textarea
+                        label="Action reason"
+                        value={nodeActionReason}
+                        onChange={(event) => setNodeActionReason(event.currentTarget.value)}
+                        autosize
+                        minRows={2}
+                      />
                       <Group>
                         {(['activate', 'drain', 'decommission'] as const).map((action) => (
                           <Button
@@ -768,6 +822,7 @@ export default function NodesPage() {
                             variant={action === 'activate' ? 'light' : 'default'}
                             color={action === 'decommission' ? 'red' : action === 'drain' ? 'orange' : 'olive'}
                             leftSection={nodeActionIcon(action)}
+                            disabled={!nodeActionReason.trim()}
                             onClick={() => handleNodeAction(selectedNodeQuery.data.id, action)}
                           >
                             {action}

@@ -1,4 +1,5 @@
 import {
+  Alert,
   Anchor,
   Badge,
   Button,
@@ -8,6 +9,7 @@ import {
   Grid,
   Group,
   Modal,
+  Progress,
   rem,
   Select,
   SimpleGrid,
@@ -16,10 +18,23 @@ import {
   Text,
   Textarea,
   TextInput,
+  ThemeIcon,
+  Timeline,
 } from '@mantine/core'
 import { useDisclosure, useMediaQuery } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconExternalLink, IconLock, IconRefresh, IconShieldLock, IconTrash } from '@tabler/icons-react'
+import {
+  IconAlertTriangle,
+  IconCheck,
+  IconClock,
+  IconExternalLink,
+  IconPlayerPlay,
+  IconLock,
+  IconRefresh,
+  IconServer,
+  IconShieldLock,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
@@ -28,6 +43,25 @@ import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
+
+function ratioPercent(used: number, total: number) {
+  if (!Number.isFinite(total) || total <= 0) return 0
+  const raw = (used / total) * 100
+  return Math.max(0, Math.min(100, Math.round(raw)))
+}
+
+function eventPresentation(type: 'sync' | 'freeze' | 'alert' | 'heartbeat') {
+  if (type === 'alert') return { color: 'red', label: 'Alert', icon: <IconAlertTriangle size={11} /> }
+  if (type === 'freeze') return { color: 'orange', label: 'Freeze', icon: <IconLock size={11} /> }
+  if (type === 'sync') return { color: 'blue', label: 'Sync', icon: <IconRefresh size={11} /> }
+  return { color: 'green', label: 'Heartbeat', icon: <IconPlayerPlay size={11} /> }
+}
+
+function stepPresentation(status: 'running' | 'ok' | 'error') {
+  if (status === 'ok') return { color: 'green', icon: <IconCheck size={11} /> }
+  if (status === 'error') return { color: 'red', icon: <IconAlertTriangle size={11} /> }
+  return { color: 'blue', icon: <IconClock size={11} /> }
+}
 
 export default function InstanceDetailPage() {
   const { instanceId } = useParams()
@@ -73,6 +107,16 @@ export default function InstanceDetailPage() {
     queryKey: ['control', 'instances', instanceId, 'provisioning-job'],
     queryFn: () => controlApi.getInstanceProvisioningJob(instanceId ?? ''),
     enabled: Boolean(instanceId),
+  })
+  const provisioningStepsQuery = useQuery({
+    queryKey: ['control', 'provisioning-job-steps', provisioningJobQuery.data?.id],
+    queryFn: () => controlApi.getProvisioningJobSteps(provisioningJobQuery.data?.id ?? ''),
+    enabled: Boolean(provisioningJobQuery.data?.id),
+  })
+  const placedNodeDetailQuery = useQuery({
+    queryKey: ['control', 'instances', instanceId, 'placement-node', placementQuery.data?.nodeId],
+    queryFn: () => controlApi.getNode(placementQuery.data?.nodeId ?? ''),
+    enabled: Boolean(placementQuery.data?.nodeId),
   })
 
   if (query.isLoading) return <LoadingState message="Loading instance..." />
@@ -171,7 +215,13 @@ export default function InstanceDetailPage() {
               variant="light"
               leftSection={<IconRefresh size={16} />}
               onClick={() =>
-                void Promise.all([query.refetch(), placementQuery.refetch(), provisioningJobQuery.refetch()])
+                void Promise.all([
+                  query.refetch(),
+                  placementQuery.refetch(),
+                  provisioningJobQuery.refetch(),
+                  provisioningStepsQuery.refetch(),
+                  placedNodeDetailQuery.refetch(),
+                ])
               }
             >
               Refresh
@@ -249,22 +299,176 @@ export default function InstanceDetailPage() {
               </SimpleGrid>
 
               <Card padding="md" mt="md">
-                <Text fw={600} mb="sm">
-                  Recent events
-                </Text>
+                <Group justify="space-between" mb="sm">
+                  <Text fw={600}>Recent events</Text>
+                  <Text size="xs" c="dimmed">
+                    {instance.recentEvents.length} events
+                  </Text>
+                </Group>
                 {instance.recentEvents.length === 0 ? (
                   <EmptyState message="No recent events." />
                 ) : (
+                  <Timeline bulletSize={20} lineWidth={2} active={-1}>
+                    {instance.recentEvents.map((event) => {
+                      const presentation = eventPresentation(event.type)
+                      return (
+                        <Timeline.Item
+                          key={event.id}
+                          bullet={
+                            <ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>
+                              {presentation.icon}
+                            </ThemeIcon>
+                          }
+                          title={
+                            <Group gap={8}>
+                              <Text fw={600}>{event.message}</Text>
+                              <Badge size="xs" variant="light" color={presentation.color}>
+                                {presentation.label}
+                              </Badge>
+                            </Group>
+                          }
+                        >
+                          <Text size="xs" c="dimmed" mt={2}>
+                            {new Date(event.timestamp).toLocaleString()}
+                          </Text>
+                        </Timeline.Item>
+                      )
+                    })}
+                  </Timeline>
+                )}
+              </Card>
+
+              <Card padding="md" mt="md">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={600}>Placement & capacity</Text>
+                  <Badge variant="light" color={placementQuery.data?.nodeId ? 'blue' : 'gray'}>
+                    {placementQuery.data?.nodeId ? 'assigned' : 'unassigned'}
+                  </Badge>
+                </Group>
+                {!placementQuery.data?.nodeId ? (
+                  <EmptyState message="Instance is not currently assigned to a node." />
+                ) : placedNodeDetailQuery.isLoading ? (
+                  <LoadingState message="Loading node utilization..." />
+                ) : placedNodeDetailQuery.isError || !placedNodeDetailQuery.data ? (
+                  <ErrorState message="Unable to load placement node details." />
+                ) : (
                   <Stack gap="sm">
-                    {instance.recentEvents.map((event) => (
-                      <Group key={event.id} justify="space-between">
-                        <Text size="sm">{event.message}</Text>
-                        <Text size="xs" c="dimmed">
-                          {new Date(event.timestamp).toLocaleString()}
-                        </Text>
+                    <Group justify="space-between">
+                      <Group gap="xs">
+                        <IconServer size={16} />
+                        <Text fw={600}>{placedNodeDetailQuery.data.name}</Text>
                       </Group>
-                    ))}
+                      <Badge>{placedNodeDetailQuery.data.region}</Badge>
+                    </Group>
+                    {(() => {
+                      const cap =
+                        placedNodeDetailQuery.data.latestCapacity ??
+                        placedNodeDetailQuery.data.capacitySnapshots?.[0] ??
+                        null
+                      if (!cap) {
+                        return (
+                          <Alert color="yellow" variant="light">
+                            Node has not reported utilization snapshots yet.
+                          </Alert>
+                        )
+                      }
+                      return (
+                        <Stack gap="sm">
+                          {(() => {
+                            const cpuPct = ratioPercent(cap.cpuUsedMillicores, cap.cpuAllocatableMillicores)
+                            const memoryPct = ratioPercent(cap.memoryUsedMb, cap.memoryAllocatableMb)
+                            const diskPct = ratioPercent(cap.diskUsedGb, cap.diskAllocatableGb)
+                            return (
+                              <>
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    CPU
+                                  </Text>
+                                  <Text size="sm">
+                                    {cap.cpuUsedMillicores}/{cap.cpuAllocatableMillicores}m ({cpuPct}%)
+                                  </Text>
+                                </Group>
+                                <Progress value={cpuPct} color={cpuPct >= 90 ? 'red' : cpuPct >= 75 ? 'orange' : 'green'} />
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    Memory
+                                  </Text>
+                                  <Text size="sm">
+                                    {cap.memoryUsedMb}/{cap.memoryAllocatableMb} MB ({memoryPct}%)
+                                  </Text>
+                                </Group>
+                                <Progress
+                                  value={memoryPct}
+                                  color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'green'}
+                                />
+                                <Group justify="space-between" gap="xs">
+                                  <Text size="sm" fw={600}>
+                                    Disk
+                                  </Text>
+                                  <Text size="sm">
+                                    {cap.diskUsedGb}/{cap.diskAllocatableGb} GB ({diskPct}%)
+                                  </Text>
+                                </Group>
+                                <Progress value={diskPct} color={diskPct >= 90 ? 'red' : diskPct >= 75 ? 'orange' : 'green'} />
+                              </>
+                            )
+                          })()}
+                          <Text size="xs" c="dimmed">
+                            Snapshot {new Date(cap.timestamp).toLocaleString()}
+                          </Text>
+                        </Stack>
+                      )
+                    })()}
                   </Stack>
+                )}
+              </Card>
+
+              <Card padding="md" mt="md">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={600}>Provisioning step timeline</Text>
+                  {provisioningJobQuery.data ? (
+                    <Anchor component={Link} to={`/nodes?job=${encodeURIComponent(provisioningJobQuery.data.id)}`}>
+                      Open in Nodes
+                    </Anchor>
+                  ) : null}
+                </Group>
+                {!provisioningJobQuery.data ? (
+                  <EmptyState message="No provisioning job is currently linked to this instance." />
+                ) : provisioningStepsQuery.isLoading ? (
+                  <LoadingState message="Loading provisioning steps..." />
+                ) : provisioningStepsQuery.isError ? (
+                  <ErrorState message="Unable to load provisioning step timeline." />
+                ) : (provisioningStepsQuery.data ?? []).length === 0 ? (
+                  <EmptyState message="No step events yet for this job." />
+                ) : (
+                  <Timeline bulletSize={20} lineWidth={2} active={-1}>
+                    {(provisioningStepsQuery.data ?? []).map((step) => {
+                      const presentation = stepPresentation(step.status)
+                      return (
+                        <Timeline.Item
+                          key={step.id}
+                          bullet={
+                            <ThemeIcon radius="xl" size={20} variant="light" color={presentation.color}>
+                              {presentation.icon}
+                            </ThemeIcon>
+                          }
+                          title={
+                            <Group gap={8}>
+                              <Text fw={600}>{step.name}</Text>
+                              <Badge size="xs" variant="light" color={presentation.color}>
+                                {step.status}
+                              </Badge>
+                            </Group>
+                          }
+                        >
+                          <Text size="sm">{step.message}</Text>
+                          <Text size="xs" c="dimmed" mt={2}>
+                            {new Date(step.timestamp).toLocaleString()}
+                          </Text>
+                        </Timeline.Item>
+                      )
+                    })}
+                  </Timeline>
                 )}
               </Card>
             </Tabs.Panel>
