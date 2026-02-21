@@ -46,6 +46,8 @@ def test_environment_sync_reports_failed_count_for_tenant_action_errors(
 
     assert result.failed >= 1
     assert result.updated == 0
+    assert len(result.failedInstanceIds) == result.failed
+    assert all(result.failureReasons.get(instance_id) for instance_id in result.failedInstanceIds)
 
 
 def test_set_freeze_raises_for_tenant_action_failure(

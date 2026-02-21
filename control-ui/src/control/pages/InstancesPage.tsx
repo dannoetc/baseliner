@@ -239,16 +239,44 @@ export default function InstancesPage() {
       force: envSyncForce,
       includeFrozen: envSyncIncludeFrozen,
     })
+    const failureDetails = (result.failedInstanceIds ?? [])
+      .map((instanceId) => {
+        const reason = result.failureReasons?.[instanceId]?.trim()
+        return reason ? `${instanceId}: ${reason}` : instanceId
+      })
+      .slice(0, 5)
+    const skippedFrozenDetails = (result.skippedFrozenInstanceIds ?? []).slice(0, 5)
+    const skippedExcludedDetails = (result.skippedExcludedInstanceIds ?? []).slice(0, 5)
+    const summaryParts = [
+      `matched=${result.targeted}`,
+      `updated=${result.updated}`,
+      `failed=${result.failed ?? 0}`,
+      `frozen_skipped=${result.skippedFrozen}`,
+      `excluded_skipped=${result.skippedExcluded}`,
+    ]
+    if (failureDetails.length > 0) {
+      summaryParts.push(`failures=[${failureDetails.join('; ')}]`)
+    }
+    if (skippedFrozenDetails.length > 0) {
+      summaryParts.push(`frozen_ids=[${skippedFrozenDetails.join(', ')}]`)
+    }
+    if (skippedExcludedDetails.length > 0) {
+      summaryParts.push(`excluded_ids=[${skippedExcludedDetails.join(', ')}]`)
+    }
+    if (result.deduplicated) {
+      summaryParts.push('duplicate idempotency key ignored')
+    }
     notifications.show(
       result.targeted === 0
         ? {
           color: 'yellow',
           title: `${envSyncEnvironment.toUpperCase()} update matched no instances`,
-          message: 'No instances in this environment were targeted.',
+          message: summaryParts.join(' | '),
         }
         : {
+          color: (result.failed ?? 0) > 0 ? 'orange' : undefined,
           title: `${envSyncEnvironment.toUpperCase()} update queued`,
-          message: `Updated ${result.updated}/${result.targeted} instances (${result.skippedFrozen} frozen skipped).`,
+          message: summaryParts.join(' | '),
         }
     )
     envSyncModal.close()

@@ -1382,6 +1382,26 @@ def test_prod_environment_sync_includes_production_alias(cp_state: ControlPlaneS
     assert target_id in result.updatedInstanceIds
 
 
+def test_environment_sync_matches_case_and_whitespace_variants(cp_state: ControlPlaneState) -> None:
+    with cp_state.db.session() as session:
+        row = session.scalars(
+            select(CPInstance).where(CPInstance.environment == "prod").limit(1)
+        ).first()
+        assert row is not None
+        row.environment = " Production "
+        target_id = row.id
+
+    result = trigger_environment_sync(
+        payload=EnvironmentSyncRequest(
+            environment="prod",
+            reason="case whitespace alias",
+            force=True,
+        ),
+        state=cp_state,
+    )
+    assert target_id in result.updatedInstanceIds
+
+
 def test_update_instance_metadata_updates_environment_and_labels(
     cp_state: ControlPlaneState,
 ) -> None:

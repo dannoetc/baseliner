@@ -316,6 +316,11 @@ class EnvironmentSyncResult(BaseModel):
     failed: int = 0
     deduplicated: bool = False
     updatedInstanceIds: list[str] = Field(default_factory=list)
+    targetedInstanceIds: list[str] = Field(default_factory=list)
+    skippedFrozenInstanceIds: list[str] = Field(default_factory=list)
+    skippedExcludedInstanceIds: list[str] = Field(default_factory=list)
+    failedInstanceIds: list[str] = Field(default_factory=list)
+    failureReasons: dict[str, str] = Field(default_factory=dict)
 
 
 class FreezeRequest(BaseModel):

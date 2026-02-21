@@ -34,6 +34,19 @@ Cross-component rule:
 - If server↔agent contract changes (payload fields/enums/semantics/timing expectations), bump **both** components in the same PR.
 - If change is isolated to one component, bump only that component.
 
+Server API/version cadence (explicit):
+- Any operator-facing server behavior change (API response shape, auth behavior, provisioning behavior, feed/sync semantics, audit semantics) requires at least a **minor** server version bump.
+- If only internal bug fixes are merged, bump server patch at least once per batch of **5 merged fixes** (or sooner if releasing).
+- Keep server version aligned in both files in the same PR:
+  - `server/pyproject.toml` (`project.version`)
+  - `server/src/baseliner_server/__init__.py` (`__version__`)
+- Keep agent version aligned in both files when agent is bumped:
+  - `agent/pyproject.toml` (`project.version`)
+  - `agent/src/baseliner_agent/__init__.py` (`__version__`)
+
+Build/release rule:
+- Do not ship/publish images after behavior changes unless version files are updated per rules above and CI checks are green.
+
 Release checklist item:
 - Verify version constants are aligned before merge.
 - Note the version bump and reason in PR/commit notes.

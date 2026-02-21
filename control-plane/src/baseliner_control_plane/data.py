@@ -1618,7 +1618,9 @@ class ControlPlaneState:
         include_set = {item.strip() for item in include_instance_ids or [] if item.strip()}
         exclude_set = {item.strip() for item in exclude_instance_ids or [] if item.strip()}
         environment_values = (
-            ("prod", "production") if environment == "prod" else ("dev", "development", "staging")
+            {"prod", "production", "live"}
+            if environment == "prod"
+            else {"dev", "development", "staging", "stage", "test"}
         )
 
         with self.lock:
@@ -1637,13 +1639,25 @@ class ControlPlaneState:
                         failed=0,
                         deduplicated=True,
                         updatedInstanceIds=[],
+                        targetedInstanceIds=[],
+                        skippedFrozenInstanceIds=[],
+                        skippedExcludedInstanceIds=[],
+                        failedInstanceIds=[],
+                        failureReasons={},
                     )
-                query = select(CPInstance).where(CPInstance.environment.in_(environment_values))
+                query = select(CPInstance).where(
+                    func.lower(func.trim(CPInstance.environment)).in_(environment_values)
+                )
                 if include_set:
                     query = query.where(CPInstance.id.in_(include_set))
                 rows = session.scalars(query).all()
 
                 updated_instance_ids: list[str] = []
+                targeted_instance_ids = [row.id for row in rows]
+                skipped_frozen_instance_ids: list[str] = []
+                skipped_excluded_instance_ids: list[str] = []
+                failed_instance_ids: list[str] = []
+                failure_reasons: dict[str, str] = {}
                 skipped_frozen = 0
                 skipped_excluded = 0
                 failed = 0
@@ -1652,9 +1666,11 @@ class ControlPlaneState:
                 for row in rows:
                     if row.id in exclude_set:
                         skipped_excluded += 1
+                        skipped_excluded_instance_ids.append(row.id)
                         continue
                     if row.frozen and not include_frozen:
                         skipped_frozen += 1
+                        skipped_frozen_instance_ids.append(row.id)
                         continue
                     try:
                         self._apply_sync_request(
@@ -1667,8 +1683,49 @@ class ControlPlaneState:
                             idempotency_key=idempotency_key,
                         )
                         updated_instance_ids.append(row.id)
-                    except RuntimeError:
+                    except RuntimeError as exc:
                         failed += 1
+                        failed_instance_ids.append(row.id)
+                        failure_reasons[row.id] = str(exc)
+
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="instance.sync.environment",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={
+                            "environment": environment,
+                            "reason": reason,
+                            "force": str(force).lower(),
+                            "include_frozen": str(include_frozen).lower(),
+                            "targeted": str(targeted),
+                            "updated": str(len(updated_instance_ids)),
+                            "skipped_frozen": str(skipped_frozen),
+                            "skipped_excluded": str(skipped_excluded),
+                            "failed": str(failed),
+                            "failed_instance_ids": ",".join(failed_instance_ids),
+                            "idempotency_key": (idempotency_key or "").strip(),
+                        },
+                    )
+                )
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="environment_sync",
+                        message=(
+                            f"{environment.upper()} sync queued: updated={len(updated_instance_ids)} "
+                            f"targeted={targeted} failed={failed} "
+                            f"skipped_frozen={skipped_frozen} skipped_excluded={skipped_excluded}"
+                        ),
+                        timestamp=_now(),
+                        instance_id=None,
+                        revision=None,
+                        channel=None,
+                    )
+                )
 
         return EnvironmentSyncResult(
             environment=environment,
@@ -1679,6 +1736,11 @@ class ControlPlaneState:
             failed=failed,
             deduplicated=False,
             updatedInstanceIds=updated_instance_ids,
+            targetedInstanceIds=targeted_instance_ids,
+            skippedFrozenInstanceIds=skipped_frozen_instance_ids,
+            skippedExcludedInstanceIds=skipped_excluded_instance_ids,
+            failedInstanceIds=failed_instance_ids,
+            failureReasons=failure_reasons,
         )
 
     def set_freeze(

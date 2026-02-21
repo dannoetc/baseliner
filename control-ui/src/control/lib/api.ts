@@ -385,6 +385,11 @@ export type EnvironmentSyncResult = {
   failed?: number
   deduplicated?: boolean
   updatedInstanceIds: string[]
+  targetedInstanceIds?: string[]
+  skippedFrozenInstanceIds?: string[]
+  skippedExcludedInstanceIds?: string[]
+  failedInstanceIds?: string[]
+  failureReasons?: Record<string, string>
 }
 
 export type EnableInstanceKeycloakPayload = {
@@ -1036,7 +1041,16 @@ export const controlApi = {
         updated: updated.length,
         skippedFrozen: survivors.length - updated.length,
         skippedExcluded: targeted.length - survivors.length,
+        failed: 0,
+        deduplicated: false,
         updatedInstanceIds: updated.map((item) => item.id),
+        targetedInstanceIds: targeted.map((item) => item.id),
+        skippedFrozenInstanceIds: survivors
+          .filter((item) => item.frozen && !payload.includeFrozen)
+          .map((item) => item.id),
+        skippedExcludedInstanceIds: targeted.filter((item) => exclude.has(item.id)).map((item) => item.id),
+        failedInstanceIds: [],
+        failureReasons: {},
       }
     }
     try {
