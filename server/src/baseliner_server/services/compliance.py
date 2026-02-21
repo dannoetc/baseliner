@@ -184,10 +184,10 @@ def compute_compliance_snapshot(
     # (device_id, resource_type, resource_id) -> latest eval
     latest_by_device_resource: dict[tuple[uuid.UUID, str, str], ResourceEval] = {}
     for item, run_device_id, run_started_at in run_rows:
-        key = (run_device_id, item.resource_type, item.resource_id)
-        if key in latest_by_device_resource:
+        resource_key = (run_device_id, item.resource_type, item.resource_id)
+        if resource_key in latest_by_device_resource:
             continue
-        latest_by_device_resource[key] = ResourceEval(
+        latest_by_device_resource[resource_key] = ResourceEval(
             status=_resource_status_from_run_item(item),
             evidence_at=_as_aware(run_started_at) if run_started_at else None,
             evidence_id=str(item.id),

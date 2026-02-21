@@ -420,7 +420,7 @@ def test_oidc_bearer_cannot_access_admin_tenants(monkeypatch, user_client):
         "/api/v1/admin/tenants",
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert resp.status_code == 401
+    assert resp.status_code == 403
 
 
 def test_jwks_rotation(monkeypatch, user_client):

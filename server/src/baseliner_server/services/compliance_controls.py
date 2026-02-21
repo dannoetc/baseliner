@@ -204,7 +204,7 @@ def lookup_controls_from_policy_snapshot(
     target_type = _norm_resource_type(resource_type)
     target_id = _norm_resource_id(resource_id)
     document = policy_snapshot.get("document")
-    resources = []
+    resources: list[Any] = []
     if isinstance(document, dict) and isinstance(document.get("resources"), list):
         resources = document.get("resources") or []
     for resource in resources:

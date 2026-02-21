@@ -127,7 +127,8 @@ def upgrade() -> None:
         op.execute(
             "CREATE INDEX IF NOT EXISTS ix_run_items_controls_json_gin ON run_items USING GIN (controls_json jsonb_path_ops)"
         )
-    op.alter_column("run_items", "controls_json", server_default=None)
+    if is_postgres:
+        op.alter_column("run_items", "controls_json", server_default=None)
 
     op.create_table(
         "compliance_exceptions",

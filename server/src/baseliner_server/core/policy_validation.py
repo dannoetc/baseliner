@@ -113,7 +113,7 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                                 "must be one of critical|high|medium|low",
                             )
                         )
-                    entry = {
+                    entry: dict[str, Any] = {
                         "framework": framework,
                         "control_id": control_id,
                         "title": title,

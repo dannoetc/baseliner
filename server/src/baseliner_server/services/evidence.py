@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from baseliner_server.core.config import settings
 from baseliner_server.db.models import LogEvent, Run
+from baseliner_server.services.compliance_controls import resolve_run_item_controls
 
 
 def _utcnow_naive() -> datetime:
@@ -70,8 +72,27 @@ def build_evidence_payload(
     }
 
     evidence_items = []
+    policy_snapshot = run.policy_snapshot if isinstance(run.policy_snapshot, dict) else {}
+    policy_id: uuid.UUID | None = None
+    policy_id_raw = policy_snapshot.get("policy_id")
+    if policy_id_raw is not None:
+        try:
+            policy_id = uuid.UUID(str(policy_id_raw))
+        except (TypeError, ValueError):
+            policy_id = None
     for item in items:
         evidence = item.evidence or {}
+        controls = item.controls_json or []
+        if not controls:
+            controls = resolve_run_item_controls(
+                db,
+                tenant_id=run.tenant_id,
+                policy_id=policy_id,
+                policy_snapshot=policy_snapshot,
+                resource_type=item.resource_type,
+                resource_id=item.resource_id,
+                reported_controls=None,
+            )
         evidence_items.append(
             {
                 "ordinal": int(item.ordinal),
@@ -92,7 +113,7 @@ def build_evidence_payload(
                     "compliant_after": item.compliant_after,
                 },
                 "evidence": evidence,
-                "controls": item.controls_json or [],
+                "controls": controls,
                 "error": item.error or {},
                 "started_at": item.started_at.isoformat() if item.started_at else None,
                 "ended_at": item.ended_at.isoformat() if item.ended_at else None,
