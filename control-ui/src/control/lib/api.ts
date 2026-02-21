@@ -196,6 +196,21 @@ export type FeedRevisionDetail = FeedRevision & {
   downloadUrl?: string
 }
 
+export type PublishGuardrailIssue = {
+  itemType: 'software' | 'script'
+  itemId: string
+  name: string
+  severity: 'warning' | 'error'
+  reason: string
+}
+
+export type PublishRevisionPreflight = {
+  revision: string
+  channel: FeedChannel
+  blocked: boolean
+  issues: PublishGuardrailIssue[]
+}
+
 export type AuditEntry = {
   id: string
   actor: string
@@ -1414,6 +1429,13 @@ export const controlApi = {
     return requestJson(`/feed/revisions/${channel}/${revision}`)
   },
 
+  async getRevisionPublishPreflight(revision: string): Promise<PublishRevisionPreflight> {
+    if (!CONTROL_API_ENABLED) {
+      return { revision, channel: 'stable', blocked: false, issues: [] }
+    }
+    return requestJson(`/feed/revisions/${revision}/preflight`)
+  },
+
   async createRevision(payload: {
     channel: FeedChannel
     notes: string
@@ -1429,9 +1451,20 @@ export const controlApi = {
     })
   },
 
-  async publishRevision(revision: string): Promise<void> {
-    if (!CONTROL_API_ENABLED) return
-    await requestJson(`/feed/revisions/${revision}/publish`, { method: 'POST' })
+  async publishRevision(
+    revision: string,
+    payload?: { force?: boolean; reason?: string }
+  ): Promise<PublishRevisionPreflight> {
+    if (!CONTROL_API_ENABLED) {
+      return { revision, channel: 'stable', blocked: false, issues: [] }
+    }
+    return requestJson(`/feed/revisions/${revision}/publish`, {
+      method: 'POST',
+      body: JSON.stringify({
+        force: Boolean(payload?.force),
+        reason: payload?.reason,
+      }),
+    })
   },
 
   async getAuditEntries(filters?: {

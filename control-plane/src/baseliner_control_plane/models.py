@@ -212,6 +212,21 @@ class FeedRevisionDetail(FeedRevision):
     downloadUrl: str | None = None
 
 
+class PublishGuardrailIssue(BaseModel):
+    itemType: Literal["software", "script"]
+    itemId: str
+    name: str
+    severity: Literal["warning", "error"]
+    reason: str
+
+
+class PublishRevisionPreflight(BaseModel):
+    revision: str
+    channel: FeedChannel
+    blocked: bool
+    issues: list[PublishGuardrailIssue] = Field(default_factory=list)
+
+
 class AuditEntry(BaseModel):
     id: str
     actor: str
@@ -366,6 +381,11 @@ class CreateRevisionPayload(BaseModel):
 
 class RevisionCreated(BaseModel):
     revision: str
+
+
+class PublishRevisionPayload(BaseModel):
+    force: bool = False
+    reason: str | None = Field(default=None, min_length=1, max_length=512)
 
 
 class InviteUserPayload(BaseModel):

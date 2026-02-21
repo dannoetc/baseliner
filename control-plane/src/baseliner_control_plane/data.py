@@ -69,6 +69,8 @@ from .models import (
     ProvisioningReaperStatus,
     ProvisionPreflightNode,
     ProvisionPreflightResult,
+    PublishGuardrailIssue,
+    PublishRevisionPreflight,
     RolloutConfig,
     RolloutImages,
     ScriptValidationResult,
@@ -2690,12 +2692,110 @@ class ControlPlaneState:
                 )
             return revision
 
-    def publish_revision(self, revision: str, actor: str = "publisher@local") -> None:
+    @staticmethod
+    def _publish_guardrail_issues(row: CPFeedRevision) -> list[PublishGuardrailIssue]:
+        issues: list[PublishGuardrailIssue] = []
+        for item_type, bundle in (("script", row.scripts_json), ("software", row.software_json)):
+            for entry in bundle or []:
+                if not isinstance(entry, dict):
+                    continue
+                item_id = str(entry.get("id", "")).strip()
+                if not item_id:
+                    continue
+                name = str(entry.get("name", item_id)).strip() or item_id
+                latest_status = str(entry.get("latestStatus", "")).strip().lower()
+                is_deprecated = bool(entry.get("deprecated"))
+                if is_deprecated:
+                    issues.append(
+                        PublishGuardrailIssue(
+                            itemType=item_type,  # type: ignore[arg-type]
+                            itemId=item_id,
+                            name=name,
+                            severity="error",
+                            reason="Item is marked deprecated.",
+                        )
+                    )
+                if latest_status and latest_status != "published":
+                    issues.append(
+                        PublishGuardrailIssue(
+                            itemType=item_type,  # type: ignore[arg-type]
+                            itemId=item_id,
+                            name=name,
+                            severity="error",
+                            reason=f"Latest status is {latest_status}, not published.",
+                        )
+                    )
+        return issues
+
+    def revision_publish_preflight(self, revision: str) -> PublishRevisionPreflight:
+        with self.db.session() as session:
+            row = session.get(CPFeedRevision, revision)
+            if row is None:
+                raise LookupError("revision not found")
+            issues = self._publish_guardrail_issues(row)
+            return PublishRevisionPreflight(
+                revision=row.revision,
+                channel=row.channel,  # type: ignore[arg-type]
+                blocked=any(item.severity == "error" for item in issues),
+                issues=issues,
+            )
+
+    def publish_revision(
+        self,
+        revision: str,
+        actor: str = "publisher@local",
+        *,
+        force: bool = False,
+        reason: str | None = None,
+    ) -> PublishRevisionPreflight:
         with self.lock:
             with self.db.session() as session:
                 row = session.get(CPFeedRevision, revision)
                 if row is None:
-                    return
+                    raise LookupError("revision not found")
+                issues = self._publish_guardrail_issues(row)
+                blocked = any(item.severity == "error" for item in issues)
+                preflight = PublishRevisionPreflight(
+                    revision=row.revision,
+                    channel=row.channel,  # type: ignore[arg-type]
+                    blocked=blocked,
+                    issues=issues,
+                )
+                if blocked and not force:
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor=actor,
+                            action="feed.publish_blocked",
+                            instance_id=None,
+                            instance_name=None,
+                            timestamp=_now(),
+                            metadata_json={
+                                "channel": row.channel,
+                                "revision": row.revision,
+                                "issues": str(len(issues)),
+                            },
+                        )
+                    )
+                    session.commit()
+                    raise ValueError("revision blocked by publish guardrails")
+                if blocked and force:
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor=actor,
+                            action="feed.publish_override",
+                            instance_id=None,
+                            instance_name=None,
+                            timestamp=_now(),
+                            metadata_json={
+                                "channel": row.channel,
+                                "revision": row.revision,
+                                "issues": str(len(issues)),
+                                "reason": (reason or "").strip(),
+                            },
+                        )
+                    )
                 row.status = "published"
                 row.signature = "ed25519:generated"
                 row.download_url = f"/feed/revisions/{row.channel}/{row.revision}"
@@ -2721,6 +2821,7 @@ class ControlPlaneState:
                         instance_id=None,
                     )
                 )
+                return preflight
 
     def audit(
         self,

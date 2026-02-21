@@ -1,8 +1,11 @@
 import {
+  Alert,
   Button,
   Card,
+  Checkbox,
   Divider,
   Group,
+  List,
   Modal,
   Select,
   SimpleGrid,
@@ -14,7 +17,7 @@ import {
 import { notifications } from '@mantine/notifications'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChannelBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
@@ -33,7 +36,21 @@ export default function FeedPublisherPage() {
   const [notes, setNotes] = useState('')
   const [publishTarget, setPublishTarget] = useState<string | null>(null)
   const [publishOpen, publishModal] = useDisclosure(false)
+  const [overrideBlockedPublish, setOverrideBlockedPublish] = useState(false)
+  const [overrideReason, setOverrideReason] = useState('')
   const { draft, reset } = useRevisionDraft()
+  const preflightQuery = useQuery({
+    queryKey: ['control', 'feed', 'publish-preflight', publishTarget],
+    queryFn: () => controlApi.getRevisionPublishPreflight(publishTarget ?? ''),
+    enabled: Boolean(publishOpen && publishTarget),
+  })
+
+  useEffect(() => {
+    if (!publishOpen) {
+      setOverrideBlockedPublish(false)
+      setOverrideReason('')
+    }
+  }, [publishOpen])
 
   if (revisionsQuery.isLoading) return <LoadingState message="Loading feed revisions..." />
   if (revisionsQuery.isError || !revisionsQuery.data)
@@ -56,9 +73,30 @@ export default function FeedPublisherPage() {
 
   const handlePublish = async () => {
     if (!publishTarget) return
-    await controlApi.publishRevision(publishTarget)
+    const blocked = Boolean(preflightQuery.data?.blocked)
+    if (blocked && !overrideBlockedPublish) {
+      notifications.show({
+        color: 'red',
+        title: 'Publish blocked',
+        message: 'This revision has blocked items. Enable override to continue.',
+      })
+      return
+    }
+    if (blocked && overrideBlockedPublish && !overrideReason.trim()) {
+      notifications.show({
+        color: 'red',
+        title: 'Override reason required',
+        message: 'Enter a reason before forcing publish.',
+      })
+      return
+    }
+    await controlApi.publishRevision(publishTarget, {
+      force: blocked && overrideBlockedPublish,
+      reason: blocked && overrideBlockedPublish ? overrideReason.trim() : undefined,
+    })
     notifications.show({ title: 'Revision published', message: publishTarget })
     publishModal.close()
+    await revisionsQuery.refetch()
   }
 
   return (
@@ -180,11 +218,61 @@ export default function FeedPublisherPage() {
           <Text size="sm" c="dimmed">
             Publish revision {publishTarget}? This will make the bundle available to all tenants.
           </Text>
+          {preflightQuery.isLoading ? (
+            <Text size="sm" c="dimmed">
+              Running preflight checks...
+            </Text>
+          ) : preflightQuery.isError ? (
+            <Alert color="red" variant="light">
+              Unable to run preflight checks. Retry before publishing.
+            </Alert>
+          ) : preflightQuery.data?.blocked ? (
+            <>
+              <Alert color="orange" variant="light">
+                Publish is blocked by guardrails. Override is required.
+              </Alert>
+              <List size="sm" spacing={4}>
+                {preflightQuery.data.issues.map((issue) => (
+                  <List.Item key={`${issue.itemType}:${issue.itemId}:${issue.reason}`}>
+                    {issue.itemType} {issue.name}: {issue.reason}
+                  </List.Item>
+                ))}
+              </List>
+              <Checkbox
+                label="Force publish this revision"
+                checked={overrideBlockedPublish}
+                onChange={(event) => setOverrideBlockedPublish(event.currentTarget.checked)}
+              />
+              <Textarea
+                label="Override reason"
+                value={overrideReason}
+                onChange={(event) => setOverrideReason(event.currentTarget.value)}
+                disabled={!overrideBlockedPublish}
+              />
+            </>
+          ) : preflightQuery.data && preflightQuery.data.issues.length > 0 ? (
+            <Alert color="yellow" variant="light">
+              {preflightQuery.data.issues.length} warning(s) detected. Publish can proceed.
+            </Alert>
+          ) : (
+            <Alert color="green" variant="light">
+              Guardrails passed.
+            </Alert>
+          )}
           <Group justify="flex-end">
             <Button variant="light" onClick={publishModal.close}>
               Cancel
             </Button>
-            <Button onClick={handlePublish}>Publish</Button>
+            <Button
+              onClick={handlePublish}
+              disabled={
+                preflightQuery.isLoading ||
+                (Boolean(preflightQuery.data?.blocked) &&
+                  (!overrideBlockedPublish || !overrideReason.trim()))
+              }
+            >
+              Publish
+            </Button>
           </Group>
         </Stack>
       </Modal>
