@@ -325,10 +325,57 @@ def test_kubernetes_backend_fails_when_dns_hook_fails(monkeypatch, tmp_path: Pat
         base_url="https://dns-fail.baseliner.online",
         dry_run=False,
         channel="stable",
+        environment="prod",
     )
 
     assert result.ok is False
     assert result.error is not None
     assert any(
         step["name"] == "dns_upsert" and step["status"] == "error" for step in result.steps or []
+    )
+
+
+def test_kubernetes_backend_dev_non_strict_allows_dns_failure(monkeypatch, tmp_path: Path) -> None:
+    kubectl_script = tmp_path / "kubectl"
+    dns_hook_script = tmp_path / "dns-hook"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = "apply" ]; then\n'
+        "  cat >/dev/null\n"
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    dns_hook_script.write_text("#!/usr/bin/env bash\nexit 1\n")
+    kubectl_script.chmod(0o755)
+    dns_hook_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_DATABASE_URL_TEMPLATE", "postgresql://db/{slug}")
+    monkeypatch.setenv("CONTROL_DNS_UPSERT_HOOK", str(dns_hook_script))
+    monkeypatch.setenv("CONTROL_DNS_RETRY_ATTEMPTS", "1")
+    monkeypatch.setenv("CONTROL_PROVISION_READINESS_POLICY", "prod_strict")
+    monkeypatch.setenv("CONTROL_K8S_VERIFY_ENDPOINTS", "false")
+
+    executor = ProvisioningExecutor.default()
+    result = executor.provision(
+        slug="dns-dev-soft",
+        base_url="https://dns-dev-soft.baseliner.online",
+        dry_run=False,
+        channel="stable",
+        environment="dev",
+    )
+
+    assert result.ok is True
+    assert any(
+        step["name"] == "dns_upsert" and step["status"] == "error" for step in result.steps or []
+    )
+    assert any(
+        step["name"] == "readiness_gate" and step["status"] == "ok" for step in result.steps or []
     )

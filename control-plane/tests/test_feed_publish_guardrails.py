@@ -44,7 +44,9 @@ def test_publish_revision_guardrails_block_and_allow_override(cp_app, cp_state) 
 
     preflight = publish_revision_preflight(draft.revision, state=cp_state)
     assert preflight.blocked is True
-    assert any(issue.reason.lower().startswith("item is marked deprecated") for issue in preflight.issues)
+    assert any(
+        issue.reason.lower().startswith("item is marked deprecated") for issue in preflight.issues
+    )
 
     request = Request(scope={"type": "http", "headers": []})
     with pytest.raises(HTTPException) as blocked_exc:

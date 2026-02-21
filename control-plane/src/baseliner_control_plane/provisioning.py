@@ -155,11 +155,22 @@ class ProvisioningExecutor:
     dns_target_cname: str | None
     dns_proxied: bool
     dns_ttl: int
+    readiness_policy: str
+    readiness_envs: tuple[str, ...]
 
     @classmethod
     def default(cls) -> "ProvisioningExecutor":
         repo_root = Path(__file__).resolve().parents[3]
         backend = os.getenv("CONTROL_PROVISION_BACKEND", "script").strip().lower()
+        readiness_policy = (
+            os.getenv("CONTROL_PROVISION_READINESS_POLICY", "prod_strict").strip().lower()
+            or "prod_strict"
+        )
+        readiness_envs = tuple(
+            item.strip().lower()
+            for item in os.getenv("CONTROL_PROVISION_READINESS_ENVS", "prod").split(",")
+            if item.strip()
+        )
         return cls(
             backend=backend,
             script_path=repo_root / "tools" / "instance-ops" / "provision.sh",
@@ -201,7 +212,13 @@ class ProvisioningExecutor:
                 10, int(os.getenv("CONTROL_K8S_VERIFY_ROLLOUT_TIMEOUT_SECONDS", "180") or "180")
             ),
             verify_endpoints=(
-                os.getenv("CONTROL_K8S_VERIFY_ENDPOINTS", "false").strip().lower()
+                (
+                    os.getenv("CONTROL_PROVISION_VERIFY_ENDPOINTS")
+                    or os.getenv("CONTROL_K8S_VERIFY_ENDPOINTS")
+                    or "false"
+                )
+                .strip()
+                .lower()
                 in {"1", "true", "yes", "on"}
             ),
             verify_endpoint_retries=max(
@@ -250,6 +267,8 @@ class ProvisioningExecutor:
                 in {"1", "true", "yes", "on"}
             ),
             dns_ttl=max(60, int(os.getenv("CONTROL_DNS_TTL", "120") or "120")),
+            readiness_policy=readiness_policy,
+            readiness_envs=readiness_envs if readiness_envs else ("prod",),
         )
 
     @staticmethod
@@ -401,6 +420,26 @@ class ProvisioningExecutor:
                 return False, steps, last_error
 
         return False, steps, last_error or "dns hook failed"
+
+    @staticmethod
+    def _normalize_environment(environment: str | None) -> str:
+        normalized = (environment or "").strip().lower()
+        if normalized in {"prod", "production", "live"}:
+            return "prod"
+        if normalized in {"dev", "development", "staging", "stage", "test"}:
+            return "dev"
+        return normalized or "prod"
+
+    def _strict_readiness_gate(self, environment: str | None) -> bool:
+        if environment is None:
+            return False
+        policy = self.readiness_policy
+        if policy in {"strict_all", "all_strict"}:
+            return True
+        if policy in {"soft", "warn", "none"}:
+            return False
+        normalized_environment = self._normalize_environment(environment)
+        return normalized_environment in set(self.readiness_envs)
 
     def _run_cloudflare_dns(
         self, action: str, slug: str, host: str, api_host: str
@@ -565,6 +604,7 @@ class ProvisioningExecutor:
         base_url: str,
         dry_run: bool,
         channel: str,
+        environment: str | None = None,
         profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
@@ -575,6 +615,7 @@ class ProvisioningExecutor:
                 base_url=base_url,
                 dry_run=dry_run,
                 channel=channel,
+                environment=environment,
                 profile=profile,
                 api_image_override=api_image_override,
                 ui_image_override=ui_image_override,
@@ -750,6 +791,7 @@ class ProvisioningExecutor:
         base_url: str,
         dry_run: bool,
         channel: str,
+        environment: str | None = None,
         profile: str = "standard",
         api_image_override: str | None = None,
         ui_image_override: str | None = None,
@@ -780,6 +822,17 @@ class ProvisioningExecutor:
                 ),
             )
         ]
+        strict_gate = self._strict_readiness_gate(environment)
+        steps.append(
+            self._step(
+                "readiness_gate",
+                "running",
+                (
+                    f"policy={self.readiness_policy} env={self._normalize_environment(environment)} "
+                    f"strict={'true' if strict_gate else 'false'}"
+                ),
+            )
+        )
 
         database_url = self._database_url_for_slug(slug)
         if not database_url:
@@ -912,20 +965,35 @@ class ProvisioningExecutor:
                     )
                     steps.extend(dns_steps)
                     if not dns_ok:
-                        if self.database_rollback_on_failure and created_database:
-                            rollback = self._rollback_postgres_database(
-                                tenant_database_url=database_url,
-                                database_target=database_target,
-                                drop_role=created_role,
+                        if strict_gate:
+                            steps.append(
+                                self._step(
+                                    "readiness_gate",
+                                    "error",
+                                    "strict readiness gate failed: dns upsert did not succeed",
+                                )
                             )
-                            steps.extend(rollback["steps"])
-                        return ProvisionResult(
-                            ok=False,
-                            command=cmd,
-                            output=output,
-                            error=dns_error or "dns upsert failed",
-                            steps=steps,
-                            database=database_target,
+                            if self.database_rollback_on_failure and created_database:
+                                rollback = self._rollback_postgres_database(
+                                    tenant_database_url=database_url,
+                                    database_target=database_target,
+                                    drop_role=created_role,
+                                )
+                                steps.extend(rollback["steps"])
+                            return ProvisionResult(
+                                ok=False,
+                                command=cmd,
+                                output=output,
+                                error=dns_error or "dns upsert failed",
+                                steps=steps,
+                                database=database_target,
+                            )
+                        steps.append(
+                            self._step(
+                                "readiness_gate",
+                                "ok",
+                                "non-strict readiness gate: continuing despite dns upsert failure",
+                            )
                         )
                     verify = self._verify_kubernetes_release(
                         namespace=namespace,
@@ -934,12 +1002,20 @@ class ProvisioningExecutor:
                         host=host,
                         api_host=api_host,
                         env=env,
+                        strict_gate=strict_gate,
                     )
                     steps.extend(verify.steps or [])
                     verify_output = (verify.output or "").strip()
                     if verify_output:
                         output = "\n".join([line for line in [output, verify_output] if line])
                     if not verify.ok:
+                        steps.append(
+                            self._step(
+                                "readiness_gate",
+                                "error",
+                                "strict readiness gate failed during rollout/endpoint verification",
+                            )
+                        )
                         if self.database_rollback_on_failure and created_database:
                             rollback = self._rollback_postgres_database(
                                 tenant_database_url=database_url,
@@ -955,6 +1031,13 @@ class ProvisioningExecutor:
                             steps=steps,
                             database=database_target,
                         )
+                    steps.append(
+                        self._step(
+                            "readiness_gate",
+                            "ok",
+                            "readiness checks satisfied for provisioning completion",
+                        )
+                    )
                 return ProvisionResult(
                     ok=True,
                     command=cmd,
@@ -1021,6 +1104,7 @@ class ProvisioningExecutor:
         host: str,
         api_host: str,
         env: dict[str, str],
+        strict_gate: bool,
     ) -> ProvisionResult:
         steps: list[dict[str, str]] = []
         output_lines: list[str] = []
@@ -1103,7 +1187,8 @@ class ProvisioningExecutor:
             )
         steps.append(self._step("verify_rollout", "ok", "ui deployment is available"))
 
-        if not self.verify_endpoints:
+        should_verify_endpoints = strict_gate or self.verify_endpoints
+        if not should_verify_endpoints:
             steps.append(
                 self._step(
                     "verify_endpoints",
