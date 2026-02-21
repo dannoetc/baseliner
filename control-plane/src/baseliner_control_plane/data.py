@@ -55,6 +55,8 @@ from .models import (
     InstanceMetrics,
     InstancePlacement,
     InstanceSummary,
+    LibraryImpactRevision,
+    LibraryImpactSummary,
     LibraryItem,
     LibraryVersion,
     NodeCapacitySnapshot,
@@ -69,6 +71,7 @@ from .models import (
     ProvisionPreflightResult,
     RolloutConfig,
     RolloutImages,
+    ScriptValidationResult,
     SettingsInfo,
     UserAccount,
 )
@@ -2555,6 +2558,70 @@ class ControlPlaneState:
                         metadata_json={"id": item_id, "type": normalized_type},
                     )
                 )
+
+    def library_impact(self, *, item_type: str, item_id: str) -> LibraryImpactSummary:
+        normalized_type = _normalize_library_type(item_type)
+        revisions: list[LibraryImpactRevision] = []
+        with self.db.session() as session:
+            rows = session.scalars(
+                select(CPFeedRevision).order_by(CPFeedRevision.published_at.desc())
+            ).all()
+        for row in rows:
+            bundle = row.software_json if normalized_type == "software" else row.scripts_json
+            referenced = False
+            for entry in bundle or []:
+                if not isinstance(entry, dict):
+                    continue
+                if str(entry.get("id", "")).strip() == item_id:
+                    referenced = True
+                    break
+            if referenced:
+                revisions.append(
+                    LibraryImpactRevision(
+                        revision=row.revision,
+                        channel=row.channel,  # type: ignore[arg-type]
+                        status=row.status,  # type: ignore[arg-type]
+                        publishedAt=row.published_at,
+                    )
+                )
+        return LibraryImpactSummary(
+            itemId=item_id,
+            itemType=normalized_type,  # type: ignore[arg-type]
+            referenceCount=len(revisions),
+            revisions=revisions,
+        )
+
+    @staticmethod
+    def validate_script_content(content: str) -> ScriptValidationResult:
+        lower = content.lower()
+        warnings: list[str] = []
+        errors: list[str] = []
+
+        warning_patterns = [
+            "invoke-expression",
+            "downloadstring(",
+            "set-executionpolicy bypass",
+            "start-process",
+            "remove-item -recurse -force",
+        ]
+        error_patterns = [
+            "rm -rf /",
+            "shutdown -s",
+            ":(){ :|:& };:",
+        ]
+        for pattern in warning_patterns:
+            if pattern in lower:
+                warnings.append(f"Contains risky pattern: {pattern}")
+        for pattern in error_patterns:
+            if pattern in lower:
+                errors.append(f"Contains blocked pattern: {pattern}")
+        if len(content) > 100000:
+            warnings.append("Large script body (>100KB) may slow review/publish.")
+        return ScriptValidationResult(
+            warnings=warnings,
+            errors=errors,
+            sha256=sha256(content.encode("utf-8")).hexdigest(),
+        )
 
     def revisions(self, channel: str | None) -> list[FeedRevision]:
         with self.db.session() as session:

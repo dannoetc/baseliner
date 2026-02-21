@@ -27,30 +27,18 @@ import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
-import { controlApi, type LibraryItem, type SupportTier } from '../lib/api'
+import {
+  controlApi,
+  type LibraryItem,
+  type ScriptValidationResult,
+  type SupportTier,
+} from '../lib/api'
 import { useRevisionDraft } from '../lib/draft'
 
 type LibraryTab = 'software' | 'scripts'
 
 function normalizeTab(raw: string | null): LibraryTab {
   return raw === 'scripts' ? 'scripts' : 'software'
-}
-
-function validateScriptContent(content: string): string[] {
-  const warnings: string[] = []
-  const lower = content.toLowerCase()
-  const risky = [
-    'invoke-expression',
-    'downloadstring(',
-    'start-process',
-    'remove-item -recurse -force',
-    'set-executionpolicy bypass',
-  ]
-  for (const token of risky) {
-    if (lower.includes(token)) warnings.push(`Contains risky pattern: ${token}`)
-  }
-  if (content.length > 100000) warnings.push('Large script body (>100KB) may slow review/publish.')
-  return warnings
 }
 
 export default function LibraryPage() {
@@ -88,6 +76,13 @@ export default function LibraryPage() {
   const [versionNotes, setVersionNotes] = useState('')
   const [versionContent, setVersionContent] = useState('')
   const [setLatestValue, setSetLatestValue] = useState('')
+  const [deleteImpactAck, setDeleteImpactAck] = useState(false)
+  const [createScriptValidation, setCreateScriptValidation] = useState<ScriptValidationResult | null>(
+    null
+  )
+  const [versionScriptValidation, setVersionScriptValidation] = useState<ScriptValidationResult | null>(
+    null
+  )
 
   const listQuery = useQuery({
     queryKey: ['control', 'library', itemType],
@@ -125,6 +120,12 @@ export default function LibraryPage() {
     [filteredItems, selectedItemId]
   )
 
+  const impactQuery = useQuery({
+    queryKey: ['control', 'library', 'impact', itemType, selectedItem?.id],
+    queryFn: () => controlApi.getLibraryImpact(itemType, selectedItem?.id ?? ''),
+    enabled: Boolean(selectedItem?.id),
+  })
+
   useEffect(() => {
     if (!selectedItem) return
     setFormName(selectedItem.name)
@@ -133,6 +134,7 @@ export default function LibraryPage() {
     setFormTags(selectedItem.tags.join(', '))
     setFormDeprecated(selectedItem.deprecated)
     setSetLatestValue(selectedItem.latestVersion)
+    setDeleteImpactAck(false)
   }, [selectedItem?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const parsedFormTags = useMemo(
@@ -153,13 +155,13 @@ export default function LibraryPage() {
     [createTags]
   )
 
-  const scriptWarnings = useMemo(
-    () => (itemType === 'script' ? validateScriptContent(versionContent) : []),
-    [itemType, versionContent]
-  )
-
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['control', 'library', itemType] })
+    if (selectedItem?.id) {
+      await queryClient.invalidateQueries({
+        queryKey: ['control', 'library', 'impact', itemType, selectedItem.id],
+      })
+    }
   }
 
   const handleSaveMetadata = async () => {
@@ -185,6 +187,18 @@ export default function LibraryPage() {
 
   const handleCreateItem = async () => {
     try {
+      if (itemType === 'script') {
+        const validation = await controlApi.validateScript(createContent)
+        setCreateScriptValidation(validation)
+        if (validation.errors.length > 0) {
+          notifications.show({
+            color: 'red',
+            title: 'Script validation failed',
+            message: validation.errors.join(' '),
+          })
+          return
+        }
+      }
       const created = await controlApi.createLibraryItem(itemType, {
         name: createName.trim(),
         supportTier: createSupportTier,
@@ -205,6 +219,7 @@ export default function LibraryPage() {
       setCreateStatus('draft')
       setCreateNotes('')
       setCreateContent('')
+      setCreateScriptValidation(null)
       notifications.show({ title: 'Library item created', message: created.id })
       await refresh()
     } catch (error) {
@@ -219,6 +234,18 @@ export default function LibraryPage() {
   const handleCreateVersion = async () => {
     if (!selectedItem) return
     try {
+      if (itemType === 'script') {
+        const validation = await controlApi.validateScript(versionContent)
+        setVersionScriptValidation(validation)
+        if (validation.errors.length > 0) {
+          notifications.show({
+            color: 'red',
+            title: 'Script validation failed',
+            message: validation.errors.join(' '),
+          })
+          return
+        }
+      }
       await controlApi.createLibraryVersion(itemType, selectedItem.id, {
         version: versionValue.trim(),
         status: versionStatus,
@@ -231,6 +258,7 @@ export default function LibraryPage() {
       setVersionStatus('draft')
       setVersionNotes('')
       setVersionContent('')
+      setVersionScriptValidation(null)
       notifications.show({ title: 'Version created', message: `${selectedItem.id}@${versionValue}` })
       await refresh()
     } catch (error) {
@@ -259,6 +287,14 @@ export default function LibraryPage() {
 
   const handleDelete = async () => {
     if (!selectedItem) return
+    if ((impactQuery.data?.referenceCount ?? 0) > 0 && !deleteImpactAck) {
+      notifications.show({
+        color: 'red',
+        title: 'Delete blocked',
+        message: 'This item is still referenced by feed revisions. Confirm override first.',
+      })
+      return
+    }
     try {
       await controlApi.deleteLibraryItem(itemType, selectedItem.id)
       deleteModal.close()
@@ -421,6 +457,44 @@ export default function LibraryPage() {
                   </Group>
                 </Group>
 
+                {impactQuery.isLoading ? (
+                  <Text size="sm" c="dimmed">
+                    Checking revision impact...
+                  </Text>
+                ) : impactQuery.isError ? (
+                  <Alert color="red" variant="light">
+                    Unable to load revision impact.
+                  </Alert>
+                ) : (
+                  <Alert color={impactQuery.data && impactQuery.data.referenceCount > 0 ? 'orange' : 'green'} variant="light">
+                    Referenced by {impactQuery.data?.referenceCount ?? 0} feed revision
+                    {(impactQuery.data?.referenceCount ?? 0) === 1 ? '' : 's'}.
+                  </Alert>
+                )}
+
+                {(impactQuery.data?.revisions ?? []).length > 0 ? (
+                  <ScrollArea h={110}>
+                    <CompactTable>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Revision</Table.Th>
+                          <Table.Th>Channel</Table.Th>
+                          <Table.Th>Status</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {(impactQuery.data?.revisions ?? []).map((entry) => (
+                          <Table.Tr key={`${entry.channel}:${entry.revision}`}>
+                            <Table.Td>{entry.revision}</Table.Td>
+                            <Table.Td>{entry.channel}</Table.Td>
+                            <Table.Td>{entry.status}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </CompactTable>
+                  </ScrollArea>
+                ) : null}
+
                 <TextInput label="Name" value={formName} onChange={(event) => setFormName(event.currentTarget.value)} />
                 <Select
                   label="Support tier"
@@ -538,12 +612,26 @@ export default function LibraryPage() {
             onChange={(event) => setCreateNotes(event.currentTarget.value)}
           />
           {itemType === 'script' ? (
-            <Textarea
-              label="Script content"
-              minRows={10}
-              value={createContent}
-              onChange={(event) => setCreateContent(event.currentTarget.value)}
-            />
+            <>
+              <Textarea
+                label="Script content"
+                minRows={10}
+                value={createContent}
+                onChange={(event) => setCreateContent(event.currentTarget.value)}
+              />
+              {createScriptValidation ? (
+                <Alert
+                  color={createScriptValidation.errors.length > 0 ? 'red' : createScriptValidation.warnings.length > 0 ? 'orange' : 'green'}
+                  variant="light"
+                >
+                  {createScriptValidation.errors.length > 0
+                    ? createScriptValidation.errors.join(' ')
+                    : createScriptValidation.warnings.length > 0
+                      ? createScriptValidation.warnings.join(' ')
+                      : 'Server validation passed.'}
+                </Alert>
+              ) : null}
+            </>
           ) : null}
           <Group justify="flex-end">
             <Button variant="light" onClick={createModal.close}>
@@ -586,9 +674,16 @@ export default function LibraryPage() {
                 value={versionContent}
                 onChange={(event) => setVersionContent(event.currentTarget.value)}
               />
-              {scriptWarnings.length > 0 ? (
-                <Alert color="orange" variant="light">
-                  {scriptWarnings.join(' ')}
+              {versionScriptValidation ? (
+                <Alert
+                  color={versionScriptValidation.errors.length > 0 ? 'red' : versionScriptValidation.warnings.length > 0 ? 'orange' : 'green'}
+                  variant="light"
+                >
+                  {versionScriptValidation.errors.length > 0
+                    ? versionScriptValidation.errors.join(' ')
+                    : versionScriptValidation.warnings.length > 0
+                      ? versionScriptValidation.warnings.join(' ')
+                      : 'Server validation passed.'}
                 </Alert>
               ) : null}
             </>
@@ -609,11 +704,28 @@ export default function LibraryPage() {
           <Text size="sm" c="dimmed">
             Delete <strong>{selectedItem?.name}</strong>? This removes all versions from the global library.
           </Text>
+          {(impactQuery.data?.referenceCount ?? 0) > 0 ? (
+            <>
+              <Alert color="orange" variant="light">
+                This item is referenced by {impactQuery.data?.referenceCount} feed revision(s). Deleting it may
+                break existing revision history.
+              </Alert>
+              <Checkbox
+                label="I understand and want to force delete this referenced item."
+                checked={deleteImpactAck}
+                onChange={(event) => setDeleteImpactAck(event.currentTarget.checked)}
+              />
+            </>
+          ) : null}
           <Group justify="flex-end">
             <Button variant="light" onClick={deleteModal.close}>
               Cancel
             </Button>
-            <Button color="red" onClick={handleDelete}>
+            <Button
+              color="red"
+              onClick={handleDelete}
+              disabled={(impactQuery.data?.referenceCount ?? 0) > 0 && !deleteImpactAck}
+            >
               Delete
             </Button>
           </Group>

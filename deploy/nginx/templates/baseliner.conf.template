@@ -119,6 +119,10 @@ server {
     proxy_connect_timeout 5s;
     proxy_read_timeout 60s;
     proxy_send_timeout 60s;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $api_upstream http://${BASELINER_API_UPSTREAM};
+    set $ui_upstream http://${BASELINER_UI_UPSTREAM};
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -128,19 +132,19 @@ server {
 
     location ^~ /api/ {
         rewrite ^/api/(.*)$ /$1 break;
-        proxy_pass http://${BASELINER_API_UPSTREAM};
+        proxy_pass $api_upstream;
     }
 
     location ^~ /docs {
-        proxy_pass http://${BASELINER_API_UPSTREAM};
+        proxy_pass $api_upstream;
     }
 
     location = /openapi.json {
-        proxy_pass http://${BASELINER_API_UPSTREAM};
+        proxy_pass $api_upstream;
     }
 
     location / {
-        proxy_pass http://${BASELINER_UI_UPSTREAM};
+        proxy_pass $ui_upstream;
     }
 }
 
@@ -163,6 +167,9 @@ server {
     proxy_connect_timeout 5s;
     proxy_read_timeout 120s;
     proxy_send_timeout 120s;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $tenant_upstream http://${BASELINER_TENANT_UPSTREAM};
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -171,7 +178,7 @@ server {
     }
 
     location / {
-        proxy_pass http://${BASELINER_TENANT_UPSTREAM};
+        proxy_pass $tenant_upstream;
     }
 }
 
@@ -194,6 +201,9 @@ server {
     proxy_connect_timeout 5s;
     proxy_read_timeout 60s;
     proxy_send_timeout 60s;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $api_upstream http://${BASELINER_API_UPSTREAM};
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -202,7 +212,7 @@ server {
     }
 
     location / {
-        proxy_pass http://${BASELINER_API_UPSTREAM};
+        proxy_pass $api_upstream;
     }
 }
 
@@ -229,6 +239,9 @@ server {
     proxy_buffer_size 64k;
     proxy_buffers 8 64k;
     proxy_busy_buffers_size 128k;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $keycloak_upstream http://${KEYCLOAK_UPSTREAM};
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
@@ -237,7 +250,7 @@ server {
     }
 
     location / {
-        proxy_pass http://${KEYCLOAK_UPSTREAM};
+        proxy_pass $keycloak_upstream;
     }
 }
 

@@ -171,6 +171,30 @@ class SetLibraryLatestPayload(BaseModel):
     version: str = Field(min_length=1, max_length=128)
 
 
+class LibraryImpactRevision(BaseModel):
+    revision: str
+    channel: FeedChannel
+    status: Literal["draft", "published"]
+    publishedAt: str
+
+
+class LibraryImpactSummary(BaseModel):
+    itemId: str
+    itemType: Literal["software", "script"]
+    referenceCount: int
+    revisions: list[LibraryImpactRevision] = Field(default_factory=list)
+
+
+class ScriptValidationPayload(BaseModel):
+    content: str = Field(min_length=1, max_length=200000)
+
+
+class ScriptValidationResult(BaseModel):
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    sha256: str
+
+
 class FeedRevision(BaseModel):
     revision: str
     channel: FeedChannel

@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import pytest
+from baseliner_control_plane.db import CPFeedRevision
 from baseliner_control_plane.main import (
     create_library_item,
     create_library_version,
     delete_library_item,
+    get_library_impact,
     set_library_latest,
     update_library_item,
+    validate_script,
 )
 from baseliner_control_plane.models import (
     CreateLibraryItemPayload,
     CreateLibraryVersionPayload,
+    ScriptValidationPayload,
     SetLibraryLatestPayload,
     UpdateLibraryItemPayload,
 )
@@ -96,3 +100,40 @@ def test_library_management_crud_flow(cp_app, cp_state) -> None:
             state=cp_state,
         )
     assert exc.value.status_code == 404
+
+
+def test_library_impact_and_script_validation(cp_app, cp_state) -> None:
+    created = create_library_item(
+        item_type="script",
+        payload=CreateLibraryItemPayload(
+            name="Impact Script",
+            supportTier="supported",
+            version="1.0.0",
+            status="published",
+            content='Write-Host "impact"',
+            language="powershell",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    revision = cp_state.create_revision(
+        channel="stable",
+        notes="impact test",
+        scripts_count=1,
+        software_count=0,
+    )
+    with cp_state.db.session() as session:
+        row = session.get(CPFeedRevision, revision)
+        assert row is not None
+        row.scripts_json = [created.model_dump()]
+
+    impact = get_library_impact(item_type="script", item_id=created.id, state=cp_state)
+    assert impact.itemId == created.id
+    assert impact.referenceCount >= 1
+
+    result = validate_script(
+        payload=ScriptValidationPayload(content='Invoke-Expression "Write-Host test"; rm -rf /'),
+        state=cp_state,
+    )
+    assert any("risky pattern" in item.lower() for item in result.warnings)
+    assert any("blocked pattern" in item.lower() for item in result.errors)

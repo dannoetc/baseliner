@@ -49,6 +49,7 @@ from .models import (
     InstanceDetail,
     InstancePlacement,
     InviteUserPayload,
+    LibraryImpactSummary,
     LibraryItem,
     MoveInstancePayload,
     NodeActionPayload,
@@ -71,6 +72,8 @@ from .models import (
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
+    ScriptValidationPayload,
+    ScriptValidationResult,
     SetLibraryLatestPayload,
     SettingsInfo,
     SyncRequest,
@@ -943,6 +946,28 @@ def get_library_detail(
     item_type: str, item_id: str, state: ControlPlaneState = Depends(_state_dep)
 ):
     return state.library_detail(item_type, item_id)
+
+
+@app.get(
+    "/library/{item_type}/{item_id}/impact",
+    dependencies=[Depends(require_admin_key)],
+    response_model=LibraryImpactSummary,
+)
+def get_library_impact(
+    item_type: str, item_id: str, state: ControlPlaneState = Depends(_state_dep)
+) -> LibraryImpactSummary:
+    return state.library_impact(item_type=item_type, item_id=item_id)
+
+
+@app.post(
+    "/library/script/validate",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ScriptValidationResult,
+)
+def validate_script(
+    payload: ScriptValidationPayload, state: ControlPlaneState = Depends(_state_dep)
+) -> ScriptValidationResult:
+    return state.validate_script_content(payload.content)
 
 
 @app.post(

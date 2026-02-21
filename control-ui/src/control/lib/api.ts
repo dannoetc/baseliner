@@ -159,6 +159,26 @@ export type CreateLibraryVersionPayload = {
   language?: string
 }
 
+export type LibraryImpactRevision = {
+  revision: string
+  channel: FeedChannel
+  status: 'draft' | 'published'
+  publishedAt: string
+}
+
+export type LibraryImpactSummary = {
+  itemId: string
+  itemType: 'software' | 'script'
+  referenceCount: number
+  revisions: LibraryImpactRevision[]
+}
+
+export type ScriptValidationResult = {
+  warnings: string[]
+  errors: string[]
+  sha256: string
+}
+
 export type FeedRevision = {
   revision: string
   channel: FeedChannel
@@ -1117,6 +1137,35 @@ export const controlApi = {
       return mockLibraryItems.find((item) => item.id === itemId) ?? mockLibraryItems[0]
     }
     return requestJson(`/library/${type}/${itemId}`)
+  },
+
+  async getLibraryImpact(
+    type: 'software' | 'script',
+    itemId: string
+  ): Promise<LibraryImpactSummary> {
+    if (!CONTROL_API_ENABLED) {
+      return { itemId, itemType: type, referenceCount: 0, revisions: [] }
+    }
+    return requestJson(`/library/${type}/${itemId}/impact`)
+  },
+
+  async validateScript(content: string): Promise<ScriptValidationResult> {
+    if (!CONTROL_API_ENABLED) {
+      const warnings: string[] = []
+      const errors: string[] = []
+      const lower = content.toLowerCase()
+      if (lower.includes('invoke-expression')) warnings.push('Contains risky pattern: invoke-expression')
+      if (lower.includes('rm -rf /')) errors.push('Contains blocked pattern: rm -rf /')
+      return {
+        warnings,
+        errors,
+        sha256: `mock-${Math.random().toString(16).slice(2, 18)}`,
+      }
+    }
+    return requestJson('/library/script/validate', {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    })
   },
 
   async createLibraryItem(
