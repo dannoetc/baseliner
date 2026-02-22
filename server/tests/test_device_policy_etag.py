@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
+
+from baseliner_server.db.models import Device
 
 
 def _enroll_device(user_client, enroll_token: str) -> str:
@@ -63,3 +66,34 @@ def test_device_policy_etag_not_modified_returns_304(client, user_client, admin_
     assert r2.headers.get("X-Baseliner-Cache") == "hit"
     assert r2.headers.get("Cache-Control") == "private, max-age=0, must-revalidate"
     assert r2.text == ""
+
+
+def test_device_policy_invalidation_forces_200_even_with_matching_etag(
+    client, user_client, admin_headers, db
+):
+    _device_token, headers = _enroll_device_and_headers(client, user_client, admin_headers)
+
+    r1 = user_client.get("/api/v1/device/policy", headers=headers)
+    assert r1.status_code == 200, r1.text
+    etag = r1.headers.get("ETag")
+    assert etag
+
+    # Simulate server-side invalidation for this device.
+    device = (
+        db.query(Device)
+        .filter(Device.device_key.like("ETAG-TEST-%"))
+        .order_by(Device.enrolled_at.desc())
+        .first()
+    )
+    assert device is not None
+    device.policy_invalidated_at = datetime.now(timezone.utc)
+    db.add(device)
+    db.commit()
+
+    r2 = user_client.get(
+        "/api/v1/device/policy",
+        headers={"Authorization": headers["Authorization"], "If-None-Match": etag},
+    )
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert "effective_policy_hash" in body

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
 from baseliner_server.api.v1 import device as device_api
+from baseliner_server.db.models import Policy
 from baseliner_server.services.policy_cache import policy_snapshot_cache
 
 
@@ -195,4 +197,59 @@ def test_cache_key_is_tenant_isolated(client, db, monkeypatch):
         "hit",
         "hit",
     ]
+    assert calls["count"] == 2
+
+
+def test_policy_revision_change_busts_cache_without_explicit_invalidation(
+    user_client, admin_headers, db, monkeypatch
+):
+    policy_snapshot_cache.clear()
+    calls = {"count": 0}
+    real_compile = device_api.compile_effective_policy
+
+    def _counted(*args, **kwargs):
+        calls["count"] += 1
+        return real_compile(*args, **kwargs)
+
+    monkeypatch.setattr(device_api, "compile_effective_policy", _counted)
+
+    device = _enroll(user_client, admin_headers, "REV")
+    policy_id = _create_policy(user_client, admin_headers, "cache-policy-rev", "cache-rev-a")
+    _assign(
+        user_client,
+        admin_headers,
+        device_id=device["device_id"],
+        policy_name="cache-policy-rev",
+    )
+
+    headers = {"Authorization": f"Bearer {device['device_token']}"}
+    r1 = user_client.get("/api/v1/device/policy", headers=headers)
+    r2 = user_client.get("/api/v1/device/policy", headers=headers)
+    assert r1.status_code == 200
+    assert r2.status_code == 200
+    assert r1.headers.get("X-Baseliner-Cache") == "miss"
+    assert r2.headers.get("X-Baseliner-Cache") == "hit"
+    assert calls["count"] == 1
+
+    # Simulate a policy document update path that does not explicitly call cache invalidation.
+    pol = db.get(Policy, uuid.UUID(policy_id))
+    assert pol is not None
+    pol.document = {
+        "schema_version": "1",
+        "resources": [
+            {
+                "type": "winget.package",
+                "id": "cache-rev-b",
+                "package_id": "cache-rev-b",
+                "name": "cache-policy-rev",
+            }
+        ],
+    }
+    pol.updated_at = datetime.now(timezone.utc)
+    db.add(pol)
+    db.commit()
+
+    r3 = user_client.get("/api/v1/device/policy", headers=headers)
+    assert r3.status_code == 200
+    assert r3.headers.get("X-Baseliner-Cache") == "miss"
     assert calls["count"] == 2

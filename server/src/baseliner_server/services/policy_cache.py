@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.db.models import Device, DeviceGroupMembership, PolicyAssignment
+from baseliner_server.db.models import Device, DeviceGroupMembership, Policy, PolicyAssignment
 from baseliner_server.services.policy_compiler import PolicySnapshot
 
 
@@ -128,11 +128,14 @@ def build_policy_cache_fingerprint(db: Session, device: Device) -> str:
             PolicyAssignment.created_at,
             PolicyAssignment.group_id,
             PolicyAssignment.device_id,
-        ).where(
+            Policy.updated_at.label("policy_updated_at"),
+        )
+        .where(
             PolicyAssignment.tenant_id == device.tenant_id,
             PolicyAssignment.active.is_(True),
             assignment_clause,
         )
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
     ).all()
 
     serializable = [
@@ -145,6 +148,7 @@ def build_policy_cache_fingerprint(db: Session, device: Device) -> str:
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "group_id": str(r.group_id) if r.group_id else None,
             "device_id": str(r.device_id) if r.device_id else None,
+            "policy_updated_at": r.policy_updated_at.isoformat() if r.policy_updated_at else None,
         }
         for r in rows
     ]

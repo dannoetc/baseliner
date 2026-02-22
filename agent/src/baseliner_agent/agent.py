@@ -1103,6 +1103,18 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     if policy_not_modified and pol is None:
         cached_pol = _load_policy_cache(state_dir, server)
         if cached_pol is not None:
+            cached_hash: str | None = None
+            if isinstance(cached_pol, dict):
+                cached_hash = _extract_effective_policy_hash(cached_pol)
+                if not cached_hash:
+                    cached_hash = _canonical_policy_hash(cached_pol)
+
+            # Defensive: if server says "not modified" for hash H but local cache is
+            # hash K (K != H), local cache is stale/corrupt. Refetch full policy.
+            if policy_hash and cached_hash and cached_hash != policy_hash:
+                cached_pol = None
+
+        if cached_pol is not None:
             pol = cached_pol
             policy_used_local_cache = True
             if isinstance(pol, dict):

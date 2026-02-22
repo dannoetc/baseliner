@@ -211,11 +211,14 @@ def get_effective_policy(
     document by priority (lowest number first), with 'first-wins' semantics on
     (type,id) for resources.
     """
+    policy_invalidation_pending = device.policy_invalidated_at is not None
     fingerprint = build_policy_cache_fingerprint(db, device)
     cache_key = PolicyCacheKey(
         tenant_id=device.tenant_id,
         device_id=device.id,
-        policy_invalidated_at=device.policy_invalidated_at,
+        # Use steady-state key while serving an invalidation refresh so the freshly
+        # compiled snapshot is reused on the very next request.
+        policy_invalidated_at=None if policy_invalidation_pending else device.policy_invalidated_at,
         fingerprint=fingerprint,
     )
     snap = policy_snapshot_cache.get(cache_key)
@@ -255,7 +258,7 @@ def get_effective_policy(
     response.headers["X-Baseliner-Cache"] = cache_state
 
     inm = request.headers.get("if-none-match")
-    if inm and _etag_matches(inm, etag):
+    if inm and not policy_invalidation_pending and _etag_matches(inm, etag):
         return Response(
             status_code=304,
             headers={
@@ -290,6 +293,13 @@ def get_effective_policy(
         compile=eff.compile,
         policy_invalidated_at=eff.policy_invalidated_at,
     )
+
+    # Clear invalidation marker after serving a fresh policy payload.
+    if policy_invalidation_pending:
+        device.policy_invalidated_at = None
+        db.add(device)
+        db.commit()
+
     return envelope.model_dump()
 
 

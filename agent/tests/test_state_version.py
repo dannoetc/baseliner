@@ -22,14 +22,14 @@ def test_load_prefers_installed_version(monkeypatch, tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"
     state_file.write_text(json.dumps({"agent_version": "0.2.2-dev"}), encoding="utf-8")
 
-    monkeypatch.setattr(state_module, "get_installed_agent_version", lambda: "0.3.0")
+    monkeypatch.setattr(state_module, "get_installed_agent_version", lambda: "0.3.1")
 
     loaded = state_module.AgentState.load(tmp_path)
-    assert loaded.agent_version == "0.3.0"
+    assert loaded.agent_version == "0.3.1"
 
     loaded.save(tmp_path)
     saved = json.loads(state_file.read_text(encoding="utf-8-sig"))
-    assert saved["agent_version"] == "0.3.0"
+    assert saved["agent_version"] == "0.3.1"
 
 
 def test_load_falls_back_to_normalized_stored_version(monkeypatch, tmp_path: Path) -> None:
