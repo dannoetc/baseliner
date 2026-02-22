@@ -152,6 +152,7 @@ def assign_policy(
         },
     )
 
+    _invalidate_device_policies(db.db, [device.id])
     db.commit()
     return AssignPolicyResponse(ok=True)
 
@@ -409,6 +410,7 @@ def clear_device_assignments(
         data={"removed": int(removed or 0)},
     )
 
+    _invalidate_device_policies(db.db, [device.id])
     db.commit()
     return ClearAssignmentsResponse(device_id=str(device_id), removed=int(removed or 0))
 
@@ -456,6 +458,7 @@ def remove_device_assignment(
         },
     )
 
+    _invalidate_device_policies(db.db, [device.id])
     db.commit()
     return RemoveAssignmentResponse(
         device_id=str(device.id), policy_id=str(policy_id), removed=int(removed or 0)

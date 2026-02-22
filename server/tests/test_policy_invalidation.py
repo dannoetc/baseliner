@@ -239,3 +239,76 @@ def test_compiled_policy_includes_group_assignment_after_invalidation(db: Sessio
     sources = (snap2.meta or {}).get("sources") or []
     assert len(sources) > 0
     assert any(s.get("policy_name") == "GROUP-POLICY" for s in sources)
+
+
+def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session) -> None:
+    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+
+    enroll = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
+    assert enroll.status_code == 200, enroll.text
+    tok = enroll.json()["token"]
+
+    payload = {
+        "enroll_token": tok,
+        "device_key": "INVALIDATION-ASSIGN",
+        "hostname": "INVALIDATION-ASSIGN",
+        "os": "windows",
+        "arch": "x64",
+        "agent_version": "1.0.0",
+        "tags": {},
+    }
+    dev = client.post("/api/v1/enroll", json=payload, headers=headers)
+    assert dev.status_code == 200, dev.text
+    device_id = uuid.UUID(dev.json()["device_id"])
+
+    policy = client.post(
+        "/api/v1/admin/policies",
+        headers=headers,
+        json={
+            "name": "invalidation-assign-policy",
+            "description": "",
+            "schema_version": "1.0",
+            "is_active": True,
+            "document": {"schema_version": "1", "resources": []},
+        },
+    )
+    assert policy.status_code == 200, policy.text
+    policy_name = "invalidation-assign-policy"
+    policy_id = uuid.UUID(policy.json()["policy_id"])
+
+    # Assigning should mark policy invalidated.
+    assign = client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={"device_id": str(device_id), "policy_name": policy_name, "priority": 50, "mode": "enforce"},
+    )
+    assert assign.status_code == 200, assign.text
+    device = db.get(Device, device_id)
+    assert device is not None
+    assert device.policy_invalidated_at is not None
+
+    # Removing a single assignment should also mark invalidated.
+    db.execute(update(Device).where(Device.id == device_id).values(policy_invalidated_at=None))
+    db.commit()
+    remove = client.delete(
+        f"/api/v1/admin/devices/{device_id}/assignments/{policy_id}",
+        headers=headers,
+    )
+    assert remove.status_code == 200, remove.text
+    device = db.get(Device, device_id)
+    assert device is not None
+    assert device.policy_invalidated_at is not None
+
+    # Re-assign then clear all assignments should mark invalidated.
+    client.post(
+        "/api/v1/admin/assign-policy",
+        headers=headers,
+        json={"device_id": str(device_id), "policy_name": policy_name, "priority": 50, "mode": "enforce"},
+    )
+    db.execute(update(Device).where(Device.id == device_id).values(policy_invalidated_at=None))
+    db.commit()
+    clear = client.delete(f"/api/v1/admin/devices/{device_id}/assignments", headers=headers)
+    assert clear.status_code == 200, clear.text
+    device = db.get(Device, device_id)
+    assert device is not None
+    assert device.policy_invalidated_at is not None
