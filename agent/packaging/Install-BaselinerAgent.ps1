@@ -80,7 +80,7 @@ function Set-RestrictedAcl {
         }
     }
     catch {
-        Write-Host "[WARN] Failed to harden ACL on $Path: $_"
+        Write-Host "[WARN] Failed to harden ACL on $Path $_"
     }
 }
 
