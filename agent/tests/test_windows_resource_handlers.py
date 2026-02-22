@@ -1,0 +1,171 @@
+from __future__ import annotations
+
+import ctypes
+from types import SimpleNamespace
+
+
+class _DummyWinDLL:
+    def __getattr__(self, name: str):
+        return None
+
+
+def _dummy_windll(*_args, **_kwargs) -> _DummyWinDLL:
+    return _DummyWinDLL()
+
+
+ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
+
+from baseliner_agent.resources.registry import default_handlers  # noqa: E402
+from baseliner_agent.resources.windows_resources import (  # noqa: E402
+    WindowsFeatureHandler,
+    WindowsLocalGroupMemberHandler,
+    WindowsLocalUserHandler,
+    WindowsRegistryValueHandler,
+    WindowsServiceHandler,
+)
+
+
+class _Result(SimpleNamespace):
+    engine: str = "stub"
+    stdout: str = ""
+    stderr: str = ""
+
+
+def test_windows_registry_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+
+    handler = WindowsRegistryValueHandler()
+    result = handler.run(
+        {
+            "id": "reg-1",
+            "hive": "HKLM",
+            "key_path": r"SOFTWARE\Baseliner",
+            "value_name": "DisableGuest",
+            "value_type": "DWord",
+            "data": 1,
+            "ensure": "present",
+        },
+        ordinal=0,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert result.item["changed"] is True
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "ok"
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_service_handler_audit_reports_non_compliance(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(exit_code=1, stdout='{"compliant":false}'),
+    )
+
+    handler = WindowsServiceHandler()
+    result = handler.run(
+        {
+            "id": "svc-1",
+            "service_name": "Spooler",
+            "state": "stopped",
+            "startup_type": "disabled",
+            "ensure": "present",
+        },
+        ordinal=1,
+        mode="audit",
+    )
+
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "skipped"
+    assert result.item["status_validate"] == "skipped"
+
+
+def test_windows_feature_handler_already_compliant(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(exit_code=0, stdout='{"compliant":true}'),
+    )
+
+    handler = WindowsFeatureHandler()
+    result = handler.run(
+        {
+            "id": "feat-1",
+            "feature_name": "SMB1Protocol",
+            "ensure": "absent",
+        },
+        ordinal=2,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert result.item["changed"] is False
+    assert result.item["status_detect"] == "ok"
+    assert result.item["status_remediate"] == "skipped"
+    assert result.item["status_validate"] == "skipped"
+
+
+def test_windows_local_user_handler_missing_username_fails() -> None:
+    handler = WindowsLocalUserHandler()
+    result = handler.run({"id": "local-user-1"}, ordinal=3, mode="enforce")
+
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["error"]["type"] == "invalid_resource"
+
+
+def test_default_handlers_include_windows_resources() -> None:
+    handlers = default_handlers()
+    assert "windows.registry.value" in handlers
+    assert "windows.service" in handlers
+    assert "windows.feature" in handlers
+    assert "windows.local_user" in handlers
+    assert "windows.local_group_member" in handlers
+
+
+def test_windows_local_group_member_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"present":false,"compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"present":true,"compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+
+    handler = WindowsLocalGroupMemberHandler()
+    result = handler.run(
+        {
+            "id": "grp-member-1",
+            "group_name": "Administrators",
+            "member_name": "helpdesk",
+            "ensure": "present",
+        },
+        ordinal=4,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "ok"
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_local_group_member_handler_missing_fields_fails() -> None:
+    handler = WindowsLocalGroupMemberHandler()
+    result = handler.run({"id": "grp-member-bad"}, ordinal=5, mode="enforce")
+    assert result.success is False
+    assert result.item["error"]["type"] == "invalid_resource"

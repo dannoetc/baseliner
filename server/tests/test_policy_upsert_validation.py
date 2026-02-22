@@ -74,3 +74,120 @@ def test_policy_upsert_is_idempotent_by_name(client):
     j2 = r2.json()
     pid2 = j2.get("policy_id")
     assert pid2 == pid1
+
+
+def test_policy_upsert_accepts_windows_resource_types(client):
+    payload = {
+        "name": "test-valid-windows-resource-types",
+        "description": "windows resources",
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "resources": [
+                {
+                    "type": "windows.registry.value",
+                    "id": "reg-disable-guest",
+                    "hive": "hklm",
+                    "keyPath": r"SOFTWARE\Baseliner",
+                    "valueName": "DisableGuest",
+                    "valueType": "DWord",
+                    "data": 1,
+                    "ensure": "present",
+                },
+                {
+                    "type": "windows.service",
+                    "id": "svc-spooler",
+                    "serviceName": "Spooler",
+                    "startupType": "disabled",
+                    "state": "stopped",
+                },
+                {
+                    "type": "windows.feature",
+                    "id": "feature-smb1",
+                    "featureName": "SMB1Protocol",
+                    "ensure": "absent",
+                },
+                {
+                    "type": "windows.local_user",
+                    "id": "local-helpdesk",
+                    "username": "helpdesk",
+                    "groups": ["Administrators", "Remote Desktop Users"],
+                },
+                {
+                    "type": "windows.local_group_member",
+                    "id": "group-member-helpdesk",
+                    "groupName": "Administrators",
+                    "memberName": "helpdesk",
+                    "ensure": "present",
+                },
+            ]
+        },
+    }
+
+    r = client.post("/api/v1/admin/policies", json=payload)
+    assert r.status_code == 200
+
+    policy_id = r.json().get("policy_id")
+    assert policy_id
+    detail = client.get(f"/api/v1/admin/policies/{policy_id}")
+    assert detail.status_code == 200
+    resources = detail.json()["document"]["resources"]
+    assert resources[0]["hive"] == "HKLM"
+    assert resources[0]["key_path"] == r"SOFTWARE\Baseliner"
+    assert resources[0]["value_name"] == "DisableGuest"
+    assert resources[1]["service_name"] == "Spooler"
+    assert resources[2]["feature_name"] == "SMB1Protocol"
+    assert resources[4]["group_name"] == "Administrators"
+    assert resources[4]["member_name"] == "helpdesk"
+
+
+def test_policy_upsert_rejects_invalid_windows_resources(client):
+    payload = {
+        "name": "test-invalid-windows-resource-types",
+        "description": "windows resources invalid",
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "resources": [
+                {
+                    "type": "windows.registry.value",
+                    "id": "reg-bad",
+                    "hive": "HKLM",
+                    "key_path": r"SOFTWARE\Baseliner",
+                    # value_name missing
+                },
+                {
+                    "type": "windows.service",
+                    "id": "svc-bad",
+                    "service_name": "Spooler",
+                    "startup_type": "invalid",
+                },
+                {
+                    "type": "windows.feature",
+                    "id": "feature-bad",
+                    # feature_name missing
+                },
+                {
+                    "type": "windows.local_user",
+                    "id": "user-bad",
+                    "groups": "Administrators",
+                },
+                {
+                    "type": "windows.local_group_member",
+                    "id": "group-member-bad",
+                    # missing group/member names
+                },
+            ]
+        },
+    }
+
+    r = client.post("/api/v1/admin/policies", json=payload)
+    assert r.status_code == 400
+    errs = r.json()["detail"]["errors"]
+    paths = {err["path"] for err in errs}
+    assert "document.resources[0].value_name" in paths
+    assert "document.resources[1].startup_type" in paths
+    assert "document.resources[2].feature_name" in paths
+    assert "document.resources[3].username" in paths
+    assert "document.resources[4].group_name" in paths
+    assert "document.resources[4].member_name" in paths

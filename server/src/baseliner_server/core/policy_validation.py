@@ -31,6 +31,11 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
     Known-type validation (MVP):
       - winget.package requires package_id; ensure in {"present","absent"} (default: present)
       - script.powershell requires script or path; timeout_seconds if present must be int > 0
+      - windows.registry.value requires hive/key_path/value_name
+      - windows.service requires service_name
+      - windows.feature requires feature_name
+      - windows.local_user requires username; groups must be a list when present
+      - windows.local_group_member requires group_name + member_name
     """
     if document is None:
         return {"resources": []}
@@ -264,6 +269,172 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                     )
                 if "timeoutSeconds" in nr:
                     del nr["timeoutSeconds"]
+
+        elif rtype == "windows.registry.value":
+            hive = nr.get("hive")
+            if not hive or not str(hive).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.hive", "is required for windows.registry.value")
+                )
+            else:
+                nr["hive"] = str(hive).strip().upper()
+
+            key_path = nr.get("key_path", nr.get("keyPath"))
+            if not key_path or not str(key_path).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.key_path", "is required for windows.registry.value")
+                )
+            else:
+                nr["key_path"] = str(key_path).strip()
+                if "keyPath" in nr:
+                    del nr["keyPath"]
+
+            value_name = nr.get("value_name", nr.get("valueName"))
+            if not value_name or not str(value_name).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.value_name", "is required for windows.registry.value")
+                )
+            else:
+                nr["value_name"] = str(value_name).strip()
+                if "valueName" in nr:
+                    del nr["valueName"]
+
+            value_type = nr.get("value_type", nr.get("valueType"))
+            if value_type is not None:
+                vt = str(value_type).strip()
+                allowed = {
+                    "String",
+                    "ExpandString",
+                    "MultiString",
+                    "Binary",
+                    "DWord",
+                    "QWord",
+                }
+                if vt not in allowed:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.value_type",
+                            "must be one of String|ExpandString|MultiString|Binary|DWord|QWord",
+                        )
+                    )
+                else:
+                    nr["value_type"] = vt
+                if "valueType" in nr:
+                    del nr["valueType"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.service":
+            service_name = nr.get("service_name", nr.get("serviceName"))
+            if not service_name or not str(service_name).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.service_name", "is required for windows.service")
+                )
+            else:
+                nr["service_name"] = str(service_name).strip()
+                if "serviceName" in nr:
+                    del nr["serviceName"]
+
+            startup_type = nr.get("startup_type", nr.get("startupType"))
+            if startup_type is not None:
+                st = str(startup_type).strip().lower()
+                if st not in {"auto", "manual", "disabled"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.startup_type",
+                            "must be one of auto|manual|disabled when present",
+                        )
+                    )
+                nr["startup_type"] = st
+                if "startupType" in nr:
+                    del nr["startupType"]
+
+            state = nr.get("state")
+            if state is not None:
+                sv = str(state).strip().lower()
+                if sv not in {"running", "stopped"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.state",
+                            "must be one of running|stopped when present",
+                        )
+                    )
+                nr["state"] = sv
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.feature":
+            feature_name = nr.get("feature_name", nr.get("featureName"))
+            if not feature_name or not str(feature_name).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.feature_name", "is required for windows.feature")
+                )
+            else:
+                nr["feature_name"] = str(feature_name).strip()
+                if "featureName" in nr:
+                    del nr["featureName"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.local_user":
+            username = nr.get("username")
+            if not username or not str(username).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.username", "is required for windows.local_user")
+                )
+            else:
+                nr["username"] = str(username).strip()
+
+            groups = nr.get("groups")
+            if groups is not None:
+                if not isinstance(groups, list):
+                    errors.append(PolicyDocError(f"{pfx}.groups", "must be a list when present"))
+                else:
+                    nr["groups"] = [str(g).strip() for g in groups if str(g).strip()]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.local_group_member":
+            group_name = nr.get("group_name", nr.get("groupName"))
+            if not group_name or not str(group_name).strip():
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.group_name", "is required for windows.local_group_member"
+                    )
+                )
+            else:
+                nr["group_name"] = str(group_name).strip()
+                if "groupName" in nr:
+                    del nr["groupName"]
+
+            member_name = nr.get("member_name", nr.get("memberName"))
+            if not member_name or not str(member_name).strip():
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.member_name", "is required for windows.local_group_member"
+                    )
+                )
+            else:
+                nr["member_name"] = str(member_name).strip()
+                if "memberName" in nr:
+                    del nr["memberName"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
 
         # Unknown types: keep as-is (MVP), only require type/id.
         out_resources.append(nr)
