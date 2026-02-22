@@ -17,6 +17,8 @@ ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
 
 from baseliner_agent.resources.registry import default_handlers  # noqa: E402
 from baseliner_agent.resources.windows_resources import (  # noqa: E402
+    WindowsAuditPolicyHandler,
+    WindowsBitLockerVolumeHandler,
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
     WindowsFirewallRuleHandler,
@@ -139,6 +141,8 @@ def test_default_handlers_include_windows_resources() -> None:
     assert "windows.defender.preference" in handlers
     assert "windows.registry.key" in handlers
     assert "windows.local_group" in handlers
+    assert "windows.bitlocker.volume" in handlers
+    assert "windows.audit_policy" in handlers
 
 
 def test_windows_local_group_member_handler_enforce_remediates(monkeypatch) -> None:
@@ -274,3 +278,54 @@ def test_windows_local_group_handler_absent_audit_noncompliant(monkeypatch) -> N
     )
     assert result.success is False
     assert result.item["status_detect"] == "fail"
+
+
+def test_windows_bitlocker_volume_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"protection_status":"Off","compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"protection_status":"On","compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    handler = WindowsBitLockerVolumeHandler()
+    result = handler.run(
+        {
+            "id": "bitlocker-c",
+            "mount_point": "C:",
+            "protection_status": "on",
+            "min_encryption_percentage": 95,
+            "ensure": "present",
+        },
+        ordinal=10,
+        mode="enforce",
+    )
+    assert result.success is True
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_audit_policy_handler_audit_noncompliant(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(
+            exit_code=1, stdout='{"current":"no_auditing","compliant":false}'
+        ),
+    )
+    handler = WindowsAuditPolicyHandler()
+    result = handler.run(
+        {
+            "id": "audit-logon",
+            "subcategory": "Logon",
+            "setting": "success_and_failure",
+            "ensure": "present",
+        },
+        ordinal=11,
+        mode="audit",
+    )
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "skipped"

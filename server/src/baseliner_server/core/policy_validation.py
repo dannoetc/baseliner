@@ -40,6 +40,8 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
       - windows.local_group_member requires group_name + member_name
       - windows.firewall.rule requires rule_name
       - windows.defender.preference requires setting_name + value
+      - windows.bitlocker.volume requires mount_point
+      - windows.audit_policy requires subcategory + setting
     """
     if document is None:
         return {"resources": []}
@@ -538,6 +540,82 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                 errors.append(
                     PolicyDocError(f"{pfx}.value", "is required for windows.defender.preference")
                 )
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.bitlocker.volume":
+            mount_point = nr.get("mount_point", nr.get("mountPoint"))
+            if not mount_point or not str(mount_point).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.mount_point", "is required for windows.bitlocker.volume")
+                )
+            else:
+                nr["mount_point"] = str(mount_point).strip()
+                if "mountPoint" in nr:
+                    del nr["mountPoint"]
+
+            protection_status = nr.get("protection_status", nr.get("protectionStatus"))
+            if protection_status is not None:
+                ps = str(protection_status).strip().lower()
+                if ps not in {"on", "off"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.protection_status", "must be one of on|off when present"
+                        )
+                    )
+                nr["protection_status"] = ps
+                if "protectionStatus" in nr:
+                    del nr["protectionStatus"]
+
+            min_enc = nr.get("min_encryption_percentage", nr.get("minEncryptionPercentage"))
+            if min_enc is not None:
+                try:
+                    min_enc_i = int(min_enc)
+                    if min_enc_i < 0 or min_enc_i > 100:
+                        raise ValueError()
+                    nr["min_encryption_percentage"] = min_enc_i
+                except Exception:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.min_encryption_percentage",
+                            "must be an integer between 0 and 100 when present",
+                        )
+                    )
+                if "minEncryptionPercentage" in nr:
+                    del nr["minEncryptionPercentage"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.audit_policy":
+            subcategory = nr.get("subcategory")
+            if not subcategory or not str(subcategory).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.subcategory", "is required for windows.audit_policy")
+                )
+            else:
+                nr["subcategory"] = str(subcategory).strip()
+
+            setting = nr.get("setting")
+            if not setting or not str(setting).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.setting", "is required for windows.audit_policy")
+                )
+            else:
+                sv = str(setting).strip().lower()
+                if sv not in {"success", "failure", "success_and_failure", "no_auditing"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.setting",
+                            "must be one of success|failure|success_and_failure|no_auditing",
+                        )
+                    )
+                nr["setting"] = sv
 
             ensure = str(nr.get("ensure") or "present").strip().lower()
             if ensure not in ("present", "absent"):

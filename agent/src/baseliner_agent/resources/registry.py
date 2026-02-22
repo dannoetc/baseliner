@@ -4,6 +4,8 @@ from baseliner_agent.engine import ResourceHandler
 
 from .script_powershell import PowerShellScriptHandler
 from .windows_resources import (
+    WindowsAuditPolicyHandler,
+    WindowsBitLockerVolumeHandler,
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
     WindowsFirewallRuleHandler,
@@ -30,6 +32,8 @@ def default_handlers() -> dict[str, ResourceHandler]:
     windows_local_group_member = WindowsLocalGroupMemberHandler()
     windows_firewall_rule = WindowsFirewallRuleHandler()
     windows_defender_preference = WindowsDefenderPreferenceHandler()
+    windows_bitlocker_volume = WindowsBitLockerVolumeHandler()
+    windows_audit_policy = WindowsAuditPolicyHandler()
     return {
         winget.resource_type: winget,
         ps.resource_type: ps,
@@ -42,4 +46,6 @@ def default_handlers() -> dict[str, ResourceHandler]:
         windows_local_group_member.resource_type: windows_local_group_member,
         windows_firewall_rule.resource_type: windows_firewall_rule,
         windows_defender_preference.resource_type: windows_defender_preference,
+        windows_bitlocker_volume.resource_type: windows_bitlocker_volume,
+        windows_audit_policy.resource_type: windows_audit_policy,
     }

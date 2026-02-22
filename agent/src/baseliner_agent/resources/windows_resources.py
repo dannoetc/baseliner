@@ -1149,3 +1149,191 @@ exit 0
             validate_timeout_s=validate_timeout_s,
             base_evidence={"meta": spec},
         )
+
+
+class WindowsBitLockerVolumeHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.bitlocker.volume"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-bitlocker-volume")
+        started_at = utcnow_iso()
+        mount_point = str(res.get("mount_point") or "").strip()
+        if not mount_point:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="mount_point",
+            )
+        desired_protection = str(res.get("protection_status") or "").strip().lower()
+        if desired_protection not in {"on", "off"}:
+            desired_protection = "on" if ensure == "present" else "off"
+        min_encryption = res.get("min_encryption_percentage")
+        spec = {
+            "mount_point": mount_point,
+            "ensure": ensure,
+            "protection_status": desired_protection,
+            "min_encryption_percentage": min_encryption,
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$vol = Get-BitLockerVolume -MountPoint $spec.mount_point -ErrorAction SilentlyContinue
+$exists = $null -ne $vol
+$protection = if ($exists) { "$($vol.ProtectionStatus)" } else { $null }  # On|Off
+$encPct = if ($exists) { [int]$vol.EncryptionPercentage } else { 0 }
+$compliant = $false
+if (-not $exists) {
+  $compliant = $false
+} else {
+  $wantOn = ($spec.protection_status -eq "on")
+  $isOn = ($protection -eq "On")
+  if ($wantOn) {
+    $compliant = $isOn
+  } else {
+    $compliant = -not $isOn
+  }
+  if ($compliant -and $spec.min_encryption_percentage -ne $null) {
+    $compliant = ($encPct -ge [int]$spec.min_encryption_percentage)
+  }
+}
+@{
+  mount_point = $spec.mount_point
+  exists = $exists
+  protection_status = $protection
+  encryption_percentage = $encPct
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$vol = Get-BitLockerVolume -MountPoint $spec.mount_point -ErrorAction SilentlyContinue
+if ($null -eq $vol) {
+  @{changed=$false; error="volume_not_found"} | ConvertTo-Json -Compress
+  exit 2
+}
+if ($spec.protection_status -eq "on") {
+  if ("$($vol.ProtectionStatus)" -ne "On") {
+    Enable-BitLocker -MountPoint $spec.mount_point -RecoveryPasswordProtector -UsedSpaceOnly -SkipHardwareTest -ErrorAction SilentlyContinue | Out-Null
+  }
+  @{changed=$true; action="enable_protection"} | ConvertTo-Json -Compress
+  exit 0
+}
+if ("$($vol.ProtectionStatus)" -eq "On") {
+  Disable-BitLocker -MountPoint $spec.mount_point -ErrorAction SilentlyContinue | Out-Null
+}
+@{changed=$true; action="disable_protection"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )
+
+
+class WindowsAuditPolicyHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.audit_policy"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-audit-policy")
+        started_at = utcnow_iso()
+        subcategory = str(res.get("subcategory") or "").strip()
+        setting = str(res.get("setting") or "").strip().lower()
+        if not subcategory:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="subcategory",
+            )
+        if setting not in {"success", "failure", "success_and_failure", "no_auditing"}:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="setting",
+            )
+        if ensure == "absent":
+            setting = "no_auditing"
+        spec = {
+            "subcategory": subcategory,
+            "setting": setting,
+            "ensure": ensure,
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$raw = & auditpol /get /subcategory:"$($spec.subcategory)"
+$exit = $LASTEXITCODE
+$joined = ($raw -join "`n")
+$normalized = $joined.ToLowerInvariant()
+$current = "unknown"
+if ($normalized -match "success and failure") { $current = "success_and_failure" }
+elseif ($normalized -match "success") { $current = "success" }
+elseif ($normalized -match "failure") { $current = "failure" }
+elseif ($normalized -match "no auditing") { $current = "no_auditing" }
+$compliant = ($exit -eq 0 -and $current -eq $spec.setting)
+@{
+  subcategory = $spec.subcategory
+  desired = $spec.setting
+  current = $current
+  command_exit_code = $exit
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$succ = "disable"
+$fail = "disable"
+switch ($spec.setting) {
+  "success" { $succ = "enable"; $fail = "disable" }
+  "failure" { $succ = "disable"; $fail = "enable" }
+  "success_and_failure" { $succ = "enable"; $fail = "enable" }
+  "no_auditing" { $succ = "disable"; $fail = "disable" }
+}
+& auditpol /set /subcategory:"$($spec.subcategory)" /success:$succ /failure:$fail | Out-Null
+$exit = $LASTEXITCODE
+@{ changed = ($exit -eq 0); command_exit_code = $exit } | ConvertTo-Json -Compress
+if ($exit -eq 0) { exit 0 } else { exit $exit }
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )
