@@ -17,6 +17,18 @@ This file is the “how we work” contract. As we discover sharp edges (CI fail
 - If you fix a bug that could regress, add a test.
 - If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
 
+## UI Guidance
+
+UI work in either app must follow the shared design language in:
+
+- `docs/ui-guidance.md`
+
+Required for UI-affecting PRs:
+
+- Reuse theme tokens and component defaults from `ui/src/theme.ts` and `control-ui/src/theme.ts`.
+- Keep interactions consistent with existing patterns (work area on the left, details on the right where applicable, optional helper content collapsed by default).
+- Capture before/after screenshots for changed states and keep them in `.artifacts/ui-audit/` during review.
+
 ## Versioning Discipline
 
 We version `server` and `agent` independently, but for coordinated cross-component work we bump both.

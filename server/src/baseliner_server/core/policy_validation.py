@@ -40,6 +40,10 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
       - windows.local_group_member requires group_name + member_name
       - windows.firewall.rule requires rule_name
       - windows.defender.preference requires setting_name + value
+      - windows.bitlocker.volume requires mount_point
+      - windows.audit_policy requires subcategory + setting
+      - windows.firewall.profile requires profile
+      - windows.user_rights_assignment requires right_name (+ principals for ensure=present)
     """
     if document is None:
         return {"resources": []}
@@ -543,6 +547,140 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
             if ensure not in ("present", "absent"):
                 errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
             nr["ensure"] = ensure
+
+        elif rtype == "windows.bitlocker.volume":
+            mount_point = nr.get("mount_point", nr.get("mountPoint"))
+            if not mount_point or not str(mount_point).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.mount_point", "is required for windows.bitlocker.volume")
+                )
+            else:
+                nr["mount_point"] = str(mount_point).strip()
+                if "mountPoint" in nr:
+                    del nr["mountPoint"]
+
+            protection_status = nr.get("protection_status", nr.get("protectionStatus"))
+            if protection_status is not None:
+                ps = str(protection_status).strip().lower()
+                if ps not in {"on", "off"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.protection_status", "must be one of on|off when present"
+                        )
+                    )
+                nr["protection_status"] = ps
+                if "protectionStatus" in nr:
+                    del nr["protectionStatus"]
+
+            min_enc = nr.get("min_encryption_percentage", nr.get("minEncryptionPercentage"))
+            if min_enc is not None:
+                try:
+                    min_enc_i = int(min_enc)
+                    if min_enc_i < 0 or min_enc_i > 100:
+                        raise ValueError()
+                    nr["min_encryption_percentage"] = min_enc_i
+                except Exception:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.min_encryption_percentage",
+                            "must be an integer between 0 and 100 when present",
+                        )
+                    )
+                if "minEncryptionPercentage" in nr:
+                    del nr["minEncryptionPercentage"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.audit_policy":
+            subcategory = nr.get("subcategory")
+            if not subcategory or not str(subcategory).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.subcategory", "is required for windows.audit_policy")
+                )
+            else:
+                nr["subcategory"] = str(subcategory).strip()
+
+            setting = nr.get("setting")
+            if not setting or not str(setting).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.setting", "is required for windows.audit_policy")
+                )
+            else:
+                sv = str(setting).strip().lower()
+                if sv not in {"success", "failure", "success_and_failure", "no_auditing"}:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.setting",
+                            "must be one of success|failure|success_and_failure|no_auditing",
+                        )
+                    )
+                nr["setting"] = sv
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.firewall.profile":
+            profile = nr.get("profile")
+            if not profile or not str(profile).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.profile", "is required for windows.firewall.profile")
+                )
+            else:
+                pv = str(profile).strip().lower()
+                if pv not in {"domain", "private", "public", "any"}:
+                    errors.append(
+                        PolicyDocError(f"{pfx}.profile", "must be one of domain|private|public|any")
+                    )
+                nr["profile"] = pv
+
+            enabled = nr.get("enabled")
+            if enabled is not None and not isinstance(enabled, bool):
+                errors.append(PolicyDocError(f"{pfx}.enabled", "must be boolean when present"))
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.user_rights_assignment":
+            right_name = nr.get("right_name", nr.get("rightName"))
+            if not right_name or not str(right_name).strip():
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.right_name", "is required for windows.user_rights_assignment"
+                    )
+                )
+            else:
+                nr["right_name"] = str(right_name).strip()
+                if "rightName" in nr:
+                    del nr["rightName"]
+
+            principals = nr.get("principals")
+            if principals is not None:
+                if not isinstance(principals, list):
+                    errors.append(
+                        PolicyDocError(f"{pfx}.principals", "must be a list when present")
+                    )
+                else:
+                    nr["principals"] = [str(p).strip() for p in principals if str(p).strip()]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+            if ensure == "present" and not nr.get("principals"):
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.principals",
+                        "is required for windows.user_rights_assignment when ensure='present'",
+                    )
+                )
 
         # Unknown types: keep as-is (MVP), only require type/id.
         out_resources.append(nr)

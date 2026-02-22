@@ -150,6 +150,34 @@ def test_policy_upsert_accepts_windows_resource_types(client):
                     "settingName": "DisableRealtimeMonitoring",
                     "value": False,
                 },
+                {
+                    "type": "windows.bitlocker.volume",
+                    "id": "bitlocker-c",
+                    "mountPoint": "C:",
+                    "protectionStatus": "on",
+                    "minEncryptionPercentage": 95,
+                    "ensure": "present",
+                },
+                {
+                    "type": "windows.audit_policy",
+                    "id": "audit-logon",
+                    "subcategory": "Logon",
+                    "setting": "success_and_failure",
+                },
+                {
+                    "type": "windows.firewall.profile",
+                    "id": "fw-profile-domain",
+                    "profile": "domain",
+                    "enabled": True,
+                    "ensure": "present",
+                },
+                {
+                    "type": "windows.user_rights_assignment",
+                    "id": "rights-deny-rdp",
+                    "rightName": "SeDenyRemoteInteractiveLogonRight",
+                    "principals": ["Guest", "BUILTIN\\Users"],
+                    "ensure": "present",
+                },
             ]
         },
     }
@@ -173,6 +201,12 @@ def test_policy_upsert_accepts_windows_resource_types(client):
     assert resources[6]["member_name"] == "helpdesk"
     assert resources[7]["rule_name"] == "Baseliner Allow 443"
     assert resources[8]["setting_name"] == "DisableRealtimeMonitoring"
+    assert resources[9]["mount_point"] == "C:"
+    assert resources[9]["protection_status"] == "on"
+    assert resources[10]["subcategory"] == "Logon"
+    assert resources[10]["setting"] == "success_and_failure"
+    assert resources[11]["profile"] == "domain"
+    assert resources[12]["right_name"] == "SeDenyRemoteInteractiveLogonRight"
 
 
 def test_policy_upsert_rejects_invalid_windows_resources(client):
@@ -233,6 +267,30 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
                     "id": "defender-bad",
                     # missing setting/value
                 },
+                {
+                    "type": "windows.bitlocker.volume",
+                    "id": "bitlocker-bad",
+                    # missing mount point
+                    "min_encryption_percentage": 110,
+                },
+                {
+                    "type": "windows.audit_policy",
+                    "id": "audit-bad",
+                    "subcategory": "",
+                    "setting": "sometimes",
+                },
+                {
+                    "type": "windows.firewall.profile",
+                    "id": "fw-profile-bad",
+                    "profile": "office",
+                    "enabled": "yes",
+                },
+                {
+                    "type": "windows.user_rights_assignment",
+                    "id": "rights-bad",
+                    "right_name": "",
+                    "principals": "Guest",
+                },
             ]
         },
     }
@@ -254,3 +312,11 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
     assert "document.resources[7].direction" in paths
     assert "document.resources[8].setting_name" in paths
     assert "document.resources[8].value" in paths
+    assert "document.resources[9].mount_point" in paths
+    assert "document.resources[9].min_encryption_percentage" in paths
+    assert "document.resources[10].subcategory" in paths
+    assert "document.resources[10].setting" in paths
+    assert "document.resources[11].profile" in paths
+    assert "document.resources[11].enabled" in paths
+    assert "document.resources[12].right_name" in paths
+    assert "document.resources[12].principals" in paths

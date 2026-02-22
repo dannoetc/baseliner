@@ -2,6 +2,19 @@ const RESOURCE_TYPE_LABELS: Record<string, string> = {
   'winget.package': 'WinGet Package',
   'script.powershell': 'PowerShell Script',
   'registry.dword': 'Registry DWORD',
+  'windows.registry.value': 'Windows Registry Value',
+  'windows.registry.key': 'Windows Registry Key',
+  'windows.service': 'Windows Service',
+  'windows.feature': 'Windows Feature',
+  'windows.local_user': 'Windows Local User',
+  'windows.local_group': 'Windows Local Group',
+  'windows.local_group_member': 'Windows Local Group Member',
+  'windows.firewall.rule': 'Windows Firewall Rule',
+  'windows.firewall.profile': 'Windows Firewall Profile',
+  'windows.defender.preference': 'Windows Defender Preference',
+  'windows.bitlocker.volume': 'Windows BitLocker Volume',
+  'windows.audit_policy': 'Windows Audit Policy',
+  'windows.user_rights_assignment': 'Windows User Rights Assignment',
   'software.library_item': 'Software Library Item'
 }
 
@@ -34,5 +47,10 @@ export const resourceTypeOptions = () =>
   [
     { value: 'winget.package', label: displayResourceType('winget.package') },
     { value: 'script.powershell', label: displayResourceType('script.powershell') },
-    { value: 'registry.dword', label: displayResourceType('registry.dword') }
+    { value: 'registry.dword', label: displayResourceType('registry.dword') },
+    { value: 'windows.firewall.profile', label: displayResourceType('windows.firewall.profile') },
+    {
+      value: 'windows.user_rights_assignment',
+      label: displayResourceType('windows.user_rights_assignment'),
+    }
   ] as { value: string; label: string }[]
