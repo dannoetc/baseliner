@@ -404,6 +404,78 @@ exit 0
         )
 
 
+class WindowsRegistryKeyHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.registry.key"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-registry-key")
+        started_at = utcnow_iso()
+        hive = str(res.get("hive") or "").strip().upper()
+        key_path = str(res.get("key_path") or "").strip()
+        if not hive:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="hive",
+            )
+        if not key_path:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="key_path",
+            )
+        spec = {"hive": hive, "key_path": key_path, "ensure": ensure}
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$path = "$($spec.hive):\$($spec.key_path)"
+$exists = Test-Path -LiteralPath $path
+$compliant = if ($spec.ensure -eq "present") { $exists } else { -not $exists }
+@{ path=$path; exists=$exists; compliant=$compliant } | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$path = "$($spec.hive):\$($spec.key_path)"
+if ($spec.ensure -eq "present") {
+  if (-not (Test-Path -LiteralPath $path)) {
+    New-Item -Path $path -Force | Out-Null
+  }
+  @{changed=$true; action="create_key"} | ConvertTo-Json -Compress
+  exit 0
+}
+if (Test-Path -LiteralPath $path) {
+  Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+}
+@{changed=$true; action="remove_key"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )
+
+
 class WindowsServiceHandler(_WindowsPowerShellResourceHandler):
     resource_type = "windows.service"
 
@@ -698,6 +770,86 @@ exit 0
             remediate_timeout_s=remediate_timeout_s,
             validate_timeout_s=validate_timeout_s,
             base_evidence={"meta": {"username": username, "ensure": ensure, "groups": groups}},
+        )
+
+
+class WindowsLocalGroupHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.local_group"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-local-group")
+        started_at = utcnow_iso()
+        group_name = str(res.get("group_name") or "").strip()
+        if not group_name:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="group_name",
+            )
+        description = str(res.get("description") or "").strip()
+        spec = {"group_name": group_name, "description": description, "ensure": ensure}
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$group = Get-LocalGroup -Name $spec.group_name -ErrorAction SilentlyContinue
+$exists = $null -ne $group
+$compliant = $false
+if ($spec.ensure -eq "absent") {
+  $compliant = -not $exists
+} else {
+  $compliant = $exists
+}
+@{
+  group_name = $spec.group_name
+  exists = $exists
+  description = if ($exists) { $group.Description } else { $null }
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$group = Get-LocalGroup -Name $spec.group_name -ErrorAction SilentlyContinue
+if ($spec.ensure -eq "absent") {
+  if ($null -ne $group) {
+    Remove-LocalGroup -Name $spec.group_name -ErrorAction SilentlyContinue
+  }
+  @{changed=$true; action="remove_group"} | ConvertTo-Json -Compress
+  exit 0
+}
+if ($null -eq $group) {
+  if ($spec.description) {
+    New-LocalGroup -Name $spec.group_name -Description $spec.description -ErrorAction SilentlyContinue | Out-Null
+  } else {
+    New-LocalGroup -Name $spec.group_name -ErrorAction SilentlyContinue | Out-Null
+  }
+} elseif ($spec.description) {
+  Set-LocalGroup -Name $spec.group_name -Description $spec.description -ErrorAction SilentlyContinue
+}
+@{changed=$true; action="ensure_group"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
         )
 
 

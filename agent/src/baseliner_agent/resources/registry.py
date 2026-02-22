@@ -7,8 +7,10 @@ from .windows_resources import (
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
     WindowsFirewallRuleHandler,
+    WindowsLocalGroupHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
+    WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
     WindowsServiceHandler,
 )
@@ -20,9 +22,11 @@ def default_handlers() -> dict[str, ResourceHandler]:
     winget = WingetPackageHandler()
     ps = PowerShellScriptHandler()
     windows_registry = WindowsRegistryValueHandler()
+    windows_registry_key = WindowsRegistryKeyHandler()
     windows_service = WindowsServiceHandler()
     windows_feature = WindowsFeatureHandler()
     windows_local_user = WindowsLocalUserHandler()
+    windows_local_group = WindowsLocalGroupHandler()
     windows_local_group_member = WindowsLocalGroupMemberHandler()
     windows_firewall_rule = WindowsFirewallRuleHandler()
     windows_defender_preference = WindowsDefenderPreferenceHandler()
@@ -30,9 +34,11 @@ def default_handlers() -> dict[str, ResourceHandler]:
         winget.resource_type: winget,
         ps.resource_type: ps,
         windows_registry.resource_type: windows_registry,
+        windows_registry_key.resource_type: windows_registry_key,
         windows_service.resource_type: windows_service,
         windows_feature.resource_type: windows_feature,
         windows_local_user.resource_type: windows_local_user,
+        windows_local_group.resource_type: windows_local_group,
         windows_local_group_member.resource_type: windows_local_group_member,
         windows_firewall_rule.resource_type: windows_firewall_rule,
         windows_defender_preference.resource_type: windows_defender_preference,

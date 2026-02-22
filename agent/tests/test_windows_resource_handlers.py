@@ -20,8 +20,10 @@ from baseliner_agent.resources.windows_resources import (  # noqa: E402
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
     WindowsFirewallRuleHandler,
+    WindowsLocalGroupHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
+    WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
     WindowsServiceHandler,
 )
@@ -135,6 +137,8 @@ def test_default_handlers_include_windows_resources() -> None:
     assert "windows.local_group_member" in handlers
     assert "windows.firewall.rule" in handlers
     assert "windows.defender.preference" in handlers
+    assert "windows.registry.key" in handlers
+    assert "windows.local_group" in handlers
 
 
 def test_windows_local_group_member_handler_enforce_remediates(monkeypatch) -> None:
@@ -224,3 +228,49 @@ def test_windows_defender_preference_handler_audit_noncompliant(monkeypatch) -> 
     assert result.success is False
     assert result.item["status_detect"] == "fail"
     assert result.item["status_remediate"] == "skipped"
+
+
+def test_windows_registry_key_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"exists":false,"compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"exists":true,"compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    handler = WindowsRegistryKeyHandler()
+    result = handler.run(
+        {
+            "id": "reg-key-1",
+            "hive": "HKLM",
+            "key_path": r"SOFTWARE\Baseliner\Compliance",
+            "ensure": "present",
+        },
+        ordinal=8,
+        mode="enforce",
+    )
+    assert result.success is True
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_local_group_handler_absent_audit_noncompliant(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(exit_code=1, stdout='{"exists":true,"compliant":false}'),
+    )
+    handler = WindowsLocalGroupHandler()
+    result = handler.run(
+        {
+            "id": "group-legacy",
+            "group_name": "LegacyAdmins",
+            "ensure": "absent",
+        },
+        ordinal=9,
+        mode="audit",
+    )
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"

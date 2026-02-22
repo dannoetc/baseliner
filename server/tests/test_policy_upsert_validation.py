@@ -95,6 +95,13 @@ def test_policy_upsert_accepts_windows_resource_types(client):
                     "ensure": "present",
                 },
                 {
+                    "type": "windows.registry.key",
+                    "id": "reg-key-compliance",
+                    "hive": "HKLM",
+                    "keyPath": r"SOFTWARE\Baseliner\Compliance",
+                    "ensure": "present",
+                },
+                {
                     "type": "windows.service",
                     "id": "svc-spooler",
                     "serviceName": "Spooler",
@@ -112,6 +119,13 @@ def test_policy_upsert_accepts_windows_resource_types(client):
                     "id": "local-helpdesk",
                     "username": "helpdesk",
                     "groups": ["Administrators", "Remote Desktop Users"],
+                },
+                {
+                    "type": "windows.local_group",
+                    "id": "local-group-support",
+                    "groupName": "SupportOps",
+                    "description": "Support operations",
+                    "ensure": "present",
                 },
                 {
                     "type": "windows.local_group_member",
@@ -151,12 +165,14 @@ def test_policy_upsert_accepts_windows_resource_types(client):
     assert resources[0]["hive"] == "HKLM"
     assert resources[0]["key_path"] == r"SOFTWARE\Baseliner"
     assert resources[0]["value_name"] == "DisableGuest"
-    assert resources[1]["service_name"] == "Spooler"
-    assert resources[2]["feature_name"] == "SMB1Protocol"
-    assert resources[4]["group_name"] == "Administrators"
-    assert resources[4]["member_name"] == "helpdesk"
-    assert resources[5]["rule_name"] == "Baseliner Allow 443"
-    assert resources[6]["setting_name"] == "DisableRealtimeMonitoring"
+    assert resources[1]["key_path"] == r"SOFTWARE\Baseliner\Compliance"
+    assert resources[2]["service_name"] == "Spooler"
+    assert resources[3]["feature_name"] == "SMB1Protocol"
+    assert resources[5]["group_name"] == "SupportOps"
+    assert resources[6]["group_name"] == "Administrators"
+    assert resources[6]["member_name"] == "helpdesk"
+    assert resources[7]["rule_name"] == "Baseliner Allow 443"
+    assert resources[8]["setting_name"] == "DisableRealtimeMonitoring"
 
 
 def test_policy_upsert_rejects_invalid_windows_resources(client):
@@ -175,6 +191,12 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
                     # value_name missing
                 },
                 {
+                    "type": "windows.registry.key",
+                    "id": "reg-key-bad",
+                    "hive": "",
+                    # key_path missing
+                },
+                {
                     "type": "windows.service",
                     "id": "svc-bad",
                     "service_name": "Spooler",
@@ -189,6 +211,11 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
                     "type": "windows.local_user",
                     "id": "user-bad",
                     "groups": "Administrators",
+                },
+                {
+                    "type": "windows.local_group",
+                    "id": "group-bad",
+                    # missing group name
                 },
                 {
                     "type": "windows.local_group_member",
@@ -215,12 +242,15 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
     errs = r.json()["detail"]["errors"]
     paths = {err["path"] for err in errs}
     assert "document.resources[0].value_name" in paths
-    assert "document.resources[1].startup_type" in paths
-    assert "document.resources[2].feature_name" in paths
-    assert "document.resources[3].username" in paths
-    assert "document.resources[4].group_name" in paths
-    assert "document.resources[4].member_name" in paths
-    assert "document.resources[5].rule_name" in paths
-    assert "document.resources[5].direction" in paths
-    assert "document.resources[6].setting_name" in paths
-    assert "document.resources[6].value" in paths
+    assert "document.resources[1].hive" in paths
+    assert "document.resources[1].key_path" in paths
+    assert "document.resources[2].startup_type" in paths
+    assert "document.resources[3].feature_name" in paths
+    assert "document.resources[4].username" in paths
+    assert "document.resources[5].group_name" in paths
+    assert "document.resources[6].group_name" in paths
+    assert "document.resources[6].member_name" in paths
+    assert "document.resources[7].rule_name" in paths
+    assert "document.resources[7].direction" in paths
+    assert "document.resources[8].setting_name" in paths
+    assert "document.resources[8].value" in paths

@@ -32,9 +32,11 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
       - winget.package requires package_id; ensure in {"present","absent"} (default: present)
       - script.powershell requires script or path; timeout_seconds if present must be int > 0
       - windows.registry.value requires hive/key_path/value_name
+      - windows.registry.key requires hive/key_path
       - windows.service requires service_name
       - windows.feature requires feature_name
       - windows.local_user requires username; groups must be a list when present
+      - windows.local_group requires group_name
       - windows.local_group_member requires group_name + member_name
       - windows.firewall.rule requires rule_name
       - windows.defender.preference requires setting_name + value
@@ -329,6 +331,28 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                 errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
             nr["ensure"] = ensure
 
+        elif rtype == "windows.registry.key":
+            hive = nr.get("hive")
+            if not hive or not str(hive).strip():
+                errors.append(PolicyDocError(f"{pfx}.hive", "is required for windows.registry.key"))
+            else:
+                nr["hive"] = str(hive).strip().upper()
+
+            key_path = nr.get("key_path", nr.get("keyPath"))
+            if not key_path or not str(key_path).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.key_path", "is required for windows.registry.key")
+                )
+            else:
+                nr["key_path"] = str(key_path).strip()
+                if "keyPath" in nr:
+                    del nr["keyPath"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
         elif rtype == "windows.service":
             service_name = nr.get("service_name", nr.get("serviceName"))
             if not service_name or not str(service_name).strip():
@@ -402,6 +426,26 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                     errors.append(PolicyDocError(f"{pfx}.groups", "must be a list when present"))
                 else:
                     nr["groups"] = [str(g).strip() for g in groups if str(g).strip()]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.local_group":
+            group_name = nr.get("group_name", nr.get("groupName"))
+            if not group_name or not str(group_name).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.group_name", "is required for windows.local_group")
+                )
+            else:
+                nr["group_name"] = str(group_name).strip()
+                if "groupName" in nr:
+                    del nr["groupName"]
+
+            description = nr.get("description")
+            if description is not None:
+                nr["description"] = str(description)
 
             ensure = str(nr.get("ensure") or "present").strip().lower()
             if ensure not in ("present", "absent"):
