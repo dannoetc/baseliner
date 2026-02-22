@@ -691,6 +691,7 @@ export default function PolicyDetailPage() {
   const [activeTab, setActiveTab] = useState<string | null>('builder')
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('')
   const [isMetaCollapsed, setIsMetaCollapsed] = useState(true)
+  const [isPolicyFlowOpen, setIsPolicyFlowOpen] = useState(false)
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -1595,31 +1596,95 @@ export default function PolicyDetailPage() {
               </Paper>
 
               <Paper withBorder p="md" radius="md">
-                <Stack gap="xs">
-                  <Text fw={600}>How standards, controls, and policies connect</Text>
-                  <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-                    <Box>
-                      <Badge variant="light">Standards</Badge>
-                      <Text size="sm" c="dimmed" mt={4}>
-                        Frameworks like CIS, NIST, ISO, PCI, SOC 2 define what must be true.
+                <Stack gap="sm">
+                  <Group justify="space-between" align="flex-start" wrap="wrap">
+                    <Stack gap={2}>
+                      <Group gap="xs">
+                        <Badge variant="light" color="gray">
+                          Policy map
+                        </Badge>
+                        <Text size="xs" c="dimmed">
+                          Optional
+                        </Text>
+                      </Group>
+                      <Text fw={600}>How standards, controls, and policies connect</Text>
+                      <Text size="sm" c="dimmed">
+                        Use this as a quick model while you compose resources and targets.
                       </Text>
-                    </Box>
-                    <Box>
-                      <Badge variant="light">Controls</Badge>
-                      <Text size="sm" c="dimmed" mt={4}>
-                        Individual requirements from a standard, attached to policy resources.
-                      </Text>
-                    </Box>
-                    <Box>
-                      <Badge variant="light">Policies</Badge>
-                      <Text size="sm" c="dimmed" mt={4}>
-                        Executable configuration bundles deployed to devices and evaluated against controls.
-                      </Text>
-                    </Box>
-                  </SimpleGrid>
-                  <Text size="xs" c="dimmed">
-                    Flow: Standard to Control to Policy Resource to Device Evidence to Compliance status.
-                  </Text>
+                    </Stack>
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      rightSection={isPolicyFlowOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                      onClick={() => setIsPolicyFlowOpen((v) => !v)}
+                    >
+                      {isPolicyFlowOpen ? 'Hide map' : 'Show map'}
+                    </Button>
+                  </Group>
+                  <Collapse in={isPolicyFlowOpen}>
+                    <Stack gap="sm" pt={2}>
+                      <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
+                        <Paper withBorder p="sm" radius="md">
+                          <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                            Standards
+                          </Text>
+                          <Text size="sm" mt={4}>
+                            Frameworks like CIS, NIST, ISO, PCI, and SOC 2 define what must be true.
+                          </Text>
+                        </Paper>
+                        <Paper withBorder p="sm" radius="md">
+                          <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                            Controls
+                          </Text>
+                          <Text size="sm" mt={4}>
+                            Requirement-level checks from standards, mapped to policy resources.
+                          </Text>
+                        </Paper>
+                        <Paper withBorder p="sm" radius="md">
+                          <Text size="xs" fw={700} tt="uppercase" c="dimmed">
+                            Policies
+                          </Text>
+                          <Text size="sm" mt={4}>
+                            Executable resource bundles assigned to devices and evaluated as evidence.
+                          </Text>
+                        </Paper>
+                      </SimpleGrid>
+                      <Paper withBorder p="sm" radius="md" bg="gray.0">
+                        <Group gap="xs" wrap="wrap">
+                          <Text size="sm" fw={600}>
+                            Flow
+                          </Text>
+                          <Badge variant="light" color="gray">
+                            Standard
+                          </Badge>
+                          <Text size="sm" c="dimmed">
+                            →
+                          </Text>
+                          <Badge variant="light" color="gray">
+                            Control
+                          </Badge>
+                          <Text size="sm" c="dimmed">
+                            →
+                          </Text>
+                          <Badge variant="light" color="gray">
+                            Policy resource
+                          </Badge>
+                          <Text size="sm" c="dimmed">
+                            →
+                          </Text>
+                          <Badge variant="light" color="gray">
+                            Device evidence
+                          </Badge>
+                          <Text size="sm" c="dimmed">
+                            →
+                          </Text>
+                          <Badge variant="light" color="gray">
+                            Compliance status
+                          </Badge>
+                        </Group>
+                      </Paper>
+                    </Stack>
+                  </Collapse>
                 </Stack>
               </Paper>
 
