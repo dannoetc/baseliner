@@ -201,6 +201,26 @@ Upgrade to the fixed agent build; ACL parsing now preserves the full principal a
 Prevention (optional):
 Keep ACL validation tests that include real-world `icacls` principal formats (including `NT AUTHORITY\\SYSTEM`) in CI.
 
+Packaged agent reports stale version after update
+Symptom:
+`baseliner-agent.exe status` (or run diagnostics) keeps showing an older `agent_version` even after rebuilding/reinstalling.
+Cause:
+Frozen/PyInstaller builds may not expose `importlib.metadata` distribution metadata; older builds then fell back to the persisted `state.json` value, which can remain stale across upgrades.
+Fix:
+Upgrade to the fixed build; version resolution now falls back to the package `__version__` constant when metadata is unavailable.
+Prevention (optional):
+Keep a regression test that simulates missing metadata (`PackageNotFoundError`) so frozen builds always report the packaged version.
+
+Installer picks stale payload from current directory
+Symptom:
+Running `Install-BaselinerAgent.ps1` appears to "succeed" but the service still runs an older agent build.
+Cause:
+If a stale `baseliner-agent.exe` exists in the current working directory, older installer logic could select it before the repo `dist` artifact.
+Fix:
+Use the updated installer; payload resolution now prefers script-adjacent bundle files and repo `dist` outputs before current-directory fallback, and logs the resolved `PayloadExe` path.
+Prevention (optional):
+Verify installer output shows the intended payload path and rebuild bundle artifacts before installing from `agent\\out`.
+
 When to update this file
 Update agents.md when:
 

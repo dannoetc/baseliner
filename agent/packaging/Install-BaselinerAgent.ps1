@@ -111,20 +111,20 @@ function Remove-ExistingTaskIfAny {
 function Resolve-AgentExe {
     param([Parameter(Mandatory)][string]$PackagingDir)
 
-    # Prefer current working dir (bundle extraction folder)
-    $cwdExe = Join-Path (Get-Location) "baseliner-agent.exe"
-    if (Test-Path -LiteralPath $cwdExe) { return (Resolve-Path -LiteralPath $cwdExe).Path }
-
-    # Next, alongside this script (if run from bundle folder)
+    # Prefer alongside this script (bundle extraction folder).
     $scriptExe = Join-Path $PackagingDir "baseliner-agent.exe"
     if (Test-Path -LiteralPath $scriptExe) { return (Resolve-Path -LiteralPath $scriptExe).Path }
 
-    # Finally, dev tree dist locations
+    # Next, dev tree dist locations (when running installer from repo).
     $distDir = Join-Path $PackagingDir "..\dist"
     $exe1 = Join-Path $distDir "baseliner-agent\baseliner-agent.exe"
     $exe2 = Join-Path $distDir "baseliner-agent.exe"
     if (Test-Path -LiteralPath $exe1) { return (Resolve-Path -LiteralPath $exe1).Path }
     if (Test-Path -LiteralPath $exe2) { return (Resolve-Path -LiteralPath $exe2).Path }
+
+    # Last resort: current working dir.
+    $cwdExe = Join-Path (Get-Location) "baseliner-agent.exe"
+    if (Test-Path -LiteralPath $cwdExe) { return (Resolve-Path -LiteralPath $cwdExe).Path }
 
     throw "Could not find baseliner-agent.exe. Expected it next to this installer (bundle), or in agent\dist."
 }
@@ -285,6 +285,7 @@ Remove-ExistingTaskIfAny -TaskName $taskName
 
 # Copy agent payload (onedir output)
 $payloadExe = Resolve-AgentExe -PackagingDir $PackagingDir
+Write-Host "[INFO] PayloadExe:  $payloadExe"
 Copy-AgentPayload -PayloadExe $payloadExe -InstallDir $installDir
 Write-Host "[OK] Copied agent payload: $installDir"
 

@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import __version__ as PACKAGE_VERSION
 from .security.dpapi import protect_bytes, unprotect_bytes
 
 
@@ -133,17 +134,25 @@ def check_device_token_acl(state_dir: str | Path) -> dict[str, object]:
     }
 
 
-def get_installed_agent_version() -> str | None:
-    try:
-        return importlib.metadata.version("baseliner-agent")
-    except Exception:
-        return None
-
-
 def normalize_version(v: str | None) -> str | None:
     if v is None:
         return None
     return v.removesuffix("-dev").strip()
+
+
+def get_installed_agent_version() -> str | None:
+    # Preferred for non-frozen installs (pip/editable).
+    for dist_name in ("baseliner-agent", "baseliner_agent"):
+        try:
+            version = importlib.metadata.version(dist_name)
+            normalized = normalize_version(version)
+            if normalized:
+                return normalized
+        except Exception:
+            continue
+    # Frozen builds often do not include distribution metadata; fall back to package constant.
+    normalized_package = normalize_version(PACKAGE_VERSION)
+    return normalized_package or None
 
 
 def _utcnow_iso() -> str:
@@ -271,7 +280,7 @@ class AgentState:
     state_file_last_error: str | None = None
     state_file_last_corrupt_path: str | None = None
 
-    agent_version: str = "0.3.1"
+    agent_version: str = "0.3.2"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":

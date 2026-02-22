@@ -46,6 +46,14 @@ def test_load_falls_back_to_normalized_stored_version(monkeypatch, tmp_path: Pat
     assert saved["agent_version"] == "0.2.2"
 
 
+def test_get_installed_version_falls_back_to_package_version(monkeypatch) -> None:
+    def _raise_package_not_found(_: str) -> str:
+        raise state_module.importlib.metadata.PackageNotFoundError
+
+    monkeypatch.setattr(state_module.importlib.metadata, "version", _raise_package_not_found)
+    assert state_module.get_installed_agent_version() == "0.3.2"
+
+
 def test_load_recovers_from_corrupt_state_with_backup(tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"
     backup_file = tmp_path / "state.json.bak"
