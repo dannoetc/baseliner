@@ -21,6 +21,7 @@ from baseliner_agent.resources.windows_resources import (  # noqa: E402
     WindowsBitLockerVolumeHandler,
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
+    WindowsFirewallProfileHandler,
     WindowsFirewallRuleHandler,
     WindowsLocalGroupHandler,
     WindowsLocalGroupMemberHandler,
@@ -28,6 +29,7 @@ from baseliner_agent.resources.windows_resources import (  # noqa: E402
     WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
     WindowsServiceHandler,
+    WindowsUserRightsAssignmentHandler,
 )
 
 
@@ -143,6 +145,8 @@ def test_default_handlers_include_windows_resources() -> None:
     assert "windows.local_group" in handlers
     assert "windows.bitlocker.volume" in handlers
     assert "windows.audit_policy" in handlers
+    assert "windows.firewall.profile" in handlers
+    assert "windows.user_rights_assignment" in handlers
 
 
 def test_windows_local_group_member_handler_enforce_remediates(monkeypatch) -> None:
@@ -329,3 +333,45 @@ def test_windows_audit_policy_handler_audit_noncompliant(monkeypatch) -> None:
     assert result.success is False
     assert result.item["status_detect"] == "fail"
     assert result.item["status_remediate"] == "skipped"
+
+
+def test_windows_firewall_profile_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"profile":"domain","compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"profile":"domain","compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    handler = WindowsFirewallProfileHandler()
+    result = handler.run(
+        {
+            "id": "fw-profile-domain",
+            "profile": "domain",
+            "enabled": True,
+            "ensure": "present",
+        },
+        ordinal=12,
+        mode="enforce",
+    )
+    assert result.success is True
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_user_rights_assignment_handler_missing_principals_fails() -> None:
+    handler = WindowsUserRightsAssignmentHandler()
+    result = handler.run(
+        {
+            "id": "rights-deny-rdp",
+            "right_name": "SeDenyRemoteInteractiveLogonRight",
+            "ensure": "present",
+        },
+        ordinal=13,
+        mode="enforce",
+    )
+    assert result.success is False
+    assert result.item["error"]["type"] == "invalid_resource"

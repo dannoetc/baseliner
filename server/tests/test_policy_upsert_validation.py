@@ -164,6 +164,20 @@ def test_policy_upsert_accepts_windows_resource_types(client):
                     "subcategory": "Logon",
                     "setting": "success_and_failure",
                 },
+                {
+                    "type": "windows.firewall.profile",
+                    "id": "fw-profile-domain",
+                    "profile": "domain",
+                    "enabled": True,
+                    "ensure": "present",
+                },
+                {
+                    "type": "windows.user_rights_assignment",
+                    "id": "rights-deny-rdp",
+                    "rightName": "SeDenyRemoteInteractiveLogonRight",
+                    "principals": ["Guest", "BUILTIN\\Users"],
+                    "ensure": "present",
+                },
             ]
         },
     }
@@ -191,6 +205,8 @@ def test_policy_upsert_accepts_windows_resource_types(client):
     assert resources[9]["protection_status"] == "on"
     assert resources[10]["subcategory"] == "Logon"
     assert resources[10]["setting"] == "success_and_failure"
+    assert resources[11]["profile"] == "domain"
+    assert resources[12]["right_name"] == "SeDenyRemoteInteractiveLogonRight"
 
 
 def test_policy_upsert_rejects_invalid_windows_resources(client):
@@ -263,6 +279,18 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
                     "subcategory": "",
                     "setting": "sometimes",
                 },
+                {
+                    "type": "windows.firewall.profile",
+                    "id": "fw-profile-bad",
+                    "profile": "office",
+                    "enabled": "yes",
+                },
+                {
+                    "type": "windows.user_rights_assignment",
+                    "id": "rights-bad",
+                    "right_name": "",
+                    "principals": "Guest",
+                },
             ]
         },
     }
@@ -288,3 +316,7 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
     assert "document.resources[9].min_encryption_percentage" in paths
     assert "document.resources[10].subcategory" in paths
     assert "document.resources[10].setting" in paths
+    assert "document.resources[11].profile" in paths
+    assert "document.resources[11].enabled" in paths
+    assert "document.resources[12].right_name" in paths
+    assert "document.resources[12].principals" in paths

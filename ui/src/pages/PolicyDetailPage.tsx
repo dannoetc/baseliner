@@ -26,7 +26,6 @@ import {
   Modal,
   Accordion,
   Collapse,
-  Menu,
 } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconCopy } from '@tabler/icons-react'
 import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
@@ -34,7 +33,7 @@ import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 import DynamicGroupsPanel from '../components/dynamicGroups/DynamicGroupsPanel'
-import { displayResourceType, resourceTypeOptions } from '../lib/resourceDisplay'
+import { displayResourceType } from '../lib/resourceDisplay'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -159,6 +158,22 @@ type RegistryResource = {
   ensure?: 'present' | 'absent'
 }
 
+type FirewallProfileResource = {
+  type: 'windows.firewall.profile'
+  resource_id: string
+  profile: 'domain' | 'private' | 'public' | 'any'
+  enabled?: boolean
+  ensure?: 'present' | 'absent'
+}
+
+type UserRightsAssignmentResource = {
+  type: 'windows.user_rights_assignment'
+  resource_id: string
+  right_name: string
+  principals: string[]
+  ensure?: 'present' | 'absent'
+}
+
 type SoftwareLibraryResource = {
   type: 'software.library_item'
   resource_id?: string
@@ -168,7 +183,14 @@ type SoftwareLibraryResource = {
 }
 
 type PolicyDocument = {
-  resources?: (WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource)[]
+  resources?: (
+    | WingetResource
+    | ScriptResource
+    | RegistryResource
+    | FirewallProfileResource
+    | UserRightsAssignmentResource
+    | SoftwareLibraryResource
+  )[]
   [key: string]: any
 }
 
@@ -662,14 +684,13 @@ export default function PolicyDetailPage() {
   const [documentText, setDocumentText] = useState(pretty({ resources: [] }))
   const [jsonError, setJsonError] = useState<string | null>(null)
   const [status, setStatus] = useState<string>('')
-  const [resourceType, setResourceType] = useState<string | null>(null)
   const [libraryPickerOpen, setLibraryPickerOpen] = useState(false)
   const [selectedResourceId, setSelectedResourceId] = useState<string | null>(null)
   const [resourceFilter, setResourceFilter] = useState('')
   const [bulkModalOpen, setBulkModalOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<string | null>('builder')
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('')
-  const [isMetaCollapsed, setIsMetaCollapsed] = useState(false)
+  const [isMetaCollapsed, setIsMetaCollapsed] = useState(true)
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -793,10 +814,21 @@ export default function PolicyDetailPage() {
     return resourceId
   }
 
-  const addResource = () => {
-    if (!resourceType) return
+  const addResource = (
+    resourceType:
+      | 'winget.package'
+      | 'script.powershell'
+      | 'registry.dword'
+      | 'windows.firewall.profile'
+      | 'windows.user_rights_assignment'
+  ) => {
     const resourceId = nextResourceId(resourceType)
-    let resource: WingetResource | ScriptResource | RegistryResource
+    let resource:
+      | WingetResource
+      | ScriptResource
+      | RegistryResource
+      | FirewallProfileResource
+      | UserRightsAssignmentResource
 
     if (resourceType === 'winget.package') {
       resource = {
@@ -815,6 +847,22 @@ export default function PolicyDetailPage() {
         name: '',
         value: 0,
         ensure: 'present'
+      }
+    } else if (resourceType === 'windows.firewall.profile') {
+      resource = {
+        type: 'windows.firewall.profile',
+        resource_id: resourceId,
+        profile: 'domain',
+        enabled: true,
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.user_rights_assignment') {
+      resource = {
+        type: 'windows.user_rights_assignment',
+        resource_id: resourceId,
+        right_name: '',
+        principals: [],
+        ensure: 'present',
       }
     } else {
       resource = {
@@ -857,6 +905,8 @@ export default function PolicyDetailPage() {
       | Partial<WingetResource>
       | Partial<ScriptResource>
       | Partial<RegistryResource>
+      | Partial<FirewallProfileResource>
+      | Partial<UserRightsAssignmentResource>
       | Partial<SoftwareLibraryResource>
   ) => {
     const nextSelectedId =
@@ -1257,8 +1307,86 @@ export default function PolicyDetailPage() {
     )
   }
 
+  const renderFirewallProfile = (resource: FirewallProfileResource) => (
+    <Stack gap="sm">
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <Select
+        label="Profile"
+        data={[
+          { value: 'domain', label: 'Domain' },
+          { value: 'private', label: 'Private' },
+          { value: 'public', label: 'Public' },
+          { value: 'any', label: 'Any' },
+        ]}
+        value={resource.profile || 'domain'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            profile: (value as FirewallProfileResource['profile']) || 'domain',
+          })
+        }
+      />
+      <Switch
+        label="Enabled"
+        checked={resource.enabled ?? true}
+        onChange={(e) => updateResource(resource.resource_id, { enabled: e.currentTarget.checked })}
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderUserRightsAssignment = (resource: UserRightsAssignmentResource) => (
+    <Stack gap="sm">
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Right name"
+        placeholder="e.g. SeDenyRemoteInteractiveLogonRight"
+        value={resource.right_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { right_name: e.currentTarget.value })}
+      />
+      <Textarea
+        label="Principals"
+        description="One principal per line (e.g. Guest, BUILTIN\\Users)"
+        minRows={4}
+        value={(resource.principals || []).join('\n')}
+        onChange={(e) =>
+          updateResource(resource.resource_id, {
+            principals: e.currentTarget.value
+              .split(/\r?\n/g)
+              .map((v) => v.trim())
+              .filter(Boolean),
+          })
+        }
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
   const resourceSubtitle = (
-    resource: WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource
+    resource:
+      | WingetResource
+      | ScriptResource
+      | RegistryResource
+      | FirewallProfileResource
+      | UserRightsAssignmentResource
+      | SoftwareLibraryResource
   ) => {
     if (resource.type === 'winget.package') {
       const bits = [resource.package_id || 'Package ID not set', resource.ensure || 'present']
@@ -1268,6 +1396,13 @@ export default function PolicyDetailPage() {
     if (resource.type === 'registry.dword') {
       const pathLabel = [resource.path, resource.name].filter(Boolean).join('\\') || 'Registry entry'
       return [pathLabel, resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.firewall.profile') {
+      return [resource.profile || 'profile', resource.enabled ? 'enabled' : 'disabled', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.user_rights_assignment') {
+      const principalCount = (resource.principals || []).length
+      return [resource.right_name || 'Right not set', `${principalCount} principal${principalCount === 1 ? '' : 's'}`, resource.ensure || 'present'].join(' • ')
     }
     if (resource.type === 'software.library_item') {
       const item = libraryById.get(resource.id)
@@ -1280,10 +1415,20 @@ export default function PolicyDetailPage() {
   }
 
   const renderResourceDetails = (
-    resource: WingetResource | ScriptResource | RegistryResource | SoftwareLibraryResource
+    resource:
+      | WingetResource
+      | ScriptResource
+      | RegistryResource
+      | FirewallProfileResource
+      | UserRightsAssignmentResource
+      | SoftwareLibraryResource
   ) => {
     if (resource.type === 'winget.package') return renderWinget(resource as WingetResource)
     if (resource.type === 'registry.dword') return renderRegistry(resource as RegistryResource)
+    if (resource.type === 'windows.firewall.profile')
+      return renderFirewallProfile(resource as FirewallProfileResource)
+    if (resource.type === 'windows.user_rights_assignment')
+      return renderUserRightsAssignment(resource as UserRightsAssignmentResource)
     if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
     return renderScript(resource as ScriptResource)
   }
@@ -1433,31 +1578,14 @@ export default function PolicyDetailPage() {
           <Tabs.Panel value="builder" pt="md">
             <Stack gap="md">
               <Paper withBorder p="md" radius="md">
-                <Group justify="space-between" align="flex-end" wrap="wrap">
-                  <Select
-                    label="New resource type"
-                    placeholder="Choose type"
-                    data={resourceTypeOptions()}
-                    value={resourceType}
-                    onChange={setResourceType}
-                    maw={280}
-                  />
-                  <Menu withinPortal position="bottom-end">
-                    <Menu.Target>
-                      <Button>Add item</Button>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item onClick={addResource} disabled={!resourceType}>
-                        Add selected resource type
-                      </Menu.Item>
-                      <Menu.Item onClick={() => setLibraryPickerOpen(true)}>
-                        Add from library…
-                      </Menu.Item>
-                      <Menu.Item onClick={() => nav('/library?tab=software')}>
-                        Manage library
-                      </Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
+                <Group justify="space-between" align="center" wrap="wrap">
+                  <Stack gap={2}>
+                    <Text fw={600}>Composition workspace</Text>
+                    <Text size="sm" c="dimmed">
+                      Build resources here, then configure each item in the details panel.
+                    </Text>
+                  </Stack>
+                  <Button onClick={() => setLibraryPickerOpen(true)}>Add item</Button>
                 </Group>
               </Paper>
 
@@ -1467,48 +1595,24 @@ export default function PolicyDetailPage() {
                 </Text>
               ) : null}
 
-              <Paper withBorder p="md" radius="md">
-                <Group justify="space-between" align="center">
-                  <Stack gap={2}>
-                    <Text fw={500}>Targets summary</Text>
-                    {targetsUnavailable ? (
-                      <Tooltip label={targetsUnavailable} withArrow>
-                        <Text size="sm" c="dimmed">
-                          Targets unavailable
-                        </Text>
-                      </Tooltip>
-                    ) : (
-                      <Text size="sm" c="dimmed">
-                        {targetsSummary.total
-                          ? `Targets: ${targetsSummary.devices} direct devices • ${targetsSummary.groups} groups • ${targetsSummary.tags} tags`
-                          : 'Targets: none yet'}
-                      </Text>
-                    )}
-                  </Stack>
-                  <Group gap="xs">
-                    {targetsPreview.map((target, index) => (
-                      <Badge
-                        key={`${target.label}-${index}`}
-                        color={target.type === 'device' ? 'blue' : target.type === 'group' ? 'grape' : 'teal'}
-                        variant="light"
-                      >
-                        {target.label}
-                      </Badge>
-                    ))}
-                  </Group>
-                </Group>
-              </Paper>
-
               <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
                 <Box style={{ minWidth: 0, maxHeight: '70vh', overflowY: 'auto' }}>
                   <Paper withBorder p="md" radius="md">
                     <Stack gap="sm">
                       <Group justify="space-between" align="center">
                         <Title order={4}>Composition</Title>
-                        <Text size="sm" c="dimmed">
-                          {resources.length} item{resources.length === 1 ? '' : 's'}
-                        </Text>
+                        <Group gap="xs">
+                          <Badge variant="light">{resources.length} item{resources.length === 1 ? '' : 's'}</Badge>
+                          <Button size="xs" onClick={() => setLibraryPickerOpen(true)}>
+                            Add item
+                          </Button>
+                        </Group>
                       </Group>
+                      <Text size="sm" c="dimmed">
+                        {targetsSummary.total
+                          ? `Targets: ${targetsSummary.devices} devices • ${targetsSummary.groups} groups • ${targetsSummary.tags} tags`
+                          : 'No targets assigned yet'}
+                      </Text>
                       <TextInput
                         placeholder="Filter resources…"
                         value={resourceFilter}
@@ -1518,11 +1622,11 @@ export default function PolicyDetailPage() {
                         <Stack gap="xs">
                           <Text c="dimmed">No resources added yet.</Text>
                           <Group>
-                            <Button size="xs" onClick={() => setResourceType('winget.package')}>
-                              Start with package
+                            <Button size="xs" onClick={() => setLibraryPickerOpen(true)}>
+                              Add item
                             </Button>
-                            <Button size="xs" variant="outline" onClick={() => setLibraryPickerOpen(true)}>
-                              Add from library
+                            <Button size="xs" variant="outline" onClick={() => nav('/library?tab=software')}>
+                              Manage library
                             </Button>
                           </Group>
                         </Stack>
@@ -1972,26 +2076,11 @@ export default function PolicyDetailPage() {
           </Stack>
         </Modal>
 
-        <Group>
-          <Button disabled={m.isPending || !parsedDoc.ok || !hasUnsavedChanges} onClick={() => m.mutate()}>
-            {m.isPending ? 'Saving…' : 'Save'}
-          </Button>
-          <Button variant="default" onClick={() => nav('/policies')}>
-            Back
-          </Button>
-        </Group>
-
-        {status ? (
-          <Box p="sm" style={{ border: '1px solid #E1E4DE', borderRadius: 8 }}>
-            <Text size="sm" style={{ whiteSpace: 'pre-wrap' }}>
-              {status}
-            </Text>
-          </Box>
-        ) : null}
       </Stack>
       <SoftwareLibraryPicker
         opened={libraryPickerOpen}
         onClose={() => setLibraryPickerOpen(false)}
+        onAddTemplate={addResource}
         onAddSoftware={handleAddLibraryResource}
         onAddScript={handleAddScriptResource}
         selectedResource={

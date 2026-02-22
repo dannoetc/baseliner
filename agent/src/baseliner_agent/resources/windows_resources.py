@@ -1337,3 +1337,225 @@ if ($exit -eq 0) { exit 0 } else { exit $exit }
             validate_timeout_s=validate_timeout_s,
             base_evidence={"meta": spec},
         )
+
+
+class WindowsFirewallProfileHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.firewall.profile"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-firewall-profile")
+        started_at = utcnow_iso()
+        profile = str(res.get("profile") or "").strip().lower()
+        if profile not in {"domain", "private", "public", "any"}:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="profile",
+            )
+        enabled_value = res.get("enabled")
+        if isinstance(enabled_value, bool):
+            desired_enabled = enabled_value
+        else:
+            desired_enabled = ensure == "present"
+        spec = {
+            "profile": profile,
+            "ensure": ensure,
+            "enabled": bool(desired_enabled),
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$targets = @()
+if ($spec.profile -eq "any") { $targets = @("Domain", "Private", "Public") }
+elseif ($spec.profile -eq "domain") { $targets = @("Domain") }
+elseif ($spec.profile -eq "private") { $targets = @("Private") }
+else { $targets = @("Public") }
+$profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { $targets -contains $_.Name }
+$enabled = @{}
+$compliant = $true
+foreach ($p in $profiles) {
+  $curr = [bool]$p.Enabled
+  $enabled[$p.Name] = $curr
+  if ($curr -ne [bool]$spec.enabled) {
+    $compliant = $false
+  }
+}
+@{
+  profile = $spec.profile
+  desired_enabled = [bool]$spec.enabled
+  enabled = $enabled
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$enabled = if ([bool]$spec.enabled) { "True" } else { "False" }
+if ($spec.profile -eq "any") {
+  Set-NetFirewallProfile -Profile Domain,Private,Public -Enabled $enabled -ErrorAction SilentlyContinue
+} else {
+  $name = switch ($spec.profile) { "domain" { "Domain" } "private" { "Private" } default { "Public" } }
+  Set-NetFirewallProfile -Profile $name -Enabled $enabled -ErrorAction SilentlyContinue
+}
+@{changed=$true; enabled=[bool]$spec.enabled} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )
+
+
+class WindowsUserRightsAssignmentHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.user_rights_assignment"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-user-rights")
+        started_at = utcnow_iso()
+        right_name = str(res.get("right_name") or "").strip()
+        if not right_name:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="right_name",
+            )
+        principals_raw = res.get("principals")
+        principals = (
+            [str(v).strip() for v in principals_raw if str(v).strip()]
+            if isinstance(principals_raw, list)
+            else []
+        )
+        if ensure == "present" and not principals:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="principals",
+            )
+
+        spec = {
+            "right_name": right_name,
+            "principals": principals,
+            "ensure": ensure,
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$cfg = Join-Path $env:TEMP ("baseliner-rights-detect-" + [guid]::NewGuid().ToString() + ".inf")
+secedit /export /cfg $cfg /areas USER_RIGHTS | Out-Null
+$line = Get-Content -Path $cfg -ErrorAction SilentlyContinue | Where-Object { $_ -like ("{0}*" -f $spec.right_name) } | Select-Object -First 1
+Remove-Item -Path $cfg -ErrorAction SilentlyContinue
+$current = @()
+if ($line -and ($line -match "^\s*[^=]+=\s*(.*)$")) {
+  $rhs = $matches[1]
+  if ($rhs) {
+    $current = $rhs.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+  }
+}
+$currSet = @{}
+foreach ($p in $current) { $currSet[$p.ToLowerInvariant()] = $true }
+$desiredSet = @{}
+foreach ($p in $spec.principals) { $desiredSet[$p.ToLowerInvariant()] = $true }
+$compliant = $true
+if ($spec.ensure -eq "present") {
+  foreach ($k in $desiredSet.Keys) {
+    if (-not $currSet.ContainsKey($k)) { $compliant = $false; break }
+  }
+} else {
+  foreach ($k in $desiredSet.Keys) {
+    if ($currSet.ContainsKey($k)) { $compliant = $false; break }
+  }
+}
+@{
+  right_name = $spec.right_name
+  current = $current
+  desired = $spec.principals
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$exportCfg = Join-Path $env:TEMP ("baseliner-rights-export-" + [guid]::NewGuid().ToString() + ".inf")
+secedit /export /cfg $exportCfg /areas USER_RIGHTS | Out-Null
+$lines = Get-Content -Path $exportCfg -ErrorAction SilentlyContinue
+$line = $lines | Where-Object { $_ -like ("{0}*" -f $spec.right_name) } | Select-Object -First 1
+$current = @()
+if ($line -and ($line -match "^\s*[^=]+=\s*(.*)$")) {
+  $rhs = $matches[1]
+  if ($rhs) {
+    $current = $rhs.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+  }
+}
+$next = @()
+if ($spec.ensure -eq "present") {
+  $set = @{}
+  foreach ($p in $current + $spec.principals) {
+    if ($p -and -not $set.ContainsKey($p.ToLowerInvariant())) { $set[$p.ToLowerInvariant()] = $p }
+  }
+  $next = $set.Values
+} else {
+  $removeSet = @{}
+  foreach ($p in $spec.principals) { $removeSet[$p.ToLowerInvariant()] = $true }
+  $next = @($current | Where-Object { -not $removeSet.ContainsKey($_.ToLowerInvariant()) })
+}
+$rhs = ($next -join ",")
+$cfg = Join-Path $env:TEMP ("baseliner-rights-apply-" + [guid]::NewGuid().ToString() + ".inf")
+$db = Join-Path $env:TEMP ("baseliner-rights-apply-" + [guid]::NewGuid().ToString() + ".sdb")
+$content = @(
+  "[Unicode]",
+  "Unicode=yes",
+  "[Version]",
+  'signature="$CHICAGO$"',
+  "Revision=1",
+  "[Privilege Rights]",
+  ("{0} = {1}" -f $spec.right_name, $rhs)
+)
+Set-Content -Path $cfg -Value $content -Encoding Unicode
+secedit /configure /db $db /cfg $cfg /areas USER_RIGHTS | Out-Null
+$exit = $LASTEXITCODE
+Remove-Item -Path $cfg,$db,$exportCfg -ErrorAction SilentlyContinue
+@{changed=($exit -eq 0); command_exit_code=$exit} | ConvertTo-Json -Compress
+if ($exit -eq 0) { exit 0 } else { exit $exit }
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )

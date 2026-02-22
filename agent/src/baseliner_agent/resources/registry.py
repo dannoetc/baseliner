@@ -8,6 +8,7 @@ from .windows_resources import (
     WindowsBitLockerVolumeHandler,
     WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
+    WindowsFirewallProfileHandler,
     WindowsFirewallRuleHandler,
     WindowsLocalGroupHandler,
     WindowsLocalGroupMemberHandler,
@@ -15,6 +16,7 @@ from .windows_resources import (
     WindowsRegistryKeyHandler,
     WindowsRegistryValueHandler,
     WindowsServiceHandler,
+    WindowsUserRightsAssignmentHandler,
 )
 from .winget_package import WingetPackageHandler
 
@@ -31,9 +33,11 @@ def default_handlers() -> dict[str, ResourceHandler]:
     windows_local_group = WindowsLocalGroupHandler()
     windows_local_group_member = WindowsLocalGroupMemberHandler()
     windows_firewall_rule = WindowsFirewallRuleHandler()
+    windows_firewall_profile = WindowsFirewallProfileHandler()
     windows_defender_preference = WindowsDefenderPreferenceHandler()
     windows_bitlocker_volume = WindowsBitLockerVolumeHandler()
     windows_audit_policy = WindowsAuditPolicyHandler()
+    windows_user_rights_assignment = WindowsUserRightsAssignmentHandler()
     return {
         winget.resource_type: winget,
         ps.resource_type: ps,
@@ -45,7 +49,9 @@ def default_handlers() -> dict[str, ResourceHandler]:
         windows_local_group.resource_type: windows_local_group,
         windows_local_group_member.resource_type: windows_local_group_member,
         windows_firewall_rule.resource_type: windows_firewall_rule,
+        windows_firewall_profile.resource_type: windows_firewall_profile,
         windows_defender_preference.resource_type: windows_defender_preference,
         windows_bitlocker_volume.resource_type: windows_bitlocker_volume,
         windows_audit_policy.resource_type: windows_audit_policy,
+        windows_user_rights_assignment.resource_type: windows_user_rights_assignment,
     }

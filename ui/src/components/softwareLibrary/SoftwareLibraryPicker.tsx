@@ -48,6 +48,14 @@ type Props = {
   onClose: () => void
   onAddSoftware: (resource: { id: string; ensure: 'present' | 'absent' }) => void
   onAddScript: (payload: { scriptItem: ScriptLibraryListItem; applyMode: ScriptApplyMode }) => void
+  onAddTemplate?: (
+    resourceType:
+      | 'winget.package'
+      | 'script.powershell'
+      | 'registry.dword'
+      | 'windows.firewall.profile'
+      | 'windows.user_rights_assignment'
+  ) => void
   selectedResource?: { type: string; resource_id: string } | null
 }
 
@@ -777,9 +785,10 @@ export default function SoftwareLibraryPicker({
   onClose,
   onAddSoftware,
   onAddScript,
+  onAddTemplate,
   selectedResource
 }: Props) {
-  const [activeTab, setActiveTab] = useState<'software' | 'scripts'>('software')
+  const [activeTab, setActiveTab] = useState<'create' | 'software' | 'scripts'>('create')
   const [softwareSearch, setSoftwareSearch] = useState('')
   const [scriptSearch, setScriptSearch] = useState('')
   const [debouncedSoftwareSearch] = useDebouncedValue(softwareSearch, 350)
@@ -978,20 +987,116 @@ export default function SoftwareLibraryPicker({
 
   return (
     <>
-      <Modal opened={opened} onClose={onClose} title="Software & Script Library" size="xl" padding="lg">
+      <Modal opened={opened} onClose={onClose} title="Add item to policy" size="xl" padding="lg">
         <Stack gap="md">
           <Tabs
             value={activeTab}
             onChange={(value) => {
-              setActiveTab(value as 'software' | 'scripts')
+              setActiveTab(value as 'create' | 'software' | 'scripts')
               setSoftwareOffset(0)
               setScriptOffset(0)
             }}
           >
             <Tabs.List>
+              <Tabs.Tab value="create">Create new</Tabs.Tab>
               <Tabs.Tab value="software">Software</Tabs.Tab>
               <Tabs.Tab value="scripts">Scripts</Tabs.Tab>
             </Tabs.List>
+
+            <Tabs.Panel value="create" pt="md">
+              <Stack gap="md">
+                <Text size="sm" c="dimmed">
+                  Start quickly with a template, then finish configuration in the details panel.
+                </Text>
+                <Group grow align="stretch">
+                  <Paper withBorder radius="md" p="md">
+                    <Stack gap="xs">
+                      <Badge variant="light">WinGet package</Badge>
+                      <Text size="sm" c="dimmed">
+                        Add a package install/removal resource.
+                      </Text>
+                      <Button
+                        onClick={() => {
+                          onAddTemplate?.('winget.package')
+                          onClose()
+                        }}
+                        disabled={!onAddTemplate}
+                      >
+                        Add WinGet package
+                      </Button>
+                    </Stack>
+                  </Paper>
+                  <Paper withBorder radius="md" p="md">
+                    <Stack gap="xs">
+                      <Badge variant="light">PowerShell script</Badge>
+                      <Text size="sm" c="dimmed">
+                        Add a script resource with detect/remediate fields.
+                      </Text>
+                      <Button
+                        onClick={() => {
+                          onAddTemplate?.('script.powershell')
+                          onClose()
+                        }}
+                        disabled={!onAddTemplate}
+                      >
+                        Add script
+                      </Button>
+                    </Stack>
+                  </Paper>
+                  <Paper withBorder radius="md" p="md">
+                    <Stack gap="xs">
+                      <Badge variant="light">Registry DWORD</Badge>
+                      <Text size="sm" c="dimmed">
+                        Add a registry value enforcement resource.
+                      </Text>
+                      <Button
+                        onClick={() => {
+                          onAddTemplate?.('registry.dword')
+                          onClose()
+                        }}
+                        disabled={!onAddTemplate}
+                      >
+                        Add registry item
+                      </Button>
+                    </Stack>
+                  </Paper>
+                  <Paper withBorder radius="md" p="md">
+                    <Stack gap="xs">
+                      <Badge variant="light">Firewall profile</Badge>
+                      <Text size="sm" c="dimmed">
+                        Enforce domain/private/public firewall profile enabled state.
+                      </Text>
+                      <Button
+                        onClick={() => {
+                          onAddTemplate?.('windows.firewall.profile')
+                          onClose()
+                        }}
+                        disabled={!onAddTemplate}
+                      >
+                        Add firewall profile
+                      </Button>
+                    </Stack>
+                  </Paper>
+                  <Paper withBorder radius="md" p="md">
+                    <Stack gap="xs">
+                      <Badge variant="light">User rights assignment</Badge>
+                      <Text size="sm" c="dimmed">
+                        Manage privilege rights (e.g., deny RDP/local logon rights).
+                      </Text>
+                      <Button
+                        onClick={() => {
+                          onAddTemplate?.('windows.user_rights_assignment')
+                          onClose()
+                        }}
+                        disabled={!onAddTemplate}
+                      >
+                        Add user rights assignment
+                      </Button>
+                    </Stack>
+                  </Paper>
+                </Group>
+              </Stack>
+            </Tabs.Panel>
 
             <Tabs.Panel value="software" pt="md">
               <Group align="stretch" gap="lg" wrap="nowrap">
