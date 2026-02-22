@@ -54,7 +54,7 @@ export type AlertItem = {
 
 export type ActivityItem = {
   id: string
-  type: 'feed_publish' | 'instance_sync' | 'instance_freeze' | 'instance_unfreeze'
+  type: 'feed_publish' | 'instance_sync' | 'environment_sync' | 'instance_freeze' | 'instance_unfreeze'
   message: string
   timestamp: string
   instanceId?: string

@@ -134,24 +134,48 @@ def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
 def _is_item_failed(item: Any) -> bool:
     """Determine whether a reported item should be treated as failed.
 
-    For MVP we enforce strong invariants:
-      - a run is failed if any item is failed
-      - an item is failed if it has error.type or any step status is fail/failed
+    Failure semantics follow final outcome, not pre-remediation drift:
+      - explicit item errors always fail the item
+      - remediation/validation step failures fail the item
+      - compliant_after=False fails the item
+      - detect-only failure fails the item when no later successful step exists
     """
+
+    def _status(value: str | None) -> str:
+        return (value or "").strip().lower()
+
+    def _step_failed(value: str | None) -> bool:
+        return _status(value) in ("fail", "failed")
+
+    def _step_ok(value: str | None) -> bool:
+        return _status(value) == "ok"
+
     try:
         err = getattr(item, "error", None) or {}
         if isinstance(err, dict) and err.get("type"):
             return True
 
-        def _sf(v: str | None) -> bool:
-            s = (v or "").strip().lower()
-            return s in ("fail", "failed")
+        status_detect = getattr(item, "status_detect", None)
+        status_remediate = getattr(item, "status_remediate", None)
+        status_validate = getattr(item, "status_validate", None)
 
-        return (
-            _sf(getattr(item, "status_detect", None))
-            or _sf(getattr(item, "status_remediate", None))
-            or _sf(getattr(item, "status_validate", None))
-        )
+        if _step_failed(status_remediate) or _step_failed(status_validate):
+            return True
+
+        compliant_after = getattr(item, "compliant_after", None)
+        if compliant_after is False:
+            return True
+        if compliant_after is True:
+            return False
+
+        # Detect can fail on drift before remediation. Only treat as a terminal
+        # failure when no later step indicates successful progression.
+        if _step_failed(status_detect):
+            if _step_ok(status_remediate) or _step_ok(status_validate):
+                return False
+            return True
+
+        return False
     except Exception:
         return False
 

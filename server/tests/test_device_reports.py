@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 from baseliner_server.api.deps import hash_token
-from baseliner_server.db.models import Device, Run, RunStatus
+from baseliner_server.db.models import Device, LogEvent, Run, RunStatus
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -124,3 +124,82 @@ def test_report_idempotency_key_preserves_original_run(client, db):
     assert run is not None
     assert run.summary.get("custom") == "first"
     assert run.status == RunStatus.succeeded
+
+
+def test_remediated_item_does_not_force_run_failed(client, db):
+    token = "remediated-drift-token"
+    _create_device(db, token)
+
+    payload = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "succeeded",
+        "items": [
+            {
+                "resource_type": "winget.package",
+                "resource_id": "notepad++.notepad++",
+                "ordinal": 0,
+                "compliant_before": False,
+                "compliant_after": True,
+                "changed": True,
+                "status_detect": "fail",
+                "status_remediate": "ok",
+                "status_validate": "ok",
+                "evidence": {},
+                "error": {},
+            }
+        ],
+        "summary": {},
+    }
+
+    _post_report(client, token, payload)
+
+    run = db.scalar(select(Run))
+    assert run is not None
+    assert run.status == RunStatus.succeeded
+    assert run.summary["items_total"] == 1
+    assert run.summary["items_failed"] == 0
+
+
+def test_detect_only_failure_still_normalizes_to_failed(client, db):
+    token = "detect-only-fail-token"
+    _create_device(db, token)
+
+    payload = {
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "succeeded",
+        "items": [
+            {
+                "resource_type": "script.powershell",
+                "resource_id": "detect-only",
+                "ordinal": 0,
+                "compliant_before": False,
+                "compliant_after": None,
+                "changed": False,
+                "status_detect": "fail",
+                "status_remediate": "skipped",
+                "status_validate": "skipped",
+                "evidence": {},
+                "error": {},
+            }
+        ],
+        "summary": {},
+    }
+
+    _post_report(client, token, payload)
+
+    run = db.scalar(select(Run))
+    assert run is not None
+    assert run.status == RunStatus.failed
+    assert run.summary["items_total"] == 1
+    assert run.summary["items_failed"] == 1
+
+    logs = db.scalars(
+        select(LogEvent).where(LogEvent.run_id == run.id).order_by(LogEvent.ts.asc())
+    ).all()
+    assert any(
+        log.message == "server normalized run status"
+        and isinstance(log.data, dict)
+        and log.data.get("reported") == "succeeded"
+        and log.data.get("stored") == "failed"
+        for log in logs
+    )

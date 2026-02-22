@@ -27,7 +27,13 @@ class AlertItem(BaseModel):
 
 class ActivityItem(BaseModel):
     id: str
-    type: Literal["feed_publish", "instance_sync", "instance_freeze", "instance_unfreeze"]
+    type: Literal[
+        "feed_publish",
+        "instance_sync",
+        "environment_sync",
+        "instance_freeze",
+        "instance_unfreeze",
+    ]
     message: str
     timestamp: str
     instanceId: str | None = None
