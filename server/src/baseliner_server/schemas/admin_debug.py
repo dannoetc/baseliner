@@ -47,6 +47,8 @@ class DeviceDebugResponse(BaseModel):
     assignments: list[PolicyAssignmentDebugOut] = Field(default_factory=list)
 
     effective_policy: EffectivePolicyResponse
+    device_capabilities: dict[str, Any] = Field(default_factory=dict)
+    unsupported_resource_types: list[str] = Field(default_factory=list)
 
     last_run: RunDebugSummary | None = None
     last_run_items: list[RunItemDetail] = Field(default_factory=list)

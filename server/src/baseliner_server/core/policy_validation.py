@@ -4,6 +4,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
+from baseliner_server.services.device_capabilities import canonical_resource_type
+
 
 @dataclass(frozen=True)
 class PolicyDocError:
@@ -15,6 +17,31 @@ class PolicyDocValidationError(Exception):
     def __init__(self, errors: list[PolicyDocError]) -> None:
         super().__init__("policy document validation failed")
         self.errors = errors
+
+
+def _coerce_registry_hive(value: str) -> str:
+    normalized = value.strip().upper().replace(":", "")
+    alias = {
+        "HKEY_LOCAL_MACHINE": "HKLM",
+        "HKEY_CURRENT_USER": "HKCU",
+        "HKEY_CLASSES_ROOT": "HKCR",
+        "HKEY_USERS": "HKU",
+        "HKEY_CURRENT_CONFIG": "HKCC",
+    }
+    return alias.get(normalized, normalized)
+
+
+def _split_registry_path(raw: str) -> tuple[str | None, str | None]:
+    value = (raw or "").strip().replace("/", "\\")
+    if not value:
+        return None, None
+    value = value.replace(":\\", "\\").replace(":", "")
+    if "\\" not in value:
+        return _coerce_registry_hive(value), None
+    hive, key_path = value.split("\\", 1)
+    hive_norm = _coerce_registry_hive(hive)
+    key_path_norm = key_path.strip("\\")
+    return hive_norm or None, key_path_norm or None
 
 
 def validate_and_normalize_document(document: Any) -> dict[str, Any]:
@@ -76,7 +103,8 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
         if "resource_id" in nr and "id" not in nr and nr.get("resource_id") is not None:
             nr["id"] = nr.get("resource_id")
 
-        rtype = str(nr.get("type") or "").strip().lower()
+        raw_rtype = str(nr.get("type") or "").strip().lower()
+        rtype = canonical_resource_type(raw_rtype)
         if not rtype:
             errors.append(PolicyDocError(f"{pfx}.type", "is required"))
             out_resources.append(nr)
@@ -279,6 +307,27 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                     del nr["timeoutSeconds"]
 
         elif rtype == "windows.registry.value":
+            # Legacy alias from older UI payloads.
+            if raw_rtype == "registry.dword":
+                nr["type"] = "windows.registry.value"
+                path_raw = str(nr.get("path") or "").strip()
+                hive_from_path, key_path_from_path = _split_registry_path(path_raw)
+
+                if "hive" not in nr and hive_from_path:
+                    nr["hive"] = hive_from_path
+                if "key_path" not in nr and "keyPath" not in nr and key_path_from_path:
+                    nr["key_path"] = key_path_from_path
+                if (
+                    "value_name" not in nr
+                    and "valueName" not in nr
+                    and isinstance(nr.get("name"), str)
+                    and str(nr.get("name") or "").strip()
+                ):
+                    nr["value_name"] = str(nr.get("name") or "").strip()
+                if "data" not in nr and "value" in nr:
+                    nr["data"] = nr.get("value")
+                nr.setdefault("value_type", "DWord")
+
             hive = nr.get("hive")
             if not hive or not str(hive).strip():
                 errors.append(

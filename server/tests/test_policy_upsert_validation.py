@@ -320,3 +320,41 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
     assert "document.resources[11].enabled" in paths
     assert "document.resources[12].right_name" in paths
     assert "document.resources[12].principals" in paths
+
+
+def test_policy_upsert_normalizes_legacy_registry_dword_alias(client):
+    payload = {
+        "name": "test-legacy-registry-dword-alias",
+        "description": "legacy alias normalization",
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "resources": [
+                {
+                    "type": "registry.dword",
+                    "id": "legacy-reg-1",
+                    "path": r"HKLM\SOFTWARE\Baseliner\Telemetry",
+                    "name": "AllowTelemetry",
+                    "value": 0,
+                    "ensure": "present",
+                }
+            ]
+        },
+    }
+
+    r = client.post("/api/v1/admin/policies", json=payload)
+    assert r.status_code == 200
+
+    policy_id = r.json().get("policy_id")
+    assert policy_id
+    detail = client.get(f"/api/v1/admin/policies/{policy_id}")
+    assert detail.status_code == 200
+    resources = detail.json()["document"]["resources"]
+    assert len(resources) == 1
+    item = resources[0]
+    assert item["type"] == "windows.registry.value"
+    assert item["hive"] == "HKLM"
+    assert item["key_path"] == r"SOFTWARE\Baseliner\Telemetry"
+    assert item["value_name"] == "AllowTelemetry"
+    assert item["value_type"] == "DWord"
+    assert item["data"] == 0

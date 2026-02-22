@@ -40,6 +40,7 @@ from baseliner_server.schemas.script_library import ScriptLibraryBodyResponse
 from baseliner_server.schemas.software_library import SoftwareLibraryScriptResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance_controls import resolve_run_item_controls
+from baseliner_server.services.device_capabilities import canonicalize_resource_types
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
     build_policy_cache_fingerprint,
@@ -493,6 +494,15 @@ def _submit_report_impl(
     # Update device agent_version if it has changed
     if payload.agent_version and payload.agent_version != device.agent_version:
         device.agent_version = payload.agent_version
+        db.add(device)
+
+    reported_supported_types = sorted(canonicalize_resource_types(payload.supported_resource_types))
+    if reported_supported_types:
+        attrs = device.device_attributes if isinstance(device.device_attributes, dict) else {}
+        attrs = dict(attrs)
+        attrs["supported_resource_types"] = reported_supported_types
+        attrs["supported_resource_types_updated_at"] = utcnow().isoformat()
+        device.device_attributes = attrs
         db.add(device)
 
     run = Run(

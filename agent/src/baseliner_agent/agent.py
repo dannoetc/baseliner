@@ -27,6 +27,10 @@ from .resources import default_handlers
 from .state import AgentState
 
 
+def _supported_resource_types() -> list[str]:
+    return sorted(default_handlers().keys())
+
+
 def _device_facts() -> dict[str, Any]:
     return {
         "hostname": socket.gethostname(),
@@ -60,6 +64,7 @@ def _offline_report(*, state: AgentState, started: str, ended: str, error: str) 
         "status": "failed",
         "run_kind": "apply",
         "agent_version": state.agent_version,
+        "supported_resource_types": _supported_resource_types(),
         "effective_policy_hash": "",
         "policy_snapshot": {
             "policy_id": None,
@@ -1012,6 +1017,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "status": "succeeded",
             "run_kind": "heartbeat",
             "agent_version": state.agent_version,
+            "supported_resource_types": _supported_resource_types(),
             "effective_policy_hash": policy_hash,
             "policy_snapshot": {
                 "effective_policy_hash": policy_hash,
@@ -1305,6 +1311,18 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     }
     if no_policy_assigned:
         summary.setdefault("reason", "no_policy_assigned")
+    unsupported_resource_types = sorted(
+        {
+            str((item.get("resource_type") or "")).strip()
+            for item in items
+            if isinstance(item.get("error"), dict)
+            and str(item["error"].get("type") or "").strip().lower() == "unsupported_resource"
+            and str((item.get("resource_type") or "")).strip()
+        }
+    )
+    if unsupported_resource_types:
+        summary["reason"] = "unsupported_resource_types"
+        summary["unsupported_resource_types"] = unsupported_resource_types
 
     log_event(
         run_log,
@@ -1332,6 +1350,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "ended_at": ended,
         "status": status,
         "agent_version": state.agent_version,
+        "supported_resource_types": _supported_resource_types(),
         "effective_policy_hash": effective_hash,
         "run_kind": "apply",
         "policy_snapshot": {
@@ -1785,6 +1804,7 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
         "status": "succeeded",
         "run_kind": "heartbeat",
         "agent_version": state.agent_version,
+        "supported_resource_types": _supported_resource_types(),
         "effective_policy_hash": effective_hash,
         "policy_snapshot": {"mode": mode, "document": policy_doc},
         "summary": {

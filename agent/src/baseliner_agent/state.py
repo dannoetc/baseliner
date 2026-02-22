@@ -280,7 +280,7 @@ class AgentState:
     state_file_last_error: str | None = None
     state_file_last_corrupt_path: str | None = None
 
-    agent_version: str = "0.3.2"
+    agent_version: str = "0.3.3"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":

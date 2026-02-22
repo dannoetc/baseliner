@@ -9,6 +9,56 @@ def utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _coerce_registry_hive(value: str) -> str:
+    normalized = value.strip().upper().replace(":", "")
+    alias = {
+        "HKEY_LOCAL_MACHINE": "HKLM",
+        "HKEY_CURRENT_USER": "HKCU",
+        "HKEY_CLASSES_ROOT": "HKCR",
+        "HKEY_USERS": "HKU",
+        "HKEY_CURRENT_CONFIG": "HKCC",
+    }
+    return alias.get(normalized, normalized)
+
+
+def _split_registry_path(raw: str) -> tuple[str | None, str | None]:
+    value = (raw or "").strip().replace("/", "\\")
+    if not value:
+        return None, None
+    value = value.replace(":\\", "\\").replace(":", "")
+    if "\\" not in value:
+        return _coerce_registry_hive(value), None
+    hive, key_path = value.split("\\", 1)
+    hive_norm = _coerce_registry_hive(hive)
+    key_path_norm = key_path.strip("\\")
+    return hive_norm or None, key_path_norm or None
+
+
+def _normalize_legacy_resource(res: dict[str, Any]) -> dict[str, Any]:
+    """Translate legacy resource aliases to canonical forms expected by handlers."""
+    nr = dict(res)
+    rtype = str(nr.get("type") or "").strip().lower()
+    if rtype != "registry.dword":
+        return nr
+
+    nr["type"] = "windows.registry.value"
+    path_raw = str(nr.get("path") or "").strip()
+    hive_from_path, key_path_from_path = _split_registry_path(path_raw)
+
+    if "hive" not in nr and hive_from_path:
+        nr["hive"] = hive_from_path
+    if "key_path" not in nr and key_path_from_path:
+        nr["key_path"] = key_path_from_path
+    if "value_name" not in nr and isinstance(nr.get("name"), str):
+        value_name = str(nr.get("name") or "").strip()
+        if value_name:
+            nr["value_name"] = value_name
+    if "data" not in nr and "value" in nr:
+        nr["data"] = nr.get("value")
+    nr.setdefault("value_type", "DWord")
+    return nr
+
+
 @dataclass
 class ItemResult:
     """Single resource execution result.
@@ -128,10 +178,11 @@ class PolicyEngine:
         ordinal = 0
 
         for res in resources or []:
-            rtype = (res.get("type") or "").strip()
-            rid = (res.get("id") or "").strip()
+            normalized_res = _normalize_legacy_resource(res)
+            rtype = (normalized_res.get("type") or "").strip()
+            rid = (normalized_res.get("id") or "").strip()
             if not rtype or not rid:
-                ir = _invalid_resource(res, ordinal=ordinal)
+                ir = _invalid_resource(normalized_res, ordinal=ordinal)
                 results.append(ir)
                 items.append(ir.item)
                 logs.extend(ir.logs)
@@ -142,9 +193,9 @@ class PolicyEngine:
             handler = self._handlers.get(rtype)
             try:
                 if handler:
-                    ir = handler.run(res, ordinal=ordinal, mode=mode)
+                    ir = handler.run(normalized_res, ordinal=ordinal, mode=mode)
                 else:
-                    ir = _unsupported(res, ordinal=ordinal)
+                    ir = _unsupported(normalized_res, ordinal=ordinal)
             except Exception as e:
                 # Never let a single resource crash the run; record it as failed.
                 started_at = utcnow_iso()

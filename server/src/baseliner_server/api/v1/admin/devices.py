@@ -109,6 +109,10 @@ from baseliner_server.schemas.logs import LogEventOut, LogsListResponse
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.run_detail import RunItemDetail
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.device_capabilities import (
+    device_supported_resource_types,
+    extract_policy_resource_types,
+)
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
@@ -2003,6 +2007,9 @@ def debug_device_bundle(
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
     )
+    supported_types = sorted(device_supported_resource_types(device))
+    policy_types = sorted(extract_policy_resource_types(snap.policy))
+    unsupported_types = sorted(set(policy_types) - set(supported_types))
 
     # Last run (summary + items)
     last_run = db.scalar(
@@ -2185,6 +2192,12 @@ def debug_device_bundle(
         device=device_summary,
         assignments=assignments_out,
         effective_policy=effective_policy,
+        device_capabilities={
+            "supported_resource_types": supported_types,
+            "effective_policy_resource_types": policy_types,
+            "agent_version": device.agent_version,
+        },
+        unsupported_resource_types=unsupported_types,
         last_run=last_run_summary,
         last_run_items=last_items_out,
     )

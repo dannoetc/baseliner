@@ -60,6 +60,7 @@ class SubmitReportRequest(BaseModel):
     ended_at: datetime | None = None
     status: str = "running"
     agent_version: str | None = None
+    supported_resource_types: list[str] = Field(default_factory=list)
 
     effective_policy_hash: str | None = None
 

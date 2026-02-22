@@ -37,6 +37,7 @@ from baseliner_server.db.models import (
     DeviceStatus,
     Policy,
     PolicyAssignment,
+    Tenant,
 )
 from baseliner_server.schemas.admin import (
     AssignPolicyRequest,
@@ -59,6 +60,10 @@ from baseliner_server.schemas.policy_admin import (
 )
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance_controls import sync_policy_resource_controls
+from baseliner_server.services.device_capabilities import (
+    device_supported_resource_types,
+    unsupported_policy_resource_types_for_device,
+)
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import validate_policy_script_library_refs
 
@@ -96,6 +101,88 @@ def _baseline_pack_metadata(document: dict[str, Any] | None) -> tuple[bool, list
     return True, frameworks
 
 
+def _raise_policy_device_capability_conflict(
+    *,
+    policy: Policy,
+    device: Device,
+    unsupported_resource_types: list[str],
+) -> None:
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail={
+            "message": "Policy contains resource types unsupported by target device",
+            "policy_id": str(policy.id),
+            "policy_name": policy.name,
+            "device_id": str(device.id),
+            "device_key": device.device_key,
+            "agent_version": device.agent_version,
+            "unsupported_resource_types": unsupported_resource_types,
+            "supported_resource_types": sorted(device_supported_resource_types(device)),
+        },
+    )
+
+
+def _enforce_policy_supported_for_device(policy: Policy, device: Device) -> None:
+    unsupported = unsupported_policy_resource_types_for_device(policy.document, device)
+    if unsupported:
+        _raise_policy_device_capability_conflict(
+            policy=policy,
+            device=device,
+            unsupported_resource_types=unsupported,
+        )
+
+
+def _enforce_policy_supported_for_group(
+    db: Session,
+    *,
+    tenant: Tenant,
+    policy: Policy,
+    group: DeviceGroup,
+) -> None:
+    memberships = _device_group_memberships(db, tenant, group)
+    if not memberships:
+        return
+
+    member_ids = [m.device_id for m in memberships]
+    member_devices = list(
+        db.scalars(
+            select(Device).where(
+                Device.tenant_id == tenant.id,
+                Device.id.in_(member_ids),
+                Device.status == DeviceStatus.active,
+            )
+        ).all()
+    )
+    unsupported_by_device: list[dict[str, Any]] = []
+    for device in member_devices:
+        unsupported = unsupported_policy_resource_types_for_device(policy.document, device)
+        if not unsupported:
+            continue
+        unsupported_by_device.append(
+            {
+                "device_id": str(device.id),
+                "device_key": device.device_key,
+                "agent_version": device.agent_version,
+                "unsupported_resource_types": unsupported,
+                "supported_resource_types": sorted(device_supported_resource_types(device)),
+            }
+        )
+
+    if unsupported_by_device:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": "Policy contains resource types unsupported by one or more devices in target group",
+                "policy_id": str(policy.id),
+                "policy_name": policy.name,
+                "group_id": str(group.id),
+                "group_name": group.name,
+                "unsupported_device_count": len(unsupported_by_device),
+                "unsupported_devices": unsupported_by_device,
+            },
+        )
+
+
 @router.post(
     "/admin/assign-policy",
     response_model=AssignPolicyResponse,
@@ -122,6 +209,7 @@ def assign_policy(
     )
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
+    _enforce_policy_supported_for_device(policy, device)
 
     mode = (
         AssignmentMode.enforce
@@ -247,6 +335,7 @@ def assign_policy_target(
         )
         if not device:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Device not found")
+        _enforce_policy_supported_for_device(policy, device)
 
         target_type = "device"
         target_id = device.id
@@ -278,6 +367,12 @@ def assign_policy_target(
     # Otherwise group assignment path (schema enforces one-of)
     else:
         group = _get_device_group_or_404(db, tenant_row, data.group_id)
+        _enforce_policy_supported_for_group(
+            db=scoped_db.db,
+            tenant=tenant_row,
+            policy=policy,
+            group=group,
+        )
         target_type = "device_group"
         target_id = group.id
         existing = scoped_db.scalar(
@@ -553,6 +648,12 @@ def upsert_device_group_policy_assignment(
     if not group.is_active:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Group is inactive")
     policy = _get_policy_or_404(db, tenant, policy_id)
+    _enforce_policy_supported_for_group(
+        db=db.db if isinstance(db, TenantScopedSession) else db,
+        tenant=tenant,
+        policy=policy,
+        group=group,
+    )
 
     try:
         priority = int(payload.priority)
