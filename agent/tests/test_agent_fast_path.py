@@ -18,7 +18,7 @@ class _State:
         self.agent_version = "0.3.1"
         self.last_applied_policy_hash = policy_hash
         self.last_polled_policy_hash = policy_hash
-        self.last_polled_policy_etag = None
+        self.last_polled_policy_etag: str | None = None
         self.last_policy_poll_at = None
         self.last_server_url = None
         self.last_http_ok_at = None

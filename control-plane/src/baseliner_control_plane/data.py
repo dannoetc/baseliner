@@ -1436,13 +1436,23 @@ class ControlPlaneState:
         page_size: int,
     ) -> tuple[list[InstanceSummary], int]:
         with self.db.session() as session:
+            rows = session.scalars(select(CPInstance)).all()
+            metrics_refreshed = False
+            if self.control_action_mode == "tenant_api":
+                for row in rows:
+                    metrics_refreshed = (
+                        self._refresh_instance_metrics_from_tenant_api(session, row)
+                        or metrics_refreshed
+                    )
+            if metrics_refreshed:
+                session.commit()
             db_status_by_instance = {
                 row.instance_id: row.status
                 for row in session.scalars(select(CPInstanceDatabase)).all()
             }
             items = [
                 self._instance_summary(row, database_status=db_status_by_instance.get(row.id))
-                for row in session.scalars(select(CPInstance)).all()
+                for row in rows
             ]
 
         if search:
@@ -1473,6 +1483,9 @@ class ControlPlaneState:
                 row = session.scalars(select(CPInstance).order_by(CPInstance.id.asc())).first()
                 if row is None:
                     raise LookupError("no instances available")
+            if self.control_action_mode == "tenant_api":
+                if self._refresh_instance_metrics_from_tenant_api(session, row, force=True):
+                    session.commit()
             db_row = session.get(CPInstanceDatabase, row.id)
             return self._instance_detail(
                 row,
@@ -1493,14 +1506,22 @@ class ControlPlaneState:
         if force:
             applied_revision = self._latest_published_revision_for_channel(session, row.channel)
 
-        action_error: str | None = None
+        action_errors: list[str] = []
         if force and self.control_action_mode == "tenant_api":
             try:
                 tenant_revision = self._sync_instance_via_tenant_api(row)
                 if tenant_revision:
                     applied_revision = tenant_revision
             except RuntimeError as exc:
-                action_error = str(exc)
+                action_errors.append(f"feed sync failed: {exc}")
+
+        if force:
+            try:
+                self._refresh_instance_images(session, row)
+            except RuntimeError as exc:
+                action_errors.append(f"image rollout failed: {exc}")
+
+        action_error = "; ".join(action_errors) if action_errors else None
 
         row.sync_status = "failed" if action_error else ("pending" if not force else "synced")
         if force and applied_revision and not action_error:
@@ -1563,6 +1584,22 @@ class ControlPlaneState:
         )
         if action_error:
             raise RuntimeError(action_error)
+
+    def _refresh_instance_images(self, session, row: CPInstance) -> None:
+        api_image_override, ui_image_override = self._effective_images_for_channel(
+            session=session,
+            channel=row.channel,
+        )
+        result = self.provisioning.refresh_instance_release(
+            slug=row.slug,
+            channel=row.channel,
+            environment=row.environment,
+            api_image_override=api_image_override,
+            ui_image_override=ui_image_override,
+            verify_rollout=False,
+        )
+        if not result.ok:
+            raise RuntimeError(result.error or "image refresh failed")
 
     @staticmethod
     def _latest_published_revision_for_channel(session, channel: str) -> str | None:
@@ -1971,6 +2008,206 @@ class ControlPlaneState:
         )
         return f"https://{tenant_api_host}"
 
+    @staticmethod
+    def _extract_tenant_items(payload: dict[str, object]) -> list[dict[str, object]]:
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            return []
+        return [item for item in raw_items if isinstance(item, dict)]
+
+    def _resolve_instance_tenant_id(self, row: CPInstance) -> str | None:
+        labels = dict(row.labels_json or {})
+        existing = str(labels.get("tenant.id") or "").strip()
+        if existing:
+            return existing
+
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            return None
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
+
+        tenants_payload: dict[str, object] | None = None
+        for prefix in ("/v1", "/api/v1"):
+            try:
+                tenants_payload = self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/tenants?limit=100&offset=0",
+                    method="GET",
+                    admin_key=admin_key,
+                    host_header=target_host if self.control_tenant_api_origin else None,
+                )
+                break
+            except RuntimeError:
+                continue
+
+        if tenants_payload is None:
+            return None
+
+        items = self._extract_tenant_items(tenants_payload)
+        if len(items) == 1:
+            single = str(items[0].get("id") or "").strip()
+            return single or None
+
+        non_default_ids = [
+            str(item.get("id") or "").strip()
+            for item in items
+            if str(item.get("id") or "").strip()
+            and str(item.get("id") or "").strip() != "00000000-0000-0000-0000-000000000001"
+        ]
+        if len(non_default_ids) == 1:
+            return non_default_ids[0]
+        return None
+
+    def _collect_instance_metrics_via_tenant_api(
+        self, row: CPInstance
+    ) -> tuple[dict[str, int], str | None]:
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
+
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
+        tenant_id = self._resolve_instance_tenant_id(row)
+
+        devices_count = 0
+        policies_count = 0
+        runs_24h = 0
+        failures_24h = 0
+        cutoff = datetime.now(tz=UTC) - timedelta(hours=24)
+        limit = 500
+
+        last_error: RuntimeError | None = None
+        for prefix in ("/v1", "/api/v1"):
+            try:
+                # Devices list currently does not expose total count; page through.
+                offset = 0
+                while True:
+                    devices_payload = self._tenant_admin_request(
+                        base_url=tenant_api_base_url,
+                        path=f"{prefix}/admin/devices?limit={limit}&offset={offset}",
+                        method="GET",
+                        admin_key=admin_key,
+                        tenant_id=tenant_id,
+                        host_header=target_host if self.control_tenant_api_origin else None,
+                    )
+                    batch = self._extract_tenant_items(devices_payload)
+                    devices_count += len(batch)
+                    if len(batch) < limit:
+                        break
+                    offset += limit
+
+                policies_payload = self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}/admin/policies?limit=1&offset=0",
+                    method="GET",
+                    admin_key=admin_key,
+                    tenant_id=tenant_id,
+                    host_header=target_host if self.control_tenant_api_origin else None,
+                )
+                policies_total_raw = policies_payload.get("total")
+                if isinstance(policies_total_raw, int):
+                    policies_count = max(0, policies_total_raw)
+                else:
+                    policies_count = len(self._extract_tenant_items(policies_payload))
+
+                # Count runs in the last 24h with pagination in descending started_at order.
+                offset = 0
+                while True:
+                    runs_payload = self._tenant_admin_request(
+                        base_url=tenant_api_base_url,
+                        path=f"{prefix}/admin/runs?limit={limit}&offset={offset}",
+                        method="GET",
+                        admin_key=admin_key,
+                        tenant_id=tenant_id,
+                        host_header=target_host if self.control_tenant_api_origin else None,
+                    )
+                    runs = self._extract_tenant_items(runs_payload)
+                    if not runs:
+                        break
+
+                    stop_paging = False
+                    for run in runs:
+                        started_at_raw = run.get("started_at")
+                        if not isinstance(started_at_raw, str) or not started_at_raw.strip():
+                            continue
+                        try:
+                            started_at = _parse_timestamp(started_at_raw.strip())
+                        except ValueError:
+                            continue
+                        if started_at < cutoff:
+                            stop_paging = True
+                            continue
+                        runs_24h += 1
+                        status_value = str(run.get("status") or "").strip().lower()
+                        if status_value in {"failed", "error"}:
+                            failures_24h += 1
+                    if stop_paging or len(runs) < limit:
+                        break
+                    offset += limit
+
+                last_error = None
+                break
+            except RuntimeError as exc:
+                last_error = exc
+
+        if last_error is not None:
+            raise last_error
+
+        metrics = {
+            "devices": devices_count,
+            "policies": policies_count,
+            "runs24h": runs_24h,
+            "failures24h": failures_24h,
+        }
+        return metrics, tenant_id
+
+    def _refresh_instance_metrics_from_tenant_api(
+        self, session, row: CPInstance, *, force: bool = False
+    ) -> bool:
+        feed_status = dict(row.feed_status_json or {})
+        if not force:
+            last_refresh = str(feed_status.get("lastMetricsRefreshAt") or "").strip()
+            if last_refresh:
+                try:
+                    if datetime.now(tz=UTC) - _parse_timestamp(last_refresh) < timedelta(
+                        seconds=60
+                    ):
+                        return False
+                except ValueError:
+                    pass
+
+        try:
+            metrics, tenant_id = self._collect_instance_metrics_via_tenant_api(row)
+        except RuntimeError:
+            return False
+
+        changed = False
+        if dict(row.metrics_json or {}) != metrics:
+            row.metrics_json = metrics
+            changed = True
+
+        labels = dict(row.labels_json or {})
+        if tenant_id and labels.get("tenant.id") != tenant_id:
+            labels["tenant.id"] = tenant_id
+            row.labels_json = labels
+            changed = True
+
+        refreshed_at = _now()
+        if feed_status.get("lastMetricsRefreshAt") != refreshed_at:
+            feed_status["lastMetricsRefreshAt"] = refreshed_at
+            row.feed_status_json = feed_status
+            changed = True
+        return changed
+
     def _sync_instance_via_tenant_api(self, row: CPInstance) -> str | None:
         admin_key = (self.control_tenant_admin_key or "").strip()
         if not admin_key:
@@ -2179,6 +2416,7 @@ class ControlPlaneState:
                 labels["auth.oidc.enabled"] = "true"
                 labels["auth.oidc.issuer"] = resolved_issuer
                 labels["auth.oidc.client_id"] = resolved_client_id
+                labels["tenant.id"] = tenant_id
                 row.labels_json = labels
                 events = list(row.recent_events_json or [])
                 events.insert(

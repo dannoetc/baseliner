@@ -33,24 +33,53 @@ def upgrade() -> None:
     bind = op.get_bind()
     is_postgres = bind.dialect.name == "postgresql"
 
-    control_severity = sa.Enum(
+    # PostgreSQL enum types are database-level objects. Build dialect-specific variants with
+    # create_type=False so table creation never attempts duplicate CREATE TYPE on retries.
+    control_severity = sa.Enum("critical", "high", "medium", "low", name="controlseverity")
+    control_severity_pg = postgresql.ENUM(
         "critical", "high", "medium", "low", name="controlseverity", create_type=False
     )
+    control_severity = control_severity.with_variant(control_severity_pg, "postgresql")
     compliance_exception_status = sa.Enum(
-        "pending", "approved", "revoked", name="complianceexceptionstatus", create_type=False
+        "pending", "approved", "revoked", name="complianceexceptionstatus"
     )
-    compliance_waiver_type = sa.Enum(
+    compliance_exception_status_pg = postgresql.ENUM(
+        "pending",
+        "approved",
+        "revoked",
+        name="complianceexceptionstatus",
+        create_type=False,
+    )
+    compliance_exception_status = compliance_exception_status.with_variant(
+        compliance_exception_status_pg, "postgresql"
+    )
+    compliance_waiver_type = sa.Enum("temporary", "indefinite", name="compliancewaivertype")
+    compliance_waiver_type_pg = postgresql.ENUM(
         "temporary", "indefinite", name="compliancewaivertype", create_type=False
     )
+    compliance_waiver_type = compliance_waiver_type.with_variant(
+        compliance_waiver_type_pg, "postgresql"
+    )
     evidence_export_status = sa.Enum(
-        "pending", "running", "completed", "failed", name="evidenceexportstatus", create_type=False
+        "pending", "running", "completed", "failed", name="evidenceexportstatus"
+    )
+    evidence_export_status_pg = postgresql.ENUM(
+        "pending",
+        "running",
+        "completed",
+        "failed",
+        name="evidenceexportstatus",
+        create_type=False,
+    )
+    evidence_export_status = evidence_export_status.with_variant(
+        evidence_export_status_pg, "postgresql"
     )
 
     if is_postgres:
-        control_severity.create(bind, checkfirst=True)
-        compliance_exception_status.create(bind, checkfirst=True)
-        compliance_waiver_type.create(bind, checkfirst=True)
-        evidence_export_status.create(bind, checkfirst=True)
+        control_severity_pg.create(bind, checkfirst=True)
+        compliance_exception_status_pg.create(bind, checkfirst=True)
+        compliance_waiver_type_pg.create(bind, checkfirst=True)
+        evidence_export_status_pg.create(bind, checkfirst=True)
 
     op.create_table(
         "controls",

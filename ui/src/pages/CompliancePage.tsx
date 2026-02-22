@@ -48,7 +48,8 @@ export default function CompliancePage() {
 
   const policiesQ = useQuery({
     queryKey: ['policies', 'compliance'],
-    queryFn: () => api.listPolicies({ include_inactive: false, limit: 500 }),
+    queryFn: () =>
+      api.listPolicies({ include_inactive: false, baseline_pack_only: true, limit: 500 }),
     enabled: !!tenantId,
   })
 

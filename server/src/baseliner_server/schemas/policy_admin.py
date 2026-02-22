@@ -31,6 +31,8 @@ class PolicySummary(BaseModel):
     description: str | None = None
     schema_version: str
     is_active: bool
+    is_baseline_pack: bool = False
+    baseline_frameworks: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -48,6 +50,8 @@ class PolicyDetailResponse(BaseModel):
     description: str | None = None
     schema_version: str
     is_active: bool
+    is_baseline_pack: bool = False
+    baseline_frameworks: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     document: dict[str, Any]

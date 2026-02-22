@@ -661,16 +661,19 @@ def trigger_environment_sync(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> EnvironmentSyncResult:
-    return state.trigger_environment_sync(
-        environment=payload.environment,
-        reason=payload.reason,
-        force=payload.force,
-        actor=_request_actor(request, settings),
-        include_frozen=payload.includeFrozen,
-        include_instance_ids=payload.includeInstanceIds,
-        exclude_instance_ids=payload.excludeInstanceIds,
-        idempotency_key=payload.idempotencyKey,
-    )
+    try:
+        return state.trigger_environment_sync(
+            environment=payload.environment,
+            reason=payload.reason,
+            force=payload.force,
+            actor=_request_actor(request, settings),
+            include_frozen=payload.includeFrozen,
+            include_instance_ids=payload.includeInstanceIds,
+            exclude_instance_ids=payload.excludeInstanceIds,
+            idempotency_key=payload.idempotencyKey,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 @app.post("/instances/{instance_id}/freeze", dependencies=[Depends(require_admin_key)])

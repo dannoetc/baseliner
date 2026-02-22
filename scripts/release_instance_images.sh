@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${ROOT_DIR}"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  scripts/release_instance_images.sh [options]
+
+Builds api+ui images, tags immutably, imports into k3s containerd,
+updates control-plane rollout defaults, and triggers environment sync.
+
+Options:
+  --environment <prod|dev>    Sync target environment (default: prod)
+  --instance-id <id>          Limit sync to specific instance (repeatable)
+  --reason <text>             Sync reason text
+  --tag-suffix <suffix>       Override generated immutable suffix
+  --control-url <url>         Control API base URL (default from env/.env)
+  --admin-key <key>           Control admin key (default from env/.env)
+  --skip-build                Skip docker compose build
+  --skip-import               Skip k3s image import
+  --skip-sync                 Skip /instances/sync trigger
+  --dry-run                   Print planned actions only
+  -h, --help                  Show this help
+
+Examples:
+  scripts/release_instance_images.sh
+  scripts/release_instance_images.sh --instance-id inst-783131dc
+  scripts/release_instance_images.sh --environment dev --skip-sync
+EOF
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || {
+    echo "missing required command: $1" >&2
+    exit 1
+  }
+}
+
+env_from_file() {
+  local key="$1"
+  local file="${2:-.env}"
+  if [[ ! -f "${file}" ]]; then
+    return 1
+  fi
+  local line
+  line="$(grep -E "^${key}=" "${file}" | tail -n 1 || true)"
+  [[ -n "${line}" ]] || return 1
+  printf '%s\n' "${line#*=}"
+}
+
+json_array_from_lines() {
+  if [[ "$#" -eq 0 ]]; then
+    printf '[]\n'
+    return 0
+  fi
+  printf '%s\n' "$@" | jq -R . | jq -s .
+}
+
+ENVIRONMENT="prod"
+REASON=""
+TAG_SUFFIX=""
+CONTROL_URL="${CONTROL_BASE_URL:-}"
+ADMIN_KEY="${CONTROL_ADMIN_KEY:-}"
+SKIP_BUILD=false
+SKIP_IMPORT=false
+SKIP_SYNC=false
+DRY_RUN=false
+INSTANCE_IDS=()
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --environment)
+      ENVIRONMENT="${2:-}"
+      shift 2
+      ;;
+    --instance-id)
+      INSTANCE_IDS+=("${2:-}")
+      shift 2
+      ;;
+    --reason)
+      REASON="${2:-}"
+      shift 2
+      ;;
+    --tag-suffix)
+      TAG_SUFFIX="${2:-}"
+      shift 2
+      ;;
+    --control-url)
+      CONTROL_URL="${2:-}"
+      shift 2
+      ;;
+    --admin-key)
+      ADMIN_KEY="${2:-}"
+      shift 2
+      ;;
+    --skip-build)
+      SKIP_BUILD=true
+      shift
+      ;;
+    --skip-import)
+      SKIP_IMPORT=true
+      shift
+      ;;
+    --skip-sync)
+      SKIP_SYNC=true
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=true
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      usage
+      exit 1
+      ;;
+  esac
+done
+
+if [[ "${ENVIRONMENT}" != "prod" && "${ENVIRONMENT}" != "dev" ]]; then
+  echo "--environment must be prod or dev" >&2
+  exit 1
+fi
+
+need_cmd docker
+need_cmd jq
+need_cmd curl
+if [[ "${SKIP_IMPORT}" == "false" ]]; then
+  need_cmd k3s
+fi
+
+if [[ -z "${CONTROL_URL}" ]]; then
+  CONTROL_URL="$(env_from_file VITE_CONTROL_API_BASE_URL .env || true)"
+fi
+if [[ -z "${CONTROL_URL}" ]]; then
+  CONTROL_URL="https://baseliner.online/api"
+fi
+
+if [[ -z "${ADMIN_KEY}" ]]; then
+  ADMIN_KEY="$(env_from_file CONTROL_ADMIN_KEY .env || true)"
+fi
+if [[ -z "${ADMIN_KEY}" ]]; then
+  echo "missing CONTROL_ADMIN_KEY (pass --admin-key or set in env/.env)" >&2
+  exit 1
+fi
+
+if [[ -z "${TAG_SUFFIX}" ]]; then
+  git_sha="$(git rev-parse --short HEAD 2>/dev/null || echo nosha)"
+  ts="$(date -u +%Y%m%d%H%M%S)"
+  TAG_SUFFIX="${git_sha}-${ts}"
+fi
+
+API_RELEASE_TAG="baseliner-api:release-${TAG_SUFFIX}"
+UI_RELEASE_TAG="baseliner-ui:release-${TAG_SUFFIX}"
+
+if [[ -z "${REASON}" ]]; then
+  REASON="Release ${TAG_SUFFIX}: rollout api/ui images"
+fi
+
+instance_ids_json="$(json_array_from_lines "${INSTANCE_IDS[@]}")"
+rollout_payload="$(
+  jq -n \
+    --arg api "${API_RELEASE_TAG}" \
+    --arg ui "${UI_RELEASE_TAG}" \
+    '{stable:{apiImage:$api,uiImage:$ui},beta:{apiImage:$api,uiImage:$ui}}'
+)"
+sync_payload="$(
+  jq -n \
+    --arg env "${ENVIRONMENT}" \
+    --arg reason "${REASON}" \
+    --argjson ids "${instance_ids_json}" \
+    '{environment:$env,reason:$reason,force:true,includeInstanceIds:$ids}'
+)"
+
+echo "Release plan"
+echo "  control_url: ${CONTROL_URL}"
+echo "  environment: ${ENVIRONMENT}"
+echo "  api_tag:     ${API_RELEASE_TAG}"
+echo "  ui_tag:      ${UI_RELEASE_TAG}"
+if [[ "${#INSTANCE_IDS[@]}" -gt 0 ]]; then
+  echo "  instance_ids:${INSTANCE_IDS[*]}"
+else
+  echo "  instance_ids:(all in environment)"
+fi
+
+if [[ "${DRY_RUN}" == "true" ]]; then
+  echo
+  echo "Rollout payload:"
+  echo "${rollout_payload}" | jq .
+  if [[ "${SKIP_SYNC}" == "false" ]]; then
+    echo
+    echo "Sync payload:"
+    echo "${sync_payload}" | jq .
+  fi
+  exit 0
+fi
+
+if [[ "${SKIP_BUILD}" == "false" ]]; then
+  echo "[1/5] Building api + ui images"
+  docker compose build api ui
+else
+  echo "[1/5] Skipping build"
+fi
+
+echo "[2/5] Tagging immutable release images"
+docker tag baseliner-api:latest "${API_RELEASE_TAG}"
+docker tag baseliner-ui:latest "${UI_RELEASE_TAG}"
+
+if [[ "${SKIP_IMPORT}" == "false" ]]; then
+  echo "[3/5] Importing images into k3s containerd"
+  docker save "${API_RELEASE_TAG}" | k3s ctr images import -
+  docker save "${UI_RELEASE_TAG}" | k3s ctr images import -
+else
+  echo "[3/5] Skipping k3s import"
+fi
+
+echo "[4/5] Updating rollout defaults (stable + beta)"
+rollout_resp="$(curl -sS -X PUT \
+  -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
+  -H "Content-Type: application/json" \
+  "${CONTROL_URL}/settings/rollout" \
+  -d "${rollout_payload}")"
+echo "${rollout_resp}" | jq .
+
+if [[ "${SKIP_SYNC}" == "false" ]]; then
+  echo "[5/5] Triggering environment sync"
+  sync_resp="$(curl -sS -X POST \
+    -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
+    -H "Content-Type: application/json" \
+    "${CONTROL_URL}/instances/sync" \
+    -d "${sync_payload}")"
+  echo "${sync_resp}" | jq .
+else
+  echo "[5/5] Skipping sync trigger"
+fi
+
+echo "Release complete:"
+echo "  api=${API_RELEASE_TAG}"
+echo "  ui=${UI_RELEASE_TAG}"

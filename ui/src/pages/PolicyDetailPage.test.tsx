@@ -85,16 +85,18 @@ describe('PolicyDetailPage library integration', () => {
 
     renderPage()
 
-    const openButton = await screen.findByRole('button', { name: /add from library/i })
+    const openButton = (await screen.findAllByRole('button', { name: /add item/i }))[0]
     await userEvent.click(openButton)
 
+    await screen.findByText('Add item to policy')
+    await userEvent.click(screen.getByText('Software'))
     await screen.findAllByText('Example App')
 
     const addButton = await screen.findByTestId('add-to-policy')
     await waitFor(() => expect(addButton).toBeEnabled())
     await userEvent.click(addButton)
 
-    await waitFor(() => expect(screen.queryByText('Software & Script Library')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Add item to policy')).not.toBeInTheDocument())
 
     await userEvent.click(screen.getByRole('tab', { name: 'JSON' }))
     const jsonPanel = screen.getByRole('tabpanel', { name: 'JSON' })

@@ -301,7 +301,11 @@ export default function PolicyDetailPage() {
       !!session?.tenantId &&
       typeof apiAny.listDeviceGroupMemberships === 'function'
 
-    if (!hasGroupTargets) {
+    const canListDeviceAssignments =
+      typeof apiAny.listDevices === 'function' &&
+      typeof apiAny.listDeviceAssignments === 'function'
+
+    if (!hasGroupTargets && !canListDeviceAssignments) {
       return { targets: [], unavailableReason: 'Targets unavailable (no assignment endpoints)' }
     }
 
@@ -369,6 +373,46 @@ export default function PolicyDetailPage() {
         })
       } catch (err) {
         errors.push('group assignments')
+      }
+    }
+
+    if (canListDeviceAssignments) {
+      try {
+        const devicesResp = await apiAny.listDevices({ limit: 200, offset: 0, include_health: false })
+        const devices = (devicesResp?.items ?? devicesResp?.devices ?? devicesResp ?? []) as DeviceSummary[]
+
+        const assignmentResponses = await Promise.all(
+          devices.map(async (device) => {
+            try {
+              const response = await apiAny.listDeviceAssignments(device.id)
+              return { device, response }
+            } catch {
+              return { device, response: null }
+            }
+          })
+        )
+
+        assignmentResponses.forEach(({ device, response }) => {
+          if (!response) return
+          const assignments = Array.isArray(response)
+            ? response
+            : response?.assignments ?? response?.items ?? []
+          const hasPolicy = assignments.some((assignment: any) => {
+            const policyId = String(assignment?.policy_id || assignment?.policyId || '').trim()
+            return policyId === id
+          })
+          if (!hasPolicy) return
+          const targetValue = String(device.device_key || device.hostname || device.id || '').trim()
+          if (!targetValue) return
+          const targetId = String(device.id || targetValue).trim()
+          targets.push({
+            id: targetId,
+            target_type: 'device',
+            target_value: targetValue,
+          })
+        })
+      } catch {
+        errors.push('device assignments')
       }
     }
 

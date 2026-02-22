@@ -77,6 +77,25 @@ from ._common import (
 router = APIRouter(tags=["admin"])
 
 
+def _baseline_pack_metadata(document: dict[str, Any] | None) -> tuple[bool, list[str]]:
+    if not isinstance(document, dict):
+        return False, []
+    baseline_pack = document.get("baseline_pack")
+    if not isinstance(baseline_pack, dict):
+        return False, []
+    frameworks_value = baseline_pack.get("frameworks")
+    if not isinstance(frameworks_value, list):
+        return True, []
+    frameworks = sorted(
+        {
+            str(value).strip()
+            for value in frameworks_value
+            if isinstance(value, str) and value.strip()
+        }
+    )
+    return True, frameworks
+
+
 @router.post(
     "/admin/assign-policy",
     response_model=AssignPolicyResponse,
@@ -673,6 +692,10 @@ def list_policies(
         None,
         description="Substring search on policy name/description (case-insensitive).",
     ),
+    baseline_pack_only: bool = Query(
+        False,
+        description="If true, return only policies tagged as baseline packs.",
+    ),
 ) -> PoliciesListResponse:
     stmt = select(Policy).where(Policy.tenant_id == tenant.id)
 
@@ -684,29 +707,40 @@ def list_policies(
         like = f"%{qv}%"
         stmt = stmt.where(or_(Policy.name.ilike(like), Policy.description.ilike(like)))
 
-    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    ordered_stmt = stmt.order_by(desc(Policy.updated_at), desc(Policy.created_at), desc(Policy.id))
 
-    rows = list(
-        db.scalars(
-            stmt.order_by(desc(Policy.updated_at), desc(Policy.created_at), desc(Policy.id))
-            .offset(offset)
-            .limit(limit)
-        ).all()
-    )
+    if baseline_pack_only:
+        all_rows = list(db.scalars(ordered_stmt).all())
+        filtered_rows: list[tuple[Policy, bool, list[str]]] = []
+        for p in all_rows:
+            is_baseline_pack, baseline_frameworks = _baseline_pack_metadata(p.document)
+            if is_baseline_pack:
+                filtered_rows.append((p, is_baseline_pack, baseline_frameworks))
+        total = len(filtered_rows)
+        rows_with_meta = filtered_rows[offset : offset + limit]
+    else:
+        total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+        page_rows = list(db.scalars(ordered_stmt.offset(offset).limit(limit)).all())
+        rows_with_meta = [(p, *_baseline_pack_metadata(p.document)) for p in page_rows]
 
-    return PoliciesListResponse(
-        items=[
+    items: list[PolicySummary] = []
+    for p, is_baseline_pack, baseline_frameworks in rows_with_meta:
+        items.append(
             PolicySummary(
                 id=str(p.id),
                 name=p.name,
                 description=p.description,
                 schema_version=p.schema_version,
                 is_active=bool(p.is_active),
+                is_baseline_pack=is_baseline_pack,
+                baseline_frameworks=baseline_frameworks,
                 created_at=p.created_at,
                 updated_at=p.updated_at,
             )
-            for p in rows
-        ],
+        )
+
+    return PoliciesListResponse(
+        items=items,
         limit=int(limit),
         offset=int(offset),
         total=int(total),
@@ -726,6 +760,7 @@ def get_policy(
     policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
+    is_baseline_pack, baseline_frameworks = _baseline_pack_metadata(policy.document)
 
     return PolicyDetailResponse(
         id=str(policy.id),
@@ -733,6 +768,8 @@ def get_policy(
         description=policy.description,
         schema_version=policy.schema_version,
         is_active=bool(policy.is_active),
+        is_baseline_pack=is_baseline_pack,
+        baseline_frameworks=baseline_frameworks,
         created_at=policy.created_at,
         updated_at=policy.updated_at,
         document=policy.document or {},

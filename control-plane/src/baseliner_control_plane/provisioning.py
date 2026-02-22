@@ -640,6 +640,182 @@ class ProvisioningExecutor:
             )
         return self._destroy_script(slug=slug, base_url=base_url, keep_data=keep_data)
 
+    def refresh_instance_release(
+        self,
+        *,
+        slug: str,
+        channel: str,
+        environment: str | None = None,
+        api_image_override: str | None = None,
+        ui_image_override: str | None = None,
+        verify_rollout: bool = True,
+    ) -> ProvisionResult:
+        if self.backend != "kubernetes":
+            message = "image refresh skipped because provisioning backend is not kubernetes"
+            return ProvisionResult(
+                ok=True,
+                command=[],
+                output=message,
+                steps=[self._step("refresh_images", "ok", message)],
+            )
+
+        namespace = self._namespace_for_slug(slug)
+        app_name = f"baseliner-{slug}"[:63].rstrip("-")
+        api_deployment_name = f"{app_name}-api"
+        ui_deployment_name = f"{app_name}-ui"
+        api_image, ui_image = self._resolve_images_for_channel(
+            channel=channel,
+            api_image_override=api_image_override,
+            ui_image_override=ui_image_override,
+        )
+        steps: list[dict[str, str]] = [
+            self._step(
+                "refresh_images",
+                "running",
+                (
+                    f"namespace={namespace} channel={channel} "
+                    f"api_image={api_image} ui_image={ui_image}"
+                ),
+            )
+        ]
+        output_lines: list[str] = []
+        env = os.environ.copy()
+        temp_kubeconfig_path: str | None = None
+        if self.kubeconfig:
+            if self.api_server:
+                temp_kubeconfig_path = self._rewrite_kubeconfig_server(
+                    kubeconfig_path=self.kubeconfig,
+                    api_server=self.api_server,
+                )
+                env["KUBECONFIG"] = temp_kubeconfig_path
+                steps.append(
+                    self._step(
+                        "kubeconfig",
+                        "ok",
+                        f"using kubeconfig {self.kubeconfig} (server={self.api_server})",
+                    )
+                )
+            else:
+                env["KUBECONFIG"] = self.kubeconfig
+                steps.append(self._step("kubeconfig", "ok", f"using kubeconfig {self.kubeconfig}"))
+
+        set_api_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "set",
+            "image",
+            f"deployment/{api_deployment_name}",
+            f"api={api_image}",
+        ]
+        set_ui_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "set",
+            "image",
+            f"deployment/{ui_deployment_name}",
+            f"ui={ui_image}",
+        ]
+        rollout_api_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{api_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
+        rollout_ui_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{ui_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
+
+        try:
+            commands: tuple[tuple[list[str], str], ...]
+            if verify_rollout:
+                commands = (
+                    (set_api_cmd, "set api image"),
+                    (set_ui_cmd, "set ui image"),
+                    (rollout_api_cmd, "wait api rollout"),
+                    (rollout_ui_cmd, "wait ui rollout"),
+                )
+            else:
+                commands = (
+                    (set_api_cmd, "set api image"),
+                    (set_ui_cmd, "set ui image"),
+                )
+
+            for command, label in commands:
+                proc = run(
+                    command,
+                    cwd=str(self.workdir),
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    env=env,
+                    timeout=self.command_timeout_seconds,
+                )
+                stdout = (proc.stdout or "").strip()
+                stderr = (proc.stderr or "").strip()
+                if stdout:
+                    output_lines.append(stdout)
+                if proc.returncode != 0:
+                    error_blob = (
+                        stderr or stdout or f"command failed with exit code {proc.returncode}"
+                    )
+                    steps.append(self._step("refresh_images", "error", f"{label}: {error_blob}"))
+                    return ProvisionResult(
+                        ok=False,
+                        command=command,
+                        output="\n".join(output_lines),
+                        error=error_blob,
+                        steps=steps,
+                    )
+                steps.append(self._step("refresh_images", "ok", f"{label} complete"))
+            if not verify_rollout:
+                steps.append(
+                    self._step(
+                        "refresh_images",
+                        "ok",
+                        "rollout verification skipped (async trigger mode)",
+                    )
+                )
+        except TimeoutExpired:
+            timeout_error = f"image refresh timed out after {self.command_timeout_seconds}s"
+            steps.append(self._step("refresh_images", "error", timeout_error))
+            return ProvisionResult(
+                ok=False,
+                command=rollout_ui_cmd,
+                output="\n".join(output_lines),
+                error=timeout_error,
+                steps=steps,
+            )
+        finally:
+            if temp_kubeconfig_path:
+                Path(temp_kubeconfig_path).unlink(missing_ok=True)
+
+        if verify_rollout and self._strict_readiness_gate(environment):
+            steps.append(
+                self._step(
+                    "readiness_gate",
+                    "ok",
+                    "strict readiness enabled for environment; rollout verification complete",
+                )
+            )
+
+        return ProvisionResult(
+            ok=True,
+            command=rollout_ui_cmd if verify_rollout else set_ui_cmd,
+            output="\n".join(output_lines),
+            steps=steps,
+        )
+
     def _provision_script(self, slug: str, base_url: str, dry_run: bool) -> ProvisionResult:
         cmd = [str(self.script_path), "--slug", slug, "--base-url", base_url]
         if dry_run:

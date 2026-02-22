@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 from baseliner_control_plane.data import ControlPlaneState
+from baseliner_control_plane.provisioning import ProvisionResult
 
 
 def test_force_sync_tenant_api_mode_requires_admin_key(cp_state: ControlPlaneState) -> None:
@@ -48,6 +49,59 @@ def test_environment_sync_reports_failed_count_for_tenant_action_errors(
     assert result.updated == 0
     assert len(result.failedInstanceIds) == result.failed
     assert all(result.failureReasons.get(instance_id) for instance_id in result.failedInstanceIds)
+
+
+def test_force_environment_sync_runs_image_refresh(
+    cp_state: ControlPlaneState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cp_state.control_action_mode = "tenant_api"
+    cp_state.control_tenant_admin_key = "test-key"
+
+    monkeypatch.setattr(cp_state, "_sync_instance_via_tenant_api", lambda _row: "rev-test")
+    calls: list[str] = []
+
+    def _refresh_instance_release(_self, **kwargs):
+        calls.append(str(kwargs.get("slug", "")))
+        return ProvisionResult(ok=True, command=[], output="", steps=[])
+
+    monkeypatch.setattr(
+        type(cp_state.provisioning),
+        "refresh_instance_release",
+        _refresh_instance_release,
+    )
+
+    result = cp_state.trigger_environment_sync(
+        environment="prod",
+        reason="tenant action test",
+        force=True,
+    )
+
+    assert result.updated >= 1
+    assert calls
+
+
+def test_force_environment_sync_surfaces_image_refresh_failures(
+    cp_state: ControlPlaneState,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cp_state.control_action_mode = "tenant_api"
+    cp_state.control_tenant_admin_key = "test-key"
+    monkeypatch.setattr(cp_state, "_sync_instance_via_tenant_api", lambda _row: "rev-test")
+
+    def _fail_refresh(_self, **_kwargs):
+        raise RuntimeError("rollout command failed")
+
+    monkeypatch.setattr(type(cp_state.provisioning), "refresh_instance_release", _fail_refresh)
+
+    result = cp_state.trigger_environment_sync(
+        environment="prod",
+        reason="tenant action test",
+        force=True,
+    )
+
+    assert result.failed >= 1
+    assert any("image rollout failed" in reason for reason in result.failureReasons.values())
 
 
 def test_set_freeze_raises_for_tenant_action_failure(

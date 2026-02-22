@@ -280,7 +280,12 @@ def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session
     assign = client.post(
         "/api/v1/admin/assign-policy",
         headers=headers,
-        json={"device_id": str(device_id), "policy_name": policy_name, "priority": 50, "mode": "enforce"},
+        json={
+            "device_id": str(device_id),
+            "policy_name": policy_name,
+            "priority": 50,
+            "mode": "enforce",
+        },
     )
     assert assign.status_code == 200, assign.text
     device = db.get(Device, device_id)
@@ -303,7 +308,12 @@ def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session
     client.post(
         "/api/v1/admin/assign-policy",
         headers=headers,
-        json={"device_id": str(device_id), "policy_name": policy_name, "priority": 50, "mode": "enforce"},
+        json={
+            "device_id": str(device_id),
+            "policy_name": policy_name,
+            "priority": 50,
+            "mode": "enforce",
+        },
     )
     db.execute(update(Device).where(Device.id == device_id).values(policy_invalidated_at=None))
     db.commit()

@@ -85,6 +85,7 @@ describe('SoftwareLibraryPicker', () => {
 
     renderPicker()
 
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
     await screen.findAllByText('App One')
 
     const addButton = await screen.findByTestId('add-to-policy')
@@ -101,6 +102,7 @@ describe('SoftwareLibraryPicker', () => {
 
     renderPicker()
 
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
     await screen.findAllByText('App One')
     const ensureAbsent = screen.getByText(/Ensure absent/i)
     await userEvent.click(ensureAbsent)
@@ -120,6 +122,7 @@ describe('SoftwareLibraryPicker', () => {
 
     renderPicker()
 
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
     await screen.findAllByText('App One')
     const ensureAbsent = screen.getByText(/Ensure absent/i)
     await userEvent.click(ensureAbsent)
@@ -139,6 +142,7 @@ describe('SoftwareLibraryPicker', () => {
 
     renderPicker()
 
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
     await screen.findAllByText('winget-1')
     const ensureAbsent = screen.getByText(/Ensure absent/i)
     await userEvent.click(ensureAbsent)

@@ -29,6 +29,15 @@ Required for UI-affecting PRs:
 - Keep interactions consistent with existing patterns (work area on the left, details on the right where applicable, optional helper content collapsed by default).
 - Capture before/after screenshots for changed states and keep them in `.artifacts/ui-audit/` during review.
 
+## Control Plane Host Operating Mode
+
+This VM is a **control-plane host**, not a standalone tenant runtime.
+
+- Keep local tenant services `api` and `ui` **stopped by default** on this host.
+- Run only control-plane stack components needed for operations (for example `control-plane`, `control-ui`, edge proxy/cert services, and required data services).
+- If image builds are needed for tenant rollout, build images locally as an artifact step, but do **not** leave local tenant `api/ui` containers running afterward.
+- Prefer targeting tenant changes through control-plane workflows (provisioning/sync/release scripts) rather than running tenant app services directly on the control-plane host.
+
 ## Versioning Discipline
 
 We version `server` and `agent` independently, but for coordinated cross-component work we bump both.

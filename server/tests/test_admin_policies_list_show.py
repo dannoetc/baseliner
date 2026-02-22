@@ -3,12 +3,18 @@ from __future__ import annotations
 from baseliner_server.db.models import Policy
 
 
-def _mk_policy(name: str, *, active: bool, description: str | None = None) -> Policy:
+def _mk_policy(
+    name: str,
+    *,
+    active: bool,
+    description: str | None = None,
+    document: dict | None = None,
+) -> Policy:
     return Policy(
         name=name,
         description=description,
         schema_version="1.0",
-        document={"schema_version": "1", "resources": []},
+        document=document or {"schema_version": "1", "resources": []},
         is_active=bool(active),
     )
 
@@ -68,4 +74,31 @@ def test_admin_policies_show(client, db):
     assert body["id"] == str(p.id)
     assert body["name"] == "alpha"
     assert body["description"] == "hello"
+    assert body["is_baseline_pack"] is False
+    assert body["baseline_frameworks"] == []
     assert isinstance(body["document"], dict)
+
+
+def test_admin_policies_list_baseline_pack_only_filter(client, db):
+    p1 = _mk_policy(
+        "cis-pack",
+        active=True,
+        document={
+            "schema_version": "1",
+            "resources": [],
+            "baseline_pack": {"frameworks": ["CIS", "NIST", " "]},
+        },
+    )
+    p2 = _mk_policy("regular-policy", active=True)
+    db.add_all([p1, p2])
+    db.commit()
+
+    resp = client.get("/api/v1/admin/policies?baseline_pack_only=true&limit=200&offset=0")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["name"] == "cis-pack"
+    assert item["is_baseline_pack"] is True
+    assert item["baseline_frameworks"] == ["CIS", "NIST"]

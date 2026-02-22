@@ -270,12 +270,12 @@ export default function InstancesPage() {
       result.targeted === 0
         ? {
           color: 'yellow',
-          title: `${envSyncEnvironment.toUpperCase()} update matched no instances`,
+          title: `${envSyncEnvironment.toUpperCase()} feed + image update matched no instances`,
           message: summaryParts.join(' | '),
         }
         : {
           color: (result.failed ?? 0) > 0 ? 'orange' : undefined,
-          title: `${envSyncEnvironment.toUpperCase()} update queued`,
+          title: `${envSyncEnvironment.toUpperCase()} feed + image update queued`,
           message: summaryParts.join(' | '),
         }
     )
@@ -770,7 +770,7 @@ export default function InstancesPage() {
       <Modal opened={envSyncOpen} onClose={envSyncModal.close} title="Update environment">
         <Stack>
           <Text size="sm" c="dimmed">
-            Queue a synchronized update for all matching instances in one environment.
+            Run a synchronized feed and image rollout for all matching instances in one environment.
           </Text>
           <Select
             label="Environment"
@@ -790,7 +790,7 @@ export default function InstancesPage() {
             required
           />
           <Checkbox
-            label="Force sync immediately"
+            label="Force feed + image rollout now"
             checked={envSyncForce}
             onChange={(event) => setEnvSyncForce(event.currentTarget.checked)}
           />
