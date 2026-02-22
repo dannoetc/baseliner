@@ -36,6 +36,8 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
       - windows.feature requires feature_name
       - windows.local_user requires username; groups must be a list when present
       - windows.local_group_member requires group_name + member_name
+      - windows.firewall.rule requires rule_name
+      - windows.defender.preference requires setting_name + value
     """
     if document is None:
         return {"resources": []}
@@ -430,6 +432,68 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                 nr["member_name"] = str(member_name).strip()
                 if "memberName" in nr:
                     del nr["memberName"]
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.firewall.rule":
+            rule_name = nr.get("rule_name", nr.get("ruleName"))
+            if not rule_name or not str(rule_name).strip():
+                errors.append(
+                    PolicyDocError(f"{pfx}.rule_name", "is required for windows.firewall.rule")
+                )
+            else:
+                nr["rule_name"] = str(rule_name).strip()
+                if "ruleName" in nr:
+                    del nr["ruleName"]
+
+            for field, allowed in (
+                ("action", {"allow", "block"}),
+                ("direction", {"inbound", "outbound"}),
+                ("protocol", {"tcp", "udp", "any"}),
+            ):
+                val = nr.get(field)
+                if val is None:
+                    continue
+                sval = str(val).strip().lower()
+                if sval and sval not in allowed:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.{field}",
+                            f"must be one of {'|'.join(sorted(allowed))} when present",
+                        )
+                    )
+                nr[field] = sval
+
+            enabled = nr.get("enabled")
+            if enabled is not None and not isinstance(enabled, bool):
+                errors.append(PolicyDocError(f"{pfx}.enabled", "must be boolean when present"))
+
+            ensure = str(nr.get("ensure") or "present").strip().lower()
+            if ensure not in ("present", "absent"):
+                errors.append(PolicyDocError(f"{pfx}.ensure", "must be 'present' or 'absent'"))
+            nr["ensure"] = ensure
+
+        elif rtype == "windows.defender.preference":
+            setting_name = nr.get("setting_name", nr.get("settingName"))
+            if not setting_name or not str(setting_name).strip():
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.setting_name",
+                        "is required for windows.defender.preference",
+                    )
+                )
+            else:
+                nr["setting_name"] = str(setting_name).strip()
+                if "settingName" in nr:
+                    del nr["settingName"]
+
+            if "value" not in nr:
+                errors.append(
+                    PolicyDocError(f"{pfx}.value", "is required for windows.defender.preference")
+                )
 
             ensure = str(nr.get("ensure") or "present").strip().lower()
             if ensure not in ("present", "absent"):

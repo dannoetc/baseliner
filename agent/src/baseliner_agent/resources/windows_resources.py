@@ -787,3 +787,213 @@ exit 0
             validate_timeout_s=validate_timeout_s,
             base_evidence={"meta": spec},
         )
+
+
+class WindowsFirewallRuleHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.firewall.rule"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-firewall-rule")
+        started_at = utcnow_iso()
+        rule_name = str(res.get("rule_name") or "").strip()
+        if not rule_name:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="rule_name",
+            )
+        enabled = res.get("enabled")
+        action = str(res.get("action") or "").strip()
+        direction = str(res.get("direction") or "").strip()
+        profile = str(res.get("profile") or "").strip()
+        protocol = str(res.get("protocol") or "").strip()
+        local_port = str(res.get("local_port") or "").strip()
+        spec = {
+            "rule_name": rule_name,
+            "ensure": ensure,
+            "enabled": enabled,
+            "action": action,
+            "direction": direction,
+            "profile": profile,
+            "protocol": protocol,
+            "local_port": local_port,
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$rule = Get-NetFirewallRule -DisplayName $spec.rule_name -ErrorAction SilentlyContinue | Select-Object -First 1
+$exists = $null -ne $rule
+$compliant = $false
+if ($spec.ensure -eq "absent") {
+  $compliant = -not $exists
+} else {
+  $compliant = $exists
+  if ($compliant -and $null -ne $spec.enabled) {
+    $expected = if ([bool]$spec.enabled) { "True" } else { "False" }
+    $compliant = ($rule.Enabled -eq $expected)
+  }
+}
+@{
+  rule_name = $spec.rule_name
+  exists = $exists
+  enabled = if ($exists) { $rule.Enabled } else { $null }
+  direction = if ($exists) { $rule.Direction } else { $null }
+  action = if ($exists) { $rule.Action } else { $null }
+  profile = if ($exists) { $rule.Profile } else { $null }
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$rule = Get-NetFirewallRule -DisplayName $spec.rule_name -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($spec.ensure -eq "absent") {
+  if ($null -ne $rule) {
+    Remove-NetFirewallRule -DisplayName $spec.rule_name -ErrorAction SilentlyContinue | Out-Null
+  }
+  @{changed=$true; action="remove_rule"} | ConvertTo-Json -Compress
+  exit 0
+}
+if ($null -eq $rule) {
+  $params = @{
+    DisplayName = $spec.rule_name
+    Direction = if ($spec.direction) { $spec.direction } else { "Inbound" }
+    Action = if ($spec.action) { $spec.action } else { "Allow" }
+    Enabled = if ($null -ne $spec.enabled -and -not [bool]$spec.enabled) { "False" } else { "True" }
+  }
+  if ($spec.profile) { $params["Profile"] = $spec.profile }
+  if ($spec.protocol) { $params["Protocol"] = $spec.protocol }
+  if ($spec.local_port) { $params["LocalPort"] = $spec.local_port }
+  New-NetFirewallRule @params -ErrorAction SilentlyContinue | Out-Null
+} else {
+  $setParams = @{ DisplayName = $spec.rule_name }
+  if ($spec.direction) { $setParams["Direction"] = $spec.direction }
+  if ($spec.action) { $setParams["Action"] = $spec.action }
+  if ($spec.profile) { $setParams["Profile"] = $spec.profile }
+  if ($null -ne $spec.enabled) {
+    $setParams["Enabled"] = if ([bool]$spec.enabled) { "True" } else { "False" }
+  }
+  Set-NetFirewallRule @setParams -ErrorAction SilentlyContinue | Out-Null
+}
+@{changed=$true; action="ensure_rule"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )
+
+
+class WindowsDefenderPreferenceHandler(_WindowsPowerShellResourceHandler):
+    resource_type = "windows.defender.preference"
+
+    def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
+        rid, name, ensure = self._common_meta(res, default_name="windows-defender-pref")
+        started_at = utcnow_iso()
+        setting_name = str(res.get("setting_name") or "").strip()
+        if not setting_name:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="setting_name",
+            )
+        if "value" not in res:
+            return self._missing_required(
+                rid=rid,
+                name=name,
+                ordinal=ordinal,
+                started_at=started_at,
+                missing_field="value",
+            )
+        spec = {
+            "setting_name": setting_name,
+            "ensure": ensure,
+            "value": res.get("value"),
+        }
+
+        detect_script = (
+            _ps_spec_document(spec)
+            + r"""
+$prefs = Get-MpPreference
+$name = $spec.setting_name
+$current = $prefs.$name
+$desired = $spec.value
+$compliant = $false
+if ($spec.ensure -eq "absent") {
+  if ($null -eq $current) {
+    $compliant = $true
+  } elseif ($current -is [System.Array]) {
+    $compliant = @($current).Count -eq 0
+  } else {
+    $compliant = "$current" -eq ""
+  }
+} else {
+  if ($null -eq $desired) {
+    $compliant = ($null -eq $current)
+  } elseif ($desired -is [System.Array]) {
+    $compliant = (@($current) -join "|") -eq (@($desired) -join "|")
+  } else {
+    $compliant = "$current" -eq "$desired"
+  }
+}
+@{
+  setting_name = $name
+  current = $current
+  desired = $desired
+  compliant = $compliant
+} | ConvertTo-Json -Compress
+if ($compliant) { exit 0 } else { exit 1 }
+"""
+        )
+
+        remediate_script = (
+            _ps_spec_document(spec)
+            + r"""
+$name = $spec.setting_name
+$params = @{}
+$params[$name] = $spec.value
+if ($spec.ensure -eq "absent") {
+  Remove-MpPreference @params -ErrorAction SilentlyContinue | Out-Null
+  @{changed=$true; action="remove_preference"} | ConvertTo-Json -Compress
+  exit 0
+}
+Set-MpPreference @params -ErrorAction SilentlyContinue
+@{changed=$true; action="set_preference"} | ConvertTo-Json -Compress
+exit 0
+"""
+        )
+
+        detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
+        return self._execute(
+            rid=rid,
+            name=name,
+            ordinal=ordinal,
+            mode=mode,
+            detect_script=detect_script,
+            remediate_script=remediate_script,
+            validate_script=detect_script,
+            detect_timeout_s=detect_timeout_s,
+            remediate_timeout_s=remediate_timeout_s,
+            validate_timeout_s=validate_timeout_s,
+            base_evidence={"meta": spec},
+        )

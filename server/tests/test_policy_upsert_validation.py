@@ -120,6 +120,22 @@ def test_policy_upsert_accepts_windows_resource_types(client):
                     "memberName": "helpdesk",
                     "ensure": "present",
                 },
+                {
+                    "type": "windows.firewall.rule",
+                    "id": "fw-allow-443",
+                    "ruleName": "Baseliner Allow 443",
+                    "direction": "inbound",
+                    "action": "allow",
+                    "protocol": "tcp",
+                    "local_port": "443",
+                    "enabled": True,
+                },
+                {
+                    "type": "windows.defender.preference",
+                    "id": "defender-realtime",
+                    "settingName": "DisableRealtimeMonitoring",
+                    "value": False,
+                },
             ]
         },
     }
@@ -139,6 +155,8 @@ def test_policy_upsert_accepts_windows_resource_types(client):
     assert resources[2]["feature_name"] == "SMB1Protocol"
     assert resources[4]["group_name"] == "Administrators"
     assert resources[4]["member_name"] == "helpdesk"
+    assert resources[5]["rule_name"] == "Baseliner Allow 443"
+    assert resources[6]["setting_name"] == "DisableRealtimeMonitoring"
 
 
 def test_policy_upsert_rejects_invalid_windows_resources(client):
@@ -177,6 +195,17 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
                     "id": "group-member-bad",
                     # missing group/member names
                 },
+                {
+                    "type": "windows.firewall.rule",
+                    "id": "fw-bad",
+                    "rule_name": "",
+                    "direction": "sideways",
+                },
+                {
+                    "type": "windows.defender.preference",
+                    "id": "defender-bad",
+                    # missing setting/value
+                },
             ]
         },
     }
@@ -191,3 +220,7 @@ def test_policy_upsert_rejects_invalid_windows_resources(client):
     assert "document.resources[3].username" in paths
     assert "document.resources[4].group_name" in paths
     assert "document.resources[4].member_name" in paths
+    assert "document.resources[5].rule_name" in paths
+    assert "document.resources[5].direction" in paths
+    assert "document.resources[6].setting_name" in paths
+    assert "document.resources[6].value" in paths

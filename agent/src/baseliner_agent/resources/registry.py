@@ -4,7 +4,9 @@ from baseliner_agent.engine import ResourceHandler
 
 from .script_powershell import PowerShellScriptHandler
 from .windows_resources import (
+    WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
+    WindowsFirewallRuleHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
     WindowsRegistryValueHandler,
@@ -22,6 +24,8 @@ def default_handlers() -> dict[str, ResourceHandler]:
     windows_feature = WindowsFeatureHandler()
     windows_local_user = WindowsLocalUserHandler()
     windows_local_group_member = WindowsLocalGroupMemberHandler()
+    windows_firewall_rule = WindowsFirewallRuleHandler()
+    windows_defender_preference = WindowsDefenderPreferenceHandler()
     return {
         winget.resource_type: winget,
         ps.resource_type: ps,
@@ -30,4 +34,6 @@ def default_handlers() -> dict[str, ResourceHandler]:
         windows_feature.resource_type: windows_feature,
         windows_local_user.resource_type: windows_local_user,
         windows_local_group_member.resource_type: windows_local_group_member,
+        windows_firewall_rule.resource_type: windows_firewall_rule,
+        windows_defender_preference.resource_type: windows_defender_preference,
     }

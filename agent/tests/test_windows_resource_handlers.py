@@ -17,7 +17,9 @@ ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
 
 from baseliner_agent.resources.registry import default_handlers  # noqa: E402
 from baseliner_agent.resources.windows_resources import (  # noqa: E402
+    WindowsDefenderPreferenceHandler,
     WindowsFeatureHandler,
+    WindowsFirewallRuleHandler,
     WindowsLocalGroupMemberHandler,
     WindowsLocalUserHandler,
     WindowsRegistryValueHandler,
@@ -131,6 +133,8 @@ def test_default_handlers_include_windows_resources() -> None:
     assert "windows.feature" in handlers
     assert "windows.local_user" in handlers
     assert "windows.local_group_member" in handlers
+    assert "windows.firewall.rule" in handlers
+    assert "windows.defender.preference" in handlers
 
 
 def test_windows_local_group_member_handler_enforce_remediates(monkeypatch) -> None:
@@ -169,3 +173,54 @@ def test_windows_local_group_member_handler_missing_fields_fails() -> None:
     result = handler.run({"id": "grp-member-bad"}, ordinal=5, mode="enforce")
     assert result.success is False
     assert result.item["error"]["type"] == "invalid_resource"
+
+
+def test_windows_firewall_rule_handler_enforce_remediates(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"exists":false,"compliant":false}'),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"exists":true,"compliant":true}'),
+        ]
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    handler = WindowsFirewallRuleHandler()
+    result = handler.run(
+        {
+            "id": "fw-1",
+            "rule_name": "Baseliner Allow 443",
+            "direction": "inbound",
+            "action": "allow",
+            "protocol": "tcp",
+            "local_port": "443",
+            "ensure": "present",
+        },
+        ordinal=6,
+        mode="enforce",
+    )
+    assert result.success is True
+    assert result.item["status_validate"] == "ok"
+
+
+def test_windows_defender_preference_handler_audit_noncompliant(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: _Result(exit_code=1, stdout='{"compliant":false}'),
+    )
+    handler = WindowsDefenderPreferenceHandler()
+    result = handler.run(
+        {
+            "id": "defender-1",
+            "setting_name": "DisableRealtimeMonitoring",
+            "value": False,
+            "ensure": "present",
+        },
+        ordinal=7,
+        mode="audit",
+    )
+    assert result.success is False
+    assert result.item["status_detect"] == "fail"
+    assert result.item["status_remediate"] == "skipped"
