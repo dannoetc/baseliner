@@ -1414,6 +1414,11 @@ export default function PolicyDetailPage() {
     return resource.name || resource.resource_id || 'PowerShell script'
   }
 
+  const resourceControlCount = (resource: any): number => {
+    const controls = (resource as any)?.controls
+    return Array.isArray(controls) ? controls.length : 0
+  }
+
   const renderResourceDetails = (
     resource:
       | WingetResource
@@ -1589,6 +1594,35 @@ export default function PolicyDetailPage() {
                 </Group>
               </Paper>
 
+              <Paper withBorder p="md" radius="md">
+                <Stack gap="xs">
+                  <Text fw={600}>How standards, controls, and policies connect</Text>
+                  <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
+                    <Box>
+                      <Badge variant="light">Standards</Badge>
+                      <Text size="sm" c="dimmed" mt={4}>
+                        Frameworks like CIS, NIST, ISO, PCI, SOC 2 define what must be true.
+                      </Text>
+                    </Box>
+                    <Box>
+                      <Badge variant="light">Controls</Badge>
+                      <Text size="sm" c="dimmed" mt={4}>
+                        Individual requirements from a standard, attached to policy resources.
+                      </Text>
+                    </Box>
+                    <Box>
+                      <Badge variant="light">Policies</Badge>
+                      <Text size="sm" c="dimmed" mt={4}>
+                        Executable configuration bundles deployed to devices and evaluated against controls.
+                      </Text>
+                    </Box>
+                  </SimpleGrid>
+                  <Text size="xs" c="dimmed">
+                    Flow: Standard to Control to Policy Resource to Device Evidence to Compliance status.
+                  </Text>
+                </Stack>
+              </Paper>
+
               {jsonError ? (
                 <Text c="red" size="sm">
                   JSON out of sync / invalid. Builder is using the last valid document.
@@ -1660,6 +1694,12 @@ export default function PolicyDetailPage() {
                                       <Text size="sm" c="dimmed">
                                         {resourceSubtitle(resource)}
                                       </Text>
+                                      {resourceControlCount(resource) > 0 ? (
+                                        <Badge size="xs" variant="light" color="indigo">
+                                          {resourceControlCount(resource)} control
+                                          {resourceControlCount(resource) === 1 ? '' : 's'}
+                                        </Badge>
+                                      ) : null}
                                       <Text size="xs" c="dimmed">
                                         Targets: inherits policy targets
                                       </Text>
@@ -1729,11 +1769,19 @@ export default function PolicyDetailPage() {
                         <Title order={4}>
                           {selectedResource ? displayResourceType(selectedResource.type) : 'Item details'}
                         </Title>
-                        {selectedResource ? (
-                          <Text size="sm" c="dimmed">
-                            {selectedResource.resource_id}
-                          </Text>
-                        ) : null}
+                        <Group gap="xs">
+                          {selectedResource ? (
+                            <Text size="sm" c="dimmed">
+                              {selectedResource.resource_id}
+                            </Text>
+                          ) : null}
+                          {selectedResource && resourceControlCount(selectedResource) > 0 ? (
+                            <Badge size="sm" variant="light" color="indigo">
+                              {resourceControlCount(selectedResource)} mapped control
+                              {resourceControlCount(selectedResource) === 1 ? '' : 's'}
+                            </Badge>
+                          ) : null}
+                        </Group>
                       </Group>
                       {selectedResource ? (
                         renderResourceDetails(selectedResource)

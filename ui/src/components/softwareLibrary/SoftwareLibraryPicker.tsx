@@ -1008,6 +1008,9 @@ export default function SoftwareLibraryPicker({
                 <Text size="sm" c="dimmed">
                   Start quickly with a template, then finish configuration in the details panel.
                 </Text>
+                <Text size="sm" fw={600}>
+                  Core templates
+                </Text>
                 <Group grow align="stretch">
                   <Paper withBorder radius="md" p="md">
                     <Stack gap="xs">
@@ -1060,6 +1063,11 @@ export default function SoftwareLibraryPicker({
                       </Button>
                     </Stack>
                   </Paper>
+                </Group>
+                <Text size="sm" fw={600}>
+                  Windows compliance templates
+                </Text>
+                <Group grow align="stretch">
                   <Paper withBorder radius="md" p="md">
                     <Stack gap="xs">
                       <Badge variant="light">Firewall profile</Badge>
