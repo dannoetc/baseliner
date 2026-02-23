@@ -8,6 +8,14 @@ from pydantic import BaseModel, Field
 SeverityValue = Literal["critical", "high", "medium", "low"]
 ComplianceLevel = Literal["control", "device", "both"]
 DeviceControlStatus = Literal["compliant", "noncompliant", "unknown", "waived"]
+ClosureStage = Literal[
+    "detected",
+    "policy_mapped",
+    "targeted",
+    "enforced",
+    "validated",
+    "evidenced",
+]
 ExceptionStatus = Literal["pending", "approved", "revoked"]
 WaiverType = Literal["temporary", "indefinite"]
 
@@ -33,6 +41,8 @@ class ControlSummaryItem(BaseModel):
     unknown: int
     exceptions: int
     last_evidence_at: datetime | None = None
+    closure_stage: ClosureStage = "detected"
+    closure_counts: dict[str, int] = Field(default_factory=dict)
 
 
 class DeviceControlItem(BaseModel):
@@ -43,6 +53,8 @@ class DeviceControlItem(BaseModel):
     evidence_id: str | None = None
     title: str | None = None
     severity: SeverityValue | None = None
+    closure_stage: ClosureStage = "detected"
+    closure_blockers: list[str] = Field(default_factory=list)
 
 
 class DeviceSummaryItem(BaseModel):

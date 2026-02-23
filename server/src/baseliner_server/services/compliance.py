@@ -52,6 +52,10 @@ def _resource_status_from_run_item(item: RunItem) -> str:
     return "unknown"
 
 
+_CLOSURE_STAGES = ("detected", "policy_mapped", "targeted", "enforced", "validated", "evidenced")
+_CLOSURE_RANK = {stage: idx for idx, stage in enumerate(_CLOSURE_STAGES)}
+
+
 @dataclass
 class ResourceEval:
     status: str
@@ -64,6 +68,30 @@ class DeviceControlEval:
     status: str
     last_evidence_at: datetime | None
     evidence_id: str | None
+    observed_any: bool
+
+
+def _resolve_closure_stage(
+    *,
+    mapped_resource_count: int,
+    observed_any: bool,
+    status: str,
+    evidence_id: str | None,
+) -> tuple[str, list[str]]:
+    blockers: list[str] = []
+    if mapped_resource_count <= 0:
+        blockers.append("map control to policy resources")
+        return "detected", blockers
+    if not observed_any:
+        blockers.append("run enforcement on targeted devices")
+        return "targeted", blockers
+    if status == "unknown":
+        blockers.append("collect validation result")
+        return "enforced", blockers
+    if not evidence_id:
+        blockers.append("capture evidence for latest validation")
+        return "validated", blockers
+    return "evidenced", blockers
 
 
 def _build_device_filter_stmt(
@@ -252,6 +280,7 @@ def compute_compliance_snapshot(
                     status=status,
                     last_evidence_at=last_evidence_at,
                     evidence_id=evidence_id,
+                    observed_any=observed_any,
                 )
             )
 
@@ -263,6 +292,23 @@ def compute_compliance_snapshot(
             for d in devices
             if (d.id, framework_value, control_id_value) in device_control_evals
         ]
+        closure_counts = {stage: 0 for stage in _CLOSURE_STAGES}
+        per_device_stages: list[str] = []
+        mapped_resource_count = len(control_resources.get(ckey, []))
+        for eval_status in statuses:
+            closure_stage, _ = _resolve_closure_stage(
+                mapped_resource_count=mapped_resource_count,
+                observed_any=eval_status.observed_any,
+                status=eval_status.status,
+                evidence_id=eval_status.evidence_id,
+            )
+            closure_counts[closure_stage] += 1
+            per_device_stages.append(closure_stage)
+        control_closure_stage = (
+            min(per_device_stages, key=lambda stage: _CLOSURE_RANK.get(stage, 0))
+            if per_device_stages
+            else ("policy_mapped" if mapped_resource_count > 0 else "detected")
+        )
         control_summary.append(
             ControlSummaryItem(
                 framework=framework_value,
@@ -277,6 +323,8 @@ def compute_compliance_snapshot(
                 last_evidence_at=max(
                     (s.last_evidence_at for s in statuses if s.last_evidence_at), default=None
                 ),
+                closure_stage=control_closure_stage,  # type: ignore[arg-type]
+                closure_counts=closure_counts,
             )
         )
 
@@ -287,9 +335,18 @@ def compute_compliance_snapshot(
         for device in devices[start:end]:
             controls = []
             for ckey, meta in sorted(control_meta.items()):
-                eval_row = device_control_evals.get((device.id, ckey[0], ckey[1]))
+                eval_row: DeviceControlEval | None = device_control_evals.get(
+                    (device.id, ckey[0], ckey[1])
+                )
                 if eval_row is None:
                     continue
+                mapped_resource_count = len(control_resources.get(ckey, []))
+                closure_stage, closure_blockers = _resolve_closure_stage(
+                    mapped_resource_count=mapped_resource_count,
+                    observed_any=eval_row.observed_any,
+                    status=eval_row.status,
+                    evidence_id=eval_row.evidence_id,
+                )
                 controls.append(
                     DeviceControlItem(
                         framework=ckey[0],
@@ -299,6 +356,8 @@ def compute_compliance_snapshot(
                         evidence_id=eval_row.evidence_id,
                         title=str(meta.get("title") or ckey[1]),
                         severity=str(meta.get("severity") or "medium"),
+                        closure_stage=closure_stage,  # type: ignore[arg-type]
+                        closure_blockers=closure_blockers,
                     )
                 )
             device_summary.append(DeviceSummaryItem(device_id=str(device.id), controls=controls))

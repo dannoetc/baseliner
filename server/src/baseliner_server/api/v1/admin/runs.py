@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy import desc, func, select
@@ -24,12 +25,24 @@ def list_runs(
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     device_id: uuid.UUID | None = Query(None),
+    status: str | None = Query(None),
+    kind: str | None = Query(None),
+    start_ts: datetime | None = Query(None),
+    end_ts: datetime | None = Query(None),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> RunsListResponse:
     base = select(Run).where(Run.tenant_id == tenant.id)
     if device_id:
         base = base.where(Run.device_id == device_id)
+    if status:
+        base = base.where(Run.status == status.strip().lower())
+    if kind:
+        base = base.where(Run.kind == kind.strip().lower())
+    if start_ts:
+        base = base.where(Run.started_at >= start_ts)
+    if end_ts:
+        base = base.where(Run.started_at <= end_ts)
 
     total = db.scalar(select(func.count()).select_from(base.subquery())) or 0
 

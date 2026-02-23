@@ -78,6 +78,8 @@ export type ComplianceControlSummary = {
   unknown: number
   exceptions: number
   last_evidence_at?: string | null
+  closure_stage?: 'detected' | 'policy_mapped' | 'targeted' | 'enforced' | 'validated' | 'evidenced' | string
+  closure_counts?: Record<string, number>
 }
 
 export type ComplianceDeviceControl = {
@@ -88,6 +90,8 @@ export type ComplianceDeviceControl = {
   status: 'compliant' | 'noncompliant' | 'unknown' | 'waived' | string
   last_evidence_at?: string | null
   evidence_id?: string | null
+  closure_stage?: 'detected' | 'policy_mapped' | 'targeted' | 'enforced' | 'validated' | 'evidenced' | string
+  closure_blockers?: string[]
 }
 
 export type ComplianceDeviceSummary = {

@@ -859,6 +859,19 @@ def enqueue_device_command(
         data={
             "device_id": str(device.id),
             "type": cmd_type,
+            "source": payload_dict.get("source")
+            if isinstance(payload_dict.get("source"), str)
+            else None,
+            "control_framework": (
+                payload_dict.get("control", {}).get("framework")
+                if isinstance(payload_dict.get("control"), dict)
+                else None
+            ),
+            "control_id": (
+                payload_dict.get("control", {}).get("control_id")
+                if isinstance(payload_dict.get("control"), dict)
+                else None
+            ),
             "expires_at": expires_at.isoformat() if expires_at else None,
             "script_id": payload_dict.get("script_id")
             if cmd_type == "run_library_script"
