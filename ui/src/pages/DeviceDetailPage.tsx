@@ -84,62 +84,8 @@ function runStatusColor(status?: string | null) {
   return 'gray'
 }
 
-export type ParsedCommandOutput = {
-  parsed: Record<string, unknown> | null
-  rawJson: string
-}
-
-export function parseCommandOutput(input: unknown): ParsedCommandOutput {
-  if (input === null || input === undefined) {
-    return { parsed: null, rawJson: '' }
-  }
-
-  if (typeof input === 'string') {
-    if (!input.trim()) return { parsed: null, rawJson: '' }
-
-    try {
-      const parsed = JSON.parse(input)
-
-      // Sometimes the backend sends a JSON-string-inside-a-string
-      if (typeof parsed === 'string') {
-        try {
-          const nested = JSON.parse(parsed)
-          if (nested && typeof nested === 'object') {
-            return { parsed: nested as Record<string, unknown>, rawJson: parsed }
-          }
-        } catch {
-          // ignore nested parse failures
-        }
-        return { parsed: null, rawJson: parsed }
-      }
-
-      if (parsed && typeof parsed === 'object') {
-        return { parsed: parsed as Record<string, unknown>, rawJson: input }
-      }
-    } catch {
-      return { parsed: null, rawJson: input }
-    }
-
-    return { parsed: null, rawJson: input }
-  }
-
-  if (typeof input === 'object') {
-    return { parsed: input as Record<string, unknown>, rawJson: JSON.stringify(input) }
-  }
-
-  return { parsed: null, rawJson: String(input) }
-}
-
-
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
-
-  // Drawer state
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
-
-  // Enforce loading state (must be top-level hook)
-  const [enforceLoading, setEnforceLoading] = useState(false)
 
   const debugQuery = useQuery({
     queryKey: ['deviceDebug', deviceId],
@@ -147,13 +93,43 @@ export default function DeviceDetailPage() {
     queryFn: () => api.deviceDebug(deviceId!),
   })
 
+  // Runs list for History tab
   const runsQuery = useQuery({
     queryKey: ['deviceRuns', deviceId],
     enabled: !!deviceId,
     queryFn: () => api.listRuns({ device_id: deviceId, limit: 50, offset: 0 }),
   })
 
-  const lastRunItems = (debugQuery.data?.last_run_items ?? []) as DeviceLastRunItem[]
+  useEffect(() => {
+    if (debugQuery.data?.detail !== undefined) {
+      console.debug('Device debug detail', debugQuery.data.detail)
+    }
+  }, [debugQuery.data?.detail])
+
+  // State for run drawer
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
+
+  // Derived data (safe before early returns)
+  const data = debugQuery.data
+  const device = data?.device
+  const tenantId = (device as any)?.tenant_id as string | undefined
+  const health = device?.health ?? null
+  const title = device?.hostname ?? device?.device_key ?? 'Device'
+  const healthUnavailable = health === null
+  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
+  const tags = coerceStringArray((device as any)?.tags)
+
+  // Assignments might come as an array (your debug response shows that)
+  const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
+
+  const effectivePolicyName =
+    data?.effective_policy?.policy?.name ??
+    data?.effective_policy?.policy_name ??
+    data?.effective_policy?.sources?.[0]?.policy_name ??
+    '(unknown)'
+
+  const effectivePolicyMode = data?.effective_policy?.mode ?? '—'
 
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
@@ -173,38 +149,13 @@ export default function DeviceDetailPage() {
       else if (normalized.includes('WARNING')) overall = 'WARNING'
       else if (normalized.includes('UNKNOWN')) overall = 'UNKNOWN'
 
-      return { policyName, status: overall, checks: items.length }
+      return {
+        policyName,
+        status: overall,
+        checks: items.length,
+      }
     })
   }, [lastRunItems])
-
-  useEffect(() => {
-    if (debugQuery.data?.detail !== undefined) {
-      console.debug('Device debug detail', debugQuery.data.detail)
-    }
-  }, [debugQuery.data?.detail])
-
-  // Early returns (prevents "cannot read properties of undefined")
-  if (debugQuery.isLoading) return <div>Loading…</div>
-  if (debugQuery.isError) return <pre>{JSON.stringify(debugQuery.error, null, 2)}</pre>
-  if (!debugQuery.data) return <div>No device data.</div>
-
-  // Derived data (safe now)
-  const data = debugQuery.data
-  const device = data.device
-  const tenantId = (device as any)?.tenant_id as string | undefined
-  const health = device?.health ?? null
-  const title = device?.hostname ?? device?.device_key ?? 'Device'
-  const healthUnavailable = health === null
-  const tags = coerceStringArray((device as any)?.tags)
-  const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
-
-  const effectivePolicyName =
-    (data as any)?.effective_policy?.policy?.name ??
-    (data as any)?.effective_policy?.policy_name ??
-    (data as any)?.effective_policy?.sources?.[0]?.policy_name ??
-    '(unknown)'
-
-  const effectivePolicyMode = (data as any)?.effective_policy?.mode ?? '—'
 
   const pillStyles = {
     root: {
@@ -223,12 +174,16 @@ export default function DeviceDetailPage() {
   // ✅ Enforce Now: enqueue a device command
   async function enforceNow() {
     if (!deviceId) return
-    if (enforceLoading) return
+    if (enforceLoading) return // prevents double-click spam
 
     setEnforceLoading(true)
     try {
+      // 1) Prefer the tenant you’re currently operating under (from session)
       const sessionTenantId = loadSession()?.tenantId
-      const deviceTenantId = (debugQuery.data as any)?.device?.tenant_id
+
+      // 2) Fallback: use the device’s tenant_id from debug payload
+      const deviceTenantId = (data as any)?.device?.tenant_id
+
       const tid = sessionTenantId ?? deviceTenantId
 
       if (!tid) {
@@ -247,6 +202,7 @@ export default function DeviceDetailPage() {
         message: 'The device will run on its next check-in.',
       })
 
+      // refresh both: history + debug panel summary
       runsQuery.refetch()
       debugQuery.refetch()
     } catch (e: any) {
@@ -260,7 +216,9 @@ export default function DeviceDetailPage() {
     }
   }
 
+
   const runs = runsQuery.data?.items ?? []
+  const [enforceLoading, setEnforceLoading] = useState(false)
 
   return (
     <Stack gap="lg">
@@ -290,10 +248,12 @@ export default function DeviceDetailPage() {
             >
               {enforceLoading ? 'Enforcing…' : 'Enforce now'}
             </Menu.Item>
+
           </Menu.Dropdown>
         </Menu>
       </Group>
 
+      {/* Tabs (Tasks merged into History) */}
       <Tabs defaultValue="overview">
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
@@ -305,8 +265,9 @@ export default function DeviceDetailPage() {
         {/* OVERVIEW */}
         <Tabs.Panel value="overview" pt="md">
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-            {/* LEFT */}
+            {/* LEFT COLUMN */}
             <Stack gap="lg">
+              {/* Summary card */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" align="flex-start">
                   <Box>
@@ -363,11 +324,12 @@ export default function DeviceDetailPage() {
                     <Text c="gray.6" fz={11} tt="uppercase">
                       Last Run
                     </Text>
-                    <Text fz={13}>{(data as any)?.last_run?.status ?? '-'}</Text>
+                    <Text fz={13}>{data?.last_run?.status ?? '-'}</Text>
                   </Box>
                 </SimpleGrid>
               </Card>
 
+              {/* Policy Results */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Policy Results</Text>
@@ -417,6 +379,7 @@ export default function DeviceDetailPage() {
                 </Table>
               </Card>
 
+              {/* Accordion */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Accordion variant="separated" radius="md">
                   <Accordion.Item value="hardware">
@@ -475,8 +438,9 @@ export default function DeviceDetailPage() {
               </Card>
             </Stack>
 
-            {/* RIGHT */}
+            {/* RIGHT COLUMN */}
             <Stack gap="lg">
+              {/* Health Status */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Health Status</Text>
@@ -499,11 +463,12 @@ export default function DeviceDetailPage() {
                     <b>Stale:</b> {health?.stale ? 'Yes' : 'No'}
                   </Text>
                   <Text fz={13}>
-                    <b>Last run items changed:</b> {(data as any)?.last_run?.items_changed ?? '-'}
+                    <b>Last run items changed:</b> {data?.last_run?.items_changed ?? '-'}
                   </Text>
                 </Stack>
               </Card>
 
+              {/* Recent Activity */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Recent Activity</Text>
@@ -514,7 +479,7 @@ export default function DeviceDetailPage() {
 
                 <Stack gap={8}>
                   <Text fz={13}>
-                    • Last run: <b>{(data as any)?.last_run?.status ?? '-'}</b>
+                    • Last run: <b>{data?.last_run?.status ?? '-'}</b>
                   </Text>
                   <Text fz={13}>
                     • Last seen: <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
@@ -531,6 +496,7 @@ export default function DeviceDetailPage() {
         {/* POLICIES */}
         <Tabs.Panel value="policies" pt="md">
           <Stack gap="lg">
+            {/* Effective Policy */}
             <Card withBorder radius="md" shadow="sm" bg="gray.0">
               <Group justify="space-between" mb="sm">
                 <Text fw={800}>Effective Policy</Text>
@@ -547,6 +513,7 @@ export default function DeviceDetailPage() {
               </Text>
             </Card>
 
+            {/* Assignments */}
             <Card withBorder radius="md" shadow="sm" bg="gray.0">
               <Group justify="space-between" mb="sm">
                 <Text fw={800}>Assignments</Text>
@@ -630,7 +597,9 @@ export default function DeviceDetailPage() {
                           onClick={() => {
                             setSelectedRunId(r.id)
                             setRunDrawerOpen(true)
+                            const [enforceLoading, setEnforceLoading] = useState(false);
                           }}
+
                         >
                           <Table.Td>{r.started_at ? new Date(r.started_at).toLocaleString() : '—'}</Table.Td>
                           <Table.Td>{r.kind ?? '—'}</Table.Td>
@@ -660,6 +629,7 @@ export default function DeviceDetailPage() {
               runId={selectedRunId}
               deviceId={deviceId ?? ''}
               onRetry={enforceNow}
+            // onCancel is optional; leave it out until backend supports canceling runs directly
             />
           </Stack>
         </Tabs.Panel>
@@ -684,25 +654,26 @@ export default function DeviceDetailPage() {
                 marginBottom: '16px',
               }}
             >
-              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has performed a heartbeat or run.
-              On the device, run: <code>baseliner-agent health show</code> and <code>baseliner-agent run-once</code>
+              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has
+              performed a heartbeat or run. On the device, run: <code>baseliner-agent health show</code> and{' '}
+              <code>baseliner-agent run-once</code>
             </div>
           ) : null}
 
           <h3>Summary</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.device ?? null, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.device, null, 2)}</pre>
 
           <h3>Assignments</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.assignments ?? null, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.assignments, null, 2)}</pre>
 
           <h3>Effective policy</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.effective_policy ?? null, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.effective_policy, null, 2)}</pre>
 
           <h3>Last run</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.last_run ?? null, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run, null, 2)}</pre>
 
           <h3>Last run items</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify((data as any)?.last_run_items ?? null, null, 2)}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run_items, null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>
     </Stack>
