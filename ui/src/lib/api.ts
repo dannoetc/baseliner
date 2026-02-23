@@ -1,4 +1,4 @@
-import { loadSession } from './auth'
+import { clearSession, loadSession } from './auth'
 import { apiBaseUrl } from './config'
 
 export type ApiError = {
@@ -259,6 +259,12 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   const resp = await fetch(url, { ...init, headers, credentials: 'include' })
 
   if (!resp.ok) {
+    if (resp.status === 401) {
+      clearSession()
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.assign('/login')
+      }
+    }
     const detail = await parseJsonSafe(resp)
     const err: ApiError = { status: resp.status, detail }
     throw err
@@ -310,6 +316,12 @@ export async function fetchInstallerZip(path: string, payload: any = {}): Promis
     credentials: 'include'
   })
   if (!resp.ok) {
+    if (resp.status === 401) {
+      clearSession()
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.assign('/login')
+      }
+    }
     const detail = await parseJsonSafe(resp)
     const err: ApiError = { status: resp.status, detail }
     throw err
@@ -327,6 +339,12 @@ export async function apiFetchBlob(path: string): Promise<Blob> {
   const url = s.apiBaseUrl.replace(/\/$/, '') + path
   const resp = await fetch(url, { method: 'GET', headers, credentials: 'include' })
   if (!resp.ok) {
+    if (resp.status === 401) {
+      clearSession()
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.location.assign('/login')
+      }
+    }
     const detail = await parseJsonSafe(resp)
     const err: ApiError = { status: resp.status, detail }
     throw err
