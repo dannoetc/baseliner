@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import Select, desc, select, update
@@ -14,6 +14,7 @@ from baseliner_server.db.models import (
     EvidenceExport,
     EvidenceExportStatus,
     Policy,
+    Tenant,
 )
 from baseliner_server.schemas.compliance import ComplianceJobResponse
 from baseliner_server.services.compliance import (
@@ -21,6 +22,8 @@ from baseliner_server.services.compliance import (
     compute_compliance_snapshot,
     write_export_bundle,
 )
+
+REPORTING_SNAPSHOT_REQUESTED_BY = "system:compliance-reports"
 
 
 def serialize_compliance_job(job: ComplianceJob) -> ComplianceJobResponse:
@@ -250,3 +253,106 @@ def ensure_baseline_pack_exists(
         select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant_id)
     )
     return policy is not None
+
+
+def _is_baseline_pack_document(document: dict[str, Any] | None) -> bool:
+    if not isinstance(document, dict):
+        return False
+    resources = document.get("resources")
+    if not isinstance(resources, list):
+        return False
+    for resource in resources:
+        if not isinstance(resource, dict):
+            continue
+        controls = resource.get("controls")
+        if isinstance(controls, list) and len(controls) > 0:
+            return True
+    return False
+
+
+def _snapshot_day_as_of(snapshot_day: datetime) -> datetime:
+    return snapshot_day.replace(hour=23, minute=59, second=59, microsecond=0, tzinfo=UTC)
+
+
+def _snapshot_date_key(day: datetime) -> str:
+    return day.date().isoformat()
+
+
+def enqueue_reporting_daily_snapshots(
+    db: Session,
+    *,
+    backfill_days: int = 30,
+    max_enqueues_per_cycle: int = 4,
+) -> int:
+    if max_enqueues_per_cycle <= 0:
+        return 0
+    today = datetime.now(tz=UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    days = max(1, min(int(backfill_days), 365))
+    day_candidates = [today - timedelta(days=offset) for offset in range(days)]
+
+    baseline_policies = [
+        policy
+        for policy in db.scalars(select(Policy).where(Policy.is_active.is_(True))).all()
+        if _is_baseline_pack_document(policy.document)
+    ]
+    if not baseline_policies:
+        return 0
+
+    tenant_ids = {policy.tenant_id for policy in baseline_policies}
+    known_tenants = {
+        tenant.id for tenant in db.scalars(select(Tenant).where(Tenant.id.in_(tenant_ids))).all()
+    }
+    baseline_policies = [policy for policy in baseline_policies if policy.tenant_id in known_tenants]
+
+    existing_jobs = db.scalars(
+        select(ComplianceJob).where(
+            ComplianceJob.job_type == ComplianceJobType.snapshot,
+            ComplianceJob.requested_by == REPORTING_SNAPSHOT_REQUESTED_BY,
+            ComplianceJob.status.in_(
+                [
+                    ComplianceJobStatus.pending,
+                    ComplianceJobStatus.running,
+                    ComplianceJobStatus.completed,
+                ]
+            ),
+        )
+    ).all()
+    existing_keys: set[tuple[uuid.UUID, str, str]] = set()
+    for job in existing_jobs:
+        payload = dict(job.request_payload or {})
+        baseline_pack_id = str(payload.get("baseline_pack_id") or "").strip()
+        snapshot_date = str(payload.get("reporting_snapshot_date") or "").strip()
+        if baseline_pack_id and snapshot_date:
+            existing_keys.add((job.tenant_id, baseline_pack_id, snapshot_date))
+
+    enqueued = 0
+    for day in day_candidates:
+        day_key = _snapshot_date_key(day)
+        for policy in baseline_policies:
+            key = (policy.tenant_id, str(policy.id), day_key)
+            if key in existing_keys:
+                continue
+            job = ComplianceJob(
+                tenant_id=policy.tenant_id,
+                job_type=ComplianceJobType.snapshot,
+                status=ComplianceJobStatus.pending,
+                requested_by=REPORTING_SNAPSHOT_REQUESTED_BY,
+                request_payload={
+                    "baseline_pack_id": str(policy.id),
+                    "as_of": _snapshot_day_as_of(day).isoformat(),
+                    "include_exceptions": True,
+                    "level": "both",
+                    "page": 1,
+                    "per_page": 100000,
+                    "reporting_snapshot_date": day_key,
+                },
+            )
+            db.add(job)
+            existing_keys.add(key)
+            enqueued += 1
+            if enqueued >= max_enqueues_per_cycle:
+                db.commit()
+                return enqueued
+    if enqueued > 0:
+        db.commit()
+    return enqueued

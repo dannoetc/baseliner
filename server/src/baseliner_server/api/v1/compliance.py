@@ -40,6 +40,13 @@ from baseliner_server.schemas.compliance import (
     ExportCreateRequest,
     ExportJobResponse,
 )
+from baseliner_server.schemas.compliance_reports import (
+    ComplianceDevicePostureTrendResponse,
+    ComplianceReportExportCreateRequest,
+    ComplianceReportExportResponse,
+    ComplianceScorecardResponse,
+    ComplianceWaiverAgingResponse,
+)
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance import (
     build_monthly_audit_pack,
@@ -53,6 +60,12 @@ from baseliner_server.services.compliance_jobs import (
     ensure_baseline_pack_exists,
     list_compliance_jobs_stmt,
     serialize_compliance_job,
+)
+from baseliner_server.services.compliance_reports import (
+    build_compliance_scorecard,
+    build_device_posture_trend,
+    build_waiver_aging,
+    create_compliance_report_export,
 )
 
 router = APIRouter(tags=["compliance"])
@@ -546,6 +559,167 @@ def retry_compliance_job(
         raise HTTPException(status_code=409, detail="Compliance job is not retryable")
     retry_job = enqueue_retry_job(db, source_job=job)
     return serialize_compliance_job(retry_job)
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/scorecard",
+    response_model=ComplianceScorecardResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_scorecard(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID = Query(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    include_exceptions: bool = Query(default=True),
+) -> ComplianceScorecardResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return build_compliance_scorecard(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+            framework=framework,
+            severity=severity,
+            include_exceptions=include_exceptions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/device-posture-trend",
+    response_model=ComplianceDevicePostureTrendResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_device_posture_trend(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID = Query(...),
+    window_days: int = Query(default=30, ge=1, le=365),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    include_exceptions: bool = Query(default=True),
+) -> ComplianceDevicePostureTrendResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return build_device_posture_trend(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+            window_days=window_days,
+            framework=framework,
+            severity=severity,
+            include_exceptions=include_exceptions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/waiver-aging",
+    response_model=ComplianceWaiverAgingResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_waiver_aging(
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID = Query(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ComplianceWaiverAgingResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return build_waiver_aging(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post(
+    "/tenants/{tenant_id}/reports/compliance/exports",
+    response_model=ComplianceReportExportResponse,
+)
+def create_compliance_reports_export(
+    tenant_id: uuid.UUID,
+    payload: ComplianceReportExportCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    _admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ComplianceReportExportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return create_compliance_report_export(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=uuid.UUID(payload.baseline_pack_id),
+            window_days=payload.window_days,
+            framework=payload.framework,
+            severity=payload.severity,
+            include_exceptions=payload.include_exceptions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/exports/{export_id}",
+    response_model=ComplianceReportExportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_reports_export(
+    tenant_id: uuid.UUID,
+    export_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ComplianceReportExportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    export = db.scalar(
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id
+        )
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    status_value = getattr(export.status, "value", str(export.status))
+    return ComplianceReportExportResponse(
+        export_id=str(export.id),
+        status=status_value,
+        download_url=f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{export.id}/download",
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/exports/{export_id}/download",
+    dependencies=[Depends(require_admin)],
+)
+def download_compliance_reports_export(
+    tenant_id: uuid.UUID,
+    export_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> Response:
+    _require_tenant_match(tenant_id, tenant)
+    export = db.scalar(
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id, EvidenceExport.tenant_id == tenant.id
+        )
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    if export.status != EvidenceExportStatus.completed or not export.file_path:
+        raise HTTPException(status_code=409, detail="Export not ready")
+    path = Path(export.file_path)
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Export bundle not found")
+    headers = {"Content-Disposition": f'attachment; filename="compliance-report-{export.id}.zip"'}
+    return Response(content=path.read_bytes(), media_type="application/zip", headers=headers)
 
 
 @router.get(

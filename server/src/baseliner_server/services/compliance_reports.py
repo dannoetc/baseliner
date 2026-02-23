@@ -1,0 +1,545 @@
+from __future__ import annotations
+
+import csv
+import io
+import json
+import uuid
+import zipfile
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import and_, select
+from sqlalchemy.orm import Session
+
+from baseliner_server.db.models import (
+    ComplianceException,
+    ComplianceExceptionStatus,
+    ComplianceJob,
+    ComplianceJobStatus,
+    ComplianceJobType,
+    EvidenceExport,
+    EvidenceExportStatus,
+    Policy,
+    Run,
+    RunItem,
+)
+from baseliner_server.schemas.compliance_reports import (
+    ComplianceDevicePostureTrendResponse,
+    ComplianceReportExportResponse,
+    ComplianceScorecardResponse,
+    ComplianceTrendPoint,
+    ComplianceWaiverAgingResponse,
+    WaiverAgingBucket,
+    WaiverControlAgingItem,
+)
+from baseliner_server.services.compliance import compute_compliance_snapshot
+from baseliner_server.services.compliance_jobs import REPORTING_SNAPSHOT_REQUESTED_BY
+
+
+@dataclass
+class _DeviceAggregate:
+    compliant: int = 0
+    noncompliant: int = 0
+    unknown: int = 0
+
+
+def _utc_now() -> datetime:
+    return datetime.now(tz=UTC)
+
+
+def _normalize_as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def _validate_policy_exists(db: Session, *, tenant_id: uuid.UUID, baseline_pack_id: uuid.UUID) -> None:
+    policy = db.scalar(
+        select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant_id)
+    )
+    if policy is None:
+        raise ValueError("baseline pack not found")
+
+
+def build_compliance_scorecard(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    framework: str | None = None,
+    severity: str | None = None,
+    include_exceptions: bool = True,
+) -> ComplianceScorecardResponse:
+    _validate_policy_exists(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    snapshot = compute_compliance_snapshot(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        as_of=None,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+        level="both",
+        page=1,
+        per_page=100000,
+    )
+
+    controls_total = len(snapshot.control_summary)
+    controls_compliant = sum(1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0)
+    controls_noncompliant = sum(1 for item in snapshot.control_summary if item.noncompliant > 0)
+    controls_unknown = sum(1 for item in snapshot.control_summary if item.unknown > 0 and item.noncompliant == 0)
+    controls_waived = sum(item.exceptions for item in snapshot.control_summary)
+
+    device_counts: dict[str, _DeviceAggregate] = {}
+    for device in snapshot.device_summary:
+        agg = _DeviceAggregate()
+        for control in device.controls:
+            status = str(control.status).lower()
+            if status == "noncompliant":
+                agg.noncompliant += 1
+            elif status in {"waived", "compliant"}:
+                agg.compliant += 1
+            else:
+                agg.unknown += 1
+        device_counts[device.device_id] = agg
+
+    devices_total = len(device_counts)
+    devices_compliant = sum(1 for agg in device_counts.values() if agg.noncompliant == 0 and agg.unknown == 0)
+    devices_at_risk = sum(1 for agg in device_counts.values() if agg.noncompliant > 0)
+    devices_unknown = sum(1 for agg in device_counts.values() if agg.unknown > 0 and agg.noncompliant == 0)
+
+    control_pass_rate = 0.0
+    if controls_total > 0:
+        control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2)
+
+    return ComplianceScorecardResponse(
+        baseline_pack_id=str(baseline_pack_id),
+        generated_at=_utc_now(),
+        controls_total=controls_total,
+        controls_compliant=controls_compliant,
+        controls_noncompliant=controls_noncompliant,
+        controls_unknown=controls_unknown,
+        controls_waived=controls_waived,
+        control_pass_rate=control_pass_rate,
+        devices_total=devices_total,
+        devices_compliant=devices_compliant,
+        devices_at_risk=devices_at_risk,
+        devices_unknown=devices_unknown,
+    )
+
+
+def build_device_posture_trend(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    window_days: int,
+    framework: str | None = None,
+    severity: str | None = None,
+    include_exceptions: bool = True,
+) -> ComplianceDevicePostureTrendResponse:
+    _validate_policy_exists(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    window_days = max(1, min(365, int(window_days)))
+    today = _utc_now().date()
+
+    points: list[ComplianceTrendPoint] = []
+
+    precomputed_by_day: dict[str, ComplianceTrendPoint] = {}
+    if framework is None and severity is None and include_exceptions:
+        jobs = db.scalars(
+            select(ComplianceJob).where(
+                ComplianceJob.tenant_id == tenant_id,
+                ComplianceJob.job_type == ComplianceJobType.snapshot,
+                ComplianceJob.status == ComplianceJobStatus.completed,
+                ComplianceJob.requested_by == REPORTING_SNAPSHOT_REQUESTED_BY,
+            )
+        ).all()
+        for job in jobs:
+            payload = dict(job.request_payload or {})
+            if str(payload.get("baseline_pack_id") or "") != str(baseline_pack_id):
+                continue
+            snapshot_day_key = str(payload.get("reporting_snapshot_date") or "").strip()
+            if not snapshot_day_key:
+                continue
+            snapshot = dict(job.result_payload or {}).get("snapshot")
+            if not isinstance(snapshot, dict):
+                continue
+            control_rows = snapshot.get("control_summary")
+            device_rows = snapshot.get("device_summary")
+            if not isinstance(control_rows, list) or not isinstance(device_rows, list):
+                continue
+
+            controls_total = len(control_rows)
+            controls_compliant = 0
+            for item in control_rows:
+                if not isinstance(item, dict):
+                    continue
+                noncompliant = int(item.get("noncompliant") or 0)
+                unknown = int(item.get("unknown") or 0)
+                if noncompliant == 0 and unknown == 0:
+                    controls_compliant += 1
+            control_pass_rate = (
+                round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+            )
+
+            devices_compliant = 0
+            devices_noncompliant = 0
+            devices_unknown = 0
+            for device in device_rows:
+                if not isinstance(device, dict):
+                    continue
+                controls = device.get("controls")
+                if not isinstance(controls, list):
+                    continue
+                statuses = [str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)]
+                if any(status == "noncompliant" for status in statuses):
+                    devices_noncompliant += 1
+                elif statuses and all(status in {"compliant", "waived"} for status in statuses):
+                    devices_compliant += 1
+                else:
+                    devices_unknown += 1
+
+            precomputed_by_day[snapshot_day_key] = ComplianceTrendPoint(
+                date=snapshot_day_key,
+                devices_compliant=devices_compliant,
+                devices_noncompliant=devices_noncompliant,
+                devices_unknown=devices_unknown,
+                control_pass_rate=control_pass_rate,
+            )
+
+    for idx in range(window_days):
+        snapshot_day = today - timedelta(days=(window_days - idx - 1))
+        day_key = snapshot_day.isoformat()
+        precomputed = precomputed_by_day.get(day_key)
+        if precomputed is not None:
+            points.append(precomputed)
+            continue
+        as_of = datetime(
+            snapshot_day.year,
+            snapshot_day.month,
+            snapshot_day.day,
+            23,
+            59,
+            59,
+            tzinfo=UTC,
+        )
+        snapshot = compute_compliance_snapshot(
+            db,
+            tenant_id=tenant_id,
+            baseline_pack_id=baseline_pack_id,
+            as_of=as_of,
+            framework=framework,
+            severity=severity,
+            include_exceptions=include_exceptions,
+            level="both",
+            page=1,
+            per_page=100000,
+        )
+
+        devices_compliant = 0
+        devices_noncompliant = 0
+        devices_unknown = 0
+        for device in snapshot.device_summary:
+            statuses = [str(c.status).lower() for c in device.controls]
+            if any(status == "noncompliant" for status in statuses):
+                devices_noncompliant += 1
+            elif statuses and all(status in {"compliant", "waived"} for status in statuses):
+                devices_compliant += 1
+            else:
+                devices_unknown += 1
+
+        controls_total = len(snapshot.control_summary)
+        controls_compliant = sum(
+            1
+            for item in snapshot.control_summary
+            if item.noncompliant == 0 and item.unknown == 0
+        )
+        control_pass_rate = (
+            round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+        )
+        points.append(
+            ComplianceTrendPoint(
+                date=day_key,
+                devices_compliant=devices_compliant,
+                devices_noncompliant=devices_noncompliant,
+                devices_unknown=devices_unknown,
+                control_pass_rate=control_pass_rate,
+            )
+        )
+
+    return ComplianceDevicePostureTrendResponse(
+        baseline_pack_id=str(baseline_pack_id),
+        generated_at=_utc_now(),
+        window_days=window_days,
+        points=points,
+    )
+
+
+def build_waiver_aging(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+) -> ComplianceWaiverAgingResponse:
+    _validate_policy_exists(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    now = _utc_now()
+    days_7 = now + timedelta(days=7)
+    days_30 = now + timedelta(days=30)
+
+    rows = list(
+        db.scalars(
+            select(ComplianceException).where(
+                ComplianceException.tenant_id == tenant_id,
+                ComplianceException.baseline_pack_id == baseline_pack_id,
+                ComplianceException.status == ComplianceExceptionStatus.approved,
+            )
+        ).all()
+    )
+
+    active_total = 0
+    expiring_7d = 0
+    expiring_30d = 0
+    expired_open = 0
+    control_buckets: dict[tuple[str, str], dict[str, int]] = {}
+
+    for row in rows:
+        key = (row.framework, row.control_id)
+        agg = control_buckets.setdefault(
+            key,
+            {"active": 0, "expiring_7d": 0, "expiring_30d": 0, "expired_open": 0},
+        )
+
+        expiry = _normalize_as_utc(row.expires_at)
+        if expiry is None or expiry > now:
+            active_total += 1
+            agg["active"] += 1
+        if expiry is not None and now < expiry <= days_7:
+            expiring_7d += 1
+            agg["expiring_7d"] += 1
+        if expiry is not None and now < expiry <= days_30:
+            expiring_30d += 1
+            agg["expiring_30d"] += 1
+        if expiry is not None and expiry <= now:
+            expired_open += 1
+            agg["expired_open"] += 1
+
+    controls = [
+        WaiverControlAgingItem(
+            framework=framework,
+            control_id=control_id,
+            active=stats["active"],
+            expiring_7d=stats["expiring_7d"],
+            expiring_30d=stats["expiring_30d"],
+            expired_open=stats["expired_open"],
+        )
+        for (framework, control_id), stats in sorted(control_buckets.items())
+    ]
+
+    buckets = [
+        WaiverAgingBucket(bucket="active", count=active_total),
+        WaiverAgingBucket(bucket="expiring_7d", count=expiring_7d),
+        WaiverAgingBucket(bucket="expiring_30d", count=expiring_30d),
+        WaiverAgingBucket(bucket="expired_open", count=expired_open),
+    ]
+
+    return ComplianceWaiverAgingResponse(
+        baseline_pack_id=str(baseline_pack_id),
+        generated_at=now,
+        active_total=active_total,
+        expiring_7d=expiring_7d,
+        expiring_30d=expiring_30d,
+        expired_open=expired_open,
+        buckets=buckets,
+        controls=controls,
+    )
+
+
+def _csv_bytes(headers: list[str], rows: list[list[Any]]) -> bytes:
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(headers)
+    for row in rows:
+        writer.writerow(row)
+    return output.getvalue().encode("utf-8")
+
+
+def _build_evidence_rows(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    window_days: int,
+) -> list[dict[str, Any]]:
+    cutoff = _utc_now() - timedelta(days=window_days)
+    run_rows = list(
+        db.execute(
+            select(Run, RunItem)
+            .join(RunItem, RunItem.run_id == Run.id)
+            .where(
+                and_(
+                    Run.tenant_id == tenant_id,
+                    RunItem.tenant_id == tenant_id,
+                    Run.started_at >= cutoff,
+                )
+            )
+            .order_by(Run.started_at.desc())
+        ).all()
+    )
+
+    rows: list[dict[str, Any]] = []
+    for run, item in run_rows:
+        policy_snapshot = run.policy_snapshot or {}
+        if str(policy_snapshot.get("policy_id") or "") != str(baseline_pack_id):
+            continue
+        rows.append(
+            {
+                "run_id": str(run.id),
+                "run_item_id": str(item.id),
+                "device_id": str(run.device_id),
+                "started_at": run.started_at.isoformat() if run.started_at else None,
+                "resource_type": item.resource_type,
+                "resource_id": item.resource_id,
+                "compliant_after": item.compliant_after,
+                "changed": item.changed,
+                "controls": item.controls_json or [],
+                "evidence": item.evidence or {},
+            }
+        )
+    return rows
+
+
+def create_compliance_report_export(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    window_days: int,
+    framework: str | None = None,
+    severity: str | None = None,
+    include_exceptions: bool = True,
+) -> ComplianceReportExportResponse:
+    scorecard = build_compliance_scorecard(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    )
+    trend = build_device_posture_trend(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        window_days=window_days,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    )
+    waiver = build_waiver_aging(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    evidence_rows = _build_evidence_rows(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        window_days=window_days,
+    )
+
+    export = EvidenceExport(
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        month_start=datetime(_utc_now().year, _utc_now().month, 1, tzinfo=UTC),
+        include_exceptions=include_exceptions,
+        status=EvidenceExportStatus.running,
+        requested_by="reports",
+    )
+    db.add(export)
+    db.commit()
+    db.refresh(export)
+
+    out_dir = Path("/tmp/baseliner-exports")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"report-{export.id}.zip"
+
+    manifest = {
+        "schema_version": 1,
+        "type": "compliance-report",
+        "generated_at": _utc_now().isoformat(),
+        "baseline_pack_id": str(baseline_pack_id),
+        "window_days": window_days,
+        "files": [
+            "scorecard.csv",
+            "device_posture_trend.csv",
+            "waiver_aging.csv",
+            "evidence.json",
+            "manifest.json",
+        ],
+    }
+
+    scorecard_csv = _csv_bytes(
+        [
+            "baseline_pack_id",
+            "generated_at",
+            "controls_total",
+            "controls_compliant",
+            "controls_noncompliant",
+            "controls_unknown",
+            "controls_waived",
+            "control_pass_rate",
+            "devices_total",
+            "devices_compliant",
+            "devices_at_risk",
+            "devices_unknown",
+        ],
+        [[
+            scorecard.baseline_pack_id,
+            scorecard.generated_at.isoformat(),
+            scorecard.controls_total,
+            scorecard.controls_compliant,
+            scorecard.controls_noncompliant,
+            scorecard.controls_unknown,
+            scorecard.controls_waived,
+            scorecard.control_pass_rate,
+            scorecard.devices_total,
+            scorecard.devices_compliant,
+            scorecard.devices_at_risk,
+            scorecard.devices_unknown,
+        ]],
+    )
+
+    trend_csv = _csv_bytes(
+        ["date", "devices_compliant", "devices_noncompliant", "devices_unknown", "control_pass_rate"],
+        [
+            [point.date, point.devices_compliant, point.devices_noncompliant, point.devices_unknown, point.control_pass_rate]
+            for point in trend.points
+        ],
+    )
+
+    waiver_csv = _csv_bytes(
+        ["framework", "control_id", "active", "expiring_7d", "expiring_30d", "expired_open"],
+        [
+            [c.framework, c.control_id, c.active, c.expiring_7d, c.expiring_30d, c.expired_open]
+            for c in waiver.controls
+        ],
+    )
+
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("scorecard.csv", scorecard_csv)
+        zf.writestr("device_posture_trend.csv", trend_csv)
+        zf.writestr("waiver_aging.csv", waiver_csv)
+        zf.writestr("evidence.json", json.dumps({"items": evidence_rows}, indent=2))
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+    export.file_path = str(path)
+    export.status = EvidenceExportStatus.completed
+    export.completed_at = _utc_now()
+    db.add(export)
+    db.commit()
+
+    return ComplianceReportExportResponse(
+        export_id=str(export.id),
+        status="completed",
+        download_url=f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{export.id}/download",
+    )

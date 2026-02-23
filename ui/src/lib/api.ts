@@ -168,6 +168,62 @@ export type ComplianceJobsListResponse = {
   offset: number
 }
 
+export type ComplianceReportScorecard = {
+  baseline_pack_id: string
+  generated_at: string
+  controls_total: number
+  controls_compliant: number
+  controls_noncompliant: number
+  controls_unknown: number
+  controls_waived: number
+  control_pass_rate: number
+  devices_total: number
+  devices_compliant: number
+  devices_at_risk: number
+  devices_unknown: number
+}
+
+export type ComplianceReportTrendPoint = {
+  date: string
+  devices_compliant: number
+  devices_noncompliant: number
+  devices_unknown: number
+  control_pass_rate: number
+}
+
+export type ComplianceReportDevicePostureTrend = {
+  baseline_pack_id: string
+  generated_at: string
+  window_days: number
+  points: ComplianceReportTrendPoint[]
+}
+
+export type ComplianceReportWaiverAgingControl = {
+  framework: string
+  control_id: string
+  active: number
+  expiring_7d: number
+  expiring_30d: number
+  expired_open: number
+}
+
+export type ComplianceReportWaiverAging = {
+  baseline_pack_id: string
+  generated_at: string
+  active_total: number
+  expiring_7d: number
+  expiring_30d: number
+  expired_open: number
+  buckets: { bucket: string; count: number }[]
+  controls: ComplianceReportWaiverAgingControl[]
+}
+
+export type ComplianceReportExport = {
+  export_id: string
+  status: string
+  download_url: string
+}
+
 export type RunLogEvent = {
   id: string
   ts: string
@@ -859,6 +915,64 @@ export const api = {
   getComplianceExport: (exportId: string) =>
     apiFetch<ComplianceExportJob>(`/api/v1/exports/${exportId}`),
   downloadComplianceExport: (exportId: string) => apiFetchBlob(`/api/v1/exports/${exportId}/download`),
+  getComplianceReportScorecard: (
+    tenantId: string,
+    baselinePackId: string,
+    params: { framework?: string; severity?: string; include_exceptions?: boolean } = {}
+  ) =>
+    apiFetch<ComplianceReportScorecard>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/scorecard${buildQueryString({
+        baseline_pack_id: baselinePackId,
+        framework: params.framework,
+        severity: params.severity,
+        include_exceptions: params.include_exceptions,
+      })}`
+    ),
+  getComplianceReportDevicePostureTrend: (
+    tenantId: string,
+    baselinePackId: string,
+    params: {
+      window_days?: number
+      framework?: string
+      severity?: string
+      include_exceptions?: boolean
+    } = {}
+  ) =>
+    apiFetch<ComplianceReportDevicePostureTrend>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/device-posture-trend${buildQueryString({
+        baseline_pack_id: baselinePackId,
+        window_days: params.window_days,
+        framework: params.framework,
+        severity: params.severity,
+        include_exceptions: params.include_exceptions,
+      })}`
+    ),
+  getComplianceReportWaiverAging: (tenantId: string, baselinePackId: string) =>
+    apiFetch<ComplianceReportWaiverAging>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/waiver-aging${buildQueryString({
+        baseline_pack_id: baselinePackId,
+      })}`
+    ),
+  createComplianceReportExport: (
+    tenantId: string,
+    payload: {
+      baseline_pack_id: string
+      window_days?: number
+      framework?: string
+      severity?: string
+      include_exceptions?: boolean
+    }
+  ) =>
+    apiFetch<ComplianceReportExport>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/exports`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getComplianceReportExport: (tenantId: string, exportId: string) =>
+    apiFetch<ComplianceReportExport>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}`
+    ),
+  downloadComplianceReportExport: (tenantId: string, exportId: string) =>
+    apiFetchBlob(`/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`),
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),

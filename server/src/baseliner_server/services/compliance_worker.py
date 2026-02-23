@@ -5,7 +5,10 @@ import logging
 
 from baseliner_server.core.config import settings
 from baseliner_server.db.session import SessionLocal
-from baseliner_server.services.compliance_jobs import process_pending_jobs
+from baseliner_server.services.compliance_jobs import (
+    enqueue_reporting_daily_snapshots,
+    process_pending_jobs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +51,12 @@ class ComplianceJobWorker:
 def _process_once(*, batch_size: int) -> int:
     db = SessionLocal()
     try:
+        if settings.compliance_reporting_daily_enabled:
+            enqueue_reporting_daily_snapshots(
+                db,
+                backfill_days=settings.compliance_reporting_backfill_days,
+                max_enqueues_per_cycle=settings.compliance_reporting_max_enqueues_per_cycle,
+            )
         return process_pending_jobs(db, max_jobs=batch_size)
     finally:
         db.close()

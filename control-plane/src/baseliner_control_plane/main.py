@@ -45,6 +45,7 @@ from .models import (
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
+    InstanceComplianceReportExportPayload,
     InstanceDatabaseStats,
     InstanceDetail,
     InstancePlacement,
@@ -785,6 +786,159 @@ def enable_instance_keycloak(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/scorecard",
+    dependencies=[Depends(require_admin_key)],
+)
+def get_instance_report_scorecard(
+    instance_id: str,
+    baselinePackId: str = Query(..., min_length=1),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    includeExceptions: bool = Query(default=True),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_scorecard(
+            instance_id=instance_id,
+            baseline_pack_id=baselinePackId,
+            framework=framework,
+            severity=severity,
+            include_exceptions=includeExceptions,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/baseline-packs",
+    dependencies=[Depends(require_admin_key)],
+)
+def get_instance_report_baseline_packs(
+    instance_id: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_baseline_packs(instance_id=instance_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/device-posture-trend",
+    dependencies=[Depends(require_admin_key)],
+)
+def get_instance_report_device_posture_trend(
+    instance_id: str,
+    baselinePackId: str = Query(..., min_length=1),
+    windowDays: int = Query(default=30, ge=1, le=365),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    includeExceptions: bool = Query(default=True),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_device_posture_trend(
+            instance_id=instance_id,
+            baseline_pack_id=baselinePackId,
+            window_days=windowDays,
+            framework=framework,
+            severity=severity,
+            include_exceptions=includeExceptions,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/waiver-aging",
+    dependencies=[Depends(require_admin_key)],
+)
+def get_instance_report_waiver_aging(
+    instance_id: str,
+    baselinePackId: str = Query(..., min_length=1),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_waiver_aging(
+            instance_id=instance_id,
+            baseline_pack_id=baselinePackId,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.post(
+    "/instances/{instance_id}/reports/compliance/exports",
+    dependencies=[Depends(require_admin_key)],
+)
+def create_instance_report_export(
+    instance_id: str,
+    payload: InstanceComplianceReportExportPayload,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_export_create(
+            instance_id=instance_id,
+            baseline_pack_id=payload.baselinePackId,
+            window_days=payload.windowDays,
+            framework=payload.framework,
+            severity=payload.severity,
+            include_exceptions=payload.includeExceptions,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/exports/{export_id}",
+    dependencies=[Depends(require_admin_key)],
+)
+def get_instance_report_export(
+    instance_id: str,
+    export_id: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_export_status(instance_id=instance_id, export_id=export_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
+    "/instances/{instance_id}/reports/compliance/exports/{export_id}/download",
+    dependencies=[Depends(require_admin_key)],
+)
+def download_instance_report_export(
+    instance_id: str,
+    export_id: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> Response:
+    try:
+        payload = state.instance_report_export_download_bytes(
+            instance_id=instance_id,
+            export_id=export_id,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    headers = {"Content-Disposition": f'attachment; filename="instance-compliance-report-{export_id}.zip"'}
+    return Response(content=payload, media_type="application/zip", headers=headers)
 
 
 @app.get("/nodes", dependencies=[Depends(require_admin_key)], response_model=list[NodeSummary])

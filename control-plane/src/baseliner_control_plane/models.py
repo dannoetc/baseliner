@@ -355,6 +355,14 @@ class UpdateInstanceMetadataPayload(BaseModel):
     labels: dict[str, str] | None = None
 
 
+class InstanceComplianceReportExportPayload(BaseModel):
+    baselinePackId: str = Field(min_length=1, max_length=128)
+    windowDays: int = Field(default=30, ge=1, le=365)
+    framework: str | None = Field(default=None, max_length=128)
+    severity: str | None = Field(default=None, max_length=32)
+    includeExceptions: bool = True
+
+
 class EnableInstanceKeycloakPayload(BaseModel):
     reason: str = Field(min_length=1, max_length=512)
     force: bool = False

@@ -92,6 +92,9 @@ class Settings(BaseSettings):
     compliance_worker_enabled: bool = True
     compliance_worker_poll_interval_seconds: int = 5
     compliance_worker_batch_size: int = 4
+    compliance_reporting_daily_enabled: bool = True
+    compliance_reporting_backfill_days: int = 30
+    compliance_reporting_max_enqueues_per_cycle: int = 4
 
     # --- Global feed sync ---
     feed_base_url: str = Field(

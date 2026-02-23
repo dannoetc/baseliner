@@ -12,6 +12,7 @@ from threading import Lock, Thread
 from time import monotonic, sleep
 from typing import Literal, TypeVar
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -2008,6 +2009,242 @@ class ControlPlaneState:
         )
         return f"https://{tenant_api_host}"
 
+    def _tenant_instance_admin_request(
+        self,
+        *,
+        row: CPInstance,
+        path: str,
+        method: str = "GET",
+        body: dict[str, object] | None = None,
+    ) -> dict[str, object]:
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
+        tenant_id = (row.labels_json or {}).get("tenant.id")
+        last_error: RuntimeError | None = None
+        for prefix in ("/v1", "/api/v1"):
+            try:
+                return self._tenant_admin_request(
+                    base_url=tenant_api_base_url,
+                    path=f"{prefix}{path}",
+                    method=method,
+                    body=body,
+                    admin_key=admin_key,
+                    tenant_id=tenant_id,
+                    host_header=target_host if self.control_tenant_api_origin else None,
+                )
+            except RuntimeError as exc:
+                last_error = exc
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("tenant admin request failed")
+
+    def _instance_tenant_id(self, row: CPInstance) -> str:
+        tenant_id = str((row.labels_json or {}).get("tenant.id") or "").strip()
+        if tenant_id:
+            return tenant_id
+        resolved = self._resolve_instance_tenant_id(row)
+        if not resolved:
+            raise RuntimeError("instance tenant id unresolved")
+        return resolved
+
+    def instance_report_scorecard(
+        self,
+        *,
+        instance_id: str,
+        baseline_pack_id: str,
+        framework: str | None,
+        severity: str | None,
+        include_exceptions: bool,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        query_params: dict[str, str] = {
+            "baseline_pack_id": baseline_pack_id,
+            "include_exceptions": str(bool(include_exceptions)).lower(),
+        }
+        if framework:
+            query_params["framework"] = framework
+        if severity:
+            query_params["severity"] = severity
+        query = urlencode(query_params)
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/scorecard?{query}",
+            method="GET",
+        )
+
+    def instance_report_baseline_packs(self, *, instance_id: str) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        query = urlencode(
+            {"include_inactive": "false", "baseline_pack_only": "true", "limit": 500, "offset": 0}
+        )
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/admin/policies?{query}",
+            method="GET",
+        )
+
+    def instance_report_device_posture_trend(
+        self,
+        *,
+        instance_id: str,
+        baseline_pack_id: str,
+        window_days: int,
+        framework: str | None,
+        severity: str | None,
+        include_exceptions: bool,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        query_params: dict[str, str] = {
+            "baseline_pack_id": baseline_pack_id,
+            "window_days": str(max(1, min(365, int(window_days)))),
+            "include_exceptions": str(bool(include_exceptions)).lower(),
+        }
+        if framework:
+            query_params["framework"] = framework
+        if severity:
+            query_params["severity"] = severity
+        query = urlencode(query_params)
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/device-posture-trend?{query}",
+            method="GET",
+        )
+
+    def instance_report_waiver_aging(
+        self,
+        *,
+        instance_id: str,
+        baseline_pack_id: str,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        query = urlencode({"baseline_pack_id": baseline_pack_id})
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/waiver-aging?{query}",
+            method="GET",
+        )
+
+    def instance_report_export_create(
+        self,
+        *,
+        instance_id: str,
+        baseline_pack_id: str,
+        window_days: int,
+        framework: str | None,
+        severity: str | None,
+        include_exceptions: bool,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/exports",
+            method="POST",
+            body={
+                "baseline_pack_id": baseline_pack_id,
+                "window_days": max(1, min(365, int(window_days))),
+                "framework": framework,
+                "severity": severity,
+                "include_exceptions": include_exceptions,
+            },
+        )
+
+    def instance_report_export_status(
+        self,
+        *,
+        instance_id: str,
+        export_id: str,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/exports/{export_id}",
+            method="GET",
+        )
+
+    def instance_report_export_download_bytes(
+        self,
+        *,
+        instance_id: str,
+        export_id: str,
+    ) -> bytes:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        admin_key = (self.control_tenant_admin_key or "").strip()
+        if not admin_key:
+            raise RuntimeError("missing CONTROL_TENANT_ADMIN_KEY")
+        tenant_api_base_url = self._tenant_api_base_url_for_instance(row)
+        target_host = self._tenant_api_host_for_instance(
+            slug=row.slug,
+            tenant_url=row.tenant_url,
+            api_host_prefix=(self.provisioning.api_host_prefix or "api").strip() or "api",
+        )
+        headers = {"X-Admin-Key": admin_key, "Accept": "application/zip"}
+        headers["X-Tenant-ID"] = tenant_id
+        if self.control_tenant_api_origin:
+            headers["Host"] = target_host
+
+        last_error: RuntimeError | None = None
+        for prefix in ("/v1", "/api/v1"):
+            req = Request(
+                url=(
+                    f"{tenant_api_base_url}{prefix}/tenants/{tenant_id}"
+                    f"/reports/compliance/exports/{export_id}/download"
+                ),
+                method="GET",
+                headers=headers,
+            )
+            try:
+                context = None if self.control_tenant_api_verify_tls else ssl._create_unverified_context()
+                with urlopen(
+                    req,
+                    timeout=self.control_tenant_api_timeout_seconds,
+                    context=context,
+                ) as response:
+                    return response.read()
+            except HTTPError as exc:
+                detail = exc.read().decode("utf-8", errors="ignore")
+                last_error = RuntimeError(
+                    f"tenant export download failed (http {exc.code}): {detail or exc.reason}"
+                )
+            except URLError as exc:
+                last_error = RuntimeError(f"tenant export download failed: {exc.reason}")
+        if last_error is not None:
+            raise last_error
+        raise RuntimeError("tenant export download failed")
+
     @staticmethod
     def _extract_tenant_items(payload: dict[str, object]) -> list[dict[str, object]]:
         raw_items = payload.get("items")
@@ -2303,6 +2540,7 @@ class ControlPlaneState:
                 slug = row.slug
                 tenant_url = row.tenant_url
                 customer = row.customer
+                label_tenant_id = str((row.labels_json or {}).get("tenant.id") or "").strip()
 
         admin_key = (os.getenv("CONTROL_K8S_BASELINER_ADMIN_KEY") or "").strip() or (
             os.getenv("CONTROL_ADMIN_KEY") or ""
@@ -2321,31 +2559,33 @@ class ControlPlaneState:
             else f"https://{tenant_api_host}"
         )
 
-        tenants: dict[str, object] | None = None
-        last_tenant_err: RuntimeError | None = None
-        for prefix in ("/v1", "/api/v1"):
-            try:
-                tenants = self._tenant_admin_request(
-                    base_url=tenant_api_base_url,
-                    path=f"{prefix}/admin/tenants",
-                    method="GET",
-                    admin_key=admin_key,
-                    host_header=tenant_api_host if self.control_tenant_api_origin else None,
-                )
-                last_tenant_err = None
-                break
-            except RuntimeError as exc:
-                last_tenant_err = exc
-        if tenants is None:
-            raise last_tenant_err or RuntimeError("tenant API lookup failed")
-        tenant_items = tenants.get("items")
-        if not isinstance(tenant_items, list) or len(tenant_items) == 0:
-            raise RuntimeError("tenant API returned no tenants")
-        first = tenant_items[0]
-        if not isinstance(first, dict):
-            raise RuntimeError("tenant API returned invalid tenant item")
-        tenant_id = first.get("id")
-        if not isinstance(tenant_id, str) or not tenant_id.strip():
+        tenant_id = label_tenant_id
+        if not tenant_id:
+            tenants: dict[str, object] | None = None
+            last_tenant_err: RuntimeError | None = None
+            for prefix in ("/v1", "/api/v1"):
+                try:
+                    tenants = self._tenant_admin_request(
+                        base_url=tenant_api_base_url,
+                        path=f"{prefix}/admin/tenants",
+                        method="GET",
+                        admin_key=admin_key,
+                        host_header=tenant_api_host if self.control_tenant_api_origin else None,
+                    )
+                    last_tenant_err = None
+                    break
+                except RuntimeError as exc:
+                    last_tenant_err = exc
+            if tenants is None:
+                raise last_tenant_err or RuntimeError("tenant API lookup failed")
+            tenant_items = tenants.get("items")
+            if not isinstance(tenant_items, list) or len(tenant_items) == 0:
+                raise RuntimeError("tenant API returned no tenants")
+            first = tenant_items[0]
+            if not isinstance(first, dict):
+                raise RuntimeError("tenant API returned invalid tenant item")
+            tenant_id = str(first.get("id") or "").strip()
+        if not tenant_id:
             raise RuntimeError("tenant API tenant item missing id")
 
         keycloak_domain = os.getenv("KEYCLOAK_DOMAIN", "keycloak.baseliner.online").strip()
@@ -2396,6 +2636,7 @@ class ControlPlaneState:
                     path=f"{prefix}/admin/tenants/{tenant_id}/oidc",
                     method="PUT",
                     admin_key=admin_key,
+                    tenant_id=tenant_id,
                     host_header=tenant_api_host if self.control_tenant_api_origin else None,
                     body=payload,
                 )

@@ -237,6 +237,66 @@ export type SettingsInfo = {
   controlPlaneVersion: string
 }
 
+export type InstanceComplianceScorecard = {
+  baseline_pack_id: string
+  generated_at: string
+  controls_total: number
+  controls_compliant: number
+  controls_noncompliant: number
+  controls_unknown: number
+  controls_waived: number
+  control_pass_rate: number
+  devices_total: number
+  devices_compliant: number
+  devices_at_risk: number
+  devices_unknown: number
+}
+
+export type InstanceComplianceTrendPoint = {
+  date: string
+  devices_compliant: number
+  devices_noncompliant: number
+  devices_unknown: number
+  control_pass_rate: number
+}
+
+export type InstanceComplianceDeviceTrend = {
+  baseline_pack_id: string
+  generated_at: string
+  window_days: number
+  points: InstanceComplianceTrendPoint[]
+}
+
+export type InstanceComplianceWaiverAging = {
+  baseline_pack_id: string
+  generated_at: string
+  active_total: number
+  expiring_7d: number
+  expiring_30d: number
+  expired_open: number
+  buckets: { bucket: string; count: number }[]
+  controls: {
+    framework: string
+    control_id: string
+    active: number
+    expiring_7d: number
+    expiring_30d: number
+    expired_open: number
+  }[]
+}
+
+export type InstanceComplianceExport = {
+  export_id: string
+  status: string
+  download_url: string
+}
+
+export type InstanceBaselinePack = {
+  id: string
+  name: string
+  schema_version?: string
+}
+
 export type RolloutImages = {
   apiImage: string
   uiImage: string
@@ -1111,6 +1171,89 @@ export const controlApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     })
+  },
+
+  async getInstanceComplianceScorecard(
+    instanceId: string,
+    params: {
+      baselinePackId: string
+      framework?: string
+      severity?: string
+      includeExceptions?: boolean
+    }
+  ): Promise<InstanceComplianceScorecard> {
+    const qs = new URLSearchParams()
+    qs.set('baselinePackId', params.baselinePackId)
+    if (params.framework) qs.set('framework', params.framework)
+    if (params.severity) qs.set('severity', params.severity)
+    qs.set('includeExceptions', String(params.includeExceptions ?? true))
+    return requestJson(`/instances/${instanceId}/reports/compliance/scorecard?${qs.toString()}`)
+  },
+
+  async getInstanceComplianceBaselinePacks(instanceId: string): Promise<InstanceBaselinePack[]> {
+    const payload = await requestJson<{ items?: InstanceBaselinePack[] }>(
+      `/instances/${instanceId}/reports/compliance/baseline-packs`
+    )
+    return payload.items ?? []
+  },
+
+  async getInstanceComplianceDeviceTrend(
+    instanceId: string,
+    params: {
+      baselinePackId: string
+      windowDays?: number
+      framework?: string
+      severity?: string
+      includeExceptions?: boolean
+    }
+  ): Promise<InstanceComplianceDeviceTrend> {
+    const qs = new URLSearchParams()
+    qs.set('baselinePackId', params.baselinePackId)
+    qs.set('windowDays', String(params.windowDays ?? 30))
+    if (params.framework) qs.set('framework', params.framework)
+    if (params.severity) qs.set('severity', params.severity)
+    qs.set('includeExceptions', String(params.includeExceptions ?? true))
+    return requestJson(
+      `/instances/${instanceId}/reports/compliance/device-posture-trend?${qs.toString()}`
+    )
+  },
+
+  async getInstanceComplianceWaiverAging(
+    instanceId: string,
+    baselinePackId: string
+  ): Promise<InstanceComplianceWaiverAging> {
+    const qs = new URLSearchParams({ baselinePackId })
+    return requestJson(`/instances/${instanceId}/reports/compliance/waiver-aging?${qs.toString()}`)
+  },
+
+  async createInstanceComplianceExport(
+    instanceId: string,
+    payload: {
+      baselinePackId: string
+      windowDays?: number
+      framework?: string
+      severity?: string
+      includeExceptions?: boolean
+    }
+  ): Promise<InstanceComplianceExport> {
+    return requestJson(`/instances/${instanceId}/reports/compliance/exports`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async downloadInstanceComplianceExport(instanceId: string, exportId: string): Promise<Blob> {
+    const response = await fetch(
+      `${CONTROL_API_BASE_URL}/instances/${instanceId}/reports/compliance/exports/${exportId}/download`,
+      {
+        credentials: 'include',
+      }
+    )
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new ApiError(response.status, text || `HTTP ${response.status}`)
+    }
+    return response.blob()
   },
 
   async enableInstanceKeycloak(

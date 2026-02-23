@@ -15,6 +15,7 @@ import UsersPage from './pages/UsersPage'
 import SettingsPage from './pages/SettingsPage'
 import NodesPage from './pages/NodesPage'
 import DatabasePage from './pages/DatabasePage'
+import ReportsPage from './pages/ReportsPage'
 import LoginPage from './pages/LoginPage'
 import { ApiError, controlApi } from './lib/api'
 
@@ -71,6 +72,7 @@ export default function ControlApp() {
         <Route path="users" element={<UsersPage />} />
         <Route path="nodes" element={<NodesPage />} />
         <Route path="database" element={<DatabasePage />} />
+        <Route path="reports" element={<ReportsPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
