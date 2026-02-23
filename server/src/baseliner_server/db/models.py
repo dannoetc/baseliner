@@ -219,6 +219,18 @@ class EvidenceExportStatus(str, enum.Enum):
     failed = "failed"
 
 
+class ComplianceJobType(str, enum.Enum):
+    snapshot = "snapshot"
+    monthly_export = "monthly_export"
+
+
+class ComplianceJobStatus(str, enum.Enum):
+    pending = "pending"
+    running = "running"
+    completed = "completed"
+    failed = "failed"
+
+
 class Tenant(Base):
     __tablename__ = "tenants"
 
@@ -249,6 +261,7 @@ class Tenant(Base):
         back_populates="tenant"
     )
     evidence_exports: Mapped[list["EvidenceExport"]] = relationship(back_populates="tenant")
+    compliance_jobs: Mapped[list["ComplianceJob"]] = relationship(back_populates="tenant")
     oidc_settings: Mapped["TenantOIDCSettings | None"] = relationship(
         back_populates="tenant", uselist=False
     )
@@ -1708,6 +1721,41 @@ class EvidenceExport(Base):
 
     __table_args__ = (
         Index("ix_evidence_exports_lookup", "tenant_id", "baseline_pack_id", "month_start"),
+    )
+
+
+class ComplianceJob(Base):
+    __tablename__ = "compliance_jobs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    job_type: Mapped[ComplianceJobType] = mapped_column(
+        Enum(ComplianceJobType), nullable=False, default=ComplianceJobType.snapshot
+    )
+    status: Mapped[ComplianceJobStatus] = mapped_column(
+        Enum(ComplianceJobStatus), nullable=False, default=ComplianceJobStatus.pending
+    )
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    request_payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    result_payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="compliance_jobs")
+
+    __table_args__ = (
+        Index("ix_compliance_jobs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_compliance_jobs_tenant_status", "tenant_id", "status"),
+        Index("ix_compliance_jobs_tenant_type_status", "tenant_id", "job_type", "status"),
     )
 
 

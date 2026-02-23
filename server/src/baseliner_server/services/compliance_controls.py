@@ -98,6 +98,55 @@ def extract_policy_resource_controls(document: dict[str, Any] | None) -> list[di
     return out
 
 
+def baseline_pack_coverage(document: dict[str, Any] | None) -> dict[str, int | bool]:
+    if not isinstance(document, dict):
+        return {
+            "total_resources": 0,
+            "mapped_resources": 0,
+            "unmapped_resources": 0,
+            "complete": True,
+        }
+    resources = document.get("resources")
+    if not isinstance(resources, list):
+        return {
+            "total_resources": 0,
+            "mapped_resources": 0,
+            "unmapped_resources": 0,
+            "complete": True,
+        }
+
+    total_resources = 0
+    mapped_resources = 0
+    for resource in resources:
+        if not isinstance(resource, dict):
+            continue
+        resource_type = _norm_resource_type(resource.get("type"))
+        resource_id = _norm_resource_id(resource.get("id") or resource.get("resource_id"))
+        if not resource_type or not resource_id:
+            continue
+        total_resources += 1
+        controls = resource.get("controls")
+        if not isinstance(controls, list):
+            continue
+        normalized_controls = [
+            item
+            for item in (
+                normalize_control_item(control) for control in controls if isinstance(control, dict)
+            )
+            if item
+        ]
+        if normalized_controls:
+            mapped_resources += 1
+
+    unmapped_resources = max(0, total_resources - mapped_resources)
+    return {
+        "total_resources": total_resources,
+        "mapped_resources": mapped_resources,
+        "unmapped_resources": unmapped_resources,
+        "complete": unmapped_resources == 0,
+    }
+
+
 def sync_policy_resource_controls(
     db: Session, *, tenant_id: uuid.UUID, policy_id: uuid.UUID, document: dict[str, Any] | None
 ) -> None:

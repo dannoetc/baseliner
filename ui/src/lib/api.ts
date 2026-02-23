@@ -143,6 +143,27 @@ export type ComplianceExportJob = {
   error?: string | null
 }
 
+export type ComplianceJob = {
+  job_id: string
+  tenant_id: string
+  job_type: 'snapshot' | 'monthly_export' | string
+  status: 'pending' | 'running' | 'completed' | 'failed' | string
+  requested_by: string
+  request_payload: Record<string, any>
+  result_payload: Record<string, any>
+  error?: string | null
+  created_at: string
+  started_at?: string | null
+  completed_at?: string | null
+}
+
+export type ComplianceJobsListResponse = {
+  items: ComplianceJob[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export type RunLogEvent = {
   id: string
   ts: string
@@ -769,6 +790,50 @@ export const api = {
       `/api/v1/tenants/${tenantId}/baseline-packs/${baselinePackId}/exports`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  createComplianceSnapshotJob: (
+    tenantId: string,
+    payload: {
+      baseline_pack_id: string
+      as_of?: string
+      framework?: string
+      severity?: string
+      include_exceptions?: boolean
+      device_group?: string
+      device_ids?: string[]
+      level?: 'control' | 'device' | 'both'
+      page?: number
+      per_page?: number
+    }
+  ) =>
+    apiFetch<ComplianceJob>(`/api/v1/tenants/${tenantId}/compliance/jobs/snapshot`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  createComplianceMonthlyExportJob: (
+    tenantId: string,
+    payload: {
+      baseline_pack_id: string
+      month: string
+      include_exceptions?: boolean
+    }
+  ) =>
+    apiFetch<ComplianceJob>(`/api/v1/tenants/${tenantId}/compliance/jobs/monthly-export`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listComplianceJobs: (
+    tenantId: string,
+    params: Record<string, any> = {}
+  ) =>
+    apiFetch<ComplianceJobsListResponse>(
+      `/api/v1/tenants/${tenantId}/compliance/jobs${buildQueryString(params)}`
+    ),
+  getComplianceJob: (tenantId: string, jobId: string) =>
+    apiFetch<ComplianceJob>(`/api/v1/tenants/${tenantId}/compliance/jobs/${jobId}`),
+  retryComplianceJob: (tenantId: string, jobId: string) =>
+    apiFetch<ComplianceJob>(`/api/v1/tenants/${tenantId}/compliance/jobs/${jobId}/retry`, {
+      method: 'POST',
+    }),
   getComplianceExport: (exportId: string) =>
     apiFetch<ComplianceExportJob>(`/api/v1/exports/${exportId}`),
   downloadComplianceExport: (exportId: string) => apiFetchBlob(`/api/v1/exports/${exportId}/download`),

@@ -18,6 +18,7 @@ class UpsertPolicyResponse(BaseModel):
     policy_id: str
     name: str
     is_active: bool
+    compliance_warnings: list[str] = Field(default_factory=list)
 
 
 # Backwards-compatible aliases (older clients/tests referenced these names)
@@ -33,6 +34,8 @@ class PolicySummary(BaseModel):
     is_active: bool
     is_baseline_pack: bool = False
     baseline_frameworks: list[str] = Field(default_factory=list)
+    baseline_pack_coverage: dict[str, int | bool] = Field(default_factory=dict)
+    baseline_pack_validation: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -52,6 +55,17 @@ class PolicyDetailResponse(BaseModel):
     is_active: bool
     is_baseline_pack: bool = False
     baseline_frameworks: list[str] = Field(default_factory=list)
+    baseline_pack_coverage: dict[str, int | bool] = Field(default_factory=dict)
+    baseline_pack_validation: list[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None
     document: dict[str, Any]
+
+
+class PolicyComplianceValidationResponse(BaseModel):
+    policy_id: str
+    is_baseline_pack: bool
+    baseline_frameworks: list[str] = Field(default_factory=list)
+    baseline_pack_coverage: dict[str, int | bool] = Field(default_factory=dict)
+    errors: list[str] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)

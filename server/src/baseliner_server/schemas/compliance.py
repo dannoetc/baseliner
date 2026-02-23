@@ -116,3 +116,47 @@ class ExportJobResponse(BaseModel):
     status: Literal["pending", "running", "completed", "failed"]
     download_url: str | None = None
     error: str | None = None
+
+
+ComplianceJobType = Literal["snapshot", "monthly_export"]
+ComplianceJobStatus = Literal["pending", "running", "completed", "failed"]
+
+
+class ComplianceSnapshotJobCreateRequest(BaseModel):
+    baseline_pack_id: str
+    as_of: datetime | None = None
+    framework: str | None = None
+    severity: str | None = None
+    include_exceptions: bool = True
+    device_group: str | None = None
+    device_ids: list[str] = Field(default_factory=list)
+    level: ComplianceLevel = "both"
+    page: int = Field(default=1, ge=1)
+    per_page: int = Field(default=50, ge=1, le=500)
+
+
+class ComplianceExportJobCreateRequest(BaseModel):
+    baseline_pack_id: str
+    month: datetime
+    include_exceptions: bool = True
+
+
+class ComplianceJobResponse(BaseModel):
+    job_id: str
+    tenant_id: str
+    job_type: ComplianceJobType
+    status: ComplianceJobStatus
+    requested_by: str
+    request_payload: dict = Field(default_factory=dict)
+    result_payload: dict = Field(default_factory=dict)
+    error: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+
+
+class ComplianceJobListResponse(BaseModel):
+    items: list[ComplianceJobResponse] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int

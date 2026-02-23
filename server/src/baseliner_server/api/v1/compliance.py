@@ -20,12 +20,19 @@ from baseliner_server.db.models import (
     AdminScope,
     ComplianceException,
     ComplianceExceptionStatus,
+    ComplianceJob,
+    ComplianceJobStatus,
+    ComplianceJobType,
     ComplianceWaiverType,
     EvidenceExport,
     EvidenceExportStatus,
     Policy,
 )
 from baseliner_server.schemas.compliance import (
+    ComplianceExportJobCreateRequest,
+    ComplianceJobListResponse,
+    ComplianceJobResponse,
+    ComplianceSnapshotJobCreateRequest,
     ComplianceSnapshotResponse,
     CreateExceptionRequest,
     ExceptionsListResponse,
@@ -38,6 +45,14 @@ from baseliner_server.services.compliance import (
     build_monthly_audit_pack,
     compute_compliance_snapshot,
     write_export_bundle,
+)
+from baseliner_server.services.compliance_jobs import (
+    enqueue_monthly_export_job,
+    enqueue_retry_job,
+    enqueue_snapshot_job,
+    ensure_baseline_pack_exists,
+    list_compliance_jobs_stmt,
+    serialize_compliance_job,
 )
 
 router = APIRouter(tags=["compliance"])
@@ -377,6 +392,160 @@ def create_export(
         download_url=f"/api/v1/exports/{export.id}/download",
         error=export.error,
     )
+
+
+@router.post(
+    "/tenants/{tenant_id}/compliance/jobs/snapshot",
+    response_model=ComplianceJobResponse,
+    status_code=202,
+)
+def create_snapshot_job(
+    tenant_id: uuid.UUID,
+    payload: ComplianceSnapshotJobCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ComplianceJobResponse:
+    _require_tenant_match(tenant_id, tenant)
+    baseline_pack_id = uuid.UUID(payload.baseline_pack_id)
+    if not ensure_baseline_pack_exists(db, tenant_id=tenant.id, baseline_pack_id=baseline_pack_id):
+        raise HTTPException(status_code=404, detail="Baseline pack not found")
+    job = enqueue_snapshot_job(
+        db,
+        tenant_id=tenant.id,
+        requested_by=admin_actor,
+        payload={
+            "baseline_pack_id": payload.baseline_pack_id,
+            "as_of": payload.as_of.isoformat() if payload.as_of else None,
+            "framework": payload.framework,
+            "severity": payload.severity,
+            "include_exceptions": payload.include_exceptions,
+            "device_group": payload.device_group,
+            "device_ids": payload.device_ids,
+            "level": payload.level,
+            "page": payload.page,
+            "per_page": payload.per_page,
+        },
+    )
+    return serialize_compliance_job(job)
+
+
+@router.post(
+    "/tenants/{tenant_id}/compliance/jobs/monthly-export",
+    response_model=ComplianceJobResponse,
+    status_code=202,
+)
+def create_monthly_export_job(
+    tenant_id: uuid.UUID,
+    payload: ComplianceExportJobCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ComplianceJobResponse:
+    _require_tenant_match(tenant_id, tenant)
+    baseline_pack_id = uuid.UUID(payload.baseline_pack_id)
+    if not ensure_baseline_pack_exists(db, tenant_id=tenant.id, baseline_pack_id=baseline_pack_id):
+        raise HTTPException(status_code=404, detail="Baseline pack not found")
+    job = enqueue_monthly_export_job(
+        db,
+        tenant_id=tenant.id,
+        requested_by=admin_actor,
+        payload={
+            "baseline_pack_id": payload.baseline_pack_id,
+            "month": payload.month.isoformat(),
+            "include_exceptions": payload.include_exceptions,
+        },
+    )
+    return serialize_compliance_job(job)
+
+
+@router.get(
+    "/tenants/{tenant_id}/compliance/jobs",
+    response_model=ComplianceJobListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_compliance_jobs(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    status_filter: str | None = Query(default=None, alias="status"),
+    job_type: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> ComplianceJobListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    stmt = list_compliance_jobs_stmt(tenant_id=tenant.id)
+    if status_filter:
+        try:
+            status_enum = ComplianceJobStatus(status_filter.strip().lower())
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid status") from exc
+        stmt = stmt.where(ComplianceJob.status == status_enum)
+    if job_type:
+        try:
+            type_enum = ComplianceJobType(job_type.strip().lower())
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid job_type") from exc
+        stmt = stmt.where(ComplianceJob.job_type == type_enum)
+    rows_all = list(db.scalars(stmt).all())
+    rows = rows_all[offset : offset + limit]
+    return ComplianceJobListResponse(
+        items=[serialize_compliance_job(row) for row in rows],
+        total=len(rows_all),
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/compliance/jobs/{job_id}",
+    response_model=ComplianceJobResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_compliance_job(
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ComplianceJobResponse:
+    _require_tenant_match(tenant_id, tenant)
+    job = db.scalar(
+        select(ComplianceJob).where(
+            ComplianceJob.id == job_id, ComplianceJob.tenant_id == tenant.id
+        )
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Compliance job not found")
+    return serialize_compliance_job(job)
+
+
+@router.post(
+    "/tenants/{tenant_id}/compliance/jobs/{job_id}/retry",
+    response_model=ComplianceJobResponse,
+    status_code=202,
+)
+def retry_compliance_job(
+    tenant_id: uuid.UUID,
+    job_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    _admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ComplianceJobResponse:
+    _require_tenant_match(tenant_id, tenant)
+    job = db.scalar(
+        select(ComplianceJob).where(
+            ComplianceJob.id == job_id, ComplianceJob.tenant_id == tenant.id
+        )
+    )
+    if job is None:
+        raise HTTPException(status_code=404, detail="Compliance job not found")
+    if job.status not in {ComplianceJobStatus.failed, ComplianceJobStatus.completed}:
+        raise HTTPException(status_code=409, detail="Compliance job is not retryable")
+    retry_job = enqueue_retry_job(db, source_job=job)
+    return serialize_compliance_job(retry_job)
 
 
 @router.get(

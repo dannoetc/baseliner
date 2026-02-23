@@ -20,6 +20,7 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
+from baseliner_server.core.config import settings
 from baseliner_server.core.policy_validation import (
     PolicyDocValidationError,
     validate_and_normalize_document,
@@ -53,13 +54,17 @@ from baseliner_server.schemas.admin import (
 )
 from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
+    PolicyComplianceValidationResponse,
     PolicyDetailResponse,
     PolicySummary,
     UpsertPolicyRequest,
     UpsertPolicyResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
-from baseliner_server.services.compliance_controls import sync_policy_resource_controls
+from baseliner_server.services.compliance_controls import (
+    baseline_pack_coverage,
+    sync_policy_resource_controls,
+)
 from baseliner_server.services.device_capabilities import (
     device_supported_resource_types,
     unsupported_policy_resource_types_for_device,
@@ -122,6 +127,23 @@ def _baseline_pack_metadata(document: dict[str, Any] | None) -> tuple[bool, list
     if has_resource_controls:
         return True, sorted(inferred_frameworks)
     return False, []
+
+
+def _baseline_pack_validation(
+    document: dict[str, Any] | None,
+) -> tuple[dict[str, int | bool], list[str]]:
+    coverage = baseline_pack_coverage(document)
+    warnings: list[str] = []
+    if int(coverage.get("total_resources", 0)) == 0:
+        warnings.append("baseline pack has no policy resources")
+    if int(coverage.get("unmapped_resources", 0)) > 0:
+        warnings.append(f"{coverage['unmapped_resources']} resources are missing controls mapping")
+    return coverage, warnings
+
+
+def _is_production_env() -> bool:
+    env = (settings.env or "").strip().lower()
+    return env not in {"", "dev", "development", "test", "ci", "local"}
 
 
 def _raise_policy_device_capability_conflict(
@@ -849,6 +871,7 @@ def list_policies(
 
     items: list[PolicySummary] = []
     for p, is_baseline_pack, baseline_frameworks in rows_with_meta:
+        coverage, warnings = _baseline_pack_validation(p.document)
         items.append(
             PolicySummary(
                 id=str(p.id),
@@ -858,6 +881,8 @@ def list_policies(
                 is_active=bool(p.is_active),
                 is_baseline_pack=is_baseline_pack,
                 baseline_frameworks=baseline_frameworks,
+                baseline_pack_coverage=coverage if is_baseline_pack else {},
+                baseline_pack_validation=warnings if is_baseline_pack else [],
                 created_at=p.created_at,
                 updated_at=p.updated_at,
             )
@@ -885,6 +910,7 @@ def get_policy(
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
     is_baseline_pack, baseline_frameworks = _baseline_pack_metadata(policy.document)
+    coverage, warnings = _baseline_pack_validation(policy.document)
 
     return PolicyDetailResponse(
         id=str(policy.id),
@@ -894,9 +920,41 @@ def get_policy(
         is_active=bool(policy.is_active),
         is_baseline_pack=is_baseline_pack,
         baseline_frameworks=baseline_frameworks,
+        baseline_pack_coverage=coverage if is_baseline_pack else {},
+        baseline_pack_validation=warnings if is_baseline_pack else [],
         created_at=policy.created_at,
         updated_at=policy.updated_at,
         document=policy.document or {},
+    )
+
+
+@router.post(
+    "/admin/policies/{policy_id}/compliance-validate",
+    response_model=PolicyComplianceValidationResponse,
+)
+def validate_policy_compliance(
+    policy_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    _principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> PolicyComplianceValidationResponse:
+    policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+    is_baseline_pack, baseline_frameworks = _baseline_pack_metadata(policy.document)
+    coverage, warnings = _baseline_pack_validation(policy.document)
+    errors: list[str] = []
+    if is_baseline_pack and int(coverage.get("unmapped_resources", 0)) > 0 and _is_production_env():
+        errors.append(
+            "baseline pack activation is blocked in production until all resources map to controls"
+        )
+    return PolicyComplianceValidationResponse(
+        policy_id=str(policy.id),
+        is_baseline_pack=is_baseline_pack,
+        baseline_frameworks=baseline_frameworks,
+        baseline_pack_coverage=coverage if is_baseline_pack else {},
+        warnings=warnings if is_baseline_pack else [],
+        errors=errors,
     )
 
 
@@ -958,6 +1016,26 @@ def upsert_policy(
         )
 
     created = False
+    is_baseline_pack, baseline_frameworks = _baseline_pack_metadata(normalized_doc)
+    coverage, warnings = _baseline_pack_validation(normalized_doc)
+    compliance_warnings: list[str] = []
+    if is_baseline_pack and warnings:
+        compliance_warnings.extend(warnings)
+        if (
+            payload.is_active
+            and _is_production_env()
+            and int(coverage.get("unmapped_resources", 0)) > 0
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "message": "baseline pack activation blocked in production: unmapped resources",
+                    "policy_name": payload.name,
+                    "baseline_frameworks": baseline_frameworks,
+                    "baseline_pack_coverage": coverage,
+                    "errors": warnings,
+                },
+            )
 
     if existing:
         existing.description = payload.description
@@ -1001,6 +1079,8 @@ def upsert_policy(
             "name": payload.name,
             "is_active": bool(payload.is_active),
             "created": bool(created),
+            "is_baseline_pack": bool(is_baseline_pack),
+            "baseline_pack_coverage": coverage if is_baseline_pack else None,
         },
     )
 
@@ -1009,7 +1089,12 @@ def upsert_policy(
         db, tenant_id=tenant.id, policy_ids=[uuid.UUID(policy_id)]
     )
     _invalidate_device_policies(db, affected_device_ids)
-    return UpsertPolicyResponse(policy_id=policy_id, name=payload.name, is_active=payload.is_active)
+    return UpsertPolicyResponse(
+        policy_id=policy_id,
+        name=payload.name,
+        is_active=payload.is_active,
+        compliance_warnings=compliance_warnings,
+    )
 
 
 @router.post(
