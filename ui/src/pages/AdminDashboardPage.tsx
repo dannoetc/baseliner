@@ -9,6 +9,7 @@ import GlobalOidcPanel from "../components/admin/GlobalOidcPanel";
 import MaintenancePanel from "../components/admin/MaintenancePanel";
 import TenantAuditPanel from "../components/admin/TenantAuditPanel";
 import TenantEnrollTokensPanel from "../components/admin/TenantEnrollTokensPanel";
+import TenantIntegrationsPanel from "../components/admin/TenantIntegrationsPanel";
 import TenantKeysPanel from "../components/admin/TenantKeysPanel";
 import TenantManageModal from "../components/admin/TenantManageModal";
 import TenantsPanel from "../components/admin/TenantsPanel";
@@ -26,6 +27,8 @@ export default function AdminDashboardPage() {
 
   const isSuperadmin =
     (whoamiQ.data?.admin_key?.scope ?? "") === "superadmin" || !!whoamiQ.data?.oidc_admin;
+  const isTenantAdmin =
+    (whoamiQ.data?.admin_key?.scope ?? "") === "tenant_admin" && !whoamiQ.data?.oidc_admin;
 
   const tenantsQ = useQuery({
     queryKey: ["admin", "tenants"],
@@ -45,19 +48,28 @@ export default function AdminDashboardPage() {
   }, [selectedTenantId, session]);
 
   useEffect(() => {
+    if (isSuperadmin) return;
+    const effectiveTenant = whoamiQ.data?.effective_tenant_id ?? whoamiQ.data?.tenant_id ?? null;
+    if (effectiveTenant && selectedTenantId !== effectiveTenant) setSelectedTenantId(effectiveTenant);
+  }, [isSuperadmin, selectedTenantId, whoamiQ.data?.effective_tenant_id, whoamiQ.data?.tenant_id]);
+
+  useEffect(() => {
     if (selectedTenantId) return;
     const first = tenantsQ.data?.[0]?.id;
     if (first) setSelectedTenantId(first);
   }, [tenantsQ.data, selectedTenantId]);
 
-  const tenantOptions = useMemo(
-    () =>
-      (tenantsQ.data ?? []).map((t) => ({
+  const tenantOptions = useMemo(() => {
+    if (isSuperadmin) {
+      return (tenantsQ.data ?? []).map((t) => ({
         value: t.id,
         label: `${t.name} (${t.id.slice(0, 8)}…)`,
-      })),
-    [tenantsQ.data]
-  );
+      }));
+    }
+    const tenantId = whoamiQ.data?.effective_tenant_id ?? whoamiQ.data?.tenant_id ?? "";
+    if (!tenantId) return [];
+    return [{ value: tenantId, label: `Current tenant (${tenantId.slice(0, 8)}…)` }];
+  }, [isSuperadmin, tenantsQ.data, whoamiQ.data?.effective_tenant_id, whoamiQ.data?.tenant_id]);
 
   const managedTenant = useMemo(
     () => (tenantsQ.data ?? []).find((tenant) => tenant.id === manageTenantId) ?? null,
@@ -95,12 +107,12 @@ export default function AdminDashboardPage() {
     );
   }
 
-  if (!isSuperadmin) {
+  if (!isSuperadmin && !isTenantAdmin) {
     return (
       <Box p="lg">
-        <Alert title="Superadmin scope required" color="red">
+        <Alert title="Admin scope required" color="red">
           Your admin key scope is <Code>{String(whoamiQ.data?.admin_key?.scope ?? "unknown")}</Code>. This console currently
-          targets <Code>superadmin</Code> keys.
+          supports <Code>tenant_admin</Code> and <Code>superadmin</Code> keys.
         </Alert>
       </Box>
     );
@@ -111,6 +123,7 @@ export default function AdminDashboardPage() {
       <Stack gap="md">
         <AdminHeader
           adminKeyId={whoamiQ.data?.admin_key?.id ?? whoamiQ.data?.oidc_admin?.user_id}
+          adminScope={isSuperadmin ? "superadmin" : "tenant_admin"}
           tenantOptions={tenantOptions}
           selectedTenantId={selectedTenantId}
           tenantsLoading={tenantsQ.isLoading}
@@ -125,10 +138,17 @@ export default function AdminDashboardPage() {
           </Alert>
         )}
 
-        <Tabs mt="md" defaultValue="tenants" keepMounted={false}>
+        <Tabs mt="md" defaultValue="integrations" keepMounted={false}>
           <Tabs.List>
-            <Tabs.Tab value="tenants">Tenants</Tabs.Tab>
-            <Tabs.Tab value="globalOidc">Global OIDC</Tabs.Tab>
+            <Tabs.Tab value="integrations" disabled={!selectedTenantId}>
+              Integrations
+            </Tabs.Tab>
+            <Tabs.Tab value="tenants" disabled={!isSuperadmin}>
+              Tenants
+            </Tabs.Tab>
+            <Tabs.Tab value="globalOidc" disabled={!isSuperadmin}>
+              Global OIDC
+            </Tabs.Tab>
             <Tabs.Tab value="enrollment" disabled={!selectedTenantId}>
               Enrollment
             </Tabs.Tab>
@@ -144,17 +164,33 @@ export default function AdminDashboardPage() {
             <Tabs.Tab value="auditSearch">Audit Search</Tabs.Tab>
           </Tabs.List>
 
+          <Tabs.Panel value="integrations" pt="md">
+            <TenantIntegrationsPanel tenantId={selectedTenantId} />
+          </Tabs.Panel>
+
           <Tabs.Panel value="tenants" pt="md">
-            <TenantsPanel
-              tenants={tenantsQ.data ?? []}
-              onManage={setManageTenantId}
-              onSelect={setSelectedTenantId}
-              onTenantsChanged={refreshTenants}
-            />
+            {isSuperadmin ? (
+              <TenantsPanel
+                tenants={tenantsQ.data ?? []}
+                onManage={setManageTenantId}
+                onSelect={setSelectedTenantId}
+                onTenantsChanged={refreshTenants}
+              />
+            ) : (
+              <Alert color="yellow" title="Unavailable">
+                Tenant admins cannot manage tenant lifecycle.
+              </Alert>
+            )}
           </Tabs.Panel>
 
           <Tabs.Panel value="globalOidc" pt="md">
-            <GlobalOidcPanel />
+            {isSuperadmin ? (
+              <GlobalOidcPanel />
+            ) : (
+              <Alert color="yellow" title="Unavailable">
+                Tenant admins cannot modify global OIDC settings.
+              </Alert>
+            )}
           </Tabs.Panel>
 
           <Tabs.Panel value="enrollment" pt="md">

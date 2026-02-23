@@ -47,6 +47,8 @@ export type RunItemDetail = {
   resource_type: string
   resource_id: string
   name?: string | null
+  compliant_before?: boolean | null
+  compliant_after?: boolean | null
   changed: boolean
   reboot_required: boolean
   status_detect: string
@@ -836,6 +838,7 @@ export const api = {
     )
   },
   listRuns: (params: RunsListParams = {}) => listRunsWithFilters(params),
+  getRunDetail: (runId: string) => getRunDetail(runId),
   searchAdmin: (q: string) =>
     apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),

@@ -265,6 +265,18 @@ class Tenant(Base):
     oidc_settings: Mapped["TenantOIDCSettings | None"] = relationship(
         back_populates="tenant", uselist=False
     )
+    integration_connections: Mapped[list["TenantIntegrationConnection"]] = relationship(
+        back_populates="tenant"
+    )
+    integration_sync_runs: Mapped[list["TenantIntegrationSyncRun"]] = relationship(
+        back_populates="tenant"
+    )
+    integration_assets: Mapped[list["TenantIntegrationAsset"]] = relationship(
+        back_populates="tenant"
+    )
+    integration_findings: Mapped[list["TenantIntegrationFinding"]] = relationship(
+        back_populates="tenant"
+    )
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -302,6 +314,183 @@ class TenantOIDCSettings(Base):
     tenant: Mapped["Tenant"] = relationship(back_populates="oidc_settings")
 
     __table_args__ = (Index("ix_tenant_oidc_settings_tenant_id", "tenant_id"),)
+
+
+class TenantIntegrationConnection(Base):
+    __tablename__ = "tenant_integration_connections"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="disconnected")
+    config: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    secrets_enc: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_sync_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_sync_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="integration_connections")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "provider", name="uq_tenant_integration_connections_tenant_provider"
+        ),
+        Index("ix_tenant_integration_connections_tenant_id", "tenant_id"),
+        Index("ix_tenant_integration_connections_tenant_provider", "tenant_id", "provider"),
+    )
+
+
+class TenantIntegrationSyncRun(Base):
+    __tablename__ = "tenant_integration_sync_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenant_integration_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    sync_type: Mapped[str] = mapped_column(String(64), nullable=False, default="full")
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stats: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    requested_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="integration_sync_runs")
+
+    __table_args__ = (
+        Index("ix_tenant_integration_sync_runs_tenant_created", "tenant_id", "created_at"),
+        Index("ix_tenant_integration_sync_runs_tenant_status", "tenant_id", "status"),
+        Index(
+            "ix_tenant_integration_sync_runs_connection_created",
+            "connection_id",
+            "created_at",
+        ),
+    )
+
+
+class TenantIntegrationAsset(Base):
+    __tablename__ = "tenant_integration_assets"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenant_integration_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    asset_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    external_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    raw: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    discovered_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="integration_assets")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "asset_type",
+            "external_id",
+            name="uq_tenant_integration_assets_tenant_provider_type_external",
+        ),
+        Index("ix_tenant_integration_assets_tenant_provider", "tenant_id", "provider"),
+        Index(
+            "ix_tenant_integration_assets_tenant_provider_type",
+            "tenant_id",
+            "provider",
+            "asset_type",
+        ),
+    )
+
+
+class TenantIntegrationFinding(Base):
+    __tablename__ = "tenant_integration_findings"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenant_integration_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    finding_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    control_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="medium")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    asset_external_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    evidence: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="integration_findings")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "finding_key",
+            name="uq_tenant_integration_findings_tenant_provider_key",
+        ),
+        Index("ix_tenant_integration_findings_tenant_provider", "tenant_id", "provider"),
+        Index(
+            "ix_tenant_integration_findings_tenant_provider_status",
+            "tenant_id",
+            "provider",
+            "status",
+        ),
+    )
 
 
 class Device(Base):

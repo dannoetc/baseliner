@@ -54,6 +54,7 @@ def cp_app(tmp_path: Path):
         control_tenant_api_timeout_seconds=10,
         control_tenant_api_verify_tls=False,
         control_tenant_api_origin="",
+        control_integrations_stub_mode=True,
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -79,6 +80,7 @@ def cp_app(tmp_path: Path):
         control_tenant_api_timeout_seconds=app.state.settings.control_tenant_api_timeout_seconds,
         control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
         control_tenant_api_origin=app.state.settings.control_tenant_api_origin,
+        control_integrations_stub_mode=app.state.settings.control_integrations_stub_mode,
     )
     return app
 

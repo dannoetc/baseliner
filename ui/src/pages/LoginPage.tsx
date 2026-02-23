@@ -3,10 +3,8 @@ import { useNavigate } from 'react-router-dom'
 import { Button, Card, Group, Stack, Text, TextInput, Title } from '@mantine/core'
 import { api, authDiscover } from '../lib/api'
 import { clearSession, saveSession } from '../lib/auth'
-import { apiBaseUrl, STORAGE_KEYS } from '../lib/config'
+import { apiBaseUrl, defaultTenantId, STORAGE_KEYS } from '../lib/config'
 import { looksLikeAdminKey } from '../lib/authUtils'
-
-const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001'
 
 export default function LoginPage() {
   const nav = useNavigate()
@@ -19,6 +17,7 @@ export default function LoginPage() {
   const baseUrl = useMemo(() => {
     return localStorage.getItem(STORAGE_KEYS.apiBaseUrl) || apiBaseUrl()
   }, [])
+  const configuredDefaultTenantId = useMemo(() => defaultTenantId(), [])
 
   const joinApiUrl = (base: string, path: string) => {
     const normalizedBase = String(base || '').replace(/\/$/, '')
@@ -40,10 +39,15 @@ export default function LoginPage() {
   }
 
   const startDefaultOidcRedirect = () => {
+    const tenantId = configuredDefaultTenantId
+    if (!tenantId) {
+      setStatus('SSO tenant is not configured for this environment.')
+      return
+    }
     const apiUrl = baseUrl.replace(/\/$/, '')
-    saveSession({ apiBaseUrl: apiUrl, tenantId: DEFAULT_TENANT_ID, authMode: 'oidc' })
+    saveSession({ apiBaseUrl: apiUrl, tenantId, authMode: 'oidc' })
     const url = new URL(joinApiUrl(apiUrl, '/auth/login'), window.location.origin)
-    url.searchParams.set('tenant_id', DEFAULT_TENANT_ID)
+    url.searchParams.set('tenant_id', tenantId)
     url.searchParams.set('next', '/dashboard')
     window.location.assign(url.toString())
   }

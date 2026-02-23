@@ -6,6 +6,7 @@ import { Badge, Button, Code, Group, Select, Stack, Text, Title } from "@mantine
  */
 export default function AdminHeader({
   adminKeyId,
+  adminScope,
   tenantOptions,
   selectedTenantId,
   tenantsLoading,
@@ -14,6 +15,7 @@ export default function AdminHeader({
   onRefreshTenants,
 }: {
   adminKeyId?: string;
+  adminScope: "superadmin" | "tenant_admin";
   tenantOptions: { value: string; label: string }[];
   selectedTenantId: string | null;
   tenantsLoading: boolean;
@@ -21,27 +23,29 @@ export default function AdminHeader({
   onSelectTenant: (tenantId: string | null) => void;
   onRefreshTenants: () => void;
 }) {
+  const isSuperadmin = adminScope === "superadmin";
   return (
     <Group justify="space-between" align="flex-start" wrap="wrap">
       <Stack gap={2}>
-        <Title order={2}>Superadmin Console</Title>
+        <Title order={2}>{isSuperadmin ? "Superadmin Console" : "Tenant Admin Console"}</Title>
         <Text c="dimmed">
-          Admin key <Code>{adminKeyId ?? "unknown"}</Code> • scope <Badge variant="light">superadmin</Badge>
+          Admin key <Code>{adminKeyId ?? "unknown"}</Code> • scope{" "}
+          <Badge variant="light">{adminScope}</Badge>
         </Text>
       </Stack>
 
       <Group align="flex-end" wrap="wrap">
         <Select
           label="Active tenant context"
-          placeholder={tenantsLoading ? "Loading tenants…" : "Select a tenant"}
+          placeholder={tenantsLoading ? "Loading tenants…" : "Tenant context"}
           data={tenantOptions}
           value={selectedTenantId}
           onChange={onSelectTenant}
           searchable
           w={420}
-          disabled={tenantsLoading || tenantsError}
+          disabled={tenantsLoading || tenantsError || !isSuperadmin}
         />
-        <Button variant="light" onClick={onRefreshTenants}>
+        <Button variant="light" onClick={onRefreshTenants} disabled={!isSuperadmin}>
           Refresh tenants
         </Button>
       </Group>

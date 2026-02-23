@@ -6,7 +6,9 @@ from typing import Any
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from baseliner_server.db.models import Control, ControlSeverity, PolicyResourceControl
+from baseliner_server.core.policy_validation import validate_and_normalize_document
+from baseliner_server.core.time import utcnow
+from baseliner_server.db.models import Control, ControlSeverity, Policy, PolicyResourceControl
 
 VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 
@@ -30,6 +32,135 @@ DEFAULT_CONTROL_SEED = [
         "high",
     ),
     ("PCI-DSS-4.0", "10.2", "Audit logs are implemented", "medium"),
+    ("SOC2-TSC", "A1.2", "Availability commitments are monitored", "medium"),
+    ("SOC2-TSC", "CC7.2", "Anomaly detection and monitoring are performed", "high"),
+]
+
+DEFAULT_BASELINE_PACKS: list[dict[str, Any]] = [
+    {
+        "name": "Baseliner Starter Pack (Curated v1)",
+        "description": (
+            "Curated starter baseline for Windows endpoints. Focused on firewall posture, "
+            "Defender runtime protection, auditable logon events, and update-service health."
+        ),
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "baseline_pack": {
+                "id": "baseliner-starter-curated-v1",
+                "name": "Baseliner Starter Pack (Curated v1)",
+                "frameworks": ["SOC2-TSC", "NIST-800-53", "CIS-Controls-v8", "ISO-27001"],
+            },
+            "resources": [
+                {
+                    "id": "windows.firewall.profile-domain",
+                    "type": "windows.firewall.profile",
+                    "profile": "domain",
+                    "enabled": True,
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "CIS-Controls-v8",
+                            "control_id": "4.1",
+                            "title": "Establish and Maintain a Secure Configuration Process",
+                            "severity": "high",
+                        },
+                        {
+                            "framework": "NIST-800-53",
+                            "control_id": "CM-6",
+                            "title": "Configuration Settings",
+                            "severity": "medium",
+                        },
+                    ],
+                },
+                {
+                    "id": "windows.firewall.profile-private",
+                    "type": "windows.firewall.profile",
+                    "profile": "private",
+                    "enabled": True,
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "CIS-Controls-v8",
+                            "control_id": "4.1",
+                            "title": "Establish and Maintain a Secure Configuration Process",
+                            "severity": "high",
+                        },
+                        {
+                            "framework": "NIST-800-53",
+                            "control_id": "CM-6",
+                            "title": "Configuration Settings",
+                            "severity": "medium",
+                        },
+                    ],
+                },
+                {
+                    "id": "windows.defender.preference-realtime",
+                    "type": "windows.defender.preference",
+                    "setting_name": "DisableRealtimeMonitoring",
+                    "value": False,
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "ISO-27001",
+                            "control_id": "A.8.8",
+                            "title": "Management of technical vulnerabilities",
+                            "severity": "high",
+                        },
+                        {
+                            "framework": "SOC2-TSC",
+                            "control_id": "CC7.2",
+                            "title": "Anomaly detection and monitoring are performed",
+                            "severity": "high",
+                        },
+                    ],
+                },
+                {
+                    "id": "windows.audit_policy-logon",
+                    "type": "windows.audit_policy",
+                    "subcategory": "Logon",
+                    "setting": "success_and_failure",
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "PCI-DSS-4.0",
+                            "control_id": "10.2",
+                            "title": "Audit logs are implemented",
+                            "severity": "medium",
+                        },
+                        {
+                            "framework": "SOC2-TSC",
+                            "control_id": "CC7.2",
+                            "title": "Anomaly detection and monitoring are performed",
+                            "severity": "high",
+                        },
+                    ],
+                },
+                {
+                    "id": "windows.service-wuauserv",
+                    "type": "windows.service",
+                    "service_name": "wuauserv",
+                    "startup_type": "auto",
+                    "state": "running",
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "SOC2-TSC",
+                            "control_id": "A1.2",
+                            "title": "Availability commitments are monitored",
+                            "severity": "medium",
+                        },
+                        {
+                            "framework": "NIST-800-53",
+                            "control_id": "CM-6",
+                            "title": "Configuration Settings",
+                            "severity": "medium",
+                        },
+                    ],
+                },
+            ],
+        },
+    }
 ]
 
 
@@ -329,3 +460,35 @@ def ensure_default_controls_seed(db: Session, *, tenant_id: uuid.UUID) -> None:
                     severity=ControlSeverity(severity),
                 )
             )
+
+
+def ensure_default_baseline_packs_seed(db: Session, *, tenant_id: uuid.UUID) -> None:
+    for pack in DEFAULT_BASELINE_PACKS:
+        policy_name = str(pack.get("name") or "").strip()
+        if not policy_name:
+            continue
+        existing = db.scalar(
+            select(Policy).where(Policy.tenant_id == tenant_id, Policy.name == policy_name)
+        )
+        if existing is not None:
+            continue
+        raw_document = pack.get("document")
+        normalized_document = validate_and_normalize_document(raw_document)
+        policy = Policy(
+            tenant_id=tenant_id,
+            name=policy_name,
+            description=str(pack.get("description") or "").strip() or None,
+            schema_version=str(pack.get("schema_version") or "1.0").strip() or "1.0",
+            document=normalized_document,
+            is_active=bool(pack.get("is_active", True)),
+            created_at=utcnow(),
+            updated_at=utcnow(),
+        )
+        db.add(policy)
+        db.flush()
+        sync_policy_resource_controls(
+            db,
+            tenant_id=tenant_id,
+            policy_id=policy.id,
+            document=normalized_document,
+        )

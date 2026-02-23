@@ -78,6 +78,7 @@ export default function CompliancePage() {
   const [exportComplianceJobId, setExportComplianceJobId] = useState<string | null>(null)
   const [lastSnapshotJobId, setLastSnapshotJobId] = useState<string | null>(null)
   const [resolvingEvidenceId, setResolvingEvidenceId] = useState<string | null>(null)
+  const [workspaceTab, setWorkspaceTab] = useState<string>('operations')
   const [remediationAuditByControl, setRemediationAuditByControl] = useState<
     Record<
       string,
@@ -133,6 +134,64 @@ export default function CompliancePage() {
     refetchInterval: 5000,
   })
 
+  const remediationsQ = useQuery({
+    queryKey: ['compliance', 'remediations', tenantId],
+    enabled: !!tenantId,
+    queryFn: async () => {
+      const runsResp = await api.listRuns({ limit: 40, offset: 0, status: 'succeeded', kind: 'apply' })
+      const candidateRuns = (runsResp.items || [])
+        .filter((run) => Number((run.summary as any)?.items_changed || 0) > 0)
+        .slice(0, 10)
+
+      const runDetails = await Promise.all(
+        candidateRuns.map(async (run) => {
+          try {
+            return await api.getRunDetail(run.id)
+          } catch {
+            return null
+          }
+        })
+      )
+
+      const rows: Array<{
+        runId: string
+        startedAt?: string | null
+        deviceId: string
+        resourceType: string
+        resourceId: string
+        remediated: boolean
+        compliantBefore?: boolean | null
+        compliantAfter?: boolean | null
+      }> = []
+
+      for (const run of runDetails) {
+        if (!run) continue
+        for (const item of run.items || []) {
+          if (!item.changed) continue
+          const remediateStatus = String(item.status_remediate || '').toLowerCase()
+          const remediated = remediateStatus === 'ok' || remediateStatus === 'success'
+          rows.push({
+            runId: run.id,
+            startedAt: run.started_at,
+            deviceId: run.device_id,
+            resourceType: item.resource_type,
+            resourceId: item.resource_id,
+            remediated,
+            compliantBefore: item.compliant_before ?? null,
+            compliantAfter: item.compliant_after ?? null,
+          })
+        }
+      }
+
+      return rows.sort(
+        (a, b) =>
+          new Date(String(b.startedAt || 0)).getTime() - new Date(String(a.startedAt || 0)).getTime()
+      )
+    },
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+  })
+
   const exceptionsQ = useQuery({
     queryKey: ['compliance', 'exceptions', tenantId, selectedPack],
     enabled: !!tenantId && !!selectedPack,
@@ -182,7 +241,14 @@ export default function CompliancePage() {
     const out = new Map<
       string,
       {
-        resources: Array<{ resource_id: string; resource_type: string; resource_name: string }>
+        resources: Array<{
+          resource_id: string
+          resource_type: string
+          resource_name: string
+          package_id?: string
+          ensure?: string
+          source?: string
+        }>
       }
     >()
     const baselinePolicy = (baselinePolicyQ.data as any) || {}
@@ -200,6 +266,9 @@ export default function CompliancePage() {
           resource_id: String(resource?.resource_id || resource?.id || 'resource').trim(),
           resource_type: String(resource?.type || 'resource').trim(),
           resource_name: String(resource?.name || '').trim(),
+          package_id: String(resource?.package_id || '').trim() || undefined,
+          ensure: String(resource?.ensure || '').trim() || undefined,
+          source: String(resource?.source || '').trim() || undefined,
         })
         out.set(key, entry)
       }
@@ -246,14 +315,23 @@ export default function CompliancePage() {
   }, [snapshotQ.data, selectedControl])
 
   const selectedControlMapping = useMemo(() => {
-    if (!selectedControl) return { resources: [] as Array<{ resource_id: string; resource_type: string; resource_name: string }> }
+    if (!selectedControl)
+      return {
+        resources: [] as Array<{
+          resource_id: string
+          resource_type: string
+          resource_name: string
+          package_id?: string
+          ensure?: string
+          source?: string
+        }>,
+      }
     return (
       controlMappingByKey.get(`${selectedControl.framework}::${selectedControl.control_id}`) || {
         resources: [],
       }
     )
   }, [controlMappingByKey, selectedControl])
-
   const selectedControlRow = useMemo(() => {
     if (!selectedControl) return null
     return (snapshotQ.data?.control_summary || []).find(
@@ -264,6 +342,28 @@ export default function CompliancePage() {
   const selectedControlKey = selectedControl
     ? `${selectedControl.framework}::${selectedControl.control_id}`
     : null
+  const remediationNarrative = useMemo(() => {
+    if (!selectedControl || selectedControlMapping.resources.length === 0) return []
+    return selectedControlMapping.resources.map((resource) => {
+      const actionBits: string[] = []
+      if (resource.resource_type === 'winget.package') {
+        if (resource.ensure) actionBits.push(`ensure=${resource.ensure}`)
+        if (resource.package_id) actionBits.push(`package=${resource.package_id}`)
+      } else if (resource.ensure) {
+        actionBits.push(`ensure=${resource.ensure}`)
+      }
+      const action = actionBits.length ? actionBits.join(' · ') : 'policy-defined action'
+      const evidence = selectedControlRow?.closure_stage === 'evidenced'
+        ? 'control has recent evidence'
+        : 'next apply run should emit updated evidence'
+      return {
+        key: `${resource.resource_type}:${resource.resource_id}`,
+        label: resource.resource_name || resource.resource_id,
+        action,
+        evidence,
+      }
+    })
+  }, [selectedControl, selectedControlMapping.resources, selectedControlRow?.closure_stage])
 
   const remediationAuditQ = useQuery({
     queryKey: ['compliance', 'remediation-audit', tenantId, selectedControlKey],
@@ -646,146 +746,259 @@ export default function CompliancePage() {
         </Group>
       </Card>
 
-      <Card withBorder radius="lg" padding="md">
-        <Table striped highlightOnHover>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Framework</Table.Th>
-              <Table.Th>Control</Table.Th>
-              <Table.Th>Title</Table.Th>
-              <Table.Th>Severity</Table.Th>
-              <Table.Th>Last evidence</Table.Th>
-              <Table.Th>Devices</Table.Th>
-              <Table.Th>% compliant</Table.Th>
-              <Table.Th>Closure</Table.Th>
-              <Table.Th>Policy mapping</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {filteredControls.map((row) => (
-              <Table.Tr key={`${row.framework}:${row.control_id}`}>
-                <Table.Td>{row.framework}</Table.Td>
-                <Table.Td>{row.control_id}</Table.Td>
-                <Table.Td>{row.title}</Table.Td>
-                <Table.Td>
-                  <Badge color={severityColor(row.severity)}>{row.severity}</Badge>
-                </Table.Td>
-                <Table.Td>{row.last_evidence_at ? new Date(row.last_evidence_at).toLocaleString() : '—'}</Table.Td>
-                <Table.Td>
-                  <Group gap={6}>
-                    <Text size="sm" c="green">{row.compliant}</Text>
-                    <Text size="sm" c="red">{row.noncompliant}</Text>
-                    <Text size="sm" c="dimmed">{row.unknown}</Text>
-                    {row.exceptions > 0 ? <Badge color="gray">Waived {row.exceptions}</Badge> : null}
-                  </Group>
-                </Table.Td>
-                <Table.Td>{pct(row.compliant, row.total_devices)}</Table.Td>
-                <Table.Td>
-                  <Badge color={closureColor(row.closure_stage || 'detected')}>
-                    {closureLabel(row.closure_stage || 'detected')}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Badge color={controlMappingByKey.get(`${row.framework}::${row.control_id}`)?.resources.length ? 'green' : 'gray'}>
-                    {controlMappingByKey.get(`${row.framework}::${row.control_id}`)?.resources.length || 0} resources
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Button
-                    size="xs"
-                    variant="light"
-                    onClick={() => setSelectedControl({ framework: row.framework, control_id: row.control_id, title: row.title })}
-                  >
-                    Drilldown
+      <Stack gap="md">
+        <Card withBorder radius="lg" padding="md">
+          <Group justify="space-between" mb="xs">
+            <Title order={4}>Control posture</Title>
+            <Text size="sm" c="dimmed">
+              Select a control to inspect linkage, device evidence, and closure.
+            </Text>
+          </Group>
+          <ScrollArea h={620}>
+            <Table striped highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Framework</Table.Th>
+                  <Table.Th>Control</Table.Th>
+                  <Table.Th>Title</Table.Th>
+                  <Table.Th>Severity</Table.Th>
+                  <Table.Th>Last evidence</Table.Th>
+                  <Table.Th>Devices</Table.Th>
+                  <Table.Th>% compliant</Table.Th>
+                  <Table.Th>Closure</Table.Th>
+                  <Table.Th>Policy mapping</Table.Th>
+                  <Table.Th />
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {filteredControls.map((row) => (
+                  <Table.Tr key={`${row.framework}:${row.control_id}`}>
+                    <Table.Td>{row.framework}</Table.Td>
+                    <Table.Td>{row.control_id}</Table.Td>
+                    <Table.Td>{row.title}</Table.Td>
+                    <Table.Td>
+                      <Badge color={severityColor(row.severity)}>{row.severity}</Badge>
+                    </Table.Td>
+                    <Table.Td>{row.last_evidence_at ? new Date(row.last_evidence_at).toLocaleString() : '—'}</Table.Td>
+                    <Table.Td>
+                      <Group gap={6}>
+                        <Text size="sm" c="green">{row.compliant}</Text>
+                        <Text size="sm" c="red">{row.noncompliant}</Text>
+                        <Text size="sm" c="dimmed">{row.unknown}</Text>
+                        {row.exceptions > 0 ? <Badge color="gray">Waived {row.exceptions}</Badge> : null}
+                      </Group>
+                    </Table.Td>
+                    <Table.Td>{pct(row.compliant, row.total_devices)}</Table.Td>
+                    <Table.Td>
+                      <Badge color={closureColor(row.closure_stage || 'detected')}>
+                        {closureLabel(row.closure_stage || 'detected')}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge color={controlMappingByKey.get(`${row.framework}::${row.control_id}`)?.resources.length ? 'green' : 'gray'}>
+                        {controlMappingByKey.get(`${row.framework}::${row.control_id}`)?.resources.length || 0} resources
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        onClick={() => setSelectedControl({ framework: row.framework, control_id: row.control_id, title: row.title })}
+                      >
+                        Drilldown
+                      </Button>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </ScrollArea>
+        </Card>
+
+        <Card withBorder radius="lg" padding="md">
+          <Tabs value={workspaceTab} onChange={(value) => setWorkspaceTab(value || 'operations')}>
+            <Tabs.List grow>
+              <Tabs.Tab value="operations">Operations</Tabs.Tab>
+              <Tabs.Tab value="remediations">Remediations</Tabs.Tab>
+              <Tabs.Tab value="exceptions">Exceptions</Tabs.Tab>
+            </Tabs.List>
+
+            <Tabs.Panel value="operations" pt="sm">
+              <Stack gap="xs">
+                <Group justify="space-between" mb={2}>
+                  <Title order={5}>Compliance Jobs</Title>
+                  <Text size="xs" c="dimmed">Snapshot/export worker status</Text>
+                </Group>
+                <ScrollArea h={560}>
+                  <Table>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Job</Table.Th>
+                        <Table.Th>Type</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Started</Table.Th>
+                        <Table.Th>Result</Table.Th>
+                        <Table.Th />
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(jobsQ.data?.items || []).map((job) => {
+                        const snapshotTotals = (job.result_payload?.snapshot?.totals || {}) as Record<string, unknown>
+                        const exportId = String(job.result_payload?.export_id || '').trim()
+                        return (
+                          <Table.Tr key={job.job_id}>
+                            <Table.Td>
+                              <Text size="xs" style={{ wordBreak: 'break-all' }}>
+                                {job.job_id}
+                              </Text>
+                            </Table.Td>
+                            <Table.Td>{job.job_type}</Table.Td>
+                            <Table.Td>
+                              <Badge color={job.status === 'completed' ? 'green' : job.status === 'failed' ? 'red' : 'yellow'}>
+                                {job.status}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>{job.started_at ? new Date(job.started_at).toLocaleString() : '—'}</Table.Td>
+                            <Table.Td>
+                              {job.job_type === 'snapshot' && Number(snapshotTotals.devices_scanned || 0) > 0 ? (
+                                <Text size="xs" c="dimmed">
+                                  Devices: {String(snapshotTotals.devices_scanned || 0)} · Controls: {String(snapshotTotals.controls_scanned || 0)}
+                                </Text>
+                              ) : job.job_type === 'monthly_export' && exportId ? (
+                                <Text size="xs" c="dimmed">
+                                  Export: {exportId}
+                                </Text>
+                              ) : (
+                                <Text size="xs" c="dimmed">—</Text>
+                              )}
+                            </Table.Td>
+                            <Table.Td>
+                              {job.status === 'failed' ? (
+                                <Button size="xs" variant="light" onClick={() => retryJobM.mutate(job.job_id)}>
+                                  Retry
+                                </Button>
+                              ) : null}
+                            </Table.Td>
+                          </Table.Tr>
+                        )
+                      })}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="remediations" pt="sm">
+              <Stack gap="xs">
+                <Group justify="space-between" mb={2}>
+                  <Title order={5}>Recent Remediations</Title>
+                  <Text size="xs" c="dimmed">Changed items from successful apply runs</Text>
+                </Group>
+                <ScrollArea h={560}>
+                  <Table striped highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>When</Table.Th>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Resource</Table.Th>
+                        <Table.Th>Outcome</Table.Th>
+                        <Table.Th>Compliance shift</Table.Th>
+                        <Table.Th>Run</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(remediationsQ.data || []).slice(0, 80).map((row) => (
+                        <Table.Tr key={`${row.runId}:${row.resourceType}:${row.resourceId}`}>
+                          <Table.Td>{row.startedAt ? new Date(row.startedAt).toLocaleString() : '—'}</Table.Td>
+                          <Table.Td>{deviceNameById.get(row.deviceId) || row.deviceId}</Table.Td>
+                          <Table.Td>
+                            <Stack gap={0}>
+                              <Text size="sm">{row.resourceType}</Text>
+                              <Text size="xs" c="dimmed">{row.resourceId}</Text>
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge color={row.remediated ? 'green' : 'yellow'} variant="light">
+                              {row.remediated ? 'Remediated' : 'Changed'}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="xs" c="dimmed">
+                              {row.compliantBefore == null || row.compliantAfter == null
+                                ? '—'
+                                : `${row.compliantBefore ? 'compliant' : 'noncompliant'} -> ${row.compliantAfter ? 'compliant' : 'noncompliant'}`}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Anchor size="xs" href={`/logs?tab=runs&runId=${encodeURIComponent(row.runId)}`} target="_blank">
+                              Open run
+                            </Anchor>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                      {(remediationsQ.data || []).length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={6}>
+                            <Text size="sm" c="dimmed">No recent remediations detected yet.</Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : null}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="exceptions" pt="sm">
+              <Stack gap="xs">
+                <Group justify="space-between" mb={2}>
+                  <Title order={5}>Exceptions</Title>
+                  <Button size="xs" variant="light" onClick={() => setExceptionOpen(true)} disabled={!selectedControl}>
+                    Request exception
                   </Button>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Card>
-
-      <Card withBorder radius="lg" padding="md">
-        <Group justify="space-between" mb="xs">
-          <Title order={4}>Compliance Jobs</Title>
-        </Group>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Job</Table.Th>
-              <Table.Th>Type</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Started</Table.Th>
-              <Table.Th>Completed</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {(jobsQ.data?.items || []).map((job) => (
-              <Table.Tr key={job.job_id}>
-                <Table.Td>{job.job_id}</Table.Td>
-                <Table.Td>{job.job_type}</Table.Td>
-                <Table.Td>
-                  <Badge color={job.status === 'completed' ? 'green' : job.status === 'failed' ? 'red' : 'yellow'}>
-                    {job.status}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>{job.started_at ? new Date(job.started_at).toLocaleString() : '—'}</Table.Td>
-                <Table.Td>{job.completed_at ? new Date(job.completed_at).toLocaleString() : '—'}</Table.Td>
-                <Table.Td>
-                  {job.status === 'failed' ? (
-                    <Button size="xs" variant="light" onClick={() => retryJobM.mutate(job.job_id)}>
-                      Retry
-                    </Button>
-                  ) : null}
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Card>
-
-      <Card withBorder radius="lg" padding="md">
-        <Group justify="space-between" mb="xs">
-          <Title order={4}>Exceptions</Title>
-        </Group>
-        <Table>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Control</Table.Th>
-              <Table.Th>Scope</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Reason</Table.Th>
-              <Table.Th>Expires</Table.Th>
-              <Table.Th />
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {(exceptionsQ.data?.items || []).map((e) => (
-              <Table.Tr key={e.exception_id}>
-                <Table.Td>{e.framework} {e.control_id}</Table.Td>
-                <Table.Td>
-                  {e.all_devices
-                    ? 'All devices'
-                    : e.device_id
-                      ? `${deviceNameById.get(e.device_id) || e.device_id} (${e.device_id})`
-                      : '—'}
-                </Table.Td>
-                <Table.Td><Badge color={e.status === 'approved' ? 'green' : e.status === 'revoked' ? 'gray' : 'yellow'}>{e.status}</Badge></Table.Td>
-                <Table.Td>{e.reason}</Table.Td>
-                <Table.Td>{e.expires_at ? new Date(e.expires_at).toLocaleDateString() : '—'}</Table.Td>
-                <Table.Td>
-                  <Group gap={6}>
-                    <Button size="xs" variant="light" disabled={e.status === 'approved'} onClick={() => approveM.mutate(e.exception_id)}>Approve</Button>
-                    <Button size="xs" variant="default" disabled={e.status === 'revoked'} onClick={() => revokeM.mutate(e.exception_id)}>Revoke</Button>
-                  </Group>
-                </Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Card>
+                </Group>
+                <ScrollArea h={560}>
+                  <Table>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Control</Table.Th>
+                        <Table.Th>Scope</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Reason</Table.Th>
+                        <Table.Th>Expires</Table.Th>
+                        <Table.Th />
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(exceptionsQ.data?.items || []).map((e) => (
+                        <Table.Tr key={e.exception_id}>
+                          <Table.Td>{e.framework} {e.control_id}</Table.Td>
+                          <Table.Td>
+                            {e.all_devices
+                              ? 'All devices'
+                              : e.device_id
+                                ? `${deviceNameById.get(e.device_id) || e.device_id} (${e.device_id})`
+                                : '—'}
+                          </Table.Td>
+                          <Table.Td><Badge color={e.status === 'approved' ? 'green' : e.status === 'revoked' ? 'gray' : 'yellow'}>{e.status}</Badge></Table.Td>
+                          <Table.Td>{e.reason}</Table.Td>
+                          <Table.Td>{e.expires_at ? new Date(e.expires_at).toLocaleDateString() : '—'}</Table.Td>
+                          <Table.Td>
+                            <Group gap={6}>
+                              <Button size="xs" variant="light" disabled={e.status === 'approved'} onClick={() => approveM.mutate(e.exception_id)}>Approve</Button>
+                              <Button size="xs" variant="default" disabled={e.status === 'revoked'} onClick={() => revokeM.mutate(e.exception_id)}>Revoke</Button>
+                            </Group>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Stack>
+            </Tabs.Panel>
+          </Tabs>
+        </Card>
+      </Stack>
 
       <Modal
         opened={!!selectedControl}
@@ -848,8 +1061,8 @@ export default function CompliancePage() {
                       {selectedRemediationAudit.commandIds.length} commands
                     </Badge>
                   </Group>
-                  <ScrollArea h={76} mt={6}>
-                    <Stack gap={4}>
+                  {selectedRemediationAudit.commandIds.length <= 2 ? (
+                    <Stack gap={4} mt={6}>
                       {selectedRemediationAudit.commandIds.map((commandId) => (
                         <Group key={commandId} gap={6} wrap="nowrap">
                           <Text size="xs" style={{ wordBreak: 'break-all' }}>{commandId}</Text>
@@ -864,7 +1077,25 @@ export default function CompliancePage() {
                         </Group>
                       ))}
                     </Stack>
-                  </ScrollArea>
+                  ) : (
+                    <ScrollArea h={56 + Math.min(selectedRemediationAudit.commandIds.length, 4) * 20} mt={6}>
+                      <Stack gap={4}>
+                        {selectedRemediationAudit.commandIds.map((commandId) => (
+                          <Group key={commandId} gap={6} wrap="nowrap">
+                            <Text size="xs" style={{ wordBreak: 'break-all' }}>{commandId}</Text>
+                            <ActionIcon
+                              size="xs"
+                              variant="subtle"
+                              onClick={() => copyCommandId(commandId)}
+                              aria-label="Copy command ID"
+                            >
+                              <IconCopy size={12} />
+                            </ActionIcon>
+                          </Group>
+                        ))}
+                      </Stack>
+                    </ScrollArea>
+                  )}
                 </Paper>
               ) : null}
               <Group gap={6} mb="xs" wrap="wrap">
@@ -944,9 +1175,29 @@ export default function CompliancePage() {
               <Paper withBorder radius="md" p="sm" style={{ minWidth: 320 }}>
               <Text size="sm" fw={600}>Policy linkage</Text>
               <Text size="xs" c="dimmed" mt={4}>
+                This control is considered remediated when policy resources below are applied to targeted devices and a subsequent run records compliant evidence.
+              </Text>
+              <Text size="xs" c="dimmed" mt={4}>
                 Baseline pack
               </Text>
               <Text size="sm" fw={500}>{selectedPackLabel}</Text>
+              <Divider my="sm" />
+              <Text size="xs" c="dimmed">Remediation path</Text>
+              {remediationNarrative.length === 0 ? (
+                <Text size="sm" mt={6} c="dimmed">
+                  No remediation path is defined yet because this control has no mapped policy resources.
+                </Text>
+              ) : (
+                <Stack gap={6} mt={6}>
+                  {remediationNarrative.map((item) => (
+                    <Paper key={item.key} withBorder radius="sm" p="xs">
+                      <Text size="sm" fw={600}>{item.label}</Text>
+                      <Text size="xs" c="dimmed">Action: {item.action}</Text>
+                      <Text size="xs" c="dimmed">Evidence: {item.evidence}</Text>
+                    </Paper>
+                  ))}
+                </Stack>
+              )}
               <Divider my="sm" />
               <Text size="xs" c="dimmed">Mapped resources carrying this control</Text>
               {selectedControlMapping.resources.length === 0 ? (

@@ -19,6 +19,7 @@ from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
 from baseliner_server.services.compliance_worker import ComplianceJobWorker
+from baseliner_server.services.integration_worker import IntegrationSyncWorker
 from baseliner_server.services.webhooks import WebhookWorker
 
 
@@ -46,12 +47,16 @@ async def lifespan(_: FastAPI):
             pass
     worker: WebhookWorker | None = None
     compliance_worker: ComplianceJobWorker | None = None
+    integration_worker: IntegrationSyncWorker | None = None
     if settings.webhook_worker_enabled:
         worker = WebhookWorker()
         await worker.start()
     if settings.compliance_worker_enabled:
         compliance_worker = ComplianceJobWorker()
         await compliance_worker.start()
+    if settings.integration_worker_enabled:
+        integration_worker = IntegrationSyncWorker()
+        await integration_worker.start()
 
     try:
         yield
@@ -60,6 +65,8 @@ async def lifespan(_: FastAPI):
             await worker.stop()
         if compliance_worker is not None:
             await compliance_worker.stop()
+        if integration_worker is not None:
+            await integration_worker.stop()
 
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)

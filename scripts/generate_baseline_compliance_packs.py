@@ -4,36 +4,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
-from dataclasses import dataclass
 from typing import Any
 
 import requests
-
-
-@dataclass(frozen=True)
-class ResourceTemplate:
-    resource_id: str
-    package_id: str
-    name: str
-
-
-BASE_RESOURCES: list[ResourceTemplate] = [
-    ResourceTemplate(
-        resource_id="microsoft.teams",
-        package_id="Microsoft.Teams",
-        name="Microsoft Teams",
-    ),
-    ResourceTemplate(
-        resource_id="notepad++.notepad++",
-        package_id="Notepad++.Notepad++",
-        name="Notepad++",
-    ),
-    ResourceTemplate(
-        resource_id="mozilla.firefox",
-        package_id="Mozilla.Firefox",
-        name="Mozilla Firefox",
-    ),
-]
 
 
 def _controls(*items: tuple[str, str, str, str]) -> list[dict[str, str]]:
@@ -51,210 +24,260 @@ def _controls(*items: tuple[str, str, str, str]) -> list[dict[str, str]]:
 PACKS: list[dict[str, Any]] = [
     {
         "name": "Baseline Pack - CIS Controls v8 (Starter)",
-        "description": (
-            "Starter baseline mapped to CIS Controls v8. "
-            "Review package resources and adjust to your fleet before assignment."
-        ),
+        "description": "Starter baseline mapped to CIS Controls v8 using concrete Windows hardening checks.",
         "schema_version": "1",
-        "resources": {
-            "microsoft.teams": _controls(
-                (
-                    "CIS-Controls-v8",
-                    "1.1",
-                    "Establish and Maintain Detailed Enterprise Asset Inventory",
-                    "medium",
+        "resources": [
+            {
+                "type": "windows.firewall.profile",
+                "id": "cis-firewall-domain",
+                "profile": "domain",
+                "enabled": True,
+                "default_inbound_action": "block",
+                "default_outbound_action": "allow",
+                "controls": _controls(
+                    (
+                        "CIS-Controls-v8",
+                        "4.4",
+                        "Implement and Manage a Firewall on Servers",
+                        "high",
+                    ),
+                    (
+                        "CIS-Controls-v8",
+                        "12.3",
+                        "Securely Manage Network Infrastructure",
+                        "high",
+                    ),
                 ),
-                (
-                    "CIS-Controls-v8",
-                    "2.7",
-                    "Allowlist Authorized Software",
-                    "high",
+            },
+            {
+                "type": "windows.defender.preference",
+                "id": "cis-defender-realtime",
+                "setting_name": "DisableRealtimeMonitoring",
+                "value": False,
+                "ensure": "present",
+                "controls": _controls(
+                    (
+                        "CIS-Controls-v8",
+                        "10.1",
+                        "Deploy and Maintain Anti-Malware Software",
+                        "high",
+                    ),
+                    ("CIS-Controls-v8", "13.7", "Deploy Host-Based Detection", "medium"),
                 ),
-            ),
-            "notepad++.notepad++": _controls(
-                (
-                    "CIS-Controls-v8",
-                    "4.1",
-                    "Establish and Maintain a Secure Configuration Process",
-                    "high",
+            },
+            {
+                "type": "winget.package",
+                "id": "mozilla.firefox",
+                "name": "Mozilla Firefox",
+                "package_id": "Mozilla.Firefox",
+                "ensure": "present",
+                "allow_upgrade": True,
+                "controls": _controls(
+                    ("CIS-Controls-v8", "2.7", "Allowlist Authorized Software", "high"),
+                    (
+                        "CIS-Controls-v8",
+                        "7.3",
+                        "Perform Automated Operating System Patch Management",
+                        "high",
+                    ),
                 ),
-                (
-                    "CIS-Controls-v8",
-                    "7.2",
-                    "Establish and Maintain a Remediation Process",
-                    "high",
-                ),
-            ),
-            "mozilla.firefox": _controls(
-                (
-                    "CIS-Controls-v8",
-                    "12.1",
-                    "Ensure Network Infrastructure is Up-to-Date",
-                    "medium",
-                ),
-                (
-                    "CIS-Controls-v8",
-                    "16.11",
-                    "Perform Application Software Security Testing",
-                    "medium",
-                ),
-            ),
-        },
+            },
+        ],
     },
     {
         "name": "Baseline Pack - NIST 800-53 (Starter)",
-        "description": (
-            "Starter baseline mapped to NIST 800-53 controls for software posture and patching."
-        ),
+        "description": "Starter baseline mapped to NIST 800-53 configuration and remediation controls.",
         "schema_version": "1",
-        "resources": {
-            "microsoft.teams": _controls(
-                ("NIST-800-53", "CM-6", "Configuration Settings", "medium"),
-                ("NIST-800-53", "SI-2", "Flaw Remediation", "high"),
-            ),
-            "notepad++.notepad++": _controls(
-                ("NIST-800-53", "CM-7", "Least Functionality", "medium"),
-                ("NIST-800-53", "RA-5", "Vulnerability Monitoring and Scanning", "high"),
-            ),
-            "mozilla.firefox": _controls(
-                ("NIST-800-53", "SI-7", "Software, Firmware, and Information Integrity", "high"),
-                ("NIST-800-53", "SA-22", "Unsupported System Components", "high"),
-            ),
-        },
+        "resources": [
+            {
+                "type": "windows.service",
+                "id": "nist-service-wuauserv",
+                "service_name": "wuauserv",
+                "startup_type": "auto",
+                "state": "running",
+                "ensure": "present",
+                "controls": _controls(
+                    ("NIST-800-53", "SI-2", "Flaw Remediation", "high"),
+                    ("NIST-800-53", "CM-6", "Configuration Settings", "medium"),
+                ),
+            },
+            {
+                "type": "windows.audit_policy",
+                "id": "nist-audit-logon",
+                "subcategory": "Logon",
+                "setting": "success_and_failure",
+                "ensure": "present",
+                "controls": _controls(
+                    ("NIST-800-53", "AU-2", "Event Logging", "high"),
+                    ("NIST-800-53", "AU-12", "Audit Record Generation", "high"),
+                ),
+            },
+            {
+                "type": "winget.package",
+                "id": "notepad++.notepad++",
+                "name": "Notepad++",
+                "package_id": "Notepad++.Notepad++",
+                "ensure": "present",
+                "allow_upgrade": True,
+                "controls": _controls(
+                    ("NIST-800-53", "RA-5", "Vulnerability Monitoring and Scanning", "high"),
+                    ("NIST-800-53", "SI-7", "Software Integrity", "high"),
+                ),
+            },
+        ],
     },
     {
         "name": "Baseline Pack - ISO 27001 (Starter)",
-        "description": ("Starter baseline mapped to ISO/IEC 27001:2022 Annex A controls."),
+        "description": "Starter baseline mapped to ISO/IEC 27001:2022 Annex A controls.",
         "schema_version": "1",
-        "resources": {
-            "microsoft.teams": _controls(
-                ("ISO-27001", "A.5.15", "Access control", "high"),
-                ("ISO-27001", "A.8.16", "Monitoring activities", "medium"),
-            ),
-            "notepad++.notepad++": _controls(
-                ("ISO-27001", "A.8.8", "Management of technical vulnerabilities", "high"),
-                ("ISO-27001", "A.8.9", "Configuration management", "high"),
-            ),
-            "mozilla.firefox": _controls(
-                ("ISO-27001", "A.8.19", "Installation of software on operational systems", "high"),
-                ("ISO-27001", "A.8.32", "Change management", "medium"),
-            ),
-        },
+        "resources": [
+            {
+                "type": "windows.defender.preference",
+                "id": "iso-defender-realtime",
+                "setting_name": "DisableRealtimeMonitoring",
+                "value": False,
+                "ensure": "present",
+                "controls": _controls(
+                    ("ISO-27001", "A.8.7", "Protection against malware", "high"),
+                    ("ISO-27001", "A.8.16", "Monitoring activities", "medium"),
+                ),
+            },
+            {
+                "type": "windows.firewall.profile",
+                "id": "iso-firewall-private",
+                "profile": "private",
+                "enabled": True,
+                "default_inbound_action": "block",
+                "default_outbound_action": "allow",
+                "controls": _controls(
+                    ("ISO-27001", "A.8.20", "Network security", "high"),
+                    ("ISO-27001", "A.8.9", "Configuration management", "high"),
+                ),
+            },
+            {
+                "type": "winget.package",
+                "id": "microsoft.teams",
+                "name": "Microsoft Teams",
+                "package_id": "Microsoft.Teams",
+                "ensure": "present",
+                "allow_upgrade": True,
+                "controls": _controls(
+                    ("ISO-27001", "A.8.8", "Management of technical vulnerabilities", "high"),
+                    ("ISO-27001", "A.8.19", "Software installation controls", "medium"),
+                ),
+            },
+        ],
     },
     {
         "name": "Baseline Pack - PCI DSS 4.0 (Starter)",
-        "description": (
-            "Starter baseline mapped to PCI DSS v4.0 software and logging related requirements."
-        ),
+        "description": "Starter baseline mapped to PCI DSS v4.0 hardening and audit logging controls.",
         "schema_version": "1",
-        "resources": {
-            "microsoft.teams": _controls(
-                (
-                    "PCI-DSS-4.0",
-                    "2.2",
-                    "System components are configured and managed securely",
-                    "high",
+        "resources": [
+            {
+                "type": "windows.audit_policy",
+                "id": "pci-audit-logon",
+                "subcategory": "Logon",
+                "setting": "success_and_failure",
+                "ensure": "present",
+                "controls": _controls(
+                    ("PCI-DSS-4.0", "10.2", "Audit logs are implemented", "high"),
+                    ("PCI-DSS-4.0", "10.3", "Audit logs capture sufficient detail", "high"),
                 ),
-                (
-                    "PCI-DSS-4.0",
-                    "10.2",
-                    "Audit logs are implemented",
-                    "medium",
+            },
+            {
+                "type": "windows.service",
+                "id": "pci-service-wuauserv",
+                "service_name": "wuauserv",
+                "startup_type": "auto",
+                "state": "running",
+                "ensure": "present",
+                "controls": _controls(
+                    (
+                        "PCI-DSS-4.0",
+                        "6.3.3",
+                        "Security vulnerabilities are identified and addressed",
+                        "high",
+                    ),
+                    (
+                        "PCI-DSS-4.0",
+                        "6.4.2",
+                        "Critical patches are installed in a timely manner",
+                        "high",
+                    ),
                 ),
-            ),
-            "notepad++.notepad++": _controls(
-                (
-                    "PCI-DSS-4.0",
-                    "6.3.3",
-                    "Security vulnerabilities are identified and addressed",
-                    "high",
+            },
+            {
+                "type": "windows.firewall.profile",
+                "id": "pci-firewall-domain",
+                "profile": "domain",
+                "enabled": True,
+                "default_inbound_action": "block",
+                "default_outbound_action": "allow",
+                "controls": _controls(
+                    ("PCI-DSS-4.0", "1.2", "Inbound and outbound traffic is restricted", "high"),
+                    ("PCI-DSS-4.0", "2.2", "System components are configured securely", "high"),
                 ),
-                (
-                    "PCI-DSS-4.0",
-                    "6.4.2",
-                    "Critical patches are installed in a timely manner",
-                    "high",
-                ),
-            ),
-            "mozilla.firefox": _controls(
-                (
-                    "PCI-DSS-4.0",
-                    "7.2",
-                    "Access to system components and cardholder data is defined and assigned",
-                    "high",
-                ),
-                (
-                    "PCI-DSS-4.0",
-                    "11.3.1",
-                    "Internal vulnerability scans are performed",
-                    "medium",
-                ),
-            ),
-        },
+            },
+        ],
     },
     {
         "name": "Baseline Pack - SOC 2 TSC (Starter)",
-        "description": (
-            "Starter baseline mapped to SOC 2 Trust Services Criteria "
-            "(Security / Availability focused checkpoints)."
-        ),
+        "description": "Starter baseline mapped to SOC 2 Trust Services Criteria with operational evidence.",
         "schema_version": "1",
-        "resources": {
-            "microsoft.teams": _controls(
-                (
-                    "SOC2-TSC",
-                    "CC6.1",
-                    "Logical and physical access controls are implemented",
-                    "high",
+        "resources": [
+            {
+                "type": "windows.service",
+                "id": "soc2-service-wuauserv",
+                "service_name": "wuauserv",
+                "startup_type": "auto",
+                "state": "running",
+                "ensure": "present",
+                "controls": _controls(
+                    ("SOC2-TSC", "A1.2", "Availability commitments are monitored", "high"),
+                    ("SOC2-TSC", "CC7.2", "System components are monitored for anomalies", "high"),
                 ),
-                ("SOC2-TSC", "CC6.7", "Data transmission and disposal are protected", "medium"),
-            ),
-            "notepad++.notepad++": _controls(
-                ("SOC2-TSC", "CC7.1", "System operations are monitored", "medium"),
-                ("SOC2-TSC", "CC7.2", "System components are monitored for anomalies", "high"),
-            ),
-            "mozilla.firefox": _controls(
-                (
-                    "SOC2-TSC",
-                    "CC8.1",
-                    "Change management process is authorized and tested",
-                    "medium",
+            },
+            {
+                "type": "windows.defender.preference",
+                "id": "soc2-defender-realtime",
+                "setting_name": "DisableRealtimeMonitoring",
+                "value": False,
+                "ensure": "present",
+                "controls": _controls(
+                    ("SOC2-TSC", "CC6.1", "Logical access controls are implemented", "high"),
+                    ("SOC2-TSC", "CC7.1", "System operations are monitored", "medium"),
                 ),
-                ("SOC2-TSC", "A1.2", "Availability commitments are monitored", "medium"),
-            ),
-        },
+            },
+            {
+                "type": "windows.audit_policy",
+                "id": "soc2-audit-logon",
+                "subcategory": "Logon",
+                "setting": "success_and_failure",
+                "ensure": "present",
+                "controls": _controls(
+                    ("SOC2-TSC", "CC5.2", "Control monitoring and reassessment", "medium"),
+                    ("SOC2-TSC", "CC7.3", "Events are evaluated and acted on", "high"),
+                ),
+            },
+        ],
     },
 ]
 
 
 def _build_document(pack: dict[str, Any]) -> dict[str, Any]:
-    controls_by_resource = pack["resources"]
-    resources: list[dict[str, Any]] = []
+    raw_resources = list(pack["resources"])
     frameworks = sorted(
         {
             str(control.get("framework")).strip()
-            for controls in controls_by_resource.values()
-            for control in controls
+            for resource in raw_resources
+            for control in resource.get("controls", [])
             if isinstance(control, dict) and str(control.get("framework") or "").strip()
         }
     )
-    for template in BASE_RESOURCES:
-        controls = controls_by_resource.get(template.resource_id, [])
-        resources.append(
-            {
-                "type": "winget.package",
-                "id": template.resource_id,
-                "name": template.name,
-                "package_id": template.package_id,
-                "ensure": "present",
-                "allow_upgrade": True,
-                "controls": controls,
-            }
-        )
     return {
         "schema_version": "1",
         "baseline_pack": {"frameworks": frameworks},
-        "resources": resources,
+        "resources": raw_resources,
     }
 
 

@@ -39,7 +39,7 @@ def _create_session_token(
 ) -> tuple[str, str]:
     expires_epoch = int(time.time()) + settings.control_session_ttl_seconds
     payload: dict[str, int | str] = {"exp": expires_epoch}
-    for key in ("actor", "display_name", "email"):
+    for key in ("actor", "display_name", "email", "role", "org_id", "org_type"):
         value = (claims or {}).get(key, "").strip()
         if value:
             payload[key] = value
@@ -86,7 +86,7 @@ def _verify_session_token(
         if not isinstance(exp_value, int):
             return False, None, None
         expires_epoch = exp_value
-        for key in ("actor", "display_name", "email"):
+        for key in ("actor", "display_name", "email", "role", "org_id", "org_type"):
             value = payload.get(key)
             if isinstance(value, str) and value.strip():
                 claims[key] = value.strip()
@@ -220,16 +220,15 @@ def authenticated(request: Request, settings: Settings) -> tuple[bool, str | Non
 
 
 def session_claims(request: Request, settings: Settings) -> dict[str, str]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if token:
+        ok, _, claims = _verify_session_token(token, settings)
+        if ok and claims:
+            return claims
     key = request.headers.get("X-Control-Admin-Key")
     if key and key == settings.control_admin_key:
         return {"actor": "admin-key", "display_name": "Admin Key"}
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        return {}
-    ok, _, claims = _verify_session_token(token, settings)
-    if not ok:
-        return {}
-    return claims or {}
+    return {}
 
 
 def request_actor(request: Request, settings: Settings) -> str:

@@ -22,6 +22,11 @@ export function apiBaseUrl(): string {
   return chosen.replace(/\/$/, '')
 }
 
+export function defaultTenantId(): string {
+  const runtime = window.__BASELINER__?.DEFAULT_TENANT_ID?.trim()
+  const env = import.meta.env.VITE_DEFAULT_TENANT_ID?.trim()
+  return (runtime || env || '').trim()
+}
 
 export const STORAGE_KEYS = {
   apiBaseUrl: 'baseliner.apiBaseUrl',

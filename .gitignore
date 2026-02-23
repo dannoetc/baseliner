@@ -61,6 +61,9 @@ ENV/
 .pyright/
 .cache/
 pip-cache/
+.tools/
+.artifacts/
+.ci-venv/
 
 # ------------------------------------------------------------
 # Environment files (keep examples)
@@ -96,6 +99,7 @@ logs/
 *.sqlite3
 *.db
 alembic_test.db
+feed-data/
 
 # Postgres local volumes (if you ever bind-mount them)
 pgdata/

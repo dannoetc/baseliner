@@ -1,0 +1,604 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  Accordion,
+  Alert,
+  Badge,
+  Button,
+  Code,
+  Group,
+  Loader,
+  Paper,
+  PasswordInput,
+  ScrollArea,
+  SimpleGrid,
+  Stack,
+  Switch,
+  Table,
+  Tabs,
+  Text,
+  TextInput,
+  Title,
+} from "@mantine/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import * as adminApi from "../../lib/adminApi";
+
+function statusColor(status: string): string {
+  if (status === "connected") return "green";
+  if (status === "pending") return "yellow";
+  if (status === "error") return "red";
+  return "gray";
+}
+
+export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string | null }) {
+  const queryClient = useQueryClient();
+  const [activeProvider, setActiveProvider] = useState<string | null>(null);
+
+  const providersQ = useQuery({
+    queryKey: ["admin", "integrations", "providers"],
+    queryFn: adminApi.listIntegrationProviders,
+    staleTime: 60_000,
+    enabled: !!tenantId,
+  });
+
+  const connectionsQ = useQuery({
+    queryKey: ["admin", "integrations", "connections", tenantId],
+    queryFn: () => adminApi.listIntegrationConnections(tenantId!),
+    staleTime: 15_000,
+    enabled: !!tenantId,
+  });
+
+  const connectionsByProvider = useMemo(() => {
+    const map = new Map<string, adminApi.IntegrationConnectionSummary>();
+    for (const c of connectionsQ.data ?? []) map.set(c.provider, c);
+    return map;
+  }, [connectionsQ.data]);
+
+  useEffect(() => {
+    if (activeProvider) return;
+    const first = providersQ.data?.[0]?.provider ?? null;
+    if (first) setActiveProvider(first);
+  }, [activeProvider, providersQ.data]);
+
+  const [drafts, setDrafts] = useState<
+    Record<
+      string,
+      {
+        display_name?: string;
+        enabled?: boolean;
+        config: Record<string, string>;
+        secrets: Record<string, string>;
+      }
+    >
+  >({});
+
+  const saveM = useMutation({
+    mutationFn: async (provider: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      const d = drafts[provider] ?? { config: {}, secrets: {} };
+      const payload: {
+        display_name?: string | null;
+        enabled?: boolean;
+        config?: Record<string, unknown>;
+        secrets?: Record<string, string>;
+      } = {
+        display_name: d.display_name?.trim() || undefined,
+        enabled: d.enabled,
+        config: d.config,
+      };
+      const secrets = Object.fromEntries(
+        Object.entries(d.secrets ?? {}).filter(([, v]) => !!v.trim())
+      );
+      if (Object.keys(secrets).length > 0) payload.secrets = secrets;
+      return adminApi.upsertIntegrationConnection(tenantId, provider, payload);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "connections", tenantId] });
+    },
+  });
+
+  const validateM = useMutation({
+    mutationFn: async (provider: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      return adminApi.validateIntegrationConnection(tenantId, provider);
+    },
+  });
+
+  const syncM = useMutation({
+    mutationFn: async (provider: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      return adminApi.syncIntegrationConnection(tenantId, provider, "manual_admin_dashboard_sync");
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "connections", tenantId] });
+    },
+  });
+
+  const providerFilter = activeProvider ?? undefined;
+
+  const syncRunsQ = useQuery({
+    queryKey: ["admin", "integrations", "sync-runs", tenantId, providerFilter],
+    queryFn: () =>
+      adminApi.listIntegrationSyncRuns(tenantId!, {
+        provider: providerFilter,
+        limit: 20,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 10_000,
+  });
+
+  const assetsQ = useQuery({
+    queryKey: ["admin", "integrations", "assets", tenantId, providerFilter],
+    queryFn: () =>
+      adminApi.listIntegrationAssets(tenantId!, {
+        provider: providerFilter,
+        limit: 20,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 20_000,
+  });
+
+  const findingsQ = useQuery({
+    queryKey: ["admin", "integrations", "findings", tenantId, providerFilter],
+    queryFn: () =>
+      adminApi.listIntegrationFindings(tenantId!, {
+        provider: providerFilter,
+        limit: 20,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 20_000,
+  });
+
+  const mappingsQ = useQuery({
+    queryKey: ["admin", "integrations", "mappings", tenantId, providerFilter],
+    queryFn: () => adminApi.listIntegrationMappings(tenantId!, { provider: providerFilter }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 20_000,
+  });
+
+  const testM = useMutation({
+    mutationFn: async (provider: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      return adminApi.testIntegrationConnection(tenantId, provider);
+    },
+  });
+
+  if (!tenantId) {
+    return (
+      <Alert color="yellow" title="Tenant context required">
+        Select a tenant to configure integrations.
+      </Alert>
+    );
+  }
+
+  if (providersQ.isLoading || connectionsQ.isLoading) {
+    return <Text c="dimmed">Loading integrations…</Text>;
+  }
+
+  if (providersQ.isError) {
+    return (
+      <Alert color="red" title="Failed to load providers">
+        {adminApi.formatAdminError(providersQ.error)}
+      </Alert>
+    );
+  }
+
+  if (connectionsQ.isError) {
+    return (
+      <Alert color="red" title="Failed to load integration connections">
+        {adminApi.formatAdminError(connectionsQ.error)}
+      </Alert>
+    );
+  }
+
+  const providers = providersQ.data ?? [];
+
+  return (
+    <Stack gap="md">
+      <Paper withBorder p="md">
+        <Group justify="space-between" mb="xs">
+          <Title order={4}>Tenant integrations</Title>
+          <Text c="dimmed" size="sm">
+            Configure Microsoft 365, PSA/RMM, and vulnerability data sources for this tenant instance.
+          </Text>
+        </Group>
+      </Paper>
+
+      <Accordion
+        variant="contained"
+        radius="md"
+        value={activeProvider}
+        onChange={(value) => setActiveProvider(value)}
+      >
+        {providers.map((provider) => {
+          const connection = connectionsByProvider.get(provider.provider);
+          const draft = drafts[provider.provider] ?? {
+            display_name: connection?.display_name ?? "",
+            enabled: connection?.enabled ?? true,
+            config: Object.fromEntries(
+              Object.entries((connection?.config as Record<string, unknown>) ?? {}).map(([k, v]) => [k, String(v ?? "")])
+            ),
+            secrets: {},
+          };
+
+          const lastValidate =
+            validateM.variables === provider.provider && validateM.data ? validateM.data : null;
+          const lastTest = testM.variables === provider.provider && testM.data ? testM.data : null;
+
+          return (
+            <Accordion.Item key={provider.provider} value={provider.provider}>
+              <Accordion.Control>
+                <Group justify="space-between" wrap="wrap">
+                  <Group>
+                    <Text fw={600}>{provider.name}</Text>
+                    <Badge variant="light">{provider.category}</Badge>
+                  </Group>
+                  <Group gap="xs">
+                    <Badge color={statusColor(connection?.status ?? "disconnected")}>
+                      {(connection?.status ?? "disconnected").toUpperCase()}
+                    </Badge>
+                    <Text c="dimmed" size="xs">
+                      {connection?.last_sync_at
+                        ? `Last sync ${new Date(connection.last_sync_at).toLocaleString()}`
+                        : "Never synced"}
+                    </Text>
+                  </Group>
+                </Group>
+              </Accordion.Control>
+              <Accordion.Panel>
+                <Stack gap="sm">
+                  <Text size="sm" c="dimmed">
+                    {provider.description}
+                  </Text>
+
+                  <Group grow>
+                    <TextInput
+                      label="Display name"
+                      value={draft.display_name ?? ""}
+                      onChange={(e) => {
+                        const value = e.currentTarget.value;
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [provider.provider]: {
+                            ...draft,
+                            display_name: value,
+                          },
+                        }));
+                      }}
+                    />
+                    <Switch
+                      label="Enabled"
+                      checked={draft.enabled ?? true}
+                      onChange={(e) => {
+                        const checked = e.currentTarget.checked;
+                        setDrafts((prev) => ({
+                          ...prev,
+                          [provider.provider]: {
+                            ...draft,
+                            enabled: checked,
+                          },
+                        }));
+                      }}
+                    />
+                  </Group>
+
+                  {provider.fields.map((field) => {
+                    if (field.secret) {
+                      return (
+                        <PasswordInput
+                          key={field.key}
+                          label={`${field.label}${field.required ? " *" : ""}`}
+                          placeholder={field.placeholder ?? ""}
+                          value={draft.secrets[field.key] ?? ""}
+                          description={connection?.has_secrets ? "Leave blank to keep existing secret value." : undefined}
+                          onChange={(e) => {
+                            const value = e.currentTarget.value;
+                            setDrafts((prev) => ({
+                              ...prev,
+                              [provider.provider]: {
+                                ...draft,
+                                secrets: {
+                                  ...(draft.secrets ?? {}),
+                                  [field.key]: value,
+                                },
+                              },
+                            }));
+                          }}
+                        />
+                      );
+                    }
+                    return (
+                      <TextInput
+                        key={field.key}
+                        label={`${field.label}${field.required ? " *" : ""}`}
+                        placeholder={field.placeholder ?? ""}
+                        value={draft.config[field.key] ?? ""}
+                        onChange={(e) => {
+                          const value = e.currentTarget.value;
+                          setDrafts((prev) => ({
+                            ...prev,
+                            [provider.provider]: {
+                              ...draft,
+                              config: {
+                                ...(draft.config ?? {}),
+                                [field.key]: value,
+                              },
+                            },
+                          }));
+                        }}
+                      />
+                    );
+                  })}
+
+                  {connection?.last_sync_message ? (
+                    <Alert color={connection.last_sync_status === "ok" ? "green" : "yellow"} title="Last sync">
+                      {connection.last_sync_message}
+                    </Alert>
+                  ) : null}
+
+                  {lastValidate ? (
+                    <Alert color={lastValidate.ok ? "green" : "yellow"} title="Validation result">
+                      {lastValidate.message}
+                      {lastValidate.missing_fields.length > 0
+                        ? ` Missing: ${lastValidate.missing_fields.join(", ")}`
+                        : ""}
+                    </Alert>
+                  ) : null}
+                  {lastTest ? (
+                    <Alert color={lastTest.ok ? "green" : "yellow"} title="Connection test">
+                      {lastTest.message}
+                    </Alert>
+                  ) : null}
+
+                  <Group justify="flex-end">
+                    <Button
+                      variant="default"
+                      onClick={() => validateM.mutate(provider.provider)}
+                      loading={validateM.isPending && validateM.variables === provider.provider}
+                    >
+                      Validate
+                    </Button>
+                    <Button
+                      variant="default"
+                      onClick={() => testM.mutate(provider.provider)}
+                      loading={testM.isPending && testM.variables === provider.provider}
+                    >
+                      Test
+                    </Button>
+                    <Button
+                      variant="light"
+                      onClick={() => syncM.mutate(provider.provider)}
+                      loading={syncM.isPending && syncM.variables === provider.provider}
+                    >
+                      Sync now
+                    </Button>
+                    <Button
+                      onClick={() => saveM.mutate(provider.provider)}
+                      loading={saveM.isPending && saveM.variables === provider.provider}
+                    >
+                      Save
+                    </Button>
+                  </Group>
+                </Stack>
+              </Accordion.Panel>
+            </Accordion.Item>
+          );
+        })}
+      </Accordion>
+
+      {saveM.isError && (
+        <Alert color="red" title="Save failed">
+          {adminApi.formatAdminError(saveM.error)}
+        </Alert>
+      )}
+      {validateM.isError && (
+        <Alert color="red" title="Validation failed">
+          {adminApi.formatAdminError(validateM.error)}
+        </Alert>
+      )}
+      {testM.isError && (
+        <Alert color="red" title="Connection test failed">
+          {adminApi.formatAdminError(testM.error)}
+        </Alert>
+      )}
+      {syncM.isError && (
+        <Alert color="red" title="Sync failed">
+          {adminApi.formatAdminError(syncM.error)}
+        </Alert>
+      )}
+
+      <Paper withBorder p="md">
+        <Group justify="space-between" mb="xs">
+          <Title order={5}>Integration telemetry</Title>
+          <Group gap="xs">
+            <Badge variant="light">{activeProvider ?? "no provider selected"}</Badge>
+            {(syncRunsQ.isFetching || assetsQ.isFetching || findingsQ.isFetching || mappingsQ.isFetching) && (
+              <Loader size="xs" />
+            )}
+          </Group>
+        </Group>
+
+        {!activeProvider ? (
+          <Text c="dimmed" size="sm">
+            Select an integration provider above to inspect sync status, inventory, and findings.
+          </Text>
+        ) : (
+          <Tabs defaultValue="runs" keepMounted={false}>
+            <Tabs.List>
+              <Tabs.Tab value="runs">Sync runs</Tabs.Tab>
+              <Tabs.Tab value="assets">Assets</Tabs.Tab>
+              <Tabs.Tab value="findings">Findings</Tabs.Tab>
+              <Tabs.Tab value="mappings">Control mappings</Tabs.Tab>
+            </Tabs.List>
+
+            <Tabs.Panel value="runs" pt="sm">
+              <SimpleGrid cols={{ base: 1, md: 2 }} mb="sm">
+                <Paper withBorder p="xs">
+                  <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                    Total runs
+                  </Text>
+                  <Text fw={700}>{syncRunsQ.data?.total ?? 0}</Text>
+                </Paper>
+                <Paper withBorder p="xs">
+                  <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                    Last status
+                  </Text>
+                  <Text fw={700}>{syncRunsQ.data?.items[0]?.status ?? "none"}</Text>
+                </Paper>
+              </SimpleGrid>
+              <ScrollArea type="auto" h={240}>
+                <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Created</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Trigger</Table.Th>
+                      <Table.Th>Stats</Table.Th>
+                      <Table.Th>Error</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(syncRunsQ.data?.items ?? []).map((item) => (
+                      <Table.Tr key={item.id}>
+                        <Table.Td>{new Date(item.created_at).toLocaleString()}</Table.Td>
+                        <Table.Td>
+                          <Badge color={item.status === "completed" ? "green" : item.status === "failed" ? "red" : "yellow"}>
+                            {item.status}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>{item.trigger}</Table.Td>
+                        <Table.Td>
+                          <Code>{JSON.stringify(item.stats ?? {})}</Code>
+                        </Table.Td>
+                        <Table.Td>{item.error_summary ?? "—"}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                    {!(syncRunsQ.data?.items.length ?? 0) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={5}>
+                          <Text size="sm" c="dimmed">
+                            No sync runs recorded yet.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="assets" pt="sm">
+              <ScrollArea type="auto" h={280}>
+                <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Type</Table.Th>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Last seen</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(assetsQ.data?.items ?? []).map((item) => (
+                      <Table.Tr key={item.id}>
+                        <Table.Td>{item.asset_type}</Table.Td>
+                        <Table.Td>{item.display_name ?? item.external_id}</Table.Td>
+                        <Table.Td>{item.status ?? "unknown"}</Table.Td>
+                        <Table.Td>{new Date(item.last_seen_at).toLocaleString()}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                    {!(assetsQ.data?.items.length ?? 0) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={4}>
+                          <Text size="sm" c="dimmed">
+                            No assets discovered yet.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="findings" pt="sm">
+              <ScrollArea type="auto" h={280}>
+                <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Control</Table.Th>
+                      <Table.Th>Title</Table.Th>
+                      <Table.Th>Severity</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Asset</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(findingsQ.data?.items ?? []).map((item) => (
+                      <Table.Tr key={item.id}>
+                        <Table.Td>{item.control_id ?? "—"}</Table.Td>
+                        <Table.Td>{item.title}</Table.Td>
+                        <Table.Td>{item.severity}</Table.Td>
+                        <Table.Td>
+                          <Badge color={item.status === "open" ? "red" : "green"}>{item.status}</Badge>
+                        </Table.Td>
+                        <Table.Td>{item.asset_external_id ?? "—"}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                    {!(findingsQ.data?.items.length ?? 0) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={5}>
+                          <Text size="sm" c="dimmed">
+                            No findings generated yet.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="mappings" pt="sm">
+              <ScrollArea type="auto" h={280}>
+                <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Control</Table.Th>
+                      <Table.Th>Title</Table.Th>
+                      <Table.Th>Findings</Table.Th>
+                      <Table.Th>Open</Table.Th>
+                      <Table.Th>Sample assets</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(mappingsQ.data?.items ?? []).map((item) => (
+                      <Table.Tr key={`${item.provider}:${item.control_id}`}>
+                        <Table.Td>{item.control_id}</Table.Td>
+                        <Table.Td>{item.title}</Table.Td>
+                        <Table.Td>{item.finding_count}</Table.Td>
+                        <Table.Td>{item.open_count}</Table.Td>
+                        <Table.Td>{item.sample_assets.join(", ") || "—"}</Table.Td>
+                      </Table.Tr>
+                    ))}
+                    {!(mappingsQ.data?.items.length ?? 0) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={5}>
+                          <Text size="sm" c="dimmed">
+                            No control mappings available yet.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+          </Tabs>
+        )}
+      </Paper>
+    </Stack>
+  );
+}

@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from . import (
     devices,
+    integrations,
     misc,
     oidc,
     policies,
@@ -22,5 +23,6 @@ router.include_router(script_library.router)
 router.include_router(webhooks.router)
 router.include_router(runs.router)
 router.include_router(misc.router)
+router.include_router(integrations.router)
 
 __all__ = ["router"]

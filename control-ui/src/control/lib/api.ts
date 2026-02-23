@@ -227,6 +227,9 @@ export type UserAccount = {
   email: string
   role: 'Superadmin' | 'Operator' | 'Viewer'
   lastActive: string
+  authProvider?: string | null
+  orgId?: string | null
+  orgType?: string | null
 }
 
 export type SettingsInfo = {
@@ -235,6 +238,9 @@ export type SettingsInfo = {
   environment: string
   region: string
   controlPlaneVersion: string
+  oidcEnabled?: boolean | null
+  oidcIssuer?: string | null
+  oidcClientId?: string | null
 }
 
 export type InstanceComplianceScorecard = {
@@ -504,6 +510,95 @@ export type ControlAuthMe = {
   actor?: string | null
   displayName?: string | null
   email?: string | null
+  role?: string | null
+  orgId?: string | null
+  orgType?: string | null
+}
+
+export type SupportGrantStatus = 'pending' | 'approved' | 'revoked'
+
+export type SupportGrant = {
+  id: string
+  customerOrgId: string
+  instanceId: string
+  status: SupportGrantStatus
+  requestedBy: string
+  approvedBy?: string | null
+  capabilities: string[]
+  reason?: string | null
+  ticketRef?: string | null
+  startsAt: string
+  expiresAt: string
+  createdAt: string
+  updatedAt: string
+}
+
+export type IntegrationProvider = {
+  id: 'microsoft365' | 'defender' | 'syncro'
+  name: string
+  category: 'identity' | 'vulnerability' | 'psa' | 'rmm'
+  supportsOauth: boolean
+  capabilities: string[]
+  description?: string | null
+}
+
+export type IntegrationConnectionStatus =
+  | 'disconnected'
+  | 'connected'
+  | 'error'
+  | 'reauth_required'
+  | 'authorization_required'
+
+export type IntegrationConnection = {
+  id: string
+  instanceId: string
+  provider: IntegrationProvider['id']
+  displayName: string
+  status: IntegrationConnectionStatus
+  createdAt: string
+  updatedAt: string
+  lastSuccessAt?: string | null
+  lastError?: string | null
+  config: Record<string, unknown>
+  capabilities: string[]
+}
+
+export type ConnectIntegrationPayload = {
+  oauthTenantId?: string
+  oauthClientId?: string
+  oauthClientSecret?: string
+  oauthScopes?: string[]
+  apiBaseUrl?: string
+  apiToken?: string
+}
+
+export type ConnectIntegrationResult = {
+  connection: IntegrationConnection
+  status: IntegrationConnectionStatus
+  authorizationUrl?: string | null
+  message?: string | null
+}
+
+export type IntegrationConnectionHealth = {
+  connectionId: string
+  status: IntegrationConnectionStatus
+  lastSuccessAt?: string | null
+  lastError?: string | null
+  requiresReauth: boolean
+}
+
+export type IntegrationSyncRun = {
+  id: string
+  instanceId: string
+  connectionId: string
+  provider: IntegrationProvider['id']
+  syncType: 'assets' | 'vulns' | 'tickets'
+  trigger: 'manual' | 'scheduled' | 'webhook'
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'partial'
+  startedAt: string
+  finishedAt?: string | null
+  stats: Record<string, number>
+  errorSummary?: string | null
 }
 
 const CONTROL_API_BASE_URL =
@@ -548,6 +643,20 @@ export class ApiError extends Error {
   }
 }
 
+function parseApiErrorMessage(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = JSON.parse(trimmed) as { detail?: unknown; message?: unknown; error?: unknown }
+    if (typeof parsed.detail === 'string' && parsed.detail.trim()) return parsed.detail
+    if (typeof parsed.message === 'string' && parsed.message.trim()) return parsed.message
+    if (typeof parsed.error === 'string' && parsed.error.trim()) return parsed.error
+  } catch {
+    // Use raw text fallback.
+  }
+  return trimmed
+}
+
 async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
   if (CONTROL_API_KEY.length > 0) {
@@ -559,7 +668,7 @@ async function requestJson<T>(path: string, options?: RequestInit): Promise<T> {
     ...options,
   })
   if (!response.ok) {
-    const message = await response.text()
+    const message = parseApiErrorMessage(await response.text())
     throw new ApiError(response.status, message || `Request failed (${response.status})`)
   }
   return (await response.json()) as T
@@ -759,25 +868,14 @@ const mockAudit: AuditEntry[] = [
 
 const mockUsers: UserAccount[] = [
   {
-    id: 'user-001',
-    name: 'Avery Woods',
-    email: 'avery@baseliner.online',
-    role: 'Superadmin',
-    lastActive: '2025-02-08T15:18:00Z',
-  },
-  {
-    id: 'user-002',
-    name: 'Jordan Lee',
-    email: 'jordan@baseliner.online',
+    id: 'oidc-001',
+    name: 'OIDC Operator',
+    email: 'operator@local',
     role: 'Operator',
-    lastActive: '2025-02-08T13:02:00Z',
-  },
-  {
-    id: 'user-003',
-    name: 'Riley Chen',
-    email: 'riley@baseliner.online',
-    role: 'Viewer',
-    lastActive: '2025-02-08T09:44:00Z',
+    lastActive: new Date().toISOString(),
+    authProvider: 'oidc',
+    orgId: 'org-provider',
+    orgType: 'provider',
   },
 ]
 
@@ -787,6 +885,9 @@ const mockSettings: SettingsInfo = {
   environment: 'production',
   region: 'us-east-1',
   controlPlaneVersion: 'v1.0.0',
+  oidcEnabled: true,
+  oidcIssuer: 'https://keycloak.baseliner.online/realms/baseliner-control',
+  oidcClientId: 'control-ui',
 }
 
 const mockRolloutConfig: RolloutConfig = {
@@ -857,6 +958,35 @@ const mockPlacements: Record<string, InstancePlacement> = {
 
 const mockProvisioningJobs: ProvisioningJob[] = []
 const mockProvisioningJobSteps: Record<string, ProvisioningJobStep[]> = {}
+const mockSupportGrants: SupportGrant[] = []
+const mockIntegrationProviders: IntegrationProvider[] = [
+  {
+    id: 'microsoft365',
+    name: 'Microsoft 365',
+    category: 'identity',
+    supportsOauth: true,
+    capabilities: ['sso', 'defender_vulnerabilities'],
+    description: 'Microsoft identity and security telemetry integration.',
+  },
+  {
+    id: 'defender',
+    name: 'Microsoft Defender',
+    category: 'vulnerability',
+    supportsOauth: true,
+    capabilities: ['vulnerability_ingestion'],
+    description: 'Defender vulnerability finding ingestion.',
+  },
+  {
+    id: 'syncro',
+    name: 'Syncro',
+    category: 'psa',
+    supportsOauth: false,
+    capabilities: ['psa_ticketing', 'rmm_assets'],
+    description: 'Syncro PSA and RMM integration.',
+  },
+]
+const mockIntegrationConnections: IntegrationConnection[] = []
+const mockIntegrationSyncRuns: IntegrationSyncRun[] = []
 let mockProvisioningReaperStatus: ProvisioningReaperStatus = {
   enabled: true,
   runningTimeoutSeconds: 1800,
@@ -887,7 +1017,16 @@ export const controlApi = {
 
   async me(): Promise<ControlAuthMe> {
     if (!CONTROL_API_ENABLED) {
-      return { authenticated: true, expiresAt: null, actor: 'operator@local', displayName: 'Operator' }
+      return {
+        authenticated: true,
+        expiresAt: null,
+        actor: 'operator@local',
+        displayName: 'Operator',
+        email: 'operator@local',
+        role: 'provider_superadmin',
+        orgId: 'org-provider',
+        orgType: 'provider',
+      }
     }
     return requestJson('/auth/me')
   },
@@ -1283,6 +1422,262 @@ export const controlApi = {
       throw new ApiError(response.status, text || `HTTP ${response.status}`)
     }
     return response.blob()
+  },
+
+  async listSupportGrants(params: {
+    instanceId?: string
+    status?: SupportGrantStatus
+  } = {}): Promise<SupportGrant[]> {
+    if (!CONTROL_API_ENABLED) {
+      return mockSupportGrants.filter((item) => {
+        if (params.instanceId && item.instanceId !== params.instanceId) return false
+        if (params.status && item.status !== params.status) return false
+        return true
+      })
+    }
+    const qs = new URLSearchParams()
+    if (params.instanceId) qs.set('instanceId', params.instanceId)
+    if (params.status) qs.set('status', params.status)
+    return requestJson(`/support-grants${qs.size ? `?${qs.toString()}` : ''}`)
+  },
+
+  async createSupportGrant(payload: {
+    instanceId: string
+    capabilities: string[]
+    startsAt: string
+    expiresAt: string
+    reason?: string
+    ticketRef?: string
+  }): Promise<SupportGrant> {
+    if (!CONTROL_API_ENABLED) {
+      const now = new Date().toISOString()
+      const grant: SupportGrant = {
+        id: `gr-${Math.random().toString(36).slice(2, 10)}`,
+        customerOrgId: 'org-customer-local',
+        instanceId: payload.instanceId,
+        status: 'pending',
+        requestedBy: 'operator@local',
+        approvedBy: null,
+        capabilities: payload.capabilities,
+        reason: payload.reason ?? null,
+        ticketRef: payload.ticketRef ?? null,
+        startsAt: payload.startsAt,
+        expiresAt: payload.expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      }
+      mockSupportGrants.unshift(grant)
+      return grant
+    }
+    return requestJson('/support-grants', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async approveSupportGrant(grantId: string, reason?: string): Promise<SupportGrant> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockSupportGrants.find((item) => item.id === grantId)
+      if (!target) throw new ApiError(404, 'support grant not found')
+      target.status = 'approved'
+      target.approvedBy = 'operator@local'
+      target.updatedAt = new Date().toISOString()
+      if (reason) target.reason = reason
+      return target
+    }
+    return requestJson(`/support-grants/${grantId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? undefined }),
+    })
+  },
+
+  async revokeSupportGrant(grantId: string, reason?: string): Promise<SupportGrant> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockSupportGrants.find((item) => item.id === grantId)
+      if (!target) throw new ApiError(404, 'support grant not found')
+      target.status = 'revoked'
+      target.approvedBy = 'operator@local'
+      target.updatedAt = new Date().toISOString()
+      if (reason) target.reason = reason
+      return target
+    }
+    return requestJson(`/support-grants/${grantId}/revoke`, {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason ?? undefined }),
+    })
+  },
+
+  async getIntegrationProviders(): Promise<IntegrationProvider[]> {
+    if (!CONTROL_API_ENABLED) return mockIntegrationProviders
+    return requestJson('/integrations/providers')
+  },
+
+  async getIntegrationConnections(instanceId?: string): Promise<IntegrationConnection[]> {
+    if (!CONTROL_API_ENABLED) {
+      if (!instanceId) return mockIntegrationConnections
+      return mockIntegrationConnections.filter((item) => item.instanceId === instanceId)
+    }
+    const qs = new URLSearchParams()
+    if (instanceId) qs.set('instanceId', instanceId)
+    return requestJson(`/integrations/connections${qs.size ? `?${qs.toString()}` : ''}`)
+  },
+
+  async createIntegrationConnection(payload: {
+    instanceId: string
+    provider: IntegrationProvider['id']
+    displayName: string
+    config?: Record<string, unknown>
+  }): Promise<IntegrationConnection> {
+    if (!CONTROL_API_ENABLED) {
+      const row: IntegrationConnection = {
+        id: `conn-${Math.random().toString(16).slice(2, 10)}`,
+        instanceId: payload.instanceId,
+        provider: payload.provider,
+        displayName: payload.displayName,
+        status: 'disconnected',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        lastSuccessAt: null,
+        lastError: null,
+        config: payload.config ?? {},
+        capabilities: mockIntegrationProviders.find((item) => item.id === payload.provider)?.capabilities ?? [],
+      }
+      mockIntegrationConnections.unshift(row)
+      return row
+    }
+    return requestJson('/integrations/connections', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async connectIntegrationConnection(
+    connectionId: string,
+    payload: ConnectIntegrationPayload
+  ): Promise<ConnectIntegrationResult> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockIntegrationConnections.find((item) => item.id === connectionId)
+      if (!target) throw new ApiError(404, 'connection not found')
+      const requiresOauth = target.provider === 'microsoft365' || target.provider === 'defender'
+      target.status = requiresOauth ? 'authorization_required' : 'connected'
+      target.updatedAt = new Date().toISOString()
+      const result: ConnectIntegrationResult = {
+        connection: target,
+        status: target.status,
+        authorizationUrl: requiresOauth ? 'https://login.microsoftonline.com' : null,
+        message: requiresOauth ? 'authorization required' : 'connected',
+      }
+      return result
+    }
+    return requestJson(`/integrations/connections/${connectionId}/connect`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async disconnectIntegrationConnection(connectionId: string): Promise<IntegrationConnection> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockIntegrationConnections.find((item) => item.id === connectionId)
+      if (!target) throw new ApiError(404, 'connection not found')
+      target.status = 'disconnected'
+      target.updatedAt = new Date().toISOString()
+      return target
+    }
+    return requestJson(`/integrations/connections/${connectionId}/disconnect`, { method: 'POST' })
+  },
+
+  async getIntegrationConnectionHealth(connectionId: string): Promise<IntegrationConnectionHealth> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockIntegrationConnections.find((item) => item.id === connectionId)
+      if (!target) throw new ApiError(404, 'connection not found')
+      return {
+        connectionId,
+        status: target.status,
+        lastSuccessAt: target.lastSuccessAt,
+        lastError: target.lastError,
+        requiresReauth: target.status === 'reauth_required',
+      }
+    }
+    return requestJson(`/integrations/connections/${connectionId}/health`)
+  },
+
+  async triggerIntegrationSync(payload: {
+    connectionId: string
+    syncType: 'assets' | 'vulns' | 'tickets'
+    trigger?: 'manual' | 'scheduled' | 'webhook'
+  }): Promise<IntegrationSyncRun> {
+    if (!CONTROL_API_ENABLED) {
+      const target = mockIntegrationConnections.find((item) => item.id === payload.connectionId)
+      if (!target) throw new ApiError(404, 'connection not found')
+      const run: IntegrationSyncRun = {
+        id: `sync-${Math.random().toString(16).slice(2, 10)}`,
+        instanceId: target.instanceId,
+        connectionId: target.id,
+        provider: target.provider,
+        syncType: payload.syncType,
+        trigger: payload.trigger ?? 'manual',
+        status: 'succeeded',
+        startedAt: new Date().toISOString(),
+        finishedAt: new Date().toISOString(),
+        stats: { fetched: 1, upserted: 1, skipped: 0, errors: 0 },
+      }
+      target.lastSuccessAt = run.finishedAt
+      target.status = 'connected'
+      mockIntegrationSyncRuns.unshift(run)
+      return run
+    }
+    return requestJson(`/integrations/connections/${payload.connectionId}/sync`, {
+      method: 'POST',
+      body: JSON.stringify({ syncType: payload.syncType, trigger: payload.trigger ?? 'manual' }),
+    })
+  },
+
+  async getIntegrationSyncRuns(params: {
+    instanceId?: string
+    connectionId?: string
+    limit?: number
+  } = {}): Promise<IntegrationSyncRun[]> {
+    if (!CONTROL_API_ENABLED) {
+      return mockIntegrationSyncRuns.filter((item) => {
+        if (params.instanceId && item.instanceId !== params.instanceId) return false
+        if (params.connectionId && item.connectionId !== params.connectionId) return false
+        return true
+      })
+    }
+    const qs = new URLSearchParams()
+    if (params.instanceId) qs.set('instanceId', params.instanceId)
+    if (params.connectionId) qs.set('connectionId', params.connectionId)
+    if (typeof params.limit === 'number') qs.set('limit', String(params.limit))
+    return requestJson(`/integrations/sync-runs${qs.size ? `?${qs.toString()}` : ''}`)
+  },
+
+  async createSyncroTicket(payload: {
+    instanceId: string
+    title: string
+    description: string
+    severity?: 'low' | 'medium' | 'high' | 'critical'
+    findingId?: string
+    deviceName?: string
+  }): Promise<{ provider: string; ticketId: string; ticketUrl?: string; status: string }> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        provider: 'syncro',
+        ticketId: `SYNC-${Math.random().toString(16).slice(2, 8).toUpperCase()}`,
+        ticketUrl: '',
+        status: 'created',
+      }
+    }
+    return requestJson('/integrations/syncro/tickets', {
+      method: 'POST',
+      body: JSON.stringify({
+        instanceId: payload.instanceId,
+        title: payload.title,
+        description: payload.description,
+        severity: payload.severity ?? 'medium',
+        findingId: payload.findingId,
+        deviceName: payload.deviceName,
+      }),
+    })
   },
 
   async enableInstanceKeycloak(

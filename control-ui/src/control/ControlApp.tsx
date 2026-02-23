@@ -16,6 +16,7 @@ import SettingsPage from './pages/SettingsPage'
 import NodesPage from './pages/NodesPage'
 import DatabasePage from './pages/DatabasePage'
 import ReportsPage from './pages/ReportsPage'
+import IntegrationsPage from './pages/IntegrationsPage'
 import LoginPage from './pages/LoginPage'
 import { ApiError, controlApi } from './lib/api'
 
@@ -73,6 +74,7 @@ export default function ControlApp() {
         <Route path="nodes" element={<NodesPage />} />
         <Route path="database" element={<DatabasePage />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="integrations" element={<IntegrationsPage />} />
         <Route path="settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

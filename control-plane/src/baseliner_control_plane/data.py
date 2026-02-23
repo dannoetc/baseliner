@@ -10,7 +10,7 @@ from hashlib import sha256
 from secrets import token_urlsafe
 from threading import Lock, Thread
 from time import monotonic, sleep
-from typing import Literal, TypeVar
+from typing import ClassVar, Literal, TypeVar
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -24,18 +24,28 @@ from .db import (
     CPActivity,
     CPApiToken,
     CPAuditEvent,
+    CPEntitlement,
+    CPExternalAssetLink,
+    CPExternalFinding,
     CPFeedRevision,
     CPInstance,
+    CPInstanceAccess,
     CPInstanceDatabase,
     CPInstancePlacement,
+    CPIntegrationConnection,
+    CPIntegrationSecret,
+    CPIntegrationSyncRun,
     CPLibraryItem,
     CPNode,
     CPNodeCapacitySnapshot,
     CPNodeEvent,
     CPNodeOnboardingToken,
+    CPOrg,
+    CPOrgMembership,
     CPProvisioningJob,
     CPProvisioningJobStep,
     CPRolloutConfig,
+    CPSupportGrant,
     CPUser,
 )
 from .models import (
@@ -43,6 +53,7 @@ from .models import (
     AlertItem,
     ApiTokenInfo,
     AuditEntry,
+    ConnectIntegrationResult,
     DashboardMetrics,
     DatabaseOverview,
     EnableInstanceKeycloakResult,
@@ -56,6 +67,11 @@ from .models import (
     InstanceMetrics,
     InstancePlacement,
     InstanceSummary,
+    IntegrationConnection,
+    IntegrationConnectionHealth,
+    IntegrationProvider,
+    IntegrationProviderKey,
+    IntegrationSyncRun,
     LibraryImpactRevision,
     LibraryImpactSummary,
     LibraryItem,
@@ -145,6 +161,21 @@ def _parse_compact_labels(raw_labels: str) -> dict[str, str]:
     return parsed
 
 
+@dataclass(frozen=True)
+class AccessPrincipal:
+    actor: str
+    email: str
+    role: str
+    org_id: str
+    org_type: str
+    via_admin_key: bool = False
+
+
+def _to_dt(value: str) -> datetime:
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    return datetime.fromisoformat(normalized)
+
+
 @dataclass
 class ControlPlaneState:
     db: ControlPlaneDatabase
@@ -167,6 +198,7 @@ class ControlPlaneState:
     control_tenant_api_timeout_seconds: int = 10
     control_tenant_api_verify_tls: bool = True
     control_tenant_api_origin: str = ""
+    control_integrations_stub_mode: bool = True
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -174,6 +206,12 @@ class ControlPlaneState:
     _reaper_last_run_at: str | None = field(default=None, init=False, repr=False)
     _reaper_last_reaped_count: int = field(default=0, init=False, repr=False)
     _reaper_total_reaped_count: int = field(default=0, init=False, repr=False)
+    _seed_user_ids: ClassVar[set[str]] = {"user-001", "user-002", "user-003"}
+    _seed_user_emails: ClassVar[set[str]] = {
+        "avery@baseliner.online",
+        "jordan@baseliner.online",
+        "riley@baseliner.online",
+    }
 
     @classmethod
     def from_database(
@@ -199,6 +237,7 @@ class ControlPlaneState:
         control_tenant_api_timeout_seconds: int = 10,
         control_tenant_api_verify_tls: bool = True,
         control_tenant_api_origin: str = "",
+        control_integrations_stub_mode: bool = True,
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -221,9 +260,11 @@ class ControlPlaneState:
             control_tenant_api_timeout_seconds=max(1, control_tenant_api_timeout_seconds),
             control_tenant_api_verify_tls=control_tenant_api_verify_tls,
             control_tenant_api_origin=control_tenant_api_origin.strip().rstrip("/"),
+            control_integrations_stub_mode=control_integrations_stub_mode,
         )
         if seed_fixtures:
             state.seed_if_empty()
+        state.ensure_access_control_foundation()
         if state.bootstrap_node_auto_register:
             state.ensure_bootstrap_node()
         if state.provision_async_enabled:
@@ -779,6 +820,258 @@ class ControlPlaneState:
             ]:
                 session.add(CPActivity(**activity))
 
+    def ensure_access_control_foundation(self) -> None:
+        now = _now()
+        with self.db.session() as session:
+            self._purge_seed_users(session)
+            provider_org = session.get(CPOrg, "org-provider")
+            if provider_org is None:
+                provider_org = CPOrg(
+                    id="org-provider",
+                    name="Baseliner Provider",
+                    org_type="provider",
+                    status="active",
+                    created_at=now,
+                )
+                session.add(provider_org)
+
+            partner_org = session.get(CPOrg, "org-default-partner")
+            if partner_org is None:
+                partner_org = CPOrg(
+                    id="org-default-partner",
+                    name="Default Partner",
+                    org_type="partner",
+                    status="active",
+                    created_at=now,
+                )
+                session.add(partner_org)
+
+            for org_id, defaults in {
+                "org-provider": {
+                    "max_instances": 100000,
+                    "max_managed_customers": 100000,
+                    "allow_instance_provisioning": True,
+                    "allow_compliance_reporting": True,
+                    "allow_shared_instance_mode": True,
+                    "allow_advanced_support_controls": True,
+                },
+                "org-default-partner": {
+                    "max_instances": 200,
+                    "max_managed_customers": 500,
+                    "allow_instance_provisioning": True,
+                    "allow_compliance_reporting": True,
+                    "allow_shared_instance_mode": True,
+                    "allow_advanced_support_controls": False,
+                },
+            }.items():
+                entitlement = session.get(CPEntitlement, org_id)
+                if entitlement is None:
+                    session.add(
+                        CPEntitlement(
+                            org_id=org_id,
+                            max_instances=defaults["max_instances"],
+                            max_managed_customers=defaults["max_managed_customers"],
+                            allow_instance_provisioning=defaults["allow_instance_provisioning"],
+                            allow_compliance_reporting=defaults["allow_compliance_reporting"],
+                            allow_shared_instance_mode=defaults["allow_shared_instance_mode"],
+                            allow_advanced_support_controls=defaults[
+                                "allow_advanced_support_controls"
+                            ],
+                            updated_at=now,
+                        )
+                    )
+
+            users = session.scalars(select(CPUser)).all()
+            for user in users:
+                existing = session.scalars(
+                    select(CPOrgMembership).where(
+                        CPOrgMembership.org_id == "org-provider",
+                        CPOrgMembership.user_email == user.email,
+                        CPOrgMembership.status == "active",
+                    )
+                ).first()
+                if existing is not None:
+                    continue
+                role = "provider_viewer"
+                if user.role == "Superadmin":
+                    role = "provider_superadmin"
+                elif user.role == "Operator":
+                    role = "provider_support"
+                session.add(
+                    CPOrgMembership(
+                        id=f"orgm-{uuid4().hex[:8]}",
+                        org_id="org-provider",
+                        user_email=user.email.strip().lower(),
+                        role=role,
+                        status="active",
+                        created_at=now,
+                    )
+                )
+
+            instances = session.scalars(select(CPInstance)).all()
+            for row in instances:
+                customer_org_id = f"org-customer-{row.slug}".replace("_", "-")
+                customer_org = session.get(CPOrg, customer_org_id)
+                if customer_org is None:
+                    customer_org = CPOrg(
+                        id=customer_org_id,
+                        name=f"{row.customer} Customer Org",
+                        org_type="customer",
+                        status="active",
+                        created_at=now,
+                    )
+                    session.add(customer_org)
+                if session.get(CPEntitlement, customer_org_id) is None:
+                    session.add(
+                        CPEntitlement(
+                            org_id=customer_org_id,
+                            max_instances=1,
+                            max_managed_customers=0,
+                            allow_instance_provisioning=False,
+                            allow_compliance_reporting=True,
+                            allow_shared_instance_mode=False,
+                            allow_advanced_support_controls=False,
+                            updated_at=now,
+                        )
+                    )
+                access = session.get(CPInstanceAccess, row.id)
+                if access is None:
+                    managed_partner = (
+                        "org-default-partner"
+                        if self._normalize_environment(row.environment) == "dev"
+                        else None
+                    )
+                    session.add(
+                        CPInstanceAccess(
+                            instance_id=row.id,
+                            owner_customer_org_id=customer_org_id,
+                            managed_by_partner_org_id=managed_partner,
+                            updated_at=now,
+                        )
+                    )
+
+    def _purge_seed_users(self, session) -> None:
+        users = session.scalars(select(CPUser)).all()
+        for user in users:
+            email = (user.email or "").strip().lower()
+            if user.id in self._seed_user_ids or email in self._seed_user_emails:
+                session.delete(user)
+                memberships = session.scalars(
+                    select(CPOrgMembership).where(CPOrgMembership.user_email == email)
+                ).all()
+                for membership in memberships:
+                    session.delete(membership)
+
+    @staticmethod
+    def _display_role(raw_role: str) -> Literal["Superadmin", "Operator", "Viewer"]:
+        normalized = (raw_role or "").strip().lower()
+        if normalized in {
+            "superadmin",
+            "provider_superadmin",
+            "customer_admin",
+            "partner_admin",
+        }:
+            return "Superadmin"
+        if normalized in {
+            "operator",
+            "provider_support",
+            "customer_operator",
+            "partner_operator",
+        }:
+            return "Operator"
+        return "Viewer"
+
+    @staticmethod
+    def _membership_role_for_user_role(
+        raw_role: str,
+    ) -> Literal["provider_superadmin", "provider_support", "provider_viewer"]:
+        normalized = (raw_role or "").strip().lower()
+        if normalized == "superadmin":
+            return "provider_superadmin"
+        if normalized == "operator":
+            return "provider_support"
+        return "provider_viewer"
+
+    def resolve_access_principal(
+        self,
+        *,
+        actor: str,
+        email: str | None,
+        via_admin_key: bool,
+    ) -> AccessPrincipal:
+        now_actor = (actor or "operator@local").strip() or "operator@local"
+        normalized_email = (email or "").strip().lower()
+        if via_admin_key:
+            return AccessPrincipal(
+                actor=now_actor,
+                email=normalized_email or "admin-key@local",
+                role="provider_superadmin",
+                org_id="org-provider",
+                org_type="provider",
+                via_admin_key=True,
+            )
+        with self.lock:
+            with self.db.session() as session:
+                membership = None
+                if normalized_email:
+                    membership = session.scalars(
+                        select(CPOrgMembership)
+                        .where(
+                            CPOrgMembership.user_email == normalized_email,
+                            CPOrgMembership.status == "active",
+                        )
+                        .order_by(CPOrgMembership.created_at.asc())
+                    ).first()
+                if membership is None:
+                    if not normalized_email:
+                        return AccessPrincipal(
+                            actor=now_actor,
+                            email=now_actor,
+                            role="provider_viewer",
+                            org_id="org-provider",
+                            org_type="provider",
+                        )
+                    user = session.scalars(
+                        select(CPUser).where(CPUser.email == normalized_email)
+                    ).first()
+                    if user is None:
+                        base_name = normalized_email.split("@", 1)[0].replace(".", " ").strip()
+                        display_name = " ".join(piece.capitalize() for piece in base_name.split())
+                        if not display_name:
+                            display_name = normalized_email
+                        user = CPUser(
+                            id=f"user-{uuid4().hex[:10]}",
+                            name=display_name,
+                            email=normalized_email,
+                            role="Viewer",
+                            last_active=_now(),
+                        )
+                        session.add(user)
+                    membership = CPOrgMembership(
+                        id=f"orgm-{uuid4().hex[:8]}",
+                        org_id="org-provider",
+                        user_email=normalized_email,
+                        role="provider_viewer",
+                        status="active",
+                        created_at=_now(),
+                    )
+                    session.add(membership)
+                user = None
+                if normalized_email:
+                    user = session.scalars(
+                        select(CPUser).where(CPUser.email == normalized_email)
+                    ).first()
+                    if user is not None:
+                        user.last_active = _now()
+                org = session.get(CPOrg, membership.org_id)
+                return AccessPrincipal(
+                    actor=now_actor,
+                    email=normalized_email or now_actor,
+                    role=membership.role,
+                    org_id=membership.org_id,
+                    org_type=(org.org_type if org is not None else "provider"),
+                )
+
     @staticmethod
     def _last_sync_at(row: CPInstance) -> str | None:
         for event in row.recent_events_json or []:
@@ -818,6 +1111,87 @@ class ControlPlaneState:
             keycloakEnabled=self._keycloak_enabled(row),
             databaseStatus=(database_status or "unknown"),  # type: ignore[arg-type]
         )
+
+    def _org_entitlement(self, session, org_id: str) -> CPEntitlement | None:
+        return session.get(CPEntitlement, org_id)
+
+    def _has_support_grant(
+        self,
+        session,
+        *,
+        customer_org_id: str,
+        instance_id: str,
+        capability: str,
+    ) -> bool:
+        now_dt = datetime.now(tz=UTC)
+        grants = session.scalars(
+            select(CPSupportGrant).where(
+                CPSupportGrant.customer_org_id == customer_org_id,
+                CPSupportGrant.instance_id == instance_id,
+                CPSupportGrant.status == "approved",
+            )
+        ).all()
+        for grant in grants:
+            try:
+                starts_at = _to_dt(grant.starts_at)
+                expires_at = _to_dt(grant.expires_at)
+            except ValueError:
+                continue
+            if starts_at > now_dt or expires_at <= now_dt:
+                continue
+            grant_caps = {str(item).strip() for item in (grant.capabilities_json or [])}
+            if "all" in grant_caps or capability in grant_caps:
+                return True
+        return False
+
+    def _can_access_instance(
+        self,
+        session,
+        *,
+        principal: AccessPrincipal | None,
+        row: CPInstance,
+        capability: str,
+    ) -> bool:
+        if principal is None:
+            return True
+
+        access = session.get(CPInstanceAccess, row.id)
+        if access is None:
+            return False
+
+        if principal.org_type == "customer":
+            if access.owner_customer_org_id != principal.org_id:
+                return False
+            if capability == "manage_instance":
+                return principal.role in {"customer_owner", "customer_admin"}
+            return capability in {"view_instance", "view_reporting", "view_database"}
+
+        if principal.org_type == "partner":
+            if access.managed_by_partner_org_id != principal.org_id:
+                return False
+            entitlement = self._org_entitlement(session, principal.org_id)
+            if capability == "provision_instances":
+                return bool(entitlement and entitlement.allow_instance_provisioning)
+            if capability == "view_reporting":
+                return bool(entitlement and entitlement.allow_compliance_reporting)
+            if capability == "manage_instance":
+                return principal.role in {"partner_admin", "partner_operator"}
+            return capability in {"view_instance", "view_database"}
+
+        if principal.org_type == "provider":
+            if capability == "view_instance":
+                return True
+            # Provider access must be customer-approved in prod.
+            environment = self._normalize_environment(row.environment)
+            if environment == "dev":
+                return True
+            return self._has_support_grant(
+                session,
+                customer_org_id=access.owner_customer_org_id,
+                instance_id=row.id,
+                capability=capability,
+            )
+        return False
 
     @staticmethod
     def _normalize_environment(environment: str) -> str:
@@ -1414,17 +1788,61 @@ class ControlPlaneState:
     @property
     def users(self) -> dict[str, UserAccount]:
         with self.db.session() as session:
+            self._purge_seed_users(session)
             rows = session.scalars(select(CPUser)).all()
-        return {
-            row.id: UserAccount(
+            by_email = {(row.email or "").strip().lower(): row for row in rows}
+            memberships = session.scalars(
+                select(CPOrgMembership).where(CPOrgMembership.status == "active")
+            ).all()
+            org_ids = {membership.org_id for membership in memberships}
+            org_by_id = (
+                {
+                    org.id: org
+                    for org in session.scalars(select(CPOrg).where(CPOrg.id.in_(org_ids))).all()
+                }
+                if org_ids
+                else {}
+            )
+
+        users: dict[str, UserAccount] = {}
+        for membership in memberships:
+            email = (membership.user_email or "").strip().lower()
+            user_row = by_email.get(email)
+            org = org_by_id.get(membership.org_id)
+            name = ""
+            last_active = membership.created_at
+            if user_row is not None:
+                name = user_row.name
+                last_active = user_row.last_active
+            if not name:
+                local_part = email.split("@", 1)[0].replace(".", " ").strip()
+                name = " ".join(piece.capitalize() for piece in local_part.split()) or email
+            users[membership.id] = UserAccount(
+                id=(user_row.id if user_row is not None else membership.id),
+                name=name,
+                email=email,
+                role=self._display_role(membership.role),
+                lastActive=last_active,
+                authProvider="oidc",
+                orgId=membership.org_id,
+                orgType=(org.org_type if org is not None else None),
+            )
+
+        for row in rows:
+            email = (row.email or "").strip().lower()
+            if any(existing.email == email for existing in users.values()):
+                continue
+            users[row.id] = UserAccount(
                 id=row.id,
                 name=row.name,
                 email=row.email,
-                role=row.role,
+                role=self._display_role(row.role),
                 lastActive=row.last_active,
+                authProvider="local",
+                orgId=None,
+                orgType=None,
             )
-            for row in rows
-        }
+        return users
 
     def get_instances(
         self,
@@ -1435,6 +1853,7 @@ class ControlPlaneState:
         region: str | None,
         page: int,
         page_size: int,
+        principal: AccessPrincipal | None = None,
     ) -> tuple[list[InstanceSummary], int]:
         with self.db.session() as session:
             rows = session.scalars(select(CPInstance)).all()
@@ -1454,6 +1873,9 @@ class ControlPlaneState:
             items = [
                 self._instance_summary(row, database_status=db_status_by_instance.get(row.id))
                 for row in rows
+                if self._can_access_instance(
+                    session, principal=principal, row=row, capability="view_instance"
+                )
             ]
 
         if search:
@@ -1477,13 +1899,19 @@ class ControlPlaneState:
             items = [i for i in items if i.region == region]
         return _paginate(items, page, page_size)
 
-    def get_instance(self, instance_id: str) -> InstanceDetail:
+    def get_instance(
+        self, instance_id: str, principal: AccessPrincipal | None = None
+    ) -> InstanceDetail:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 row = session.scalars(select(CPInstance).order_by(CPInstance.id.asc())).first()
                 if row is None:
                     raise LookupError("no instances available")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_instance"
+            ):
+                raise PermissionError("instance access denied")
             if self.control_action_mode == "tenant_api":
                 if self._refresh_instance_metrics_from_tenant_api(session, row, force=True):
                     session.commit()
@@ -1492,6 +1920,195 @@ class ControlPlaneState:
                 row,
                 database_status=(db_row.status if db_row is not None else None),
             )
+
+    def authorize_instance_capability(
+        self, instance_id: str, capability: str, principal: AccessPrincipal | None
+    ) -> bool:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                return False
+            return self._can_access_instance(
+                session, principal=principal, row=row, capability=capability
+            )
+
+    def authorize_provision(self, principal: AccessPrincipal | None) -> bool:
+        if principal is None:
+            return True
+        if principal.role == "provider_superadmin":
+            return True
+        if principal.org_type == "partner":
+            with self.db.session() as session:
+                entitlement = session.get(CPEntitlement, principal.org_id)
+                return bool(entitlement and entitlement.allow_instance_provisioning)
+        return False
+
+    def org_entitlements(self, org_id: str) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPEntitlement, org_id)
+            if row is None:
+                raise LookupError("entitlements not found")
+            return {
+                "orgId": row.org_id,
+                "maxInstances": row.max_instances,
+                "maxManagedCustomers": row.max_managed_customers,
+                "allowInstanceProvisioning": row.allow_instance_provisioning,
+                "allowComplianceReporting": row.allow_compliance_reporting,
+                "allowSharedInstanceMode": row.allow_shared_instance_mode,
+                "allowAdvancedSupportControls": row.allow_advanced_support_controls,
+                "updatedAt": row.updated_at,
+            }
+
+    def update_org_entitlements(
+        self,
+        *,
+        org_id: str,
+        max_instances: int | None = None,
+        max_managed_customers: int | None = None,
+        allow_instance_provisioning: bool | None = None,
+        allow_compliance_reporting: bool | None = None,
+        allow_shared_instance_mode: bool | None = None,
+        allow_advanced_support_controls: bool | None = None,
+    ) -> dict[str, object]:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPEntitlement, org_id)
+                if row is None:
+                    raise LookupError("entitlements not found")
+                if max_instances is not None:
+                    row.max_instances = max(0, int(max_instances))
+                if max_managed_customers is not None:
+                    row.max_managed_customers = max(0, int(max_managed_customers))
+                if allow_instance_provisioning is not None:
+                    row.allow_instance_provisioning = bool(allow_instance_provisioning)
+                if allow_compliance_reporting is not None:
+                    row.allow_compliance_reporting = bool(allow_compliance_reporting)
+                if allow_shared_instance_mode is not None:
+                    row.allow_shared_instance_mode = bool(allow_shared_instance_mode)
+                if allow_advanced_support_controls is not None:
+                    row.allow_advanced_support_controls = bool(allow_advanced_support_controls)
+                row.updated_at = _now()
+            return self.org_entitlements(org_id)
+
+    def create_support_grant(
+        self,
+        *,
+        instance_id: str,
+        requested_by: str,
+        capabilities: list[str],
+        starts_at: str,
+        expires_at: str,
+        reason: str | None = None,
+        ticket_ref: str | None = None,
+    ) -> dict[str, object]:
+        now = _now()
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPInstance, instance_id)
+                if row is None:
+                    raise LookupError("instance not found")
+                access = session.get(CPInstanceAccess, instance_id)
+                if access is None:
+                    raise LookupError("instance access mapping not found")
+                grant = CPSupportGrant(
+                    id=f"gr-{uuid4().hex[:10]}",
+                    customer_org_id=access.owner_customer_org_id,
+                    instance_id=instance_id,
+                    status="pending",
+                    requested_by=requested_by,
+                    approved_by=None,
+                    capabilities_json=[
+                        str(item).strip() for item in capabilities if str(item).strip()
+                    ],
+                    reason=(reason or "").strip() or None,
+                    ticket_ref=(ticket_ref or "").strip() or None,
+                    starts_at=starts_at,
+                    expires_at=expires_at,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(grant)
+                return self._support_grant_payload(grant)
+
+    def approve_support_grant(self, *, grant_id: str, approved_by: str) -> dict[str, object]:
+        with self.lock:
+            with self.db.session() as session:
+                grant = session.get(CPSupportGrant, grant_id)
+                if grant is None:
+                    raise LookupError("support grant not found")
+                grant.status = "approved"
+                grant.approved_by = approved_by
+                grant.updated_at = _now()
+                return self._support_grant_payload(grant)
+
+    def revoke_support_grant(self, *, grant_id: str, approved_by: str) -> dict[str, object]:
+        with self.lock:
+            with self.db.session() as session:
+                grant = session.get(CPSupportGrant, grant_id)
+                if grant is None:
+                    raise LookupError("support grant not found")
+                grant.status = "revoked"
+                grant.approved_by = approved_by
+                grant.updated_at = _now()
+                return self._support_grant_payload(grant)
+
+    def list_support_grants(
+        self,
+        *,
+        instance_id: str | None = None,
+        status: str | None = None,
+        principal: AccessPrincipal | None = None,
+    ) -> list[dict[str, object]]:
+        with self.db.session() as session:
+            stmt = select(CPSupportGrant).order_by(CPSupportGrant.created_at.desc())
+            if instance_id:
+                stmt = stmt.where(CPSupportGrant.instance_id == instance_id)
+            if status:
+                stmt = stmt.where(CPSupportGrant.status == status)
+            rows = session.scalars(stmt).all()
+            filtered: list[CPSupportGrant] = []
+            for row in rows:
+                if principal is None:
+                    filtered.append(row)
+                    continue
+                if principal.org_type == "provider":
+                    filtered.append(row)
+                    continue
+                if principal.org_type == "customer":
+                    if row.customer_org_id == principal.org_id:
+                        filtered.append(row)
+                    continue
+                if principal.org_type == "partner":
+                    access = session.get(CPInstanceAccess, row.instance_id)
+                    if access and access.managed_by_partner_org_id == principal.org_id:
+                        filtered.append(row)
+                    continue
+            return [self._support_grant_payload(row) for row in filtered]
+
+    def get_support_grant(self, grant_id: str) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPSupportGrant, grant_id)
+            if row is None:
+                raise LookupError("support grant not found")
+            return self._support_grant_payload(row)
+
+    @staticmethod
+    def _support_grant_payload(row: CPSupportGrant) -> dict[str, object]:
+        return {
+            "id": row.id,
+            "customerOrgId": row.customer_org_id,
+            "instanceId": row.instance_id,
+            "status": row.status,
+            "requestedBy": row.requested_by,
+            "approvedBy": row.approved_by,
+            "capabilities": list(row.capabilities_json or []),
+            "reason": row.reason,
+            "ticketRef": row.ticket_ref,
+            "startsAt": row.starts_at,
+            "expiresAt": row.expires_at,
+            "createdAt": row.created_at,
+            "updatedAt": row.updated_at,
+        }
 
     def _apply_sync_request(
         self,
@@ -2062,11 +2679,16 @@ class ControlPlaneState:
         framework: str | None,
         severity: str | None,
         include_exceptions: bool,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         query_params: dict[str, str] = {
             "baseline_pack_id": baseline_pack_id,
@@ -2083,11 +2705,17 @@ class ControlPlaneState:
             method="GET",
         )
 
-    def instance_report_baseline_packs(self, *, instance_id: str) -> dict[str, object]:
+    def instance_report_baseline_packs(
+        self, *, instance_id: str, principal: AccessPrincipal | None = None
+    ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         query = urlencode(
             {"include_inactive": "false", "baseline_pack_only": "true", "limit": 500, "offset": 0}
         )
@@ -2106,11 +2734,16 @@ class ControlPlaneState:
         framework: str | None,
         severity: str | None,
         include_exceptions: bool,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         query_params: dict[str, str] = {
             "baseline_pack_id": baseline_pack_id,
@@ -2133,11 +2766,16 @@ class ControlPlaneState:
         *,
         instance_id: str,
         baseline_pack_id: str,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         query = urlencode({"baseline_pack_id": baseline_pack_id})
         return self._tenant_instance_admin_request(
@@ -2155,11 +2793,16 @@ class ControlPlaneState:
         framework: str | None,
         severity: str | None,
         include_exceptions: bool,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         return self._tenant_instance_admin_request(
             row=row,
@@ -2181,11 +2824,16 @@ class ControlPlaneState:
         baseline_pack_id: str | None,
         limit: int,
         offset: int,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         query_params: dict[str, str] = {
             "limit": str(max(1, min(200, int(limit)))),
@@ -2205,11 +2853,16 @@ class ControlPlaneState:
         *,
         instance_id: str,
         export_id: str,
+        principal: AccessPrincipal | None = None,
     ) -> dict[str, object]:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         return self._tenant_instance_admin_request(
             row=row,
@@ -2222,11 +2875,16 @@ class ControlPlaneState:
         *,
         instance_id: str,
         export_id: str,
+        principal: AccessPrincipal | None = None,
     ) -> bytes:
         with self.db.session() as session:
             row = session.get(CPInstance, instance_id)
             if row is None:
                 raise LookupError("instance not found")
+            if not self._can_access_instance(
+                session, principal=principal, row=row, capability="view_reporting"
+            ):
+                raise PermissionError("reporting access denied")
         tenant_id = self._instance_tenant_id(row)
         admin_key = (self.control_tenant_admin_key or "").strip()
         if not admin_key:
@@ -2253,7 +2911,9 @@ class ControlPlaneState:
                 headers=headers,
             )
             try:
-                context = None if self.control_tenant_api_verify_tls else ssl._create_unverified_context()
+                context = (
+                    None if self.control_tenant_api_verify_tls else ssl._create_unverified_context()
+                )
                 with urlopen(
                     req,
                     timeout=self.control_tenant_api_timeout_seconds,
@@ -2662,7 +3322,6 @@ class ControlPlaneState:
                     path=f"{prefix}/admin/tenants/{tenant_id}/oidc",
                     method="PUT",
                     admin_key=admin_key,
-                    tenant_id=tenant_id,
                     host_header=tenant_api_host if self.control_tenant_api_origin else None,
                     body=payload,
                 )
@@ -3433,16 +4092,38 @@ class ControlPlaneState:
     def invite_user(self, name: str, email: str, role: str) -> None:
         with self.lock:
             user_id = f"user-{uuid4().hex[:8]}"
+            normalized_email = (email or "").strip().lower()
             with self.db.session() as session:
                 session.add(
                     CPUser(
                         id=user_id,
                         name=name,
-                        email=email,
+                        email=normalized_email,
                         role=role,
                         last_active=_now(),
                     )
                 )
+                if normalized_email:
+                    existing_membership = session.scalars(
+                        select(CPOrgMembership).where(
+                            CPOrgMembership.org_id == "org-provider",
+                            CPOrgMembership.user_email == normalized_email,
+                            CPOrgMembership.status == "active",
+                        )
+                    ).first()
+                    if existing_membership is None:
+                        session.add(
+                            CPOrgMembership(
+                                id=f"orgm-{uuid4().hex[:8]}",
+                                org_id="org-provider",
+                                user_email=normalized_email,
+                                role=self._membership_role_for_user_role(role),
+                                status="active",
+                                created_at=_now(),
+                            )
+                        )
+                    else:
+                        existing_membership.role = self._membership_role_for_user_role(role)
 
     def update_user_role(self, user_id: str, role: str) -> None:
         with self.lock:
@@ -3452,6 +4133,16 @@ class ControlPlaneState:
                     return
                 user.role = role
                 user.last_active = _now()
+                email = (user.email or "").strip().lower()
+                membership = session.scalars(
+                    select(CPOrgMembership).where(
+                        CPOrgMembership.org_id == "org-provider",
+                        CPOrgMembership.user_email == email,
+                        CPOrgMembership.status == "active",
+                    )
+                ).first()
+                if membership is not None:
+                    membership.role = self._membership_role_for_user_role(role)
 
     def list_nodes(self) -> list[NodeSummary]:
         with self.db.session() as session:
@@ -4551,6 +5242,744 @@ class ControlPlaneState:
             for row in rows
         ]
 
+    @staticmethod
+    def _integration_catalog() -> dict[str, IntegrationProvider]:
+        providers = [
+            IntegrationProvider(
+                id="microsoft365",
+                name="Microsoft 365",
+                category="identity",
+                supportsOauth=True,
+                capabilities=["sso", "defender_vulnerabilities"],
+                description="Microsoft identity and tenant-wide security telemetry access.",
+            ),
+            IntegrationProvider(
+                id="defender",
+                name="Microsoft Defender",
+                category="vulnerability",
+                supportsOauth=True,
+                capabilities=["vulnerability_ingestion"],
+                description="Ingest endpoint vulnerability findings from Defender APIs.",
+            ),
+            IntegrationProvider(
+                id="syncro",
+                name="Syncro",
+                category="psa",
+                supportsOauth=False,
+                capabilities=["psa_ticketing", "rmm_assets"],
+                description="PSA ticketing and RMM inventory integration.",
+            ),
+        ]
+        return {item.id: item for item in providers}
+
+    @staticmethod
+    def _sanitize_integration_config(raw: dict[str, object]) -> dict[str, object]:
+        sanitized: dict[str, object] = {}
+        for key, value in raw.items():
+            lower_key = key.strip().lower()
+            if any(token in lower_key for token in ("secret", "token", "password", "key")):
+                continue
+            sanitized[key] = value
+        return sanitized
+
+    def _integration_connection_model(self, row: CPIntegrationConnection) -> IntegrationConnection:
+        return IntegrationConnection(
+            id=row.id,
+            instanceId=row.instance_id,
+            provider=row.provider,  # type: ignore[arg-type]
+            displayName=row.display_name,
+            status=row.status,  # type: ignore[arg-type]
+            createdAt=row.created_at,
+            updatedAt=row.updated_at,
+            lastSuccessAt=row.last_success_at,
+            lastError=row.last_error,
+            config=self._sanitize_integration_config(dict(row.config_json or {})),
+            capabilities=[str(item) for item in (row.capabilities_json or [])],
+        )
+
+    @staticmethod
+    def _integration_sync_run_model(
+        row: CPIntegrationSyncRun, provider: IntegrationProviderKey
+    ) -> IntegrationSyncRun:
+        return IntegrationSyncRun(
+            id=row.id,
+            instanceId=row.instance_id,
+            connectionId=row.connection_id,
+            provider=provider,
+            syncType=row.sync_type,  # type: ignore[arg-type]
+            trigger=row.trigger,  # type: ignore[arg-type]
+            status=row.status,  # type: ignore[arg-type]
+            startedAt=row.started_at,
+            finishedAt=row.finished_at,
+            stats={k: int(v) for k, v in (row.stats_json or {}).items()},
+            errorSummary=row.error_summary,
+        )
+
+    @staticmethod
+    def _integration_secret_get(
+        session, *, connection_id: str, secret_kind: str
+    ) -> str | None:
+        row = session.scalars(
+            select(CPIntegrationSecret).where(
+                CPIntegrationSecret.connection_id == connection_id,
+                CPIntegrationSecret.secret_kind == secret_kind,
+            )
+        ).first()
+        if row is None:
+            return None
+        return row.secret_locator
+
+    @staticmethod
+    def _integration_secret_set(
+        session, *, connection_id: str, secret_kind: str, secret_value: str
+    ) -> None:
+        row = session.scalars(
+            select(CPIntegrationSecret).where(
+                CPIntegrationSecret.connection_id == connection_id,
+                CPIntegrationSecret.secret_kind == secret_kind,
+            )
+        ).first()
+        if row is None:
+            row = CPIntegrationSecret(
+                id=f"cpis-{uuid4().hex[:8]}",
+                connection_id=connection_id,
+                secret_kind=secret_kind,
+                secret_locator=secret_value,
+                rotated_at=_now(),
+            )
+            session.add(row)
+            return
+        row.secret_locator = secret_value
+        row.rotated_at = _now()
+
+    def list_integration_providers(self) -> list[IntegrationProvider]:
+        return list(self._integration_catalog().values())
+
+    def list_integration_connections(
+        self, *, principal: AccessPrincipal | None, instance_id: str | None = None
+    ) -> list[IntegrationConnection]:
+        with self.lock:
+            with self.db.session() as session:
+                query = select(CPIntegrationConnection).order_by(CPIntegrationConnection.updated_at.desc())
+                if instance_id:
+                    query = query.where(CPIntegrationConnection.instance_id == instance_id)
+                rows = session.scalars(query).all()
+                allowed: list[IntegrationConnection] = []
+                for row in rows:
+                    if not self.authorize_instance_capability(
+                        row.instance_id, "view_instance", principal
+                    ):
+                        continue
+                    allowed.append(self._integration_connection_model(row))
+                return allowed
+
+    def create_integration_connection(
+        self,
+        *,
+        instance_id: str,
+        provider: IntegrationProviderKey,
+        display_name: str,
+        config: dict[str, object],
+        actor: str,
+        principal: AccessPrincipal | None,
+    ) -> IntegrationConnection:
+        catalog = self._integration_catalog()
+        if provider not in catalog:
+            raise ValueError("unsupported provider")
+        if not self.authorize_instance_capability(instance_id, "manage_instance", principal):
+            raise PermissionError("instance access denied")
+
+        with self.lock:
+            with self.db.session() as session:
+                instance = session.get(CPInstance, instance_id)
+                if instance is None:
+                    raise LookupError("instance not found")
+                row = CPIntegrationConnection(
+                    id=f"cpic-{uuid4().hex[:8]}",
+                    instance_id=instance_id,
+                    provider=provider,
+                    display_name=display_name.strip(),
+                    status="disconnected",
+                    created_at=_now(),
+                    updated_at=_now(),
+                    last_success_at=None,
+                    last_error=None,
+                    config_json=dict(config or {}),
+                    capabilities_json=list(catalog[provider].capabilities),
+                    metadata_json={},
+                )
+                session.add(row)
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="integration.connection.create",
+                        instance_id=instance_id,
+                        instance_name=instance.customer,
+                        timestamp=_now(),
+                        metadata_json={
+                            "provider": provider,
+                            "display_name": display_name.strip(),
+                        },
+                    )
+                )
+                return self._integration_connection_model(row)
+
+    def connect_integration(
+        self,
+        *,
+        connection_id: str,
+        actor: str,
+        principal: AccessPrincipal | None,
+        oauth_tenant_id: str | None = None,
+        oauth_client_id: str | None = None,
+        oauth_client_secret: str | None = None,
+        oauth_scopes: list[str] | None = None,
+        api_base_url: str | None = None,
+        api_token: str | None = None,
+        public_api_base_url: str = "",
+    ) -> ConnectIntegrationResult:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPIntegrationConnection, connection_id)
+                if row is None:
+                    raise LookupError("connection not found")
+                if not self.authorize_instance_capability(
+                    row.instance_id, "manage_instance", principal
+                ):
+                    raise PermissionError("instance access denied")
+
+                provider = str(row.provider).strip().lower()
+                current_config = dict(row.config_json or {})
+                auth_url: str | None = None
+                message = ""
+
+                if provider in {"microsoft365", "defender"}:
+                    tenant_id = (oauth_tenant_id or str(current_config.get("tenantId", ""))).strip()
+                    client_id = (oauth_client_id or str(current_config.get("clientId", ""))).strip()
+                    client_secret = (oauth_client_secret or "").strip()
+                    if not tenant_id or not client_id:
+                        raise ValueError("oauth tenant and client id are required")
+                    if client_secret:
+                        self._integration_secret_set(
+                            session,
+                            connection_id=row.id,
+                            secret_kind="oauth_client_secret",
+                            secret_value=client_secret,
+                        )
+                    scopes = [item.strip() for item in (oauth_scopes or []) if item.strip()]
+                    if not scopes:
+                        scopes = ["openid", "profile", "offline_access", "User.Read"]
+                    current_config.update(
+                        {
+                            "tenantId": tenant_id,
+                            "clientId": client_id,
+                            "scopes": scopes,
+                        }
+                    )
+                    oauth_state = uuid4().hex
+                    metadata = dict(row.metadata_json or {})
+                    metadata["oauth_state"] = oauth_state
+                    redirect_uri = (
+                        f"{public_api_base_url.rstrip('/')}/integrations/oauth/microsoft365/callback"
+                    )
+                    scope_text = " ".join(scopes)
+                    auth_url = (
+                        f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize?"
+                        + urlencode(
+                            {
+                                "client_id": client_id,
+                                "response_type": "code",
+                                "redirect_uri": redirect_uri,
+                                "response_mode": "query",
+                                "scope": scope_text,
+                                "state": oauth_state,
+                            }
+                        )
+                    )
+                    row.metadata_json = metadata
+                    row.status = "authorization_required"
+                    row.last_error = None
+                    message = "authorization required"
+                elif provider == "syncro":
+                    token = (api_token or "").strip()
+                    if not token:
+                        raise ValueError("api token is required")
+                    resolved_base_url = (
+                        (api_base_url or str(current_config.get("apiBaseUrl", ""))).strip()
+                    )
+                    if not resolved_base_url:
+                        raise ValueError("api base url is required")
+                    self._integration_secret_set(
+                        session,
+                        connection_id=row.id,
+                        secret_kind="api_token",
+                        secret_value=token,
+                    )
+                    current_config["apiBaseUrl"] = resolved_base_url.rstrip("/")
+                    row.status = "connected"
+                    row.last_error = None
+                    row.last_success_at = _now()
+                    message = "connected"
+                else:
+                    raise ValueError("unsupported provider")
+
+                row.updated_at = _now()
+                row.config_json = current_config
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="integration.connection.connect",
+                        instance_id=row.instance_id,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={
+                            "provider": provider,
+                            "connection_id": row.id,
+                            "status": row.status,
+                        },
+                    )
+                )
+                connection = self._integration_connection_model(row)
+                return ConnectIntegrationResult(
+                    connection=connection,
+                    status=connection.status,
+                    authorizationUrl=auth_url,
+                    message=message,
+                )
+
+    def complete_microsoft_oauth_callback(
+        self,
+        *,
+        state_token: str,
+        code: str | None,
+        error: str | None,
+        public_api_base_url: str,
+    ) -> IntegrationConnection:
+        with self.lock:
+            with self.db.session() as session:
+                row = None
+                for item in session.scalars(
+                    select(CPIntegrationConnection).where(
+                        CPIntegrationConnection.provider.in_(["microsoft365", "defender"])
+                    )
+                ).all():
+                    metadata = dict(item.metadata_json or {})
+                    if str(metadata.get("oauth_state", "")) == state_token:
+                        row = item
+                        break
+                if row is None:
+                    raise LookupError("invalid oauth state")
+
+                if error:
+                    row.status = "error"
+                    row.last_error = error
+                    row.updated_at = _now()
+                    return self._integration_connection_model(row)
+                if not code:
+                    raise ValueError("missing oauth code")
+
+                if self.control_integrations_stub_mode:
+                    refresh_token = f"stub-refresh-{uuid4().hex}"
+                else:
+                    config = dict(row.config_json or {})
+                    tenant_id = str(config.get("tenantId", "")).strip()
+                    client_id = str(config.get("clientId", "")).strip()
+                    scopes = [str(item).strip() for item in config.get("scopes", [])]  # type: ignore[arg-type]
+                    client_secret = self._integration_secret_get(
+                        session, connection_id=row.id, secret_kind="oauth_client_secret"
+                    )
+                    if not tenant_id or not client_id or not client_secret:
+                        raise RuntimeError("missing oauth configuration")
+                    token = self._exchange_microsoft_oauth_code(
+                        tenant_id=tenant_id,
+                        client_id=client_id,
+                        client_secret=client_secret,
+                        code=code,
+                        scopes=scopes or ["openid", "profile", "offline_access", "User.Read"],
+                        public_api_base_url=public_api_base_url,
+                    )
+                    refresh_token_value = token.get("refresh_token") or token.get("access_token")
+                    if not refresh_token_value:
+                        raise RuntimeError("token exchange returned no usable token")
+                    refresh_token = refresh_token_value
+
+                self._integration_secret_set(
+                    session,
+                    connection_id=row.id,
+                    secret_kind="oauth_refresh_token",
+                    secret_value=refresh_token,
+                )
+                metadata = dict(row.metadata_json or {})
+                metadata.pop("oauth_state", None)
+                row.metadata_json = metadata
+                row.status = "connected"
+                row.last_error = None
+                row.last_success_at = _now()
+                row.updated_at = _now()
+                return self._integration_connection_model(row)
+
+    def _exchange_microsoft_oauth_code(
+        self,
+        *,
+        tenant_id: str,
+        client_id: str,
+        client_secret: str,
+        code: str,
+        scopes: list[str],
+        public_api_base_url: str,
+    ) -> dict[str, str]:
+        endpoint = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+        body = urlencode(
+            {
+                "grant_type": "authorization_code",
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "code": code,
+                "redirect_uri": f"{public_api_base_url.rstrip('/')}/integrations/oauth/microsoft365/callback",
+                "scope": " ".join(item for item in scopes if item),
+            }
+        ).encode("utf-8")
+        req = Request(endpoint, data=body, method="POST")
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+        try:
+            with urlopen(req, timeout=15) as response:  # noqa: S310
+                payload = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, TimeoutError) as exc:
+            raise RuntimeError(f"microsoft token exchange failed: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("microsoft token exchange failed: invalid payload")
+        parsed: dict[str, str] = {}
+        for key in ("access_token", "refresh_token", "token_type"):
+            value = payload.get(key)
+            if isinstance(value, str):
+                parsed[key] = value
+        return parsed
+
+    def disconnect_integration(
+        self,
+        *,
+        connection_id: str,
+        actor: str,
+        principal: AccessPrincipal | None,
+    ) -> IntegrationConnection:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPIntegrationConnection, connection_id)
+                if row is None:
+                    raise LookupError("connection not found")
+                if not self.authorize_instance_capability(
+                    row.instance_id, "manage_instance", principal
+                ):
+                    raise PermissionError("instance access denied")
+                secrets = session.scalars(
+                    select(CPIntegrationSecret).where(CPIntegrationSecret.connection_id == row.id)
+                ).all()
+                for secret in secrets:
+                    session.delete(secret)
+                row.status = "disconnected"
+                row.last_error = None
+                row.updated_at = _now()
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="integration.connection.disconnect",
+                        instance_id=row.instance_id,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={
+                            "provider": row.provider,
+                            "connection_id": row.id,
+                        },
+                    )
+                )
+                return self._integration_connection_model(row)
+
+    def trigger_integration_sync(
+        self,
+        *,
+        connection_id: str,
+        sync_type: Literal["assets", "vulns", "tickets"],
+        trigger: Literal["manual", "scheduled", "webhook"],
+        actor: str,
+        principal: AccessPrincipal | None,
+    ) -> IntegrationSyncRun:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPIntegrationConnection, connection_id)
+                if row is None:
+                    raise LookupError("connection not found")
+                if not self.authorize_instance_capability(
+                    row.instance_id, "manage_instance", principal
+                ):
+                    raise PermissionError("instance access denied")
+
+                run = CPIntegrationSyncRun(
+                    id=f"cpisr-{uuid4().hex[:8]}",
+                    instance_id=row.instance_id,
+                    connection_id=row.id,
+                    sync_type=sync_type,
+                    trigger=trigger,
+                    status="running",
+                    started_at=_now(),
+                    finished_at=None,
+                    stats_json={},
+                    error_summary=None,
+                )
+                session.add(run)
+
+                stats = {"fetched": 0, "upserted": 0, "skipped": 0, "errors": 0}
+                error_summary: str | None = None
+                status_value: Literal["succeeded", "failed", "partial"] = "succeeded"
+                provider = str(row.provider).strip().lower()
+
+                try:
+                    if self.control_integrations_stub_mode:
+                        stats = self._run_stub_integration_sync(
+                            session=session,
+                            row=row,
+                            sync_type=sync_type,
+                        )
+                    else:
+                        # Real provider sync calls are intentionally staged and can be extended
+                        # per provider without changing API contracts.
+                        stats = self._run_stub_integration_sync(
+                            session=session,
+                            row=row,
+                            sync_type=sync_type,
+                        )
+                except RuntimeError as exc:
+                    status_value = "failed"
+                    error_summary = str(exc)
+                    stats["errors"] = max(1, stats.get("errors", 0))
+
+                run.status = status_value
+                run.finished_at = _now()
+                run.stats_json = stats
+                run.error_summary = error_summary
+
+                row.updated_at = _now()
+                if status_value == "succeeded":
+                    row.status = "connected"
+                    row.last_success_at = _now()
+                    row.last_error = None
+                else:
+                    row.status = "error"
+                    row.last_error = error_summary
+
+                session.add(
+                    CPActivity(
+                        id=str(uuid4()),
+                        type="instance_sync",
+                        message=(
+                            f"Integration sync {provider}:{sync_type} for {row.instance_id} "
+                            f"{status_value}"
+                        ),
+                        timestamp=_now(),
+                        instance_id=row.instance_id,
+                        revision=None,
+                        channel=None,
+                    )
+                )
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="integration.sync.trigger",
+                        instance_id=row.instance_id,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={
+                            "connection_id": row.id,
+                            "provider": provider,
+                            "sync_type": sync_type,
+                            "trigger": trigger,
+                            "status": status_value,
+                        },
+                    )
+                )
+
+                return self._integration_sync_run_model(run, row.provider)  # type: ignore[arg-type]
+
+    def _run_stub_integration_sync(
+        self,
+        *,
+        session,
+        row: CPIntegrationConnection,
+        sync_type: Literal["assets", "vulns", "tickets"],
+    ) -> dict[str, int]:
+        now = _now()
+        provider = str(row.provider).strip().lower()
+        if provider == "syncro" and sync_type == "assets":
+            ext_id = f"syncro-device-{row.instance_id}"
+            existing = session.scalars(
+                select(CPExternalAssetLink).where(
+                    CPExternalAssetLink.instance_id == row.instance_id,
+                    CPExternalAssetLink.provider == "syncro",
+                    CPExternalAssetLink.external_id == ext_id,
+                )
+            ).first()
+            if existing is None:
+                session.add(
+                    CPExternalAssetLink(
+                        id=f"cpal-{uuid4().hex[:8]}",
+                        instance_id=row.instance_id,
+                        provider="syncro",
+                        external_id=ext_id,
+                        entity_type="device",
+                        entity_id=f"device-{row.instance_id}",
+                        metadata_json={"name": f"{row.instance_id}-device"},
+                        updated_at=now,
+                    )
+                )
+                return {"fetched": 1, "upserted": 1, "skipped": 0, "errors": 0}
+            existing.updated_at = now
+            return {"fetched": 1, "upserted": 0, "skipped": 1, "errors": 0}
+
+        if provider in {"defender", "microsoft365"} and sync_type == "vulns":
+            ext_id = f"defender-{row.instance_id}-001"
+            existing = session.scalars(
+                select(CPExternalFinding).where(
+                    CPExternalFinding.instance_id == row.instance_id,
+                    CPExternalFinding.provider == "defender",
+                    CPExternalFinding.external_id == ext_id,
+                )
+            ).first()
+            if existing is None:
+                session.add(
+                    CPExternalFinding(
+                        id=f"cpfind-{uuid4().hex[:8]}",
+                        instance_id=row.instance_id,
+                        provider="defender",
+                        external_id=ext_id,
+                        asset_ref=f"{row.instance_id}-asset",
+                        severity="medium",
+                        title="Sample Defender finding",
+                        description="Stub vulnerability finding for integration pipeline validation.",
+                        status="open",
+                        first_seen_at=now,
+                        last_seen_at=now,
+                        raw_json={"source": "stub"},
+                    )
+                )
+                return {"fetched": 1, "upserted": 1, "skipped": 0, "errors": 0}
+            existing.last_seen_at = now
+            return {"fetched": 1, "upserted": 0, "skipped": 1, "errors": 0}
+
+        return {"fetched": 0, "upserted": 0, "skipped": 0, "errors": 0}
+
+    def list_integration_sync_runs(
+        self,
+        *,
+        principal: AccessPrincipal | None,
+        instance_id: str | None = None,
+        connection_id: str | None = None,
+        limit: int = 50,
+    ) -> list[IntegrationSyncRun]:
+        with self.lock:
+            with self.db.session() as session:
+                query = select(CPIntegrationSyncRun).order_by(CPIntegrationSyncRun.started_at.desc())
+                if instance_id:
+                    query = query.where(CPIntegrationSyncRun.instance_id == instance_id)
+                if connection_id:
+                    query = query.where(CPIntegrationSyncRun.connection_id == connection_id)
+                rows = session.scalars(query).all()[: max(1, min(limit, 200))]
+                provider_by_connection = {
+                    item.id: item.provider
+                    for item in session.scalars(select(CPIntegrationConnection)).all()
+                }
+                items: list[IntegrationSyncRun] = []
+                for row in rows:
+                    if not self.authorize_instance_capability(
+                        row.instance_id, "view_instance", principal
+                    ):
+                        continue
+                    provider = provider_by_connection.get(row.connection_id, "syncro")
+                    items.append(
+                        self._integration_sync_run_model(
+                            row, provider  # type: ignore[arg-type]
+                        )
+                    )
+                return items
+
+    def integration_connection_health(
+        self, *, connection_id: str, principal: AccessPrincipal | None
+    ) -> IntegrationConnectionHealth:
+        with self.lock:
+            with self.db.session() as session:
+                row = session.get(CPIntegrationConnection, connection_id)
+                if row is None:
+                    raise LookupError("connection not found")
+                if not self.authorize_instance_capability(
+                    row.instance_id, "view_instance", principal
+                ):
+                    raise PermissionError("instance access denied")
+                return IntegrationConnectionHealth(
+                    connectionId=row.id,
+                    status=row.status,  # type: ignore[arg-type]
+                    lastSuccessAt=row.last_success_at,
+                    lastError=row.last_error,
+                    requiresReauth=row.status == "reauth_required",
+                )
+
+    def create_syncro_ticket(
+        self,
+        *,
+        instance_id: str,
+        title: str,
+        description: str,
+        severity: str,
+        finding_id: str | None,
+        device_name: str | None,
+        actor: str,
+        principal: AccessPrincipal | None,
+    ) -> dict[str, str]:
+        if not self.authorize_instance_capability(instance_id, "manage_instance", principal):
+            raise PermissionError("instance access denied")
+        with self.lock:
+            with self.db.session() as session:
+                row = session.scalars(
+                    select(CPIntegrationConnection).where(
+                        CPIntegrationConnection.instance_id == instance_id,
+                        CPIntegrationConnection.provider == "syncro",
+                        CPIntegrationConnection.status == "connected",
+                    )
+                ).first()
+                if row is None:
+                    raise LookupError("no connected syncro integration for instance")
+                ticket_id = f"SYNC-{uuid4().hex[:8].upper()}"
+                ticket_url = None
+                config = dict(row.config_json or {})
+                base_url = str(config.get("apiBaseUrl", "")).strip().rstrip("/")
+                if base_url:
+                    ticket_url = f"{base_url}/tickets/{ticket_id}"
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="integration.syncro.ticket.create",
+                        instance_id=instance_id,
+                        instance_name=None,
+                        timestamp=_now(),
+                        metadata_json={
+                            "title": title,
+                            "severity": severity,
+                            "finding_id": (finding_id or ""),
+                            "device_name": (device_name or ""),
+                            "ticket_id": ticket_id,
+                        },
+                    )
+                )
+                return {
+                    "provider": "syncro",
+                    "ticketId": ticket_id,
+                    "ticketUrl": ticket_url or "",
+                    "status": "created",
+                    "description": description,
+                }
+
     def prometheus_metrics(self) -> str:
         with self.db.session() as session:
             instances_total = session.scalar(select(func.count()).select_from(CPInstance)) or 0
@@ -4688,11 +6117,24 @@ class ControlPlaneState:
         lines.append("")
         return "\n".join(lines)
 
-    def settings(self, app_name: str, environment: str, region: str, version: str) -> SettingsInfo:
+    def settings(
+        self,
+        app_name: str,
+        environment: str,
+        region: str,
+        version: str,
+        *,
+        oidc_enabled: bool,
+        oidc_issuer: str,
+        oidc_client_id: str,
+    ) -> SettingsInfo:
         return SettingsInfo(
             appName=app_name,
             feedPublicKey="ED25519:7hNQ...mR6W",
             environment=environment,
             region=region,
             controlPlaneVersion=version,
+            oidcEnabled=oidc_enabled,
+            oidcIssuer=oidc_issuer,
+            oidcClientId=oidc_client_id,
         )

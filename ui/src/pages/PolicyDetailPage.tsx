@@ -166,6 +166,31 @@ type FirewallProfileResource = {
   ensure?: 'present' | 'absent'
 }
 
+type WindowsServiceResource = {
+  type: 'windows.service'
+  resource_id: string
+  service_name: string
+  startup_type?: 'auto' | 'manual' | 'disabled'
+  state?: 'running' | 'stopped'
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsDefenderPreferenceResource = {
+  type: 'windows.defender.preference'
+  resource_id: string
+  setting_name: string
+  value: string | number | boolean
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsAuditPolicyResource = {
+  type: 'windows.audit_policy'
+  resource_id: string
+  subcategory: string
+  setting: 'success' | 'failure' | 'success_and_failure' | 'no_auditing'
+  ensure?: 'present' | 'absent'
+}
+
 type UserRightsAssignmentResource = {
   type: 'windows.user_rights_assignment'
   resource_id: string
@@ -188,6 +213,9 @@ type PolicyDocument = {
     | ScriptResource
     | RegistryResource
     | FirewallProfileResource
+    | WindowsServiceResource
+    | WindowsDefenderPreferenceResource
+    | WindowsAuditPolicyResource
     | UserRightsAssignmentResource
     | SoftwareLibraryResource
   )[]
@@ -865,6 +893,9 @@ export default function PolicyDetailPage() {
       | 'script.powershell'
       | 'registry.dword'
       | 'windows.firewall.profile'
+      | 'windows.service'
+      | 'windows.defender.preference'
+      | 'windows.audit_policy'
       | 'windows.user_rights_assignment'
   ) => {
     const resourceId = nextResourceId(resourceType)
@@ -873,6 +904,9 @@ export default function PolicyDetailPage() {
       | ScriptResource
       | RegistryResource
       | FirewallProfileResource
+      | WindowsServiceResource
+      | WindowsDefenderPreferenceResource
+      | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
 
     if (resourceType === 'winget.package') {
@@ -899,6 +933,31 @@ export default function PolicyDetailPage() {
         resource_id: resourceId,
         profile: 'domain',
         enabled: true,
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.service') {
+      resource = {
+        type: 'windows.service',
+        resource_id: resourceId,
+        service_name: '',
+        startup_type: 'auto',
+        state: 'running',
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.defender.preference') {
+      resource = {
+        type: 'windows.defender.preference',
+        resource_id: resourceId,
+        setting_name: 'DisableRealtimeMonitoring',
+        value: false,
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.audit_policy') {
+      resource = {
+        type: 'windows.audit_policy',
+        resource_id: resourceId,
+        subcategory: 'Logon',
+        setting: 'success_and_failure',
         ensure: 'present',
       }
     } else if (resourceType === 'windows.user_rights_assignment') {
@@ -951,6 +1010,9 @@ export default function PolicyDetailPage() {
       | Partial<ScriptResource>
       | Partial<RegistryResource>
       | Partial<FirewallProfileResource>
+      | Partial<WindowsServiceResource>
+      | Partial<WindowsDefenderPreferenceResource>
+      | Partial<WindowsAuditPolicyResource>
       | Partial<UserRightsAssignmentResource>
       | Partial<SoftwareLibraryResource>
   ) => {
@@ -1354,6 +1416,9 @@ export default function PolicyDetailPage() {
 
   const renderFirewallProfile = (resource: FirewallProfileResource) => (
     <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Controls whether Windows Firewall is enabled for a selected network profile.
+      </Text>
       <TextInput
         label="Resource ID"
         value={resource.resource_id}
@@ -1388,8 +1453,167 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
+  const renderWindowsService = (resource: WindowsServiceResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Ensures a Windows service exists with the desired startup mode and runtime state.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Service name"
+        placeholder="e.g. wuauserv"
+        value={resource.service_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { service_name: e.currentTarget.value })}
+      />
+      <Select
+        label="Startup type"
+        data={[
+          { value: 'auto', label: 'auto' },
+          { value: 'manual', label: 'manual' },
+          { value: 'disabled', label: 'disabled' },
+        ]}
+        value={resource.startup_type || 'auto'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            startup_type: (value as WindowsServiceResource['startup_type']) || 'auto',
+          })
+        }
+      />
+      <Select
+        label="Desired state"
+        data={[
+          { value: 'running', label: 'running' },
+          { value: 'stopped', label: 'stopped' },
+        ]}
+        value={resource.state || 'running'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            state: (value as WindowsServiceResource['state']) || 'running',
+          })
+        }
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsDefenderPreference = (resource: WindowsDefenderPreferenceResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Enforces a specific Defender preference setting/value (for example real-time monitoring).
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Setting name"
+        placeholder="e.g. DisableRealtimeMonitoring"
+        value={resource.setting_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { setting_name: e.currentTarget.value })}
+      />
+      <Select
+        label="Value type"
+        data={[
+          { value: 'boolean', label: 'Boolean' },
+          { value: 'number', label: 'Number' },
+          { value: 'string', label: 'String' },
+        ]}
+        value={typeof resource.value === 'boolean' ? 'boolean' : typeof resource.value === 'number' ? 'number' : 'string'}
+        onChange={(value) => {
+          if (value === 'number') {
+            updateResource(resource.resource_id, { value: 0 })
+            return
+          }
+          if (value === 'string') {
+            updateResource(resource.resource_id, { value: '' })
+            return
+          }
+          updateResource(resource.resource_id, { value: false })
+        }}
+      />
+      {typeof resource.value === 'boolean' ? (
+        <Switch
+          label="Value"
+          checked={resource.value}
+          onChange={(e) => updateResource(resource.resource_id, { value: e.currentTarget.checked })}
+        />
+      ) : typeof resource.value === 'number' ? (
+        <NumberInput
+          label="Value"
+          value={resource.value}
+          onChange={(value) => updateResource(resource.resource_id, { value: Number(value) || 0 })}
+        />
+      ) : (
+        <TextInput
+          label="Value"
+          value={String(resource.value ?? '')}
+          onChange={(e) => updateResource(resource.resource_id, { value: e.currentTarget.value })}
+        />
+      )}
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsAuditPolicy = (resource: WindowsAuditPolicyResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Configures Windows Advanced Audit Policy for a subcategory to produce compliance evidence.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Audit subcategory"
+        placeholder="e.g. Logon"
+        value={resource.subcategory || ''}
+        onChange={(e) => updateResource(resource.resource_id, { subcategory: e.currentTarget.value })}
+      />
+      <Select
+        label="Audit setting"
+        data={[
+          { value: 'success', label: 'success' },
+          { value: 'failure', label: 'failure' },
+          { value: 'success_and_failure', label: 'success_and_failure' },
+          { value: 'no_auditing', label: 'no_auditing' },
+        ]}
+        value={resource.setting || 'success_and_failure'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            setting: (value as WindowsAuditPolicyResource['setting']) || 'success_and_failure',
+          })
+        }
+      />
+      <Select
+        label="Ensure"
+        data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
   const renderUserRightsAssignment = (resource: UserRightsAssignmentResource) => (
     <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Grants or removes a Windows user right assignment for selected principals.
+      </Text>
       <TextInput
         label="Resource ID"
         value={resource.resource_id}
@@ -1430,6 +1654,9 @@ export default function PolicyDetailPage() {
       | ScriptResource
       | RegistryResource
       | FirewallProfileResource
+      | WindowsServiceResource
+      | WindowsDefenderPreferenceResource
+      | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
       | SoftwareLibraryResource
   ) => {
@@ -1444,6 +1671,21 @@ export default function PolicyDetailPage() {
     }
     if (resource.type === 'windows.firewall.profile') {
       return [resource.profile || 'profile', resource.enabled ? 'enabled' : 'disabled', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.service') {
+      return [
+        resource.service_name || 'Service name not set',
+        resource.startup_type || 'auto',
+        resource.state || 'running',
+        resource.ensure || 'present',
+      ].join(' • ')
+    }
+    if (resource.type === 'windows.defender.preference') {
+      const value = typeof resource.value === 'string' ? resource.value : String(resource.value)
+      return [resource.setting_name || 'Setting not set', value, resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.audit_policy') {
+      return [resource.subcategory || 'Subcategory not set', resource.setting || 'setting', resource.ensure || 'present'].join(' • ')
     }
     if (resource.type === 'windows.user_rights_assignment') {
       const principalCount = (resource.principals || []).length
@@ -1470,6 +1712,9 @@ export default function PolicyDetailPage() {
       | ScriptResource
       | RegistryResource
       | FirewallProfileResource
+      | WindowsServiceResource
+      | WindowsDefenderPreferenceResource
+      | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
       | SoftwareLibraryResource
   ) => {
@@ -1477,6 +1722,11 @@ export default function PolicyDetailPage() {
     if (resource.type === 'registry.dword') return renderRegistry(resource as RegistryResource)
     if (resource.type === 'windows.firewall.profile')
       return renderFirewallProfile(resource as FirewallProfileResource)
+    if (resource.type === 'windows.service') return renderWindowsService(resource as WindowsServiceResource)
+    if (resource.type === 'windows.defender.preference')
+      return renderWindowsDefenderPreference(resource as WindowsDefenderPreferenceResource)
+    if (resource.type === 'windows.audit_policy')
+      return renderWindowsAuditPolicy(resource as WindowsAuditPolicyResource)
     if (resource.type === 'windows.user_rights_assignment')
       return renderUserRightsAssignment(resource as UserRightsAssignmentResource)
     if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
@@ -1744,12 +1994,7 @@ export default function PolicyDetailPage() {
                     <Stack gap="sm">
                       <Group justify="space-between" align="center">
                         <Title order={4}>Composition</Title>
-                        <Group gap="xs">
-                          <Badge variant="light">{resources.length} item{resources.length === 1 ? '' : 's'}</Badge>
-                          <Button size="xs" onClick={() => setLibraryPickerOpen(true)}>
-                            Add item
-                          </Button>
-                        </Group>
+                        <Badge variant="light">{resources.length} item{resources.length === 1 ? '' : 's'}</Badge>
                       </Group>
                       <Text size="sm" c="dimmed">
                         {targetsSummary.total

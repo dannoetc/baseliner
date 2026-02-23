@@ -32,6 +32,73 @@ class CPInstance(Base):
     labels_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
 
 
+class CPOrg(Base):
+    __tablename__ = "cp_orgs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(256), nullable=False, unique=True)
+    org_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPOrgMembership(Base):
+    __tablename__ = "cp_org_memberships"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    user_email: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPEntitlement(Base):
+    __tablename__ = "cp_entitlements"
+
+    org_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    max_instances: Mapped[int] = mapped_column(nullable=False, default=1)
+    max_managed_customers: Mapped[int] = mapped_column(nullable=False, default=0)
+    allow_instance_provisioning: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    allow_compliance_reporting: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    allow_shared_instance_mode: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    allow_advanced_support_controls: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False
+    )
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class CPInstanceAccess(Base):
+    __tablename__ = "cp_instance_access"
+
+    instance_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    owner_customer_org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    managed_by_partner_org_id: Mapped[str | None] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class CPSupportGrant(Base):
+    __tablename__ = "cp_support_grants"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    customer_org_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True, default="pending")
+    requested_by: Mapped[str] = mapped_column(String(256), nullable=False)
+    approved_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    capabilities_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    reason: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    ticket_ref: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    starts_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    expires_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
 class CPLibraryItem(Base):
     __tablename__ = "cp_library_items"
 
@@ -213,6 +280,78 @@ class CPProvisioningJobStep(Base):
     status: Mapped[str] = mapped_column(String(16), nullable=False)
     message: Mapped[str] = mapped_column(String(2048), nullable=False)
     timestamp: Mapped[str] = mapped_column(String(64), nullable=False)
+
+
+class CPIntegrationConnection(Base):
+    __tablename__ = "cp_integration_connections"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    display_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    last_success_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    config_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    capabilities_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class CPIntegrationSecret(Base):
+    __tablename__ = "cp_integration_secrets"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    connection_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    secret_kind: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    secret_locator: Mapped[str] = mapped_column(String(4096), nullable=False)
+    rotated_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPIntegrationSyncRun(Base):
+    __tablename__ = "cp_integration_sync_runs"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    connection_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    sync_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    trigger: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    started_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    finished_at: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    stats_json: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False, default=dict)
+    error_summary: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+
+
+class CPExternalAssetLink(Base):
+    __tablename__ = "cp_external_asset_links"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    external_id: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    entity_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    entity_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    metadata_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPExternalFinding(Base):
+    __tablename__ = "cp_external_findings"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    external_id: Mapped[str] = mapped_column(String(256), nullable=False, index=True)
+    asset_ref: Mapped[str | None] = mapped_column(String(256), nullable=True, index=True)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(4096), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    first_seen_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    last_seen_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    raw_json: Mapped[dict[str, object]] = mapped_column(JSON, nullable=False, default=dict)
 
 
 class CPRolloutConfig(Base):

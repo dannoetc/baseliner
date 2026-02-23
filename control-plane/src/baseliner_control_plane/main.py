@@ -22,7 +22,7 @@ from .auth import (
     verify_oidc_state,
 )
 from .config import Settings, load_settings
-from .data import ControlPlaneState
+from .data import AccessPrincipal, ControlPlaneState
 from .db import ControlPlaneDatabase
 from .models import (
     ActivityItem,
@@ -30,6 +30,10 @@ from .models import (
     ApiTokenInfo,
     AuthLoginPayload,
     AuthStatus,
+    ConnectIntegrationPayload,
+    ConnectIntegrationResult,
+    CreateIntegrationConnectionPayload,
+    CreateIntegrationTicketPayload,
     CreateLibraryItemPayload,
     CreateLibraryVersionPayload,
     CreateNodeOnboardingTokenPayload,
@@ -40,6 +44,7 @@ from .models import (
     DeleteInstanceResult,
     EnableInstanceKeycloakPayload,
     EnableInstanceKeycloakResult,
+    EntitlementsPayload,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
     FeedRevision,
@@ -49,6 +54,10 @@ from .models import (
     InstanceDatabaseStats,
     InstanceDetail,
     InstancePlacement,
+    IntegrationConnection,
+    IntegrationConnectionHealth,
+    IntegrationProvider,
+    IntegrationSyncRun,
     InviteUserPayload,
     LibraryImpactSummary,
     LibraryItem,
@@ -79,7 +88,10 @@ from .models import (
     ScriptValidationResult,
     SetLibraryLatestPayload,
     SettingsInfo,
+    SupportGrantCreatePayload,
+    SupportGrantDecisionPayload,
     SyncRequest,
+    TriggerIntegrationSyncPayload,
     UpdateInstanceMetadataPayload,
     UpdateLibraryItemPayload,
     UpdateRolePayload,
@@ -101,6 +113,50 @@ def _request_actor(request: Request | None, settings: Settings | None) -> str:
     if request is None or settings is None:
         return "operator@local"
     return request_actor(request, settings)
+
+
+def _principal_context(
+    request: Request | None, settings: Settings | None, state: ControlPlaneState | None
+) -> AccessPrincipal | None:
+    if request is None or settings is None or state is None:
+        return None
+    header_key = request.headers.get("X-Control-Admin-Key", "").strip()
+    claims = session_claims(request, settings)
+    has_oidc_claims = bool(
+        claims.get("email") or claims.get("role") or claims.get("org_id") or claims.get("org_type")
+    )
+    via_admin_key = bool(
+        header_key and header_key == settings.control_admin_key and not has_oidc_claims
+    )
+    actor = _request_actor(request, settings)
+    email = claims.get("email") if claims else None
+    role = str(claims.get("role") or "").strip()
+    org_id = str(claims.get("org_id") or "").strip()
+    org_type = str(claims.get("org_type") or "").strip()
+    if not via_admin_key and role and org_id and org_type:
+        return AccessPrincipal(
+            actor=actor,
+            email=str(email or ""),
+            role=role,
+            org_id=org_id,
+            org_type=org_type,
+            via_admin_key=False,
+        )
+    return state.resolve_access_principal(
+        actor=actor,
+        email=email,
+        via_admin_key=via_admin_key,
+    )
+
+
+def _require_provider_superadmin(principal: AccessPrincipal | None) -> None:
+    if principal is None:
+        return
+    if principal.org_type == "provider" and principal.role == "provider_superadmin":
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN, detail="provider superadmin required"
+    )
 
 
 def _render_node_bootstrap_script(
@@ -270,6 +326,7 @@ def create_app() -> FastAPI:
         control_tenant_api_timeout_seconds=app.state.settings.control_tenant_api_timeout_seconds,
         control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
         control_tenant_api_origin=app.state.settings.control_tenant_api_origin,
+        control_integrations_stub_mode=app.state.settings.control_integrations_stub_mode,
     )
     app.state.cp_state.provisioning.startup_preflight()
 
@@ -316,7 +373,17 @@ def auth_login(
         )
     if payload.password != settings.control_admin_key:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid credentials")
-    token, expires_at = issue_session(settings)
+    token, expires_at = issue_session(
+        settings,
+        claims={
+            "actor": "admin-key",
+            "display_name": "Admin Key",
+            "email": "admin-key@local",
+            "role": "provider_superadmin",
+            "org_id": "org-provider",
+            "org_type": "provider",
+        },
+    )
     attach_session_cookie(response, token, settings)
     return AuthStatus(authenticated=True, expiresAt=expires_at)
 
@@ -400,6 +467,14 @@ def auth_oidc_callback(
     )
     email = str(userinfo.get("email", "")).strip()
     claims = {"actor": actor, "display_name": display_name, "email": email}
+    principal = request.app.state.cp_state.resolve_access_principal(
+        actor=actor,
+        email=email,
+        via_admin_key=False,
+    )
+    claims["role"] = principal.role
+    claims["org_id"] = principal.org_id
+    claims["org_type"] = principal.org_type
 
     session_token, _ = issue_session(settings, claims=claims)
     redirect = RedirectResponse(url=parsed_state["next"], status_code=status.HTTP_302_FOUND)
@@ -421,12 +496,16 @@ def auth_me(request: Request, settings: Settings = Depends(_settings_dep)) -> Au
     if not ok:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="unauthorized")
     claims = session_claims(request, settings)
+    principal = _principal_context(request, settings, request.app.state.cp_state)
     return AuthStatus(
         authenticated=True,
         expiresAt=expires_at,
         actor=claims.get("actor"),
         displayName=claims.get("display_name"),
         email=claims.get("email"),
+        role=(principal.role if principal else None),
+        orgId=(principal.org_id if principal else None),
+        orgType=(principal.org_type if principal else None),
     )
 
 
@@ -499,6 +578,7 @@ def database_instances(
 
 @app.get("/instances", dependencies=[Depends(require_admin_key)], response_model=PaginatedInstances)
 def get_instances(
+    request: Request,
     search: str | None = None,
     health: str | None = None,
     syncStatus: str | None = None,
@@ -506,8 +586,10 @@ def get_instances(
     region: str | None = None,
     page: int = 1,
     pageSize: int = 10,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> PaginatedInstances:
+    principal = _principal_context(request, settings, state)
     items, total = state.get_instances(
         search=search,
         health=health,
@@ -516,6 +598,7 @@ def get_instances(
         region=region,
         page=page,
         page_size=pageSize,
+        principal=principal,
     )
     return PaginatedInstances(items=items, total=total)
 
@@ -524,8 +607,17 @@ def get_instances(
     "/instances/{instance_id}",
     dependencies=[Depends(require_admin_key)],
 )
-def get_instance(instance_id: str, state: ControlPlaneState = Depends(_state_dep)):
-    return state.get_instance(instance_id)
+def get_instance(
+    instance_id: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+):
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.get_instance(instance_id, principal=principal)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
 
 
 @app.get(
@@ -609,6 +701,12 @@ def provision_instance(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> ProvisioningJob:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_provision(principal):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="provisioning not allowed for current principal",
+        )
     try:
         return state.provision_instance(
             slug=payload.slug,
@@ -638,6 +736,9 @@ def trigger_sync(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_instance_capability(instance_id, "manage_instance", principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="instance access denied")
     try:
         state.trigger_sync(
             instance_id=instance_id,
@@ -685,6 +786,9 @@ def set_freeze(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, str]:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_instance_capability(instance_id, "manage_instance", principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="instance access denied")
     try:
         state.set_freeze(
             instance_id=instance_id,
@@ -710,6 +814,9 @@ def delete_instance(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> DeleteInstanceResult:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_instance_capability(instance_id, "manage_instance", principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="instance access denied")
     try:
         result = state.delete_instance(
             instance_id=instance_id,
@@ -738,6 +845,9 @@ def update_instance_metadata(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> InstanceDetail:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_instance_capability(instance_id, "manage_instance", principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="instance access denied")
     try:
         return state.update_instance_metadata(
             instance_id=instance_id,
@@ -762,6 +872,9 @@ def enable_instance_keycloak(
     settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> EnableInstanceKeycloakResult:
+    principal = _principal_context(request, settings, state)
+    if not state.authorize_instance_capability(instance_id, "manage_instance", principal):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="instance access denied")
     try:
         return state.enable_instance_keycloak(
             instance_id=instance_id,
@@ -798,8 +911,11 @@ def get_instance_report_scorecard(
     framework: str | None = Query(default=None),
     severity: str | None = Query(default=None),
     includeExceptions: bool = Query(default=True),
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
         return state.instance_report_scorecard(
             instance_id=instance_id,
@@ -807,9 +923,12 @@ def get_instance_report_scorecard(
             framework=framework,
             severity=severity,
             include_exceptions=includeExceptions,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -820,12 +939,17 @@ def get_instance_report_scorecard(
 )
 def get_instance_report_baseline_packs(
     instance_id: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
-        return state.instance_report_baseline_packs(instance_id=instance_id)
+        return state.instance_report_baseline_packs(instance_id=instance_id, principal=principal)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -841,8 +965,11 @@ def get_instance_report_device_posture_trend(
     framework: str | None = Query(default=None),
     severity: str | None = Query(default=None),
     includeExceptions: bool = Query(default=True),
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
         return state.instance_report_device_posture_trend(
             instance_id=instance_id,
@@ -851,9 +978,12 @@ def get_instance_report_device_posture_trend(
             framework=framework,
             severity=severity,
             include_exceptions=includeExceptions,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -865,15 +995,21 @@ def get_instance_report_device_posture_trend(
 def get_instance_report_waiver_aging(
     instance_id: str,
     baselinePackId: str = Query(..., min_length=1),
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
         return state.instance_report_waiver_aging(
             instance_id=instance_id,
             baseline_pack_id=baselinePackId,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -885,8 +1021,11 @@ def get_instance_report_waiver_aging(
 def create_instance_report_export(
     instance_id: str,
     payload: InstanceComplianceReportExportPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
         return state.instance_report_export_create(
             instance_id=instance_id,
@@ -895,9 +1034,12 @@ def create_instance_report_export(
             framework=payload.framework,
             severity=payload.severity,
             include_exceptions=payload.includeExceptions,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -911,17 +1053,23 @@ def list_instance_report_exports(
     baselinePackId: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
         return state.instance_report_export_list(
             instance_id=instance_id,
             baseline_pack_id=baselinePackId,
             limit=limit,
             offset=offset,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -933,12 +1081,19 @@ def list_instance_report_exports(
 def get_instance_report_export(
     instance_id: str,
     export_id: str,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
     try:
-        return state.instance_report_export_status(instance_id=instance_id, export_id=export_id)
+        return state.instance_report_export_status(
+            instance_id=instance_id, export_id=export_id, principal=principal
+        )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
@@ -950,18 +1105,26 @@ def get_instance_report_export(
 def download_instance_report_export(
     instance_id: str,
     export_id: str,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
     state: ControlPlaneState = Depends(_state_dep),
 ) -> Response:
+    principal = _principal_context(request, settings, state)
     try:
         payload = state.instance_report_export_download_bytes(
             instance_id=instance_id,
             export_id=export_id,
+            principal=principal,
         )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-    headers = {"Content-Disposition": f'attachment; filename="instance-compliance-report-{export_id}.zip"'}
+    headers = {
+        "Content-Disposition": f'attachment; filename="instance-compliance-report-{export_id}.zip"'
+    }
     return Response(content=payload, media_type="application/zip", headers=headers)
 
 
@@ -1475,6 +1638,359 @@ def update_user_role(
     return {"status": "updated"}
 
 
+@app.get("/orgs/{org_id}/entitlements", dependencies=[Depends(require_admin_key)])
+def get_org_entitlements(
+    org_id: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
+    _require_provider_superadmin(principal)
+    try:
+        return state.org_entitlements(org_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.patch("/orgs/{org_id}/entitlements", dependencies=[Depends(require_admin_key)])
+def patch_org_entitlements(
+    org_id: str,
+    payload: EntitlementsPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    principal = _principal_context(request, settings, state)
+    _require_provider_superadmin(principal)
+    try:
+        return state.update_org_entitlements(
+            org_id=org_id,
+            max_instances=payload.maxInstances,
+            max_managed_customers=payload.maxManagedCustomers,
+            allow_instance_provisioning=payload.allowInstanceProvisioning,
+            allow_compliance_reporting=payload.allowComplianceReporting,
+            allow_shared_instance_mode=payload.allowSharedInstanceMode,
+            allow_advanced_support_controls=payload.allowAdvancedSupportControls,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get("/support-grants", dependencies=[Depends(require_admin_key)])
+def get_support_grants(
+    instanceId: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[dict[str, object]]:
+    principal = _principal_context(request, settings, state)
+    return state.list_support_grants(instance_id=instanceId, status=status, principal=principal)
+
+
+@app.post("/support-grants", dependencies=[Depends(require_admin_key)])
+def create_support_grant(
+    payload: SupportGrantCreatePayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    actor = _request_actor(request, settings)
+    try:
+        return state.create_support_grant(
+            instance_id=payload.instanceId,
+            requested_by=actor,
+            capabilities=payload.capabilities,
+            starts_at=payload.startsAt,
+            expires_at=payload.expiresAt,
+            reason=payload.reason,
+            ticket_ref=payload.ticketRef,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post("/support-grants/{grant_id}/approve", dependencies=[Depends(require_admin_key)])
+def approve_support_grant(
+    grant_id: str,
+    payload: SupportGrantDecisionPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    actor = _request_actor(request, settings)
+    principal = _principal_context(request, settings, state)
+    try:
+        current = state.get_support_grant(grant_id)
+        if principal is not None:
+            if principal.org_type != "customer" or principal.org_id != str(
+                current.get("customerOrgId") or ""
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="customer ownership required to approve support grant",
+                )
+        return state.approve_support_grant(grant_id=grant_id, approved_by=actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post("/support-grants/{grant_id}/revoke", dependencies=[Depends(require_admin_key)])
+def revoke_support_grant(
+    grant_id: str,
+    payload: SupportGrantDecisionPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    actor = _request_actor(request, settings)
+    principal = _principal_context(request, settings, state)
+    try:
+        current = state.get_support_grant(grant_id)
+        if principal is not None:
+            if principal.org_type != "customer" or principal.org_id != str(
+                current.get("customerOrgId") or ""
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="customer ownership required to revoke support grant",
+                )
+        return state.revoke_support_grant(grant_id=grant_id, approved_by=actor)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/integrations/providers",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[IntegrationProvider],
+)
+def list_integration_providers(state: ControlPlaneState = Depends(_state_dep)) -> list[IntegrationProvider]:
+    return state.list_integration_providers()
+
+
+@app.get(
+    "/integrations/connections",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[IntegrationConnection],
+)
+def list_integration_connections(
+    request: Request,
+    instanceId: str | None = Query(default=None),
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[IntegrationConnection]:
+    principal = _principal_context(request, settings, state)
+    return state.list_integration_connections(principal=principal, instance_id=instanceId)
+
+
+@app.post(
+    "/integrations/connections",
+    dependencies=[Depends(require_admin_key)],
+    response_model=IntegrationConnection,
+)
+def create_integration_connection(
+    payload: CreateIntegrationConnectionPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> IntegrationConnection:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.create_integration_connection(
+            instance_id=payload.instanceId,
+            provider=payload.provider,
+            display_name=payload.displayName,
+            config=payload.config,
+            actor=_request_actor(request, settings),
+            principal=principal,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/integrations/connections/{connection_id}/connect",
+    dependencies=[Depends(require_admin_key)],
+    response_model=ConnectIntegrationResult,
+)
+def connect_integration_connection(
+    connection_id: str,
+    payload: ConnectIntegrationPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> ConnectIntegrationResult:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.connect_integration(
+            connection_id=connection_id,
+            actor=_request_actor(request, settings),
+            principal=principal,
+            oauth_tenant_id=payload.oauthTenantId,
+            oauth_client_id=payload.oauthClientId,
+            oauth_client_secret=payload.oauthClientSecret,
+            oauth_scopes=payload.oauthScopes,
+            api_base_url=payload.apiBaseUrl,
+            api_token=payload.apiToken,
+            public_api_base_url=settings.control_public_api_base_url,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get("/integrations/oauth/microsoft365/callback")
+def integration_microsoft_oauth_callback(
+    state: str,
+    code: str | None = None,
+    error: str | None = None,
+    cp_state: ControlPlaneState = Depends(_state_dep),
+    settings: Settings = Depends(_settings_dep),
+) -> RedirectResponse:
+    try:
+        cp_state.complete_microsoft_oauth_callback(
+            state_token=state,
+            code=code,
+            error=error,
+            public_api_base_url=settings.control_public_api_base_url,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc)) from exc
+    except (ValueError, RuntimeError) as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return RedirectResponse(url="/integrations?oauth=success", status_code=status.HTTP_302_FOUND)
+
+
+@app.post(
+    "/integrations/connections/{connection_id}/disconnect",
+    dependencies=[Depends(require_admin_key)],
+    response_model=IntegrationConnection,
+)
+def disconnect_integration_connection(
+    connection_id: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> IntegrationConnection:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.disconnect_integration(
+            connection_id=connection_id,
+            actor=_request_actor(request, settings),
+            principal=principal,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/integrations/connections/{connection_id}/health",
+    dependencies=[Depends(require_admin_key)],
+    response_model=IntegrationConnectionHealth,
+)
+def get_integration_connection_health(
+    connection_id: str,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> IntegrationConnectionHealth:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.integration_connection_health(connection_id=connection_id, principal=principal)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/integrations/connections/{connection_id}/sync",
+    dependencies=[Depends(require_admin_key)],
+    response_model=IntegrationSyncRun,
+)
+def trigger_integration_sync(
+    connection_id: str,
+    payload: TriggerIntegrationSyncPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> IntegrationSyncRun:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.trigger_integration_sync(
+            connection_id=connection_id,
+            sync_type=payload.syncType,
+            trigger=payload.trigger,
+            actor=_request_actor(request, settings),
+            principal=principal,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/integrations/sync-runs",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[IntegrationSyncRun],
+)
+def list_integration_sync_runs(
+    request: Request,
+    instanceId: str | None = Query(default=None),
+    connectionId: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[IntegrationSyncRun]:
+    principal = _principal_context(request, settings, state)
+    return state.list_integration_sync_runs(
+        principal=principal,
+        instance_id=instanceId,
+        connection_id=connectionId,
+        limit=limit,
+    )
+
+
+@app.post(
+    "/integrations/syncro/tickets",
+    dependencies=[Depends(require_admin_key)],
+)
+def create_syncro_ticket(
+    payload: CreateIntegrationTicketPayload,
+    request: Request,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, str]:
+    principal = _principal_context(request, settings, state)
+    try:
+        return state.create_syncro_ticket(
+            instance_id=payload.instanceId,
+            title=payload.title,
+            description=payload.description,
+            severity=payload.severity,
+            finding_id=payload.findingId,
+            device_name=payload.deviceName,
+            actor=_request_actor(request, settings),
+            principal=principal,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 @app.get("/settings", dependencies=[Depends(require_admin_key)], response_model=SettingsInfo)
 def get_settings(
     settings: Settings = Depends(_settings_dep), state: ControlPlaneState = Depends(_state_dep)
@@ -1484,6 +2000,9 @@ def get_settings(
         environment=settings.environment,
         region=settings.region,
         version=__version__,
+        oidc_enabled=settings.control_oidc_enabled,
+        oidc_issuer=settings.control_oidc_issuer,
+        oidc_client_id=settings.control_oidc_client_id,
     )
 
 

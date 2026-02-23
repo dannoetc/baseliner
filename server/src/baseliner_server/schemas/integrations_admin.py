@@ -1,0 +1,168 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+IntegrationProvider = Literal["microsoft365", "syncro", "defender"]
+IntegrationStatus = Literal["disconnected", "connected", "error", "pending"]
+IntegrationSyncStatus = Literal["ok", "error", "pending"]
+
+
+class IntegrationProviderField(BaseModel):
+    key: str
+    label: str
+    required: bool = False
+    secret: bool = False
+    placeholder: str | None = None
+    help_text: str | None = None
+
+
+class IntegrationProviderSummary(BaseModel):
+    provider: IntegrationProvider
+    name: str
+    category: str
+    description: str
+    auth_type: str
+    fields: list[IntegrationProviderField] = Field(default_factory=list)
+
+
+class IntegrationProvidersResponse(BaseModel):
+    items: list[IntegrationProviderSummary] = Field(default_factory=list)
+
+
+class TenantIntegrationConnectionSummary(BaseModel):
+    id: str
+    tenant_id: str
+    provider: IntegrationProvider
+    display_name: str | None = None
+    enabled: bool
+    status: IntegrationStatus
+    config: dict = Field(default_factory=dict)
+    has_secrets: bool = False
+    last_sync_at: datetime | None = None
+    last_sync_status: IntegrationSyncStatus | None = None
+    last_sync_message: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    updated_by: str | None = None
+
+
+class TenantIntegrationConnectionsResponse(BaseModel):
+    items: list[TenantIntegrationConnectionSummary] = Field(default_factory=list)
+
+
+class UpsertTenantIntegrationConnectionRequest(BaseModel):
+    display_name: str | None = Field(default=None, max_length=128)
+    enabled: bool | None = None
+    config: dict | None = None
+    secrets: dict[str, str] | None = None
+
+
+class UpsertTenantIntegrationConnectionResponse(BaseModel):
+    connection: TenantIntegrationConnectionSummary
+
+
+class TriggerTenantIntegrationSyncRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=256)
+
+
+class TriggerTenantIntegrationSyncResponse(BaseModel):
+    connection: TenantIntegrationConnectionSummary
+    job_id: str | None = None
+
+
+class ValidateTenantIntegrationConnectionResponse(BaseModel):
+    provider: IntegrationProvider
+    ok: bool
+    message: str
+    missing_fields: list[str] = Field(default_factory=list)
+
+
+class TenantIntegrationConnectionHealthResponse(BaseModel):
+    provider: IntegrationProvider
+    status: IntegrationStatus
+    healthy: bool
+    message: str
+    checked_at: datetime
+
+
+class IntegrationSyncRunSummary(BaseModel):
+    id: str
+    tenant_id: str
+    connection_id: str
+    provider: IntegrationProvider
+    sync_type: str
+    trigger: str
+    status: str
+    reason: str | None = None
+    stats: dict = Field(default_factory=dict)
+    error_summary: str | None = None
+    requested_by: str | None = None
+    created_at: datetime
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class IntegrationSyncRunListResponse(BaseModel):
+    items: list[IntegrationSyncRunSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
+class IntegrationAssetSummary(BaseModel):
+    id: str
+    tenant_id: str
+    connection_id: str
+    provider: IntegrationProvider
+    asset_type: str
+    external_id: str
+    display_name: str | None = None
+    status: str | None = None
+    discovered_at: datetime
+    last_seen_at: datetime
+
+
+class IntegrationAssetListResponse(BaseModel):
+    items: list[IntegrationAssetSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
+class IntegrationFindingSummary(BaseModel):
+    id: str
+    tenant_id: str
+    connection_id: str
+    provider: IntegrationProvider
+    finding_key: str
+    control_id: str | None = None
+    title: str
+    severity: str
+    status: str
+    asset_external_id: str | None = None
+    evidence: dict = Field(default_factory=dict)
+    first_seen_at: datetime
+    last_seen_at: datetime
+
+
+class IntegrationFindingListResponse(BaseModel):
+    items: list[IntegrationFindingSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
+class IntegrationControlMappingSummary(BaseModel):
+    provider: IntegrationProvider
+    control_id: str
+    title: str
+    finding_count: int
+    open_count: int
+    sample_assets: list[str] = Field(default_factory=list)
+
+
+class IntegrationControlMappingListResponse(BaseModel):
+    items: list[IntegrationControlMappingSummary] = Field(default_factory=list)

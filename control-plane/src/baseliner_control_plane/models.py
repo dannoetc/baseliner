@@ -249,6 +249,9 @@ class UserAccount(BaseModel):
     email: str
     role: Literal["Superadmin", "Operator", "Viewer"]
     lastActive: str
+    authProvider: str | None = None
+    orgId: str | None = None
+    orgType: str | None = None
 
 
 class SettingsInfo(BaseModel):
@@ -257,6 +260,9 @@ class SettingsInfo(BaseModel):
     environment: str
     region: str
     controlPlaneVersion: str
+    oidcEnabled: bool | None = None
+    oidcIssuer: str | None = None
+    oidcClientId: str | None = None
 
 
 class AuthLoginPayload(BaseModel):
@@ -269,6 +275,9 @@ class AuthStatus(BaseModel):
     actor: str | None = None
     displayName: str | None = None
     email: str | None = None
+    role: str | None = None
+    orgId: str | None = None
+    orgType: str | None = None
 
 
 class RolloutImages(BaseModel):
@@ -415,6 +424,28 @@ class InviteUserPayload(BaseModel):
 
 class UpdateRolePayload(BaseModel):
     role: Literal["Superadmin", "Operator", "Viewer"]
+
+
+class EntitlementsPayload(BaseModel):
+    maxInstances: int | None = Field(default=None, ge=0)
+    maxManagedCustomers: int | None = Field(default=None, ge=0)
+    allowInstanceProvisioning: bool | None = None
+    allowComplianceReporting: bool | None = None
+    allowSharedInstanceMode: bool | None = None
+    allowAdvancedSupportControls: bool | None = None
+
+
+class SupportGrantCreatePayload(BaseModel):
+    instanceId: str = Field(min_length=1, max_length=64)
+    capabilities: list[str] = Field(default_factory=list, max_length=32)
+    startsAt: str = Field(min_length=8, max_length=64)
+    expiresAt: str = Field(min_length=8, max_length=64)
+    reason: str | None = Field(default=None, max_length=1024)
+    ticketRef: str | None = Field(default=None, max_length=128)
+
+
+class SupportGrantDecisionPayload(BaseModel):
+    reason: str | None = Field(default=None, max_length=1024)
 
 
 class ApiTokenInfo(BaseModel):
@@ -624,3 +655,103 @@ class ProvisionPreflightResult(BaseModel):
     schedulable: bool
     reasons: list[str] = Field(default_factory=list)
     nodes: list[ProvisionPreflightNode] = Field(default_factory=list)
+
+
+IntegrationProviderKey = Literal["microsoft365", "defender", "syncro"]
+IntegrationConnectionStatus = Literal[
+    "disconnected",
+    "connected",
+    "error",
+    "reauth_required",
+    "authorization_required",
+]
+IntegrationSyncRunStatus = Literal["queued", "running", "succeeded", "failed", "partial"]
+
+
+class IntegrationProvider(BaseModel):
+    id: IntegrationProviderKey
+    name: str
+    category: Literal["identity", "vulnerability", "psa", "rmm"]
+    supportsOauth: bool
+    capabilities: list[str] = Field(default_factory=list)
+    description: str | None = None
+
+
+class IntegrationConnection(BaseModel):
+    id: str
+    instanceId: str
+    provider: IntegrationProviderKey
+    displayName: str
+    status: IntegrationConnectionStatus
+    createdAt: str
+    updatedAt: str
+    lastSuccessAt: str | None = None
+    lastError: str | None = None
+    config: dict[str, object] = Field(default_factory=dict)
+    capabilities: list[str] = Field(default_factory=list)
+
+
+class CreateIntegrationConnectionPayload(BaseModel):
+    instanceId: str = Field(min_length=1, max_length=64)
+    provider: IntegrationProviderKey
+    displayName: str = Field(min_length=2, max_length=256)
+    config: dict[str, object] = Field(default_factory=dict)
+
+
+class ConnectIntegrationPayload(BaseModel):
+    oauthTenantId: str | None = Field(default=None, min_length=2, max_length=128)
+    oauthClientId: str | None = Field(default=None, min_length=2, max_length=256)
+    oauthClientSecret: str | None = Field(default=None, min_length=2, max_length=1024)
+    oauthScopes: list[str] = Field(default_factory=list, max_length=32)
+    apiBaseUrl: str | None = Field(default=None, min_length=8, max_length=512)
+    apiToken: str | None = Field(default=None, min_length=8, max_length=2048)
+
+
+class ConnectIntegrationResult(BaseModel):
+    connection: IntegrationConnection
+    status: IntegrationConnectionStatus
+    authorizationUrl: str | None = None
+    message: str | None = None
+
+
+class IntegrationConnectionHealth(BaseModel):
+    connectionId: str
+    status: IntegrationConnectionStatus
+    lastSuccessAt: str | None = None
+    lastError: str | None = None
+    requiresReauth: bool = False
+
+
+class TriggerIntegrationSyncPayload(BaseModel):
+    syncType: Literal["assets", "vulns", "tickets"] = "assets"
+    trigger: Literal["manual", "scheduled", "webhook"] = "manual"
+
+
+class IntegrationSyncRun(BaseModel):
+    id: str
+    instanceId: str
+    connectionId: str
+    provider: IntegrationProviderKey
+    syncType: Literal["assets", "vulns", "tickets"]
+    trigger: Literal["manual", "scheduled", "webhook"]
+    status: IntegrationSyncRunStatus
+    startedAt: str
+    finishedAt: str | None = None
+    stats: dict[str, int] = Field(default_factory=dict)
+    errorSummary: str | None = None
+
+
+class CreateIntegrationTicketPayload(BaseModel):
+    instanceId: str = Field(min_length=1, max_length=64)
+    title: str = Field(min_length=2, max_length=256)
+    description: str = Field(min_length=2, max_length=4096)
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
+    findingId: str | None = Field(default=None, max_length=128)
+    deviceName: str | None = Field(default=None, max_length=256)
+
+
+class IntegrationTicketResult(BaseModel):
+    provider: Literal["syncro"]
+    ticketId: str
+    ticketUrl: str | None = None
+    status: Literal["created", "queued"]

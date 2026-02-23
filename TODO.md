@@ -43,3 +43,81 @@ Backlog for deferred engineering follow-ups.
     - Prefer scoped service account/RBAC or minimally privileged kubeconfig for control-plane operations.
   - Acceptance:
     - Documented least-privilege RBAC and successful provisioning flows with reduced permissions.
+
+## Partner Portal Follow-ups
+
+- [ ] Enforce customer-owned support grants in tenant API itself (not only control-plane proxy)
+  - Scope:
+    - Add tenant-side enforcement hook for provider access grants with deny-by-default for production data actions.
+    - Require active grant validation on sensitive tenant admin/reporting endpoints even if called outside control plane.
+  - Acceptance:
+    - Provider requests without active customer grant are denied at tenant API boundary in prod.
+    - Regression tests cover direct tenant endpoint access attempts.
+
+- [ ] Implement full org lifecycle APIs and UI management
+  - Scope:
+    - Add CRUD endpoints + UI pages for orgs (`provider`, `partner`, `customer`), memberships, and partner-customer link management.
+    - Add deterministic onboarding flow for new partner/customer org creation.
+  - Acceptance:
+    - Operators can create/manage org hierarchy without manual DB edits.
+    - Instance ownership and partner management links are visible/editable in UI.
+
+- [ ] Add entitlement usage metering and quota alarms
+  - Scope:
+    - Track current usage vs entitlement limits (instances, managed customers, feature flags).
+    - Emit dashboard alerts/audit events when limits are approached/exceeded.
+  - Acceptance:
+    - Provisioning and delegated actions are denied with explicit reasons when quotas exceeded.
+    - Alerts and audit records exist for quota-related denials.
+
+- [ ] Add customer self-service grant workflow UX
+  - Scope:
+    - Customer UI for support grant request approval/revocation/extension with capability templates and expiry presets.
+    - Partner/provider UX for requesting access and viewing grant status.
+  - Acceptance:
+    - Customer can approve/revoke provider access without backend/manual intervention.
+    - Provider sees explicit "grant required/expired" states with next-step guidance.
+
+- [ ] Add break-glass workflow with dual authorization (if adopted later)
+  - Scope:
+    - Separate emergency access path requiring two-party approval and mandatory incident ticket.
+    - Strictly isolated from normal grant flow.
+  - Acceptance:
+    - No silent bypass exists; break-glass events are fully audited and reportable.
+
+## Integrations Follow-ups
+
+- [ ] Replace stub sync connector behavior with full provider API ingestion flows
+  - Scope:
+    - Implement production API clients for Microsoft Defender vulnerability ingestion and Syncro asset/ticket APIs.
+    - Add resilient pagination, provider rate-limit handling, and retry/backoff semantics per provider.
+  - Acceptance:
+    - Sync runs in non-stub mode ingest real records from provider APIs and persist deterministic counts.
+    - Failures include provider error context and remediation hints.
+
+- [ ] Add scheduled integration worker orchestration and jittered polling
+  - Scope:
+    - Background scheduler for per-connection sync cadence (assets/vulns/tickets) with per-tenant locks.
+    - Add jitter and concurrency caps to protect low-resource control-plane nodes.
+  - Acceptance:
+    - Scheduled sync runs execute without manual intervention and avoid overlapping runs for same connection.
+    - Scheduler health and backlog are observable via API/metrics.
+
+- [ ] Add Nodeware vulnerability connector
+  - Scope:
+    - New provider adapter using existing connection/sync-run contracts.
+    - Map Nodeware findings into normalized external finding model.
+  - Acceptance:
+    - Nodeware connection, sync, and finding visibility behave the same as Defender in UI and API.
+
+- [ ] Add second PSA connector for abstraction validation (HaloPSA or Autotask)
+  - Scope:
+    - Reuse ticket and asset mapping contracts; prove provider-agnostic action model.
+  - Acceptance:
+    - Same ticket action from compliance finding works for second PSA without UI schema changes.
+
+- [ ] Add second RMM connector (NinjaOne or Datto RMM)
+  - Scope:
+    - Ingest device inventory and link to Baseliner device identities.
+  - Acceptance:
+    - Device linking telemetry shows parity with Syncro path and conflict handling is explicit.

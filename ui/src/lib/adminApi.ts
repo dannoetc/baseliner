@@ -284,6 +284,111 @@ export interface DeviceCommandListResponse {
   total: number;
 }
 
+export interface IntegrationProviderField {
+  key: string;
+  label: string;
+  required: boolean;
+  secret?: boolean;
+  placeholder?: string | null;
+  help_text?: string | null;
+}
+
+export interface IntegrationProviderSummary {
+  provider: "microsoft365" | "syncro" | "defender" | string;
+  name: string;
+  category: string;
+  description: string;
+  auth_type: string;
+  fields: IntegrationProviderField[];
+}
+
+export interface IntegrationConnectionSummary {
+  id: string;
+  tenant_id: string;
+  provider: "microsoft365" | "syncro" | "defender" | string;
+  display_name?: string | null;
+  enabled: boolean;
+  status: "disconnected" | "connected" | "error" | "pending" | string;
+  config: Record<string, unknown>;
+  has_secrets: boolean;
+  last_sync_at?: string | null;
+  last_sync_status?: "ok" | "error" | "pending" | string | null;
+  last_sync_message?: string | null;
+  created_at: string;
+  updated_at: string;
+  updated_by?: string | null;
+}
+
+export interface IntegrationValidationResult {
+  provider: string;
+  ok: boolean;
+  message: string;
+  missing_fields: string[];
+}
+
+export interface IntegrationSyncRunSummary {
+  id: string;
+  tenant_id: string;
+  connection_id: string;
+  provider: string;
+  sync_type: string;
+  trigger: string;
+  status: string;
+  reason?: string | null;
+  stats: Record<string, unknown>;
+  error_summary?: string | null;
+  requested_by?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface IntegrationAssetSummary {
+  id: string;
+  tenant_id: string;
+  connection_id: string;
+  provider: string;
+  asset_type: string;
+  external_id: string;
+  display_name?: string | null;
+  status?: string | null;
+  discovered_at: string;
+  last_seen_at: string;
+}
+
+export interface IntegrationFindingSummary {
+  id: string;
+  tenant_id: string;
+  connection_id: string;
+  provider: string;
+  finding_key: string;
+  control_id?: string | null;
+  title: string;
+  severity: string;
+  status: string;
+  asset_external_id?: string | null;
+  evidence: Record<string, unknown>;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface IntegrationControlMappingSummary {
+  provider: string;
+  control_id: string;
+  title: string;
+  finding_count: number;
+  open_count: number;
+  sample_assets: string[];
+}
+
+export interface IntegrationHealthResult {
+  provider: string;
+  status: "disconnected" | "connected" | "error" | "pending" | string;
+  healthy: boolean;
+  message: string;
+  checked_at: string;
+}
+
 function buildQueryString(params: Record<string, unknown> = {}): string {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -671,6 +776,136 @@ export async function enqueueRunLibraryScript(
         },
       })
     )
+  );
+}
+
+export async function listIntegrationProviders(): Promise<IntegrationProviderSummary[]> {
+  const res = (await apiFetch(`/api/v1/admin/integrations/providers`)) as {
+    items?: IntegrationProviderSummary[];
+  };
+  return res.items ?? [];
+}
+
+export async function listIntegrationConnections(
+  tenantId: string
+): Promise<IntegrationConnectionSummary[]> {
+  const res = (await apiFetch(
+    `/api/v1/admin/integrations/connections`,
+    withTenant(undefined, tenantId)
+  )) as {
+    items?: IntegrationConnectionSummary[];
+  };
+  return res.items ?? [];
+}
+
+export async function upsertIntegrationConnection(
+  tenantId: string,
+  provider: string,
+  payload: {
+    display_name?: string | null;
+    enabled?: boolean;
+    config?: Record<string, unknown>;
+    secrets?: Record<string, string>;
+  }
+): Promise<IntegrationConnectionSummary> {
+  const res = (await apiFetch(
+    `/api/v1/admin/integrations/connections/${encodeURIComponent(provider)}`,
+    withTenant(
+      {
+        method: "PUT",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  )) as { connection: IntegrationConnectionSummary };
+  return res.connection;
+}
+
+export async function validateIntegrationConnection(
+  tenantId: string,
+  provider: string
+): Promise<IntegrationValidationResult> {
+  return apiFetch(
+    `/api/v1/admin/integrations/connections/${encodeURIComponent(provider)}/validate`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function syncIntegrationConnection(
+  tenantId: string,
+  provider: string,
+  reason?: string
+): Promise<{ connection: IntegrationConnectionSummary; job_id?: string | null }> {
+  const res = (await apiFetch(
+    `/api/v1/admin/integrations/connections/${encodeURIComponent(provider)}/sync`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify({ reason: reason ?? null }),
+      },
+      tenantId
+    )
+  )) as { connection: IntegrationConnectionSummary; job_id?: string | null };
+  return res;
+}
+
+export async function getIntegrationHealth(
+  tenantId: string,
+  provider: string
+): Promise<IntegrationHealthResult> {
+  return apiFetch(
+    `/api/v1/admin/integrations/connections/${encodeURIComponent(provider)}/health`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function testIntegrationConnection(
+  tenantId: string,
+  provider: string
+): Promise<IntegrationValidationResult> {
+  return apiFetch(
+    `/api/v1/admin/integrations/connections/${encodeURIComponent(provider)}/test`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function listIntegrationSyncRuns(
+  tenantId: string,
+  params: { provider?: string; limit?: number; offset?: number } = {}
+): Promise<{ items: IntegrationSyncRunSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/sync-runs${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationAssets(
+  tenantId: string,
+  params: { provider?: string; asset_type?: string; limit?: number; offset?: number } = {}
+): Promise<{ items: IntegrationAssetSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/assets${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationFindings(
+  tenantId: string,
+  params: { provider?: string; status?: string; limit?: number; offset?: number } = {}
+): Promise<{ items: IntegrationFindingSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/findings${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationMappings(
+  tenantId: string,
+  params: { provider?: string } = {}
+): Promise<{ items: IntegrationControlMappingSummary[] }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/mappings${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
   );
 }
 

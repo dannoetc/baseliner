@@ -95,6 +95,12 @@ class Settings(BaseSettings):
     compliance_reporting_daily_enabled: bool = True
     compliance_reporting_backfill_days: int = 30
     compliance_reporting_max_enqueues_per_cycle: int = 4
+    integration_worker_enabled: bool = True
+    integration_worker_poll_interval_seconds: int = 15
+    integration_worker_batch_size: int = 2
+    integration_worker_m365_page_limit: int = 200
+    integration_worker_m365_timeout_seconds: int = 20
+    integration_worker_stub_mode: bool = True
 
     # --- Global feed sync ---
     feed_base_url: str = Field(

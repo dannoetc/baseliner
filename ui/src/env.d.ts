@@ -2,6 +2,7 @@
 
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;
+  readonly VITE_DEFAULT_TENANT_ID?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;
@@ -11,6 +12,7 @@ declare global {
   interface Window {
     __BASELINER__?: {
       API_BASE_URL?: string;
+      DEFAULT_TENANT_ID?: string;
     };
   }
 }
