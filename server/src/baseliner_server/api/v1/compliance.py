@@ -43,6 +43,7 @@ from baseliner_server.schemas.compliance import (
 from baseliner_server.schemas.compliance_reports import (
     ComplianceDevicePostureTrendResponse,
     ComplianceReportExportCreateRequest,
+    ComplianceReportExportListResponse,
     ComplianceReportExportResponse,
     ComplianceScorecardResponse,
     ComplianceWaiverAgingResponse,
@@ -66,6 +67,7 @@ from baseliner_server.services.compliance_reports import (
     build_device_posture_trend,
     build_waiver_aging,
     create_compliance_report_export,
+    list_compliance_report_exports,
 )
 
 router = APIRouter(tags=["compliance"])
@@ -666,6 +668,29 @@ def create_compliance_reports_export(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/compliance/exports",
+    response_model=ComplianceReportExportListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_compliance_reports_exports(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    baseline_pack_id: uuid.UUID | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> ComplianceReportExportListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return list_compliance_report_exports(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        limit=limit,
+        offset=offset,
+    )
 
 
 @router.get(

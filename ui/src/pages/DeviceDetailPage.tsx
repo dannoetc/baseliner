@@ -43,6 +43,39 @@ type DeviceLastRunItem = {
   outcome?: string
 }
 
+export function parseCommandOutput(
+  value: unknown
+): { parsed: Record<string, unknown> | null; rawJson: string } {
+  if (value == null) return { parsed: null, rawJson: '' }
+  if (typeof value === 'object') {
+    return { parsed: value as Record<string, unknown>, rawJson: JSON.stringify(value) }
+  }
+  if (typeof value !== 'string') return { parsed: null, rawJson: String(value) }
+  const trimmed = value.trim()
+  if (!trimmed) return { parsed: null, rawJson: '' }
+
+  try {
+    const first = JSON.parse(trimmed)
+    if (typeof first === 'string') {
+      try {
+        const second = JSON.parse(first)
+        if (second && typeof second === 'object' && !Array.isArray(second)) {
+          return { parsed: second as Record<string, unknown>, rawJson: first }
+        }
+      } catch {
+        return { parsed: null, rawJson: first }
+      }
+      return { parsed: null, rawJson: first }
+    }
+    if (first && typeof first === 'object' && !Array.isArray(first)) {
+      return { parsed: first as Record<string, unknown>, rawJson: trimmed }
+    }
+    return { parsed: null, rawJson: trimmed }
+  } catch {
+    return { parsed: null, rawJson: trimmed }
+  }
+}
+
 function coerceStringArray(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String)
   if (typeof value === 'string') {

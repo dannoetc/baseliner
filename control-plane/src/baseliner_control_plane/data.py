@@ -2174,6 +2174,32 @@ class ControlPlaneState:
             },
         )
 
+    def instance_report_export_list(
+        self,
+        *,
+        instance_id: str,
+        baseline_pack_id: str | None,
+        limit: int,
+        offset: int,
+    ) -> dict[str, object]:
+        with self.db.session() as session:
+            row = session.get(CPInstance, instance_id)
+            if row is None:
+                raise LookupError("instance not found")
+        tenant_id = self._instance_tenant_id(row)
+        query_params: dict[str, str] = {
+            "limit": str(max(1, min(200, int(limit)))),
+            "offset": str(max(0, int(offset))),
+        }
+        if baseline_pack_id:
+            query_params["baseline_pack_id"] = baseline_pack_id
+        query = urlencode(query_params)
+        return self._tenant_instance_admin_request(
+            row=row,
+            path=f"/tenants/{tenant_id}/reports/compliance/exports?{query}",
+            method="GET",
+        )
+
     def instance_report_export_status(
         self,
         *,

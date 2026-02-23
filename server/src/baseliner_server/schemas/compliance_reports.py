@@ -80,3 +80,20 @@ class ComplianceReportExportResponse(BaseModel):
     status: str
     download_url: str
 
+
+class ComplianceReportExportListItem(BaseModel):
+    export_id: str
+    baseline_pack_id: str
+    status: str
+    include_exceptions: bool
+    requested_by: str
+    created_at: datetime
+    completed_at: datetime | None = None
+    download_url: str
+
+
+class ComplianceReportExportListResponse(BaseModel):
+    items: list[ComplianceReportExportListItem] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int

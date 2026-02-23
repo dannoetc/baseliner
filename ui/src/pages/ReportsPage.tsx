@@ -15,7 +15,7 @@ import {
   Title,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { loadSession } from '../lib/auth'
 
@@ -32,6 +32,7 @@ function bucketColor(label: string) {
 }
 
 export default function ReportsPage() {
+  const qc = useQueryClient()
   const session = loadSession()
   const tenantId = session?.tenantId || ''
 
@@ -86,6 +87,17 @@ export default function ReportsPage() {
     queryFn: () => api.getComplianceReportWaiverAging(tenantId, selectedBaseline),
   })
 
+  const exportsQ = useQuery({
+    queryKey: ['reports', 'exports', tenantId, selectedBaseline],
+    enabled: !!tenantId,
+    queryFn: () =>
+      api.listComplianceReportExports(tenantId, {
+        baseline_pack_id: selectedBaseline || undefined,
+        limit: 10,
+        offset: 0,
+      }),
+  })
+
   const exportM = useMutation({
     mutationFn: async () =>
       api.createComplianceReportExport(tenantId, {
@@ -96,6 +108,7 @@ export default function ReportsPage() {
         include_exceptions: true,
       }),
     onSuccess: async (result) => {
+      await qc.invalidateQueries({ queryKey: ['reports', 'exports'] })
       notifications.show({ title: 'Report export ready', message: `Export ${result.export_id} created.` })
       const blob = await api.downloadComplianceReportExport(tenantId, result.export_id)
       const url = URL.createObjectURL(blob)
@@ -283,6 +296,59 @@ export default function ReportsPage() {
               </ScrollArea>
             </Card>
           </SimpleGrid>
+
+          <Card withBorder radius="lg" padding="md">
+            <Group justify="space-between" mb="xs">
+              <Text fw={700}>Recent exports</Text>
+              <Text size="xs" c="dimmed">
+                {exportsQ.data?.total || 0} total
+              </Text>
+            </Group>
+            <ScrollArea h={220}>
+              <Table striped highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Created</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Requested by</Table.Th>
+                    <Table.Th>Action</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {(exportsQ.data?.items || []).map((item) => (
+                    <Table.Tr key={item.export_id}>
+                      <Table.Td>{new Date(item.created_at).toLocaleString()}</Table.Td>
+                      <Table.Td>
+                        <Badge variant="light" color={item.status === 'completed' ? 'green' : item.status === 'failed' ? 'red' : 'blue'}>
+                          {item.status}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td>{item.requested_by}</Table.Td>
+                      <Table.Td>
+                        <Button
+                          size="xs"
+                          variant="light"
+                          color="olive"
+                          disabled={item.status !== 'completed'}
+                          onClick={async () => {
+                            const blob = await api.downloadComplianceReportExport(tenantId, item.export_id)
+                            const url = URL.createObjectURL(blob)
+                            const a = document.createElement('a')
+                            a.href = url
+                            a.download = `compliance-report-${item.export_id}.zip`
+                            a.click()
+                            URL.revokeObjectURL(url)
+                          }}
+                        >
+                          Download
+                        </Button>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          </Card>
         </>
       )}
     </Stack>

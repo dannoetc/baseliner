@@ -14,7 +14,7 @@ import {
   Text,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import PageHeader from '../components/PageHeader'
 import { ErrorState, LoadingState } from '../components/States'
 import { controlApi } from '../lib/api'
@@ -32,6 +32,7 @@ function bucketColor(value: string) {
 }
 
 export default function ReportsPage() {
+  const qc = useQueryClient()
   const [instanceId, setInstanceId] = useState<string>('')
   const [baselinePackId, setBaselinePackId] = useState<string>('')
   const [framework, setFramework] = useState<string | null>(null)
@@ -93,6 +94,17 @@ export default function ReportsPage() {
     queryFn: () => controlApi.getInstanceComplianceWaiverAging(selectedInstance, selectedBaseline),
   })
 
+  const exportsQ = useQuery({
+    queryKey: ['control', 'reports', 'exports', selectedInstance, selectedBaseline],
+    enabled: !!selectedInstance,
+    queryFn: () =>
+      controlApi.listInstanceComplianceExports(selectedInstance, {
+        baselinePackId: selectedBaseline || undefined,
+        limit: 10,
+        offset: 0,
+      }),
+  })
+
   const exportM = useMutation({
     mutationFn: async () =>
       controlApi.createInstanceComplianceExport(selectedInstance, {
@@ -103,6 +115,7 @@ export default function ReportsPage() {
         windowDays: Number(windowDays),
       }),
     onSuccess: async (result) => {
+      await qc.invalidateQueries({ queryKey: ['control', 'reports', 'exports'] })
       const blob = await controlApi.downloadInstanceComplianceExport(selectedInstance, result.export_id)
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -298,6 +311,71 @@ export default function ReportsPage() {
                   </ScrollArea>
                 </Card>
               </SimpleGrid>
+
+              <Card padding="md">
+                <Group justify="space-between" mb="xs">
+                  <Text fw={700}>Recent exports</Text>
+                  <Text size="xs" c="dimmed">
+                    {exportsQ.data?.total || 0} total
+                  </Text>
+                </Group>
+                <ScrollArea h={220}>
+                  <Table striped highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Created</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Requested by</Table.Th>
+                        <Table.Th>Action</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(exportsQ.data?.items || []).map((item) => (
+                        <Table.Tr key={item.export_id}>
+                          <Table.Td>{new Date(item.created_at).toLocaleString()}</Table.Td>
+                          <Table.Td>
+                            <Badge
+                              variant="light"
+                              color={
+                                item.status === 'completed'
+                                  ? 'green'
+                                  : item.status === 'failed'
+                                    ? 'red'
+                                    : 'blue'
+                              }
+                            >
+                              {item.status}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>{item.requested_by}</Table.Td>
+                          <Table.Td>
+                            <Button
+                              size="xs"
+                              variant="light"
+                              color="olive"
+                              disabled={item.status !== 'completed'}
+                              onClick={async () => {
+                                const blob = await controlApi.downloadInstanceComplianceExport(
+                                  selectedInstance,
+                                  item.export_id
+                                )
+                                const url = URL.createObjectURL(blob)
+                                const a = document.createElement('a')
+                                a.href = url
+                                a.download = `instance-compliance-report-${item.export_id}.zip`
+                                a.click()
+                                URL.revokeObjectURL(url)
+                              }}
+                            >
+                              Download
+                            </Button>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Card>
             </>
           )}
         </>

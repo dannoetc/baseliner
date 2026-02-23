@@ -27,6 +27,8 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.schemas.compliance_reports import (
     ComplianceDevicePostureTrendResponse,
+    ComplianceReportExportListItem,
+    ComplianceReportExportListResponse,
     ComplianceReportExportResponse,
     ComplianceScorecardResponse,
     ComplianceTrendPoint,
@@ -542,4 +544,43 @@ def create_compliance_report_export(
         export_id=str(export.id),
         status="completed",
         download_url=f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{export.id}/download",
+    )
+
+
+def list_compliance_report_exports(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> ComplianceReportExportListResponse:
+    limit = max(1, min(200, int(limit)))
+    offset = max(0, int(offset))
+    stmt = select(EvidenceExport).where(EvidenceExport.tenant_id == tenant_id)
+    if baseline_pack_id is not None:
+        stmt = stmt.where(EvidenceExport.baseline_pack_id == baseline_pack_id)
+
+    all_rows = list(db.scalars(stmt.order_by(EvidenceExport.created_at.desc())).all())
+    page_rows = all_rows[offset : offset + limit]
+    items = [
+        ComplianceReportExportListItem(
+            export_id=str(row.id),
+            baseline_pack_id=str(row.baseline_pack_id),
+            status=getattr(row.status, "value", str(row.status)),
+            include_exceptions=bool(row.include_exceptions),
+            requested_by=row.requested_by,
+            created_at=row.created_at,
+            completed_at=row.completed_at,
+            download_url=(
+                f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{row.id}/download"
+            ),
+        )
+        for row in page_rows
+    ]
+    return ComplianceReportExportListResponse(
+        items=items,
+        total=len(all_rows),
+        limit=limit,
+        offset=offset,
     )

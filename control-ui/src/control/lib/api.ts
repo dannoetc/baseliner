@@ -291,6 +291,24 @@ export type InstanceComplianceExport = {
   download_url: string
 }
 
+export type InstanceComplianceExportListItem = {
+  export_id: string
+  baseline_pack_id: string
+  status: string
+  include_exceptions: boolean
+  requested_by: string
+  created_at: string
+  completed_at?: string | null
+  download_url: string
+}
+
+export type InstanceComplianceExportListResponse = {
+  items: InstanceComplianceExportListItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export type InstanceBaselinePack = {
   id: string
   name: string
@@ -1240,6 +1258,17 @@ export const controlApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     })
+  },
+
+  async listInstanceComplianceExports(
+    instanceId: string,
+    params: { baselinePackId?: string; limit?: number; offset?: number } = {}
+  ): Promise<InstanceComplianceExportListResponse> {
+    const qs = new URLSearchParams()
+    if (params.baselinePackId) qs.set('baselinePackId', params.baselinePackId)
+    if (typeof params.limit === 'number') qs.set('limit', String(params.limit))
+    if (typeof params.offset === 'number') qs.set('offset', String(params.offset))
+    return requestJson(`/instances/${instanceId}/reports/compliance/exports?${qs.toString()}`)
   },
 
   async downloadInstanceComplianceExport(instanceId: string, exportId: string): Promise<Blob> {

@@ -903,6 +903,30 @@ def create_instance_report_export(
 
 
 @app.get(
+    "/instances/{instance_id}/reports/compliance/exports",
+    dependencies=[Depends(require_admin_key)],
+)
+def list_instance_report_exports(
+    instance_id: str,
+    baselinePackId: str | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> dict[str, object]:
+    try:
+        return state.instance_report_export_list(
+            instance_id=instance_id,
+            baseline_pack_id=baselinePackId,
+            limit=limit,
+            offset=offset,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
+
+@app.get(
     "/instances/{instance_id}/reports/compliance/exports/{export_id}",
     dependencies=[Depends(require_admin_key)],
 )

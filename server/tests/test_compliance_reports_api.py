@@ -155,10 +155,19 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert export_status.status_code == 200
 
+    export_list = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/exports",
+        params={"baseline_pack_id": str(policy.id), "limit": 10, "offset": 0},
+        headers=admin_headers,
+    )
+    assert export_list.status_code == 200, export_list.text
+    payload = export_list.json()
+    assert payload["total"] >= 1
+    assert any(item["export_id"] == export_id for item in payload["items"])
+
     download = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/exports/{export_id}/download",
         headers=admin_headers,
     )
     assert download.status_code == 200
     assert download.headers.get("content-type") == "application/zip"
-

@@ -224,6 +224,24 @@ export type ComplianceReportExport = {
   download_url: string
 }
 
+export type ComplianceReportExportListItem = {
+  export_id: string
+  baseline_pack_id: string
+  status: string
+  include_exceptions: boolean
+  requested_by: string
+  created_at: string
+  completed_at?: string | null
+  download_url: string
+}
+
+export type ComplianceReportExportListResponse = {
+  items: ComplianceReportExportListItem[]
+  total: number
+  limit: number
+  offset: number
+}
+
 export type RunLogEvent = {
   id: string
   ts: string
@@ -966,6 +984,17 @@ export const api = {
     apiFetch<ComplianceReportExport>(
       `/api/v1/tenants/${tenantId}/reports/compliance/exports`,
       { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listComplianceReportExports: (
+    tenantId: string,
+    params: { baseline_pack_id?: string; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<ComplianceReportExportListResponse>(
+      `/api/v1/tenants/${tenantId}/reports/compliance/exports${buildQueryString({
+        baseline_pack_id: params.baseline_pack_id,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
     ),
   getComplianceReportExport: (tenantId: string, exportId: string) =>
     apiFetch<ComplianceReportExport>(
