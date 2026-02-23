@@ -35,6 +35,11 @@ FULL_WINDOWS_SUPPORTED_RESOURCE_TYPES: set[str] = {
     "windows.user_rights_assignment",
 }
 
+# Resource types that are expanded server-side and never sent directly to agents.
+VIRTUAL_RESOURCE_TYPES: set[str] = {
+    "software.library_item",
+}
+
 
 def canonical_resource_type(resource_type: str | None) -> str:
     raw = str(resource_type or "").strip().lower()
@@ -122,7 +127,7 @@ def unsupported_policy_resource_types_for_device(
     document: dict[str, Any] | None,
     device: Device,
 ) -> list[str]:
-    policy_types = extract_policy_resource_types(document)
+    policy_types = extract_policy_resource_types(document) - VIRTUAL_RESOURCE_TYPES
     if not policy_types:
         return []
     supported = device_supported_resource_types(device)

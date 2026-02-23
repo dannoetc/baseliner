@@ -15,6 +15,7 @@ This file is the “how we work” contract. As we discover sharp edges (CI fail
 - Prefer improving existing patterns over introducing new ones.
 - If you add or change behavior that affects operators (API, policy semantics, logging, auth), update docs and/or add tests.
 - If you fix a bug that could regress, add a test.
+- If a bug is reported or discovered, track it in `BUGS.md` before or alongside the fix.
 - If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
 
 ## UI Guidance
@@ -265,3 +266,15 @@ Rules:
 - Add operational/security follow-ups there when discovered during coding, reviews, or incident/debug work.
 - Keep items actionable with a short scope, owner (if known), and acceptance criteria.
 - When an item is completed, remove it from `TODO.md` in the same PR that implements it.
+
+## Bug lifecycle (`BUGS.md`)
+
+Track bug reports, triage, fixes, and verification in `BUGS.md` at the repo root.
+
+Rules:
+- Create/update a `BUGS.md` entry for each distinct bug using id format `BUG-YYYYMMDD-###`.
+- Keep each entry current as it moves through: `reported` -> `triaged` -> `in_progress` -> `fixed_pending_verify` -> `resolved`.
+- Include concrete evidence: endpoint/status, logs, timestamps, instance/tenant context, and screenshots when applicable.
+- Do not mark `resolved` until verification steps and outcomes are written in the entry.
+- If any bug work is intentionally deferred, add a linked item in `TODO.md`.
+- For regressions, add a test where feasible and reference it in the bug entry.

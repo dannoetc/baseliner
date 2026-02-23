@@ -18,8 +18,13 @@ COPY control-plane/ /app/control-plane/
 
 RUN python -m pip install --upgrade pip \
     && pip install -r requirements.txt \
-    && pip install -e .
+    && pip install -e . \
+    && groupadd --system --gid 10001 baseliner \
+    && useradd --system --uid 10001 --gid baseliner --create-home baseliner \
+    && chown -R baseliner:baseliner /app/control-plane
 
 EXPOSE 8100
+
+USER 10001:10001
 
 CMD ["uvicorn", "baseliner_control_plane.main:app", "--host", "0.0.0.0", "--port", "8100"]

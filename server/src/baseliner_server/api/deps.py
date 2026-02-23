@@ -776,32 +776,10 @@ def get_principal(
             request, db, session_token=baseliner_session, x_tenant_id=x_tenant_id
         )
 
-    try:
-        if x_admin_key == settings.baseliner_admin_key:
-            bootstrap_key = AdminKey(
-                tenant_id=DEFAULT_TENANT_ID,
-                scope=AdminScope.superadmin,
-                key_hash=hash_admin_key(x_admin_key),
-            )
-            return _build_admin_principal(request, bootstrap_key)
-
-        admin_key = get_admin_key(
-            request=request, x_admin_key=x_admin_key, x_tenant_id=x_tenant_id, db=db
-        )
-        return _build_admin_principal(request, admin_key)
-    except HTTPException:
-        if bearer and settings.oidc_enabled:
-            raise
-
     if bearer and not settings.oidc_enabled:
         raise HTTPException(status_code=401, detail="OIDC disabled")
 
-    fallback_key = AdminKey(
-        tenant_id=DEFAULT_TENANT_ID,
-        scope=AdminScope.superadmin,
-        key_hash=hash_admin_key(settings.baseliner_admin_key),
-    )
-    return _build_admin_principal(request, fallback_key)
+    raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Authentication required")
 
 
 def require_admin(

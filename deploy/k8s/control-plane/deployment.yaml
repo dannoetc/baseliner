@@ -12,12 +12,29 @@ spec:
       labels:
         app: baseliner-control-plane
     spec:
+      serviceAccountName: baseliner-control-plane
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: control-plane
         image: ghcr.io/example/baseliner-control-plane:latest
         ports:
         - containerPort: 8100
           name: http
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
         envFrom:
         - configMapRef:
             name: baseliner-control-plane-config
@@ -35,3 +52,6 @@ spec:
             port: http
           initialDelaySeconds: 3
           periodSeconds: 5
+      volumes:
+      - name: tmp
+        emptyDir: {}

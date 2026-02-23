@@ -102,3 +102,48 @@ def test_admin_policies_list_baseline_pack_only_filter(client, db):
     assert item["name"] == "cis-pack"
     assert item["is_baseline_pack"] is True
     assert item["baseline_frameworks"] == ["CIS", "NIST"]
+
+
+def test_admin_policies_list_baseline_pack_detects_resource_controls_without_metadata(client, db):
+    inferred = _mk_policy(
+        "legacy-compliance-pack",
+        active=True,
+        document={
+            "schema_version": "1",
+            "resources": [
+                {
+                    "type": "winget.package",
+                    "id": "notepad++.notepad++",
+                    "package_id": "Notepad++.Notepad++",
+                    "ensure": "present",
+                    "controls": [
+                        {
+                            "framework": "CIS-Controls-v8",
+                            "control_id": "2.7",
+                            "title": "Allowlist Authorized Software",
+                            "severity": "high",
+                        },
+                        {
+                            "framework": "NIST-800-53",
+                            "control_id": "CM-6",
+                            "title": "Configuration Settings",
+                            "severity": "medium",
+                        },
+                    ],
+                }
+            ],
+        },
+    )
+    regular = _mk_policy("regular-policy", active=True)
+    db.add_all([inferred, regular])
+    db.commit()
+
+    resp = client.get("/api/v1/admin/policies?baseline_pack_only=true&limit=200&offset=0")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["total"] == 1
+    assert len(body["items"]) == 1
+    item = body["items"][0]
+    assert item["name"] == "legacy-compliance-pack"
+    assert item["is_baseline_pack"] is True
+    assert item["baseline_frameworks"] == ["CIS-Controls-v8", "NIST-800-53"]

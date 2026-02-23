@@ -53,6 +53,22 @@ def _as_bool(value: str | None, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _read_secret_env(name: str, default: str = "") -> str:
+    raw_value = os.getenv(name)
+    file_path = os.getenv(f"{name}_FILE")
+    if raw_value is not None and file_path:
+        raise RuntimeError(f"Set either {name} or {name}_FILE, not both")
+    if raw_value is not None:
+        return raw_value.strip()
+    if file_path:
+        try:
+            with open(file_path, encoding="utf-8") as handle:
+                return handle.read().strip()
+        except OSError as exc:
+            raise RuntimeError(f"Unable to read {name}_FILE at {file_path}: {exc}") from exc
+    return default
+
+
 def load_settings() -> Settings:
     origins = tuple(
         origin.strip()
@@ -79,8 +95,16 @@ def load_settings() -> Settings:
         os.getenv("CONTROL_PUBLIC_API_BASE_URL")
         or ((os.getenv("BASE_URL", f"https://{control_ui_domain}").rstrip("/")) + "/api")
     ).strip()
+    control_admin_key = _read_secret_env("CONTROL_ADMIN_KEY", "change-me-control")
+    control_session_secret = _read_secret_env("CONTROL_SESSION_SECRET", "")
+    control_oidc_client_secret = _read_secret_env("CONTROL_OIDC_CLIENT_SECRET", "")
+    control_tenant_admin_key = (
+        _read_secret_env("CONTROL_TENANT_ADMIN_KEY", "")
+        or _read_secret_env("CONTROL_K8S_BASELINER_ADMIN_KEY", "")
+        or control_admin_key
+    )
     return Settings(
-        control_admin_key=os.getenv("CONTROL_ADMIN_KEY", "change-me-control"),
+        control_admin_key=control_admin_key,
         app_name=os.getenv("CONTROL_APP_NAME", "Baseliner Control Plane"),
         environment=os.getenv("CONTROL_ENVIRONMENT", "production"),
         region=os.getenv("CONTROL_REGION", "us-east-1"),
@@ -122,10 +146,7 @@ def load_settings() -> Settings:
         bootstrap_node_max_instances=max(
             1, int(os.getenv("CONTROL_BOOTSTRAP_NODE_MAX_INSTANCES", "200") or "200")
         ),
-        control_session_secret=(
-            os.getenv("CONTROL_SESSION_SECRET", "").strip()
-            or os.getenv("CONTROL_ADMIN_KEY", "change-me-control")
-        ),
+        control_session_secret=(control_session_secret or control_admin_key),
         control_session_ttl_seconds=max(
             300, int(os.getenv("CONTROL_SESSION_TTL_SECONDS", "43200") or "43200")
         ),
@@ -136,7 +157,7 @@ def load_settings() -> Settings:
         control_oidc_issuer=oidc_issuer,
         control_oidc_discovery_url=oidc_discovery_url,
         control_oidc_client_id=os.getenv("CONTROL_OIDC_CLIENT_ID", "control-ui").strip(),
-        control_oidc_client_secret=os.getenv("CONTROL_OIDC_CLIENT_SECRET", "").strip(),
+        control_oidc_client_secret=control_oidc_client_secret,
         control_oidc_redirect_uri=oidc_redirect_uri,
         control_oidc_scopes=oidc_scopes,
         control_oidc_timeout_seconds=max(
@@ -144,11 +165,7 @@ def load_settings() -> Settings:
         ),
         control_public_api_base_url=control_public_api_base_url,
         control_action_mode=(os.getenv("CONTROL_ACTION_MODE", "state").strip().lower() or "state"),
-        control_tenant_admin_key=(
-            (os.getenv("CONTROL_TENANT_ADMIN_KEY") or "").strip()
-            or (os.getenv("CONTROL_K8S_BASELINER_ADMIN_KEY") or "").strip()
-            or (os.getenv("CONTROL_ADMIN_KEY") or "").strip()
-        ),
+        control_tenant_admin_key=control_tenant_admin_key,
         control_tenant_api_timeout_seconds=max(
             1, int(os.getenv("CONTROL_TENANT_API_TIMEOUT_SECONDS", "10") or "10")
         ),

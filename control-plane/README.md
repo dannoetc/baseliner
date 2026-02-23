@@ -43,6 +43,20 @@ X-Control-Admin-Key: <CONTROL_ADMIN_KEY>
 
 Default key in dev is `change-me-control`.
 
+Secret file env support:
+
+- For sensitive values, set `<NAME>_FILE` instead of `<NAME>`.
+- Supported examples:
+  - `CONTROL_ADMIN_KEY_FILE`
+  - `CONTROL_SESSION_SECRET_FILE`
+  - `CONTROL_OIDC_CLIENT_SECRET_FILE`
+  - `CONTROL_TENANT_ADMIN_KEY_FILE`
+  - `CONTROL_K8S_BASELINER_ADMIN_KEY_FILE`
+  - `CONTROL_K8S_REGISTRY_USERNAME_FILE`
+  - `CONTROL_K8S_REGISTRY_PASSWORD_FILE`
+  - `CONTROL_K8S_REGISTRY_EMAIL_FILE`
+  - `CONTROL_DNS_CLOUDFLARE_API_TOKEN_FILE`
+
 Metrics endpoint:
 
 - `GET /metrics` (Prometheus text format, no auth)

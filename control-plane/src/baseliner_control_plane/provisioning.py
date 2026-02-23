@@ -22,6 +22,24 @@ from psycopg import sql
 from sqlalchemy.engine import make_url
 
 
+def _read_secret_env(name: str) -> str | None:
+    raw_value = os.getenv(name)
+    file_path = os.getenv(f"{name}_FILE")
+    if raw_value is not None and file_path:
+        raise RuntimeError(f"Set either {name} or {name}_FILE, not both")
+    if raw_value is not None:
+        stripped = raw_value.strip()
+        return stripped or None
+    if file_path:
+        try:
+            with open(file_path, encoding="utf-8") as handle:
+                stripped = handle.read().strip()
+                return stripped or None
+        except OSError as exc:
+            raise RuntimeError(f"Unable to read {name}_FILE at {file_path}: {exc}") from exc
+    return None
+
+
 @dataclass(frozen=True)
 class ProvisionResult:
     ok: bool
@@ -199,9 +217,9 @@ class ProvisioningExecutor:
             ),
             api_server=os.getenv("CONTROL_K8S_API_SERVER") or None,
             registry_server=os.getenv("CONTROL_K8S_REGISTRY_SERVER") or None,
-            registry_username=os.getenv("CONTROL_K8S_REGISTRY_USERNAME") or None,
-            registry_password=os.getenv("CONTROL_K8S_REGISTRY_PASSWORD") or None,
-            registry_email=os.getenv("CONTROL_K8S_REGISTRY_EMAIL") or None,
+            registry_username=_read_secret_env("CONTROL_K8S_REGISTRY_USERNAME"),
+            registry_password=_read_secret_env("CONTROL_K8S_REGISTRY_PASSWORD"),
+            registry_email=_read_secret_env("CONTROL_K8S_REGISTRY_EMAIL"),
             image_pull_secret_name=os.getenv("CONTROL_K8S_IMAGE_PULL_SECRET_NAME") or None,
             api_host_prefix=os.getenv("CONTROL_K8S_API_HOST_PREFIX", "api").strip() or "api",
             route_root_to_api=(
@@ -231,8 +249,8 @@ class ProvisioningExecutor:
                 10, int(os.getenv("CONTROL_K8S_COMMAND_TIMEOUT_SECONDS", "300") or "300")
             ),
             database_admin_url=(
-                os.getenv("CONTROL_K8S_DATABASE_ADMIN_URL")
-                or os.getenv("CONTROL_DATABASE_URL")
+                _read_secret_env("CONTROL_K8S_DATABASE_ADMIN_URL")
+                or _read_secret_env("CONTROL_DATABASE_URL")
                 or None
             ),
             database_provision_enabled=(
@@ -253,8 +271,7 @@ class ProvisioningExecutor:
                 1, int(os.getenv("CONTROL_DNS_RETRY_BACKOFF_SECONDS", "2") or "2")
             ),
             dns_provider=(os.getenv("CONTROL_DNS_PROVIDER", "none").strip().lower()),
-            dns_cloudflare_api_token=(os.getenv("CONTROL_DNS_CLOUDFLARE_API_TOKEN") or "").strip()
-            or None,
+            dns_cloudflare_api_token=_read_secret_env("CONTROL_DNS_CLOUDFLARE_API_TOKEN"),
             dns_cloudflare_zone_id=(os.getenv("CONTROL_DNS_CLOUDFLARE_ZONE_ID") or "").strip()
             or None,
             dns_cloudflare_zone_name=(os.getenv("CONTROL_DNS_CLOUDFLARE_ZONE_NAME") or "").strip()

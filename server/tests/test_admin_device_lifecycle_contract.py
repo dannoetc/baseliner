@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from baseliner_server.api.deps import hash_admin_key
+from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import AdminKey, AdminScope, AuditLog, Device, DeviceStatus, Tenant
 from fastapi.testclient import TestClient
@@ -86,7 +87,7 @@ def test_tenant_admin_deactivate_blocks_device(client: TestClient, db) -> None:
 
 
 def test_rotate_token_blocks_old_allows_new(client: TestClient, db) -> None:
-    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
     device = _enroll_device(client, headers=headers, device_key="ROTATION1")
     old_token = device["device_token"]
     device_headers = _device_headers(old_token)
@@ -109,7 +110,7 @@ def test_rotate_token_blocks_old_allows_new(client: TestClient, db) -> None:
 
 
 def test_rotate_token_twice_revokes_previous_tokens(client: TestClient, db) -> None:
-    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
     device = _enroll_device(client, headers=headers, device_key="ROTATION2")
 
     token_one = device["device_token"]

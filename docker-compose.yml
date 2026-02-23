@@ -63,7 +63,7 @@ services:
     working_dir: /app/server
     volumes:
       - ./server:/app/server
-    command: [ "bash", "-lc", "alembic upgrade head && uvicorn baseliner_server.main:app --reload --host 0.0.0.0 --port 8000" ]
+    command: [ "bash", "-lc", "alembic upgrade head && uvicorn baseliner_server.main:app --host 0.0.0.0 --port 8000 ${BASELINER_API_UVICORN_RELOAD_FLAG:-}" ]
 
   control-plane:
     build:
@@ -167,7 +167,7 @@ services:
     volumes:
       - ./control-plane:/app/control-plane
       - /etc/rancher/k3s/k3s.yaml:/etc/rancher/k3s/k3s.yaml:ro
-    command: [ "bash", "-lc", "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --reload --host 0.0.0.0 --port 8100" ]
+    command: [ "bash", "-lc", "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --host 0.0.0.0 --port 8100 ${CONTROL_PLANE_UVICORN_RELOAD_FLAG:-}" ]
 
   control-node-agent:
     image: alpine:3.20

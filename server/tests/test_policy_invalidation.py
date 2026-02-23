@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime, timezone
 
+from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     Device,
@@ -102,7 +103,7 @@ def test_device_policy_invalidated_when_added_to_group(db: Session) -> None:
 def test_device_receives_invalidation_timestamp_in_policy_response(client, db: Session) -> None:
     """Test that the policy response includes policy_invalidated_at when set."""
     # Enroll a device via API to obtain an auth token
-    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
     enroll = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
     assert enroll.status_code == 200, enroll.text
     tok = enroll.json()["token"]
@@ -242,7 +243,7 @@ def test_compiled_policy_includes_group_assignment_after_invalidation(db: Sessio
 
 
 def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session) -> None:
-    headers = {"X-Admin-Key": "", "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
 
     enroll = client.post("/api/v1/admin/enroll-tokens", headers=headers, json={})
     assert enroll.status_code == 200, enroll.text

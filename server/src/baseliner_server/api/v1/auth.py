@@ -1,3 +1,5 @@
+import uuid
+from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -113,22 +115,91 @@ def _available_tenants_from_user(principal: UserPrincipal) -> list[dict[str, str
     ]
 
 
-@router.get("/tenants", response_model=TenantMembershipsResponse)
-def list_tenants(principal=Depends(get_principal)) -> TenantMembershipsResponse:
-    if not isinstance(principal, UserPrincipal):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="User principal required")
+def _coerce_created_at(value: datetime | None) -> datetime:
+    if value is None:
+        return datetime.now(timezone.utc)
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value
 
-    return TenantMembershipsResponse(
-        memberships=[
-            MembershipOut(
-                tenant_id=m.tenant_id,
-                tenant_name=m.tenant_name,
-                role=getattr(m.role, "value", m.role),
-                created_at=m.created_at,
+
+@router.get("/tenants", response_model=TenantMembershipsResponse)
+def list_tenants(
+    principal=Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> TenantMembershipsResponse:
+    if isinstance(principal, UserPrincipal):
+        return TenantMembershipsResponse(
+            memberships=[
+                MembershipOut(
+                    tenant_id=m.tenant_id,
+                    tenant_name=m.tenant_name,
+                    role=getattr(m.role, "value", m.role),
+                    created_at=m.created_at,
+                )
+                for m in principal.memberships
+            ]
+        )
+
+    if isinstance(principal, AdminPrincipal):
+        scope_raw = getattr(getattr(principal, "admin_key", None), "scope", "superadmin")
+        scope = str(getattr(scope_raw, "value", scope_raw))
+        if scope == "superadmin":
+            tenants = (
+                db.execute(
+                    select(Tenant).where(Tenant.is_active.is_(True)).order_by(Tenant.name.asc())
+                )
+                .scalars()
+                .all()
             )
-            for m in principal.memberships
-        ]
-    )
+            return TenantMembershipsResponse(
+                memberships=[
+                    MembershipOut(
+                        tenant_id=tenant.id,
+                        tenant_name=tenant.name,
+                        role="superadmin",
+                        created_at=_coerce_created_at(tenant.created_at),
+                    )
+                    for tenant in tenants
+                ]
+            )
+
+        try:
+            effective_tenant_id = uuid.UUID(str(principal.effective_tenant_id))
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid tenant")
+
+        tenant = db.get(Tenant, effective_tenant_id)
+        if tenant is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tenant not found")
+
+        role = str(getattr(principal.admin_key.scope, "value", principal.admin_key.scope))
+        created_at = _coerce_created_at(principal.admin_key.created_at)
+        return TenantMembershipsResponse(
+            memberships=[
+                MembershipOut(
+                    tenant_id=tenant.id,
+                    tenant_name=tenant.name,
+                    role=role,
+                    created_at=created_at,
+                )
+            ]
+        )
+
+    if isinstance(principal, ServiceKeyPrincipal):
+        tenant = db.get(Tenant, principal.key.tenant_id)
+        return TenantMembershipsResponse(
+            memberships=[
+                MembershipOut(
+                    tenant_id=principal.key.tenant_id,
+                    tenant_name=getattr(tenant, "name", None),
+                    role="service_key",
+                    created_at=_coerce_created_at(principal.key.created_at),
+                )
+            ]
+        )
+
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unsupported principal")
 
 
 @router.get("/tenant", response_model=CurrentTenantResponse)

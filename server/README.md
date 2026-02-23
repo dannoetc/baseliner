@@ -69,6 +69,16 @@ Environment flags:
 - `OIDC_JWKS_CACHE_SECONDS` (default: `3600`) — JWKS/discovery cache TTL.
 - `OIDC_CLOCK_SKEW_SECONDS` (default: `60`) — allowed clock skew when validating `exp/iat`.
 
+### Authentication behavior
+
+- Protected API routes require explicit credentials:
+  - `X-Admin-Key` (admin key),
+  - `Authorization: Bearer <oidc-jwt>` (OIDC user),
+  - `baseliner_session` cookie (signed OIDC session).
+- Unauthenticated requests to protected `/api/v1/admin/*` and `/api/v1/auth/*` routes return `401`.
+- There is no implicit admin fallback when credentials are missing.
+- Public auth discovery/login helper routes (for example `/auth/discover`) remain accessible without prior auth.
+
 ## Tenant membership management
 
 Tenant membership administration is available under `/api/v1/admin/tenants/{tenant_id}` for superadmin/tenant-admin keys and for

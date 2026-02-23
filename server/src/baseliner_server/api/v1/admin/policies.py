@@ -85,20 +85,43 @@ router = APIRouter(tags=["admin"])
 def _baseline_pack_metadata(document: dict[str, Any] | None) -> tuple[bool, list[str]]:
     if not isinstance(document, dict):
         return False, []
+
+    inferred_frameworks: set[str] = set()
+    has_resource_controls = False
+    resources = document.get("resources")
+    if isinstance(resources, list):
+        for resource in resources:
+            if not isinstance(resource, dict):
+                continue
+            controls = resource.get("controls")
+            if not isinstance(controls, list):
+                continue
+            if controls:
+                has_resource_controls = True
+            for control in controls:
+                if not isinstance(control, dict):
+                    continue
+                framework = str(control.get("framework") or "").strip()
+                if framework:
+                    inferred_frameworks.add(framework)
+
     baseline_pack = document.get("baseline_pack")
-    if not isinstance(baseline_pack, dict):
-        return False, []
-    frameworks_value = baseline_pack.get("frameworks")
-    if not isinstance(frameworks_value, list):
-        return True, []
-    frameworks = sorted(
-        {
+    if isinstance(baseline_pack, dict):
+        frameworks_value = baseline_pack.get("frameworks")
+        if not isinstance(frameworks_value, list):
+            return True, sorted(inferred_frameworks)
+        frameworks = {
             str(value).strip()
             for value in frameworks_value
             if isinstance(value, str) and value.strip()
         }
-    )
-    return True, frameworks
+        if not frameworks:
+            frameworks = inferred_frameworks
+        return True, sorted(frameworks)
+
+    if has_resource_controls:
+        return True, sorted(inferred_frameworks)
+    return False, []
 
 
 def _raise_policy_device_capability_conflict(
