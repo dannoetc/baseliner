@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     bulk_secret_key: str | None = Field(default=None, alias="BASELINER_BULK_SECRET_KEY")
     # Key for encrypting tenant OIDC client secrets (Fernet urlsafe base64, 32-byte key).
     oidc_secret_key: str | None = Field(default=None, alias="OIDC_SECRET_KEY")
+    # Key for encrypting integration provider secrets (Fernet urlsafe base64, 32-byte key).
+    # Falls back to OIDC_SECRET_KEY when unset for backward compatibility.
+    integration_secret_key: str | None = Field(default=None, alias="INTEGRATION_SECRET_KEY")
     # Key for signing Baseliner user sessions (HMAC secret).
     session_secret_key: str = Field(
         default="insecure-test-session-secret", alias="BASELINER_SESSION_SECRET"

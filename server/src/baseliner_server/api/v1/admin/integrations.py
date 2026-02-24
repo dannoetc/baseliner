@@ -14,7 +14,7 @@ from baseliner_server.api.deps import (
     require_admin_scope,
 )
 from baseliner_server.core.config import settings
-from baseliner_server.core.oidc_secrets import decrypt_secret, encrypt_secret
+from baseliner_server.core.integration_secrets import decrypt_secret, encrypt_secret
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (

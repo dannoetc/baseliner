@@ -9,7 +9,7 @@ from sqlalchemy import Select, and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.core.oidc_secrets import decrypt_secret
+from baseliner_server.core.integration_secrets import decrypt_secret
 from baseliner_server.db.models import (
     TenantIntegrationAsset,
     TenantIntegrationConnection,
