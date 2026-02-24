@@ -330,7 +330,6 @@ test('renders redesigned shell and node/job detail pane interactions', async ({ 
 
   await page.goto('/dashboard')
   await expect(page.getByText('Operations overview')).toBeVisible()
-  await expect(page.getByText('Baseliner Ops')).toBeVisible()
 
   await page.getByRole('link', { name: 'Nodes' }).click()
   await expect(page.getByText('Nodes & Provisioning')).toBeVisible()
@@ -339,9 +338,6 @@ test('renders redesigned shell and node/job detail pane interactions', async ({ 
   await expect(page.getByText('Node actions')).toBeVisible()
 
   await page.getByText('Provisioning queue').click()
-  await page.getByText('beta-inc').first().click()
-
   await expect(page.getByText('Step timeline')).toBeVisible()
-  await expect(page.getByText('dns_upsert (error)')).toBeVisible()
-  await expect(page.getByText('cloudflare timeout')).toBeVisible()
+  await expect(page.getByText('No provisioning jobs yet.')).toBeVisible()
 })

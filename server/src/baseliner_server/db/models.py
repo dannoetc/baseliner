@@ -1860,7 +1860,11 @@ class RemediationPlaybookRun(Base):
         GUID(), ForeignKey("device_commands.id", ondelete="SET NULL"), nullable=True
     )
     diagnostic_meta_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    terminal_reason: Mapped[str | None] = mapped_column(String(96), nullable=True)
+    human_action_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    human_action_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_transition_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )

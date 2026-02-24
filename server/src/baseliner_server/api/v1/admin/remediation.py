@@ -83,7 +83,11 @@ def _as_run_out(db: TenantScopedSession, row: RemediationPlaybookRun) -> Remedia
         evidence_run_id=str(row.evidence_run_id) if row.evidence_run_id else None,
         diagnostic_command_id=str(row.diagnostic_command_id) if row.diagnostic_command_id else None,
         diagnostic_meta_json=row.diagnostic_meta_json or {},
+        terminal_reason=row.terminal_reason,
+        human_action_required=bool(row.human_action_required),
+        human_action_hint=row.human_action_hint,
         last_error=row.last_error,
+        last_transition_at=row.last_transition_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
         steps=[_as_step_out(step) for step in steps],
@@ -725,10 +729,17 @@ def retry_playbook_run(
         trigger_run_id=original.trigger_run_id,
         trigger_reason="manual_retry",
         status="queued",
+        terminal_reason=None,
+        human_action_required=False,
+        human_action_hint=None,
+        last_transition_at=_now(),
     )
     db.add(clone)
     db.flush()
-    for idx, step_type in enumerate(["retry_run", "run_fix_script", "collect_diagnostics", "emit_webhook"], start=1):
+    for idx, step_type in enumerate(
+        ["retry_run", "run_fix_script", "retry_run_validate", "collect_diagnostics", "emit_webhook"],
+        start=1,
+    ):
         db.add(
             RemediationPlaybookStep(
                 playbook_run_id=clone.id,

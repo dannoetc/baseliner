@@ -9,7 +9,13 @@ from starlette.requests import Request
 
 from baseliner_server.api.deps import get_admin_tenant_context, get_scoped_session, require_admin
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
-from baseliner_server.db.models import LogEvent, RemediationPlaybookRun, RemediationPlaybookStep, Run, RunItem
+from baseliner_server.db.models import (
+    LogEvent,
+    RemediationPlaybookRun,
+    RemediationPlaybookStep,
+    Run,
+    RunItem,
+)
 from baseliner_server.schemas.admin_list import RunsListResponse, RunSummary
 from baseliner_server.schemas.evidence import EvidencePayload
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
@@ -138,10 +144,15 @@ def get_run_detail(
                 "id": str(pb_run.id),
                 "status": pb_run.status,
                 "trigger_reason": pb_run.trigger_reason,
+                "terminal_reason": pb_run.terminal_reason,
+                "human_action_required": bool(pb_run.human_action_required),
+                "human_action_hint": pb_run.human_action_hint,
                 "resource_type": pb_run.resource_type,
                 "resource_id": pb_run.resource_id,
                 "started_at": pb_run.started_at,
                 "ended_at": pb_run.ended_at,
+                "evidence_run_id": str(pb_run.evidence_run_id) if pb_run.evidence_run_id else None,
+                "diagnostic_command_id": str(pb_run.diagnostic_command_id) if pb_run.diagnostic_command_id else None,
                 "diagnostic_meta": pb_run.diagnostic_meta_json or {},
                 "steps": [
                     {

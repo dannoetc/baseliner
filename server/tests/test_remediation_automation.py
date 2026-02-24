@@ -86,7 +86,7 @@ def test_repeated_failures_enqueue_playbook(client: TestClient, db, monkeypatch)
             )
         )
     )
-    assert len(steps) == 4
+    assert len(steps) == 5
 
 
 def test_run_detail_includes_remediation_timeline(client: TestClient, db, monkeypatch):
@@ -105,4 +105,7 @@ def test_run_detail_includes_remediation_timeline(client: TestClient, db, monkey
     assert "remediation_timeline" in payload
     assert isinstance(payload["remediation_timeline"], list)
     assert "automation_suppressed" in payload
-
+    if payload["remediation_timeline"]:
+        first = payload["remediation_timeline"][0]
+        assert "terminal_reason" in first
+        assert "human_action_required" in first

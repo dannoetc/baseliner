@@ -132,8 +132,11 @@ class RemediationPlaybookRunOut(BaseModel):
     evidence_run_id: str | None = None
     diagnostic_command_id: str | None = None
     diagnostic_meta_json: dict[str, Any] = Field(default_factory=dict)
+    terminal_reason: str | None = None
+    human_action_required: bool = False
+    human_action_hint: str | None = None
     last_error: str | None = None
+    last_transition_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     steps: list[RemediationPlaybookStepOut] = Field(default_factory=list)
-

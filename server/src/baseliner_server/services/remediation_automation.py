@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import and_, desc, func, or_, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
@@ -23,7 +23,6 @@ from baseliner_server.db.models import (
     RemediationPlaybookStep,
     Run,
     RunItem,
-    StepStatus,
 )
 from baseliner_server.services.webhooks import build_run_event_payload, enqueue_webhook_event
 
@@ -31,9 +30,15 @@ _ACTIVE_PLAYBOOK_STATUSES = {"queued", "running", "paused"}
 _PLAYBOOK_STEP_ORDER = [
     "retry_run",
     "run_fix_script",
+    "retry_run_validate",
     "collect_diagnostics",
     "emit_webhook",
 ]
+
+_TERMINAL_SUCCESS = {
+    "resource_recovered_after_retry",
+    "resource_recovered_after_fix",
+}
 
 
 def _utcnow_naive() -> datetime:
@@ -258,28 +263,6 @@ def _ensure_playbook_steps(db: Session, *, playbook_run: RemediationPlaybookRun)
         )
 
 
-def _mark_playbook_succeeded(
-    db: Session, *, playbook_run: RemediationPlaybookRun, evidence_run_id: uuid.UUID | None = None
-) -> None:
-    now = _utcnow_naive()
-    playbook_run.status = "succeeded"
-    playbook_run.ended_at = now
-    if evidence_run_id:
-        playbook_run.evidence_run_id = evidence_run_id
-    db.add(playbook_run)
-    for step in db.scalars(
-        select(RemediationPlaybookStep).where(
-            RemediationPlaybookStep.playbook_run_id == playbook_run.id,
-            RemediationPlaybookStep.status == "pending",
-        )
-    ):
-        step.status = "skipped"
-        step.started_at = step.started_at or now
-        step.ended_at = now
-        step.result_json = {"skipped_reason": "playbook_succeeded_early"}
-        db.add(step)
-
-
 def _mark_step_terminal(
     step: RemediationPlaybookStep,
     *,
@@ -295,6 +278,30 @@ def _mark_step_terminal(
         step.result_json = result_json
     if error_json is not None:
         step.error_json = error_json
+
+
+def _set_run_status(
+    playbook_run: RemediationPlaybookRun,
+    *,
+    status: str,
+) -> None:
+    now = _utcnow_naive()
+    playbook_run.status = status
+    playbook_run.last_transition_at = now
+    playbook_run.updated_at = now
+
+
+def _set_terminal_outcome(
+    playbook_run: RemediationPlaybookRun,
+    *,
+    reason: str,
+    human_action_required: bool,
+    human_action_hint: str | None = None,
+) -> None:
+    playbook_run.terminal_reason = reason
+    playbook_run.human_action_required = human_action_required
+    playbook_run.human_action_hint = human_action_hint
+    playbook_run.updated_at = _utcnow_naive()
 
 
 def _get_playbook(db: Session, *, playbook_run: RemediationPlaybookRun) -> RemediationPlaybook | None:
@@ -362,6 +369,9 @@ def _emit_playbook_event(db: Session, *, playbook_run: RemediationPlaybookRun) -
         "id": str(playbook_run.id),
         "status": playbook_run.status,
         "trigger_reason": playbook_run.trigger_reason,
+        "terminal_reason": playbook_run.terminal_reason,
+        "human_action_required": bool(playbook_run.human_action_required),
+        "human_action_hint": playbook_run.human_action_hint,
         "resource_type": playbook_run.resource_type,
         "resource_id": playbook_run.resource_id,
         "steps": [
@@ -380,6 +390,10 @@ def _emit_playbook_event(db: Session, *, playbook_run: RemediationPlaybookRun) -
         ],
     }
     payload["diagnostics"] = dict(playbook_run.diagnostic_meta_json or {})
+    payload.setdefault("links", {})
+    base = payload.get("instance_id")
+    if isinstance(base, str) and base.startswith("http"):
+        payload["links"]["remediation_run"] = f"{base}/admin-dashboard?tab=maintenance&playbookRunId={playbook_run.id}"
     enqueue_webhook_event(
         db,
         tenant_id=playbook_run.tenant_id,
@@ -399,23 +413,41 @@ def _process_step(
         step.status = "running"
         step.started_at = now
         db.add(step)
-        if step.step_type == "retry_run":
+        if step.step_type in {"retry_run", "retry_run_validate"}:
             cmd = _enqueue_command(
                 db,
                 tenant_id=playbook_run.tenant_id,
                 device_id=playbook_run.device_id,
                 cmd_type=DeviceCommandType.trigger_run,
-                payload={"source": "auto_playbook", "playbook_run_id": str(playbook_run.id)},
+                payload={
+                    "source": "auto_playbook",
+                    "playbook_run_id": str(playbook_run.id),
+                    "step_type": step.step_type,
+                },
             )
             step.command_id = cmd.id
             db.add(step)
             return
         if step.step_type == "run_fix_script":
+            if (playbook_run.terminal_reason or "") in _TERMINAL_SUCCESS:
+                _mark_step_terminal(
+                    step,
+                    status="skipped",
+                    result_json={"skipped_reason": "resource_already_recovered"},
+                )
+                db.add(step)
+                return
             if not playbook or not playbook.fix_script_id:
                 _mark_step_terminal(
                     step,
                     status="failed",
                     error_json={"message": "fix script is not configured"},
+                )
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="fix_script_not_configured",
+                    human_action_required=True,
+                    human_action_hint="Associate a remediation fix script with this resource or remediate manually.",
                 )
                 db.add(step)
                 return
@@ -435,6 +467,14 @@ def _process_step(
             db.add(step)
             return
         if step.step_type == "collect_diagnostics":
+            if (playbook_run.terminal_reason or "") in _TERMINAL_SUCCESS:
+                _mark_step_terminal(
+                    step,
+                    status="skipped",
+                    result_json={"skipped_reason": "no_diagnostics_required"},
+                )
+                db.add(step)
+                return
             cmd = _enqueue_command(
                 db,
                 tenant_id=playbook_run.tenant_id,
@@ -469,14 +509,34 @@ def _process_step(
     )
     if cmd is None and step.step_type != "emit_webhook":
         _mark_step_terminal(step, status="failed", error_json={"message": "command not found"})
+        _set_terminal_outcome(
+            playbook_run,
+            reason="command_not_found",
+            human_action_required=True,
+            human_action_hint="Inspect device command processing and retry remediation.",
+        )
         db.add(step)
         return
 
-    if step.step_type == "retry_run":
+    if step.step_type in {"retry_run", "retry_run_validate"}:
         if cmd_status in {"pending", "leased"} and not timed_out:
             return
         if cmd_status in {"failed", "expired", "canceled"}:
             _mark_step_terminal(step, status="failed", error_json={"command_status": cmd_status})
+            if step.step_type == "retry_run":
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="retry_run_command_failed",
+                    human_action_required=True,
+                    human_action_hint="Retry run command failed. Check agent connectivity and command queue health.",
+                )
+            else:
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="post_fix_validation_command_failed",
+                    human_action_required=True,
+                    human_action_hint="Validation retry failed to execute. Re-run validation or inspect command queue.",
+                )
             db.add(step)
             return
         latest_run = db.scalar(
@@ -491,7 +551,25 @@ def _process_step(
         if latest_run is None and not timed_out:
             return
         if latest_run is None:
-            _mark_step_terminal(step, status="failed", error_json={"message": "retry run timed out"})
+            _mark_step_terminal(
+                step,
+                status="failed",
+                error_json={"message": "retry run timed out"},
+            )
+            if step.step_type == "retry_run":
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="retry_run_timed_out",
+                    human_action_required=True,
+                    human_action_hint="No follow-up run was reported in time. Verify agent heartbeat and rerun.",
+                )
+            else:
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="post_fix_validation_timed_out",
+                    human_action_required=True,
+                    human_action_hint="No validation run was reported after fix script. Verify agent and rerun.",
+                )
             db.add(step)
             return
         step.run_id = latest_run.id
@@ -504,13 +582,35 @@ def _process_step(
         if healthy:
             _mark_step_terminal(step, status="succeeded", result_json={"run_id": str(latest_run.id)})
             db.add(step)
-            _mark_playbook_succeeded(db, playbook_run=playbook_run, evidence_run_id=latest_run.id)
+            playbook_run.evidence_run_id = latest_run.id
+            _set_terminal_outcome(
+                playbook_run,
+                reason="resource_recovered_after_retry"
+                if step.step_type == "retry_run"
+                else "resource_recovered_after_fix",
+                human_action_required=False,
+                human_action_hint=None,
+            )
             return
         _mark_step_terminal(
             step,
             status="failed",
             error_json={"message": "resource remained non-compliant after retry run"},
         )
+        if step.step_type == "retry_run":
+            _set_terminal_outcome(
+                playbook_run,
+                reason="resource_still_non_compliant_after_retry",
+                human_action_required=True,
+                human_action_hint="Fix script will be attempted next. Review resource evidence if failures continue.",
+            )
+        else:
+            _set_terminal_outcome(
+                playbook_run,
+                reason="resource_still_non_compliant_after_fix",
+                human_action_required=True,
+                human_action_hint="Automatic remediation exhausted. Manual intervention is required.",
+            )
         db.add(step)
         return
 
@@ -520,12 +620,19 @@ def _process_step(
         if cmd_status == "succeeded":
             _mark_step_terminal(step, status="succeeded", result_json={"command_status": cmd_status})
             db.add(step)
-            _mark_playbook_succeeded(db, playbook_run=playbook_run)
+            playbook_run.last_error = None
+            playbook_run.updated_at = _utcnow_naive()
             return
         _mark_step_terminal(
             step,
             status="failed",
             error_json={"command_status": cmd_status or "unknown"},
+        )
+        _set_terminal_outcome(
+            playbook_run,
+            reason="fix_script_failed",
+            human_action_required=True,
+            human_action_hint="Fix script execution failed. Inspect script output and run diagnostics.",
         )
         db.add(step)
         return
@@ -538,6 +645,15 @@ def _process_step(
                 step,
                 status="failed",
                 error_json={"command_status": cmd_status or "unknown"},
+            )
+            _set_terminal_outcome(
+                playbook_run,
+                reason=(playbook_run.terminal_reason or "diagnostics_failed"),
+                human_action_required=True,
+                human_action_hint=(
+                    playbook_run.human_action_hint
+                    or "Diagnostics collection failed. Check agent command execution and retry."
+                ),
             )
             db.add(step)
             return
@@ -581,17 +697,25 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
         suppressed, meta = _has_active_window(db, tenant_id=run.tenant_id, device_id=run.device_id)
         if suppressed:
             if run.status != "paused":
-                run.status = "paused"
+                _set_run_status(run, status="paused")
                 run.last_error = f"automation window active ({meta.get('scope_type')})"
-                run.updated_at = now
+                _set_terminal_outcome(
+                    run,
+                    reason="suppressed_by_maintenance_window",
+                    human_action_required=False,
+                    human_action_hint=None,
+                )
                 db.add(run)
             continue
         if run.status == "paused":
-            run.status = "queued"
+            _set_run_status(run, status="queued")
             run.last_error = None
+            run.terminal_reason = None
+            run.human_action_required = False
+            run.human_action_hint = None
             db.add(run)
         if run.status == "queued":
-            run.status = "running"
+            _set_run_status(run, status="running")
             run.started_at = run.started_at or now
             db.add(run)
         _ensure_playbook_steps(db, playbook_run=run)
@@ -605,7 +729,14 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
         next_step = next((s for s in steps if s.status in {"pending", "running"}), None)
         if next_step is None:
             failed_count = sum(1 for s in steps if s.status == "failed")
-            run.status = "failed" if failed_count else "succeeded"
+            _set_run_status(run, status="failed" if failed_count else "succeeded")
+            if run.status == "failed" and not run.terminal_reason:
+                _set_terminal_outcome(
+                    run,
+                    reason="playbook_failed",
+                    human_action_required=True,
+                    human_action_hint="Review failed remediation steps and execute manual remediation.",
+                )
             run.ended_at = run.ended_at or now
             db.add(run)
             processed += 1
@@ -681,8 +812,16 @@ def enqueue_playbook_for_repeated_failures(db: Session, *, run_id: uuid.UUID) ->
             trigger_run_id=run.id,
             trigger_reason="heuristic_3x_24h",
             status="paused" if suppressed else "queued",
+            terminal_reason=(
+                "suppressed_by_maintenance_window"
+                if suppressed
+                else None
+            ),
+            human_action_required=False,
+            human_action_hint=None,
             diagnostic_meta_json=meta if suppressed else {},
             last_error="suppressed_by_automation_window" if suppressed else None,
+            last_transition_at=_utcnow_naive(),
         )
         db.add(row)
         db.flush()

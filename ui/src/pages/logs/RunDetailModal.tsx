@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
+  Anchor,
   Alert,
   Badge,
   Button,
@@ -301,7 +302,67 @@ export default function RunDetailModal({
                 {(data.remediation_timeline || []).length === 0 ? (
                   <Text c="dimmed">No automated remediation attempts were recorded for this run.</Text>
                 ) : (
-                  <ScrollArea h={320}>
+                  <>
+                    <Table withTableBorder verticalSpacing="xs" horizontalSpacing="sm">
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Resource</Table.Th>
+                          <Table.Th>Outcome</Table.Th>
+                          <Table.Th>Reason</Table.Th>
+                          <Table.Th>Human action</Table.Th>
+                          <Table.Th>Links</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {(data.remediation_timeline || []).map((timeline) => (
+                          <Table.Tr key={timeline.id}>
+                            <Table.Td>
+                              <Text fz={12}>{timeline.resource_type}:{timeline.resource_id}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Badge
+                                color={statusColor[String(timeline.status ?? 'unknown').toLowerCase()] ?? 'gray'}
+                                variant="light"
+                              >
+                                {timeline.status}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text fz={12}>{timeline.terminal_reason || timeline.trigger_reason || '—'}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text fz={12}>
+                                {timeline.human_action_required
+                                  ? (timeline.human_action_hint || 'Manual intervention required.')
+                                  : 'No action required.'}
+                              </Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Group gap={8}>
+                                {timeline.evidence_run_id ? (
+                                  <Anchor
+                                    fz={12}
+                                    href={`/api/v1/admin/runs/${timeline.evidence_run_id}/evidence.json`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                  >
+                                    Evidence
+                                  </Anchor>
+                                ) : null}
+                                {timeline.diagnostic_command_id ? (
+                                  <Text fz={12} c="dimmed">diag:{timeline.diagnostic_command_id.slice(0, 8)}</Text>
+                                ) : null}
+                              </Group>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+
+                    <Text size="xs" c="dimmed">
+                      Step-by-step execution log
+                    </Text>
+                    <ScrollArea h={260}>
                     <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
                       <Table.Thead>
                         <Table.Tr>
@@ -334,7 +395,8 @@ export default function RunDetailModal({
                         )}
                       </Table.Tbody>
                     </Table>
-                  </ScrollArea>
+                    </ScrollArea>
+                  </>
                 )}
               </Stack>
             </Tabs.Panel>

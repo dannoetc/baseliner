@@ -39,6 +39,38 @@ This VM is a **control-plane host**, not a standalone tenant runtime.
 - If image builds are needed for tenant rollout, build images locally as an artifact step, but do **not** leave local tenant `api/ui` containers running afterward.
 - Prefer targeting tenant changes through control-plane workflows (provisioning/sync/release scripts) rather than running tenant app services directly on the control-plane host.
 
+## Control Plane Release + Tenant Update Process
+
+Use this process to release latest `api/ui` images and update a specific tenant instance (for example DB Check):
+
+1) Load control-plane env and list instances:
+```bash
+source .env
+curl -sS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
+  "${VITE_CONTROL_API_BASE_URL:-https://baseliner.online/api}/instances?page=1&pageSize=200" | jq .
+```
+
+2) Run the release script targeting one instance:
+```bash
+./scripts/release_instance_images.sh \
+  --environment prod \
+  --instance-id <instance-id> \
+  --reason "Release latest main and sync target instance"
+```
+
+3) Verify instance state after sync:
+```bash
+source .env
+curl -sS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
+  "${VITE_CONTROL_API_BASE_URL:-https://baseliner.online/api}/instances/<instance-id>" | jq .
+```
+
+Verification criteria:
+- `syncStatus` is `synced`
+- `lastSyncAt` reflects the new run
+- `recentEvents` includes the manual sync reason
+- release output reports `failed: 0`
+
 ## Versioning Discipline
 
 We version `server` and `agent` independently, but for coordinated cross-component work we bump both.
@@ -242,6 +274,20 @@ Fix:
 Use the updated installer; payload resolution now prefers script-adjacent bundle files and repo `dist` outputs before current-directory fallback, and logs the resolved `PayloadExe` path.
 Prevention (optional):
 Verify installer output shows the intended payload path and rebuild bundle artifacts before installing from `agent\\out`.
+
+Pytest export/report tests fail with permission errors
+Symptom:
+`pytest -q` fails on compliance export/report tests with `PermissionError` writing under `/tmp/baseliner-exports`, and may also warn that `.pytest_cache` cannot be written.
+Cause:
+`pytest` was run as a non-root user while `/tmp/baseliner-exports` and/or `.pytest_cache` were created by root.
+Fix:
+Set ownership back to the active dev user:
+```bash
+sudo chown -R <user>:<group> /tmp/baseliner-exports /home/dn/baseliner/.pytest_cache
+chmod 775 /tmp/baseliner-exports
+```
+Prevention (optional):
+Avoid mixing root and non-root test runs in the same workspace.
 
 When to update this file
 Update agents.md when:

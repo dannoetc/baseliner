@@ -270,10 +270,15 @@ export type RunDetailResponse = {
     id: string
     status: string
     trigger_reason?: string
+    terminal_reason?: string | null
+    human_action_required?: boolean
+    human_action_hint?: string | null
     resource_type: string
     resource_id: string
     started_at?: string | null
     ended_at?: string | null
+    evidence_run_id?: string | null
+    diagnostic_command_id?: string | null
     diagnostic_meta?: Record<string, unknown>
     steps: Array<{
       id: string
