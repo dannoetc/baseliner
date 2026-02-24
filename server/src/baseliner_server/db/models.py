@@ -373,10 +373,16 @@ class TenantIntegrationSyncRun(Base):
     sync_type: Mapped[str] = mapped_column(String(64), nullable=False, default="full")
     trigger: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     stats: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
     error_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     requested_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    available_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    lease_owner: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -388,6 +394,7 @@ class TenantIntegrationSyncRun(Base):
     __table_args__ = (
         Index("ix_tenant_integration_sync_runs_tenant_created", "tenant_id", "created_at"),
         Index("ix_tenant_integration_sync_runs_tenant_status", "tenant_id", "status"),
+        Index("ix_tenant_integration_sync_runs_tenant_available", "tenant_id", "available_at"),
         Index(
             "ix_tenant_integration_sync_runs_connection_created",
             "connection_id",

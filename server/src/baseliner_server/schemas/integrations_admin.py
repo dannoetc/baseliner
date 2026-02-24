@@ -96,13 +96,17 @@ class IntegrationSyncRunSummary(BaseModel):
     sync_type: str
     trigger: str
     status: str
+    attempt: int = 1
     reason: str | None = None
     stats: dict = Field(default_factory=dict)
     error_summary: str | None = None
     requested_by: str | None = None
+    available_at: datetime
     created_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    lease_owner: str | None = None
+    lease_expires_at: datetime | None = None
 
 
 class IntegrationSyncRunListResponse(BaseModel):
@@ -166,3 +170,15 @@ class IntegrationControlMappingSummary(BaseModel):
 
 class IntegrationControlMappingListResponse(BaseModel):
     items: list[IntegrationControlMappingSummary] = Field(default_factory=list)
+
+
+class IntegrationWorkerStatusResponse(BaseModel):
+    pending: int
+    running: int
+    stale_running: int
+    oldest_pending_at: datetime | None = None
+    last_completed_at: datetime | None = None
+    schedule_enabled: bool
+    schedule_interval_seconds: int
+    retry_schedule_seconds: list[int] = Field(default_factory=list)
+    max_attempts: int

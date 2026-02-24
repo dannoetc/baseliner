@@ -334,13 +334,17 @@ export interface IntegrationSyncRunSummary {
   sync_type: string;
   trigger: string;
   status: string;
+  attempt: number;
   reason?: string | null;
   stats: Record<string, unknown>;
   error_summary?: string | null;
   requested_by?: string | null;
+  available_at: string;
   created_at: string;
   started_at?: string | null;
   finished_at?: string | null;
+  lease_owner?: string | null;
+  lease_expires_at?: string | null;
 }
 
 export interface IntegrationAssetSummary {
@@ -387,6 +391,18 @@ export interface IntegrationHealthResult {
   healthy: boolean;
   message: string;
   checked_at: string;
+}
+
+export interface IntegrationWorkerStatusSummary {
+  pending: number;
+  running: number;
+  stale_running: number;
+  oldest_pending_at?: string | null;
+  last_completed_at?: string | null;
+  schedule_enabled: boolean;
+  schedule_interval_seconds: number;
+  retry_schedule_seconds: number[];
+  max_attempts: number;
 }
 
 function buildQueryString(params: Record<string, unknown> = {}): string {
@@ -905,6 +921,15 @@ export async function listIntegrationMappings(
 ): Promise<{ items: IntegrationControlMappingSummary[] }> {
   return apiFetch(
     `/api/v1/admin/integrations/mappings${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function getIntegrationWorkerStatus(
+  tenantId: string
+): Promise<IntegrationWorkerStatusSummary> {
+  return apiFetch(
+    `/api/v1/admin/integrations/worker/status`,
     withTenant(undefined, tenantId)
   );
 }

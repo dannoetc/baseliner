@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from hashlib import sha1
 from typing import Any
 
-from sqlalchemy import Select, asc, case, desc, func, select, update
+from sqlalchemy import Select, and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
@@ -15,11 +16,16 @@ from baseliner_server.db.models import (
     TenantIntegrationFinding,
     TenantIntegrationSyncRun,
 )
+from baseliner_server.observability.metrics import record_integration_sync_job
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _lease_seconds() -> int:
+    return max(30, int(settings.integration_worker_max_job_runtime_seconds))
 
 
 def _coerce_status(value: Any) -> str:
@@ -50,6 +56,101 @@ def list_findings_stmt(*, tenant_id: uuid.UUID) -> Select[tuple[TenantIntegratio
     )
 
 
+def integration_worker_status(db: Session, *, tenant_id: uuid.UUID) -> dict[str, Any]:
+    now = _utcnow()
+    pending_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(
+                TenantIntegrationSyncRun.tenant_id == tenant_id,
+                TenantIntegrationSyncRun.status == "pending",
+            )
+        )
+        or 0
+    )
+    running_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(
+                TenantIntegrationSyncRun.tenant_id == tenant_id,
+                TenantIntegrationSyncRun.status == "running",
+            )
+        )
+        or 0
+    )
+    stale_running_count = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(
+                TenantIntegrationSyncRun.tenant_id == tenant_id,
+                TenantIntegrationSyncRun.status == "running",
+                or_(
+                    and_(
+                        TenantIntegrationSyncRun.lease_expires_at.is_not(None),
+                        TenantIntegrationSyncRun.lease_expires_at < now,
+                    ),
+                    and_(
+                        TenantIntegrationSyncRun.started_at.is_not(None),
+                        TenantIntegrationSyncRun.started_at
+                        < datetime.fromtimestamp(
+                            now.timestamp() - _lease_seconds(),
+                            tz=timezone.utc,
+                        ),
+                    ),
+                ),
+            )
+        )
+        or 0
+    )
+    oldest_pending_at = db.scalar(
+        select(func.min(TenantIntegrationSyncRun.available_at)).where(
+            TenantIntegrationSyncRun.tenant_id == tenant_id,
+            TenantIntegrationSyncRun.status == "pending",
+        )
+    )
+    last_completed_at = db.scalar(
+        select(func.max(TenantIntegrationSyncRun.finished_at)).where(
+            TenantIntegrationSyncRun.tenant_id == tenant_id,
+            TenantIntegrationSyncRun.status == "completed",
+        )
+    )
+
+    return {
+        "pending": pending_count,
+        "running": running_count,
+        "stale_running": stale_running_count,
+        "oldest_pending_at": oldest_pending_at,
+        "last_completed_at": last_completed_at,
+        "schedule_enabled": bool(settings.integration_worker_schedule_enabled),
+        "schedule_interval_seconds": int(settings.integration_worker_schedule_interval_seconds),
+        "retry_schedule_seconds": list(settings.integration_worker_retry_schedule_seconds),
+        "max_attempts": int(settings.integration_worker_max_attempts),
+    }
+
+
+def integration_queue_depth(db: Session) -> tuple[int, int]:
+    pending = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(TenantIntegrationSyncRun.status == "pending")
+        )
+        or 0
+    )
+    running = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(TenantIntegrationSyncRun.status == "running")
+        )
+        or 0
+    )
+    return pending, running
+
+
 def enqueue_sync_job(
     db: Session,
     *,
@@ -59,42 +160,88 @@ def enqueue_sync_job(
     trigger: str,
     reason: str | None,
     requested_by: str | None,
-) -> TenantIntegrationSyncRun:
+) -> tuple[TenantIntegrationSyncRun, bool]:
+    sync_type_value = (sync_type or "full").strip() or "full"
+    trigger_value = (trigger or "manual").strip() or "manual"
+
+    existing = db.scalar(
+        select(TenantIntegrationSyncRun)
+        .where(
+            TenantIntegrationSyncRun.tenant_id == tenant_id,
+            TenantIntegrationSyncRun.connection_id == connection.id,
+            TenantIntegrationSyncRun.sync_type == sync_type_value,
+            TenantIntegrationSyncRun.status.in_(["pending", "running"]),
+        )
+        .order_by(desc(TenantIntegrationSyncRun.created_at))
+    )
+    if existing is not None:
+        return existing, False
+
     job = TenantIntegrationSyncRun(
         tenant_id=tenant_id,
         connection_id=connection.id,
         provider=connection.provider,
-        sync_type=(sync_type or "full").strip() or "full",
-        trigger=(trigger or "manual").strip() or "manual",
+        sync_type=sync_type_value,
+        trigger=trigger_value,
         status="pending",
+        attempt=1,
         reason=(reason or "").strip() or None,
         stats={},
         requested_by=requested_by,
+        available_at=_utcnow(),
+        lease_owner=None,
+        lease_expires_at=None,
     )
     db.add(job)
     db.commit()
     db.refresh(job)
-    return job
+    return job, True
 
 
-def claim_next_pending_sync_job(db: Session) -> TenantIntegrationSyncRun | None:
+def claim_next_pending_sync_job(db: Session, *, lease_owner: str) -> TenantIntegrationSyncRun | None:
+    now = _utcnow()
     candidate_id = db.scalar(
         select(TenantIntegrationSyncRun.id)
-        .where(TenantIntegrationSyncRun.status == "pending")
-        .order_by(asc(TenantIntegrationSyncRun.created_at))
+        .where(
+            TenantIntegrationSyncRun.status == "pending",
+            TenantIntegrationSyncRun.available_at <= now,
+            or_(
+                TenantIntegrationSyncRun.lease_expires_at.is_(None),
+                TenantIntegrationSyncRun.lease_expires_at < now,
+            ),
+        )
+        .order_by(
+            asc(TenantIntegrationSyncRun.available_at),
+            asc(TenantIntegrationSyncRun.created_at),
+        )
         .limit(1)
     )
     if candidate_id is None:
         return None
 
-    now = _utcnow()
+    lease_expires_at = datetime.fromtimestamp(
+        now.timestamp() + _lease_seconds(),
+        tz=timezone.utc,
+    )
     claimed = db.execute(
         update(TenantIntegrationSyncRun)
         .where(
             TenantIntegrationSyncRun.id == candidate_id,
             TenantIntegrationSyncRun.status == "pending",
+            TenantIntegrationSyncRun.available_at <= now,
+            or_(
+                TenantIntegrationSyncRun.lease_expires_at.is_(None),
+                TenantIntegrationSyncRun.lease_expires_at < now,
+            ),
         )
-        .values(status="running", started_at=now, finished_at=None, error_summary=None)
+        .values(
+            status="running",
+            started_at=now,
+            finished_at=None,
+            error_summary=None,
+            lease_owner=(lease_owner or "")[:128] or "worker",
+            lease_expires_at=lease_expires_at,
+        )
     )
     if int(claimed.rowcount or 0) == 0:
         db.rollback()
@@ -147,6 +294,129 @@ def _upsert_asset(
     row.last_seen_at = now
     db.add(row)
     return row, False
+
+
+def _connection_schedule_jitter_seconds(connection_id: uuid.UUID) -> int:
+    max_jitter = max(0, int(settings.integration_worker_schedule_jitter_seconds))
+    if max_jitter == 0:
+        return 0
+    digest = sha1(str(connection_id).encode("utf-8")).digest()
+    return int.from_bytes(digest[:2], byteorder="big") % (max_jitter + 1)
+
+
+def reap_stale_running_jobs(
+    db: Session,
+    *,
+    lease_owner: str | None = None,
+) -> int:
+    now = _utcnow()
+    stale = db.scalars(
+        select(TenantIntegrationSyncRun).where(
+            TenantIntegrationSyncRun.status == "running",
+            or_(
+                and_(
+                    TenantIntegrationSyncRun.lease_expires_at.is_not(None),
+                    TenantIntegrationSyncRun.lease_expires_at < now,
+                ),
+                and_(
+                    TenantIntegrationSyncRun.started_at.is_not(None),
+                    TenantIntegrationSyncRun.started_at
+                    < datetime.fromtimestamp(
+                        now.timestamp() - _lease_seconds(),
+                        tz=timezone.utc,
+                    ),
+                ),
+            ),
+        )
+    ).all()
+    if not stale:
+        return 0
+
+    for job in stale:
+        job.status = "failed"
+        job.error_summary = "integration sync job timed out and was reaped"
+        job.finished_at = now
+        job.lease_owner = lease_owner
+        job.lease_expires_at = now
+        db.add(job)
+
+        connection = db.get(TenantIntegrationConnection, job.connection_id)
+        if connection is not None:
+            connection.status = "error"
+            connection.last_sync_status = "error"
+            connection.last_sync_at = now
+            connection.last_sync_message = "Last sync timed out and was marked failed."
+            db.add(connection)
+        record_integration_sync_job(
+            outcome="reaped",
+            provider=job.provider,
+            trigger=job.trigger,
+        )
+    db.commit()
+    return len(stale)
+
+
+def enqueue_due_scheduled_sync_jobs(db: Session, *, max_jobs: int) -> int:
+    if not settings.integration_worker_schedule_enabled:
+        return 0
+
+    now = _utcnow()
+    interval_seconds = max(60, int(settings.integration_worker_schedule_interval_seconds))
+    queued = 0
+
+    connections = db.scalars(
+        select(TenantIntegrationConnection)
+        .where(
+            TenantIntegrationConnection.enabled.is_(True),
+            TenantIntegrationConnection.status.in_(["connected", "pending", "error"]),
+        )
+        .order_by(asc(TenantIntegrationConnection.updated_at))
+        .limit(max(1, int(max_jobs)) * 3)
+    ).all()
+
+    for connection in connections:
+        if queued >= max_jobs:
+            break
+        has_inflight = db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationSyncRun)
+            .where(
+                TenantIntegrationSyncRun.connection_id == connection.id,
+                TenantIntegrationSyncRun.status.in_(["pending", "running"]),
+            )
+        )
+        if int(has_inflight or 0) > 0:
+            continue
+
+        jitter_seconds = _connection_schedule_jitter_seconds(connection.id)
+        threshold_seconds = max(60, interval_seconds + jitter_seconds)
+        if connection.last_sync_at is not None:
+            age_seconds = max(0, int((now - connection.last_sync_at).total_seconds()))
+            if age_seconds < threshold_seconds:
+                continue
+
+        _, created = enqueue_sync_job(
+            db,
+            tenant_id=connection.tenant_id,
+            connection=connection,
+            sync_type="full",
+            trigger="scheduled",
+            reason="scheduled_sync_due",
+            requested_by="integration-worker",
+        )
+        if not created:
+            continue
+
+        connection.status = "pending"
+        connection.last_sync_status = "pending"
+        connection.last_sync_message = "Scheduled sync queued."
+        connection.updated_at = now
+        connection.updated_by = "integration-worker"
+        db.add(connection)
+        db.commit()
+        queued += 1
+
+    return queued
 
 
 def _upsert_finding(
@@ -363,6 +633,10 @@ def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> T
     started = _utcnow()
     job.started_at = started
     job.status = "running"
+    job.lease_expires_at = datetime.fromtimestamp(
+        started.timestamp() + _lease_seconds(),
+        tz=timezone.utc,
+    )
     db.add(job)
     db.flush()
 
@@ -374,9 +648,15 @@ def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> T
         db.add(job)
         db.commit()
         db.refresh(job)
+        record_integration_sync_job(
+            outcome="completed",
+            provider=job.provider,
+            trigger=job.trigger,
+        )
         return job
 
     stats = {
+        "attempt": int(job.attempt or 1),
         "assets_fetched": 0,
         "assets_upserted": 0,
         "assets_updated": 0,
@@ -467,21 +747,66 @@ def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> T
         job.stats = stats
         job.error_summary = None
         job.finished_at = now
+        job.lease_owner = None
+        job.lease_expires_at = None
         db.add(connection)
         db.add(job)
         db.commit()
         db.refresh(job)
+        record_integration_sync_job(
+            outcome="failed",
+            provider=job.provider,
+            trigger=job.trigger,
+        )
         return job
     except Exception as exc:
         now = _utcnow()
+        next_retry: TenantIntegrationSyncRun | None = None
+        max_attempts = max(1, int(settings.integration_worker_max_attempts))
+        retry_schedule = settings.integration_worker_retry_schedule_seconds
+        attempt = max(1, int(job.attempt or 1))
+        if attempt < max_attempts and retry_schedule:
+            backoff_seconds = retry_schedule[min(attempt - 1, len(retry_schedule) - 1)]
+            available_at = datetime.fromtimestamp(
+                now.timestamp() + max(1, int(backoff_seconds)),
+                tz=timezone.utc,
+            )
+            retry_job = TenantIntegrationSyncRun(
+                tenant_id=job.tenant_id,
+                connection_id=job.connection_id,
+                provider=job.provider,
+                sync_type=job.sync_type,
+                trigger="retry",
+                status="pending",
+                attempt=attempt + 1,
+                reason=f"retry_after_failure:{job.id}",
+                stats={},
+                error_summary=None,
+                requested_by=job.requested_by or "integration-worker",
+                available_at=available_at,
+                lease_owner=None,
+                lease_expires_at=None,
+            )
+            db.add(retry_job)
+            db.flush()
+            next_retry = retry_job
+
         connection.status = "error"
         connection.last_sync_at = now
         connection.last_sync_status = "error"
-        connection.last_sync_message = str(exc)
+        if next_retry is not None:
+            connection.last_sync_message = (
+                f"{exc}. Retry {next_retry.attempt}/{max_attempts} queued for "
+                f"{next_retry.available_at.isoformat()}."
+            )
+        else:
+            connection.last_sync_message = str(exc)
         job.status = "failed"
         job.error_summary = str(exc)
         job.stats = stats
         job.finished_at = now
+        job.lease_owner = None
+        job.lease_expires_at = None
         db.add(connection)
         db.add(job)
         db.commit()
@@ -489,10 +814,21 @@ def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> T
         return job
 
 
-def process_pending_sync_jobs(db: Session, *, max_jobs: int = 1) -> int:
+def process_pending_sync_jobs(
+    db: Session,
+    *,
+    max_jobs: int = 1,
+    lease_owner: str = "integration-worker",
+) -> int:
+    reap_stale_running_jobs(db, lease_owner=lease_owner)
+    enqueue_due_scheduled_sync_jobs(
+        db,
+        max_jobs=max(1, int(settings.integration_worker_schedule_max_enqueues_per_cycle)),
+    )
+
     processed = 0
     for _ in range(max(1, int(max_jobs))):
-        job = claim_next_pending_sync_job(db)
+        job = claim_next_pending_sync_job(db, lease_owner=lease_owner)
         if job is None:
             break
         process_claimed_sync_job(db, job=job)

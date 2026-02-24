@@ -157,6 +157,12 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId && !!providerFilter,
     staleTime: 20_000,
   });
+  const workerStatusQ = useQuery({
+    queryKey: ["admin", "integrations", "worker-status", tenantId],
+    queryFn: () => adminApi.getIntegrationWorkerStatus(tenantId!),
+    enabled: !!tenantId,
+    staleTime: 10_000,
+  });
 
   const testM = useMutation({
     mutationFn: async (provider: string) => {
@@ -426,6 +432,34 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           </Text>
         ) : (
           <Tabs defaultValue="runs" keepMounted={false}>
+            <SimpleGrid cols={{ base: 1, md: 4 }} mb="sm">
+              <Paper withBorder p="xs">
+                <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                  Queue pending
+                </Text>
+                <Text fw={700}>{workerStatusQ.data?.pending ?? 0}</Text>
+              </Paper>
+              <Paper withBorder p="xs">
+                <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                  Queue running
+                </Text>
+                <Text fw={700}>{workerStatusQ.data?.running ?? 0}</Text>
+              </Paper>
+              <Paper withBorder p="xs">
+                <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                  Stale running
+                </Text>
+                <Text fw={700}>{workerStatusQ.data?.stale_running ?? 0}</Text>
+              </Paper>
+              <Paper withBorder p="xs">
+                <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
+                  Retry policy
+                </Text>
+                <Text fw={700}>
+                  {(workerStatusQ.data?.retry_schedule_seconds ?? []).join(" / ")}
+                </Text>
+              </Paper>
+            </SimpleGrid>
             <Tabs.List>
               <Tabs.Tab value="runs">Sync runs</Tabs.Tab>
               <Tabs.Tab value="assets">Assets</Tabs.Tab>
@@ -454,7 +488,9 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                     <Table.Tr>
                       <Table.Th>Created</Table.Th>
                       <Table.Th>Status</Table.Th>
+                      <Table.Th>Attempt</Table.Th>
                       <Table.Th>Trigger</Table.Th>
+                      <Table.Th>Available</Table.Th>
                       <Table.Th>Stats</Table.Th>
                       <Table.Th>Error</Table.Th>
                     </Table.Tr>
@@ -468,7 +504,9 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                             {item.status}
                           </Badge>
                         </Table.Td>
+                        <Table.Td>{item.attempt}</Table.Td>
                         <Table.Td>{item.trigger}</Table.Td>
+                        <Table.Td>{new Date(item.available_at).toLocaleString()}</Table.Td>
                         <Table.Td>
                           <Code>{JSON.stringify(item.stats ?? {})}</Code>
                         </Table.Td>
@@ -477,7 +515,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                     ))}
                     {!(syncRunsQ.data?.items.length ?? 0) && (
                       <Table.Tr>
-                        <Table.Td colSpan={5}>
+                        <Table.Td colSpan={7}>
                           <Text size="sm" c="dimmed">
                             No sync runs recorded yet.
                           </Text>

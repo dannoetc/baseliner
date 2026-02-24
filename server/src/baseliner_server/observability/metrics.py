@@ -4,7 +4,7 @@ import re
 import time
 from typing import Iterable
 
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 from starlette.requests import Request
 
 _UUID_RE = re.compile(
@@ -51,6 +51,24 @@ feed_sync_total = Counter(
     labelnames=["outcome"],
 )
 
+integration_sync_jobs_total = Counter(
+    "integration_sync_jobs_total",
+    "Integration sync jobs processed",
+    labelnames=["outcome", "provider", "trigger"],
+)
+
+integration_worker_batches_total = Counter(
+    "integration_worker_batches_total",
+    "Integration worker polling batches",
+    labelnames=["outcome"],
+)
+
+integration_worker_queue_depth = Gauge(
+    "integration_worker_queue_depth",
+    "Integration sync queue depth",
+    labelnames=["status"],
+)
+
 
 def _coerce_label(value: str, allowed: Iterable[str], *, default: str) -> str:
     value = (value or "").strip().lower()
@@ -86,6 +104,35 @@ def record_feed_sync(*, outcome: str) -> None:
         default="error",
     )
     feed_sync_total.labels(outcome=outcome_val).inc()
+
+
+def record_integration_sync_job(*, outcome: str, provider: str, trigger: str) -> None:
+    outcome_val = _coerce_label(
+        outcome,
+        allowed=["completed", "failed", "reaped"],
+        default="failed",
+    )
+    provider_val = (provider or "unknown").strip().lower() or "unknown"
+    trigger_val = (trigger or "unknown").strip().lower() or "unknown"
+    integration_sync_jobs_total.labels(
+        outcome=outcome_val,
+        provider=provider_val,
+        trigger=trigger_val,
+    ).inc()
+
+
+def record_integration_worker_batch(*, outcome: str) -> None:
+    outcome_val = _coerce_label(
+        outcome,
+        allowed=["ok", "error", "idle"],
+        default="error",
+    )
+    integration_worker_batches_total.labels(outcome=outcome_val).inc()
+
+
+def set_integration_worker_queue_depth(*, pending: int, running: int) -> None:
+    integration_worker_queue_depth.labels(status="pending").set(max(0, int(pending)))
+    integration_worker_queue_depth.labels(status="running").set(max(0, int(running)))
 
 
 def generate_metrics_response() -> tuple[bytes, str]:

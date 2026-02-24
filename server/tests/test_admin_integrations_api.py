@@ -88,3 +88,22 @@ def test_tenant_admin_can_sync_after_secret_set(client, monkeypatch):
     runs = client.get("/api/v1/admin/integrations/sync-runs", headers=headers)
     assert runs.status_code == 200, runs.text
     assert runs.json()["total"] == 1
+
+    duplicate = client.post(
+        "/api/v1/admin/integrations/connections/syncro/sync",
+        headers=headers,
+        json={"reason": "duplicate"},
+    )
+    assert duplicate.status_code == 200, duplicate.text
+    assert body["job_id"]
+    assert duplicate.json()["job_id"] == body["job_id"]
+
+
+def test_tenant_integration_worker_status_visible(client):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+
+    status = client.get("/api/v1/admin/integrations/worker/status", headers=headers)
+    assert status.status_code == 200, status.text
+    payload = status.json()
+    assert {"pending", "running", "stale_running"}.issubset(payload.keys())

@@ -36,6 +36,7 @@ from baseliner_server.schemas.integrations_admin import (
     IntegrationProviderSummary,
     IntegrationSyncRunListResponse,
     IntegrationSyncRunSummary,
+    IntegrationWorkerStatusResponse,
     TenantIntegrationConnectionHealthResponse,
     TenantIntegrationConnectionsResponse,
     TenantIntegrationConnectionSummary,
@@ -48,6 +49,7 @@ from baseliner_server.schemas.integrations_admin import (
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.integration_sync import (
     enqueue_sync_job,
+    integration_worker_status,
     list_assets_stmt,
     list_control_mappings,
     list_findings_stmt,
@@ -221,13 +223,17 @@ def _sync_run_summary(row) -> IntegrationSyncRunSummary:
         sync_type=row.sync_type,
         trigger=row.trigger,
         status=row.status,
+        attempt=int(row.attempt or 1),
         reason=row.reason,
         stats=dict(row.stats or {}),
         error_summary=row.error_summary,
         requested_by=row.requested_by,
+        available_at=row.available_at,
         created_at=row.created_at,
         started_at=row.started_at,
         finished_at=row.finished_at,
+        lease_owner=row.lease_owner,
+        lease_expires_at=row.lease_expires_at,
     )
 
 
@@ -451,7 +457,7 @@ def trigger_integration_sync(
     db.add(row)
     db.flush()
 
-    job = enqueue_sync_job(
+    job, created = enqueue_sync_job(
         db.db,
         tenant_id=tenant.id,
         connection=row,
@@ -460,6 +466,9 @@ def trigger_integration_sync(
         reason=payload.reason,
         requested_by=actor,
     )
+
+    queue_message = "Sync queued." if created else "Sync already pending/running."
+    row.last_sync_message = queue_message
 
     emit_admin_audit(
         db.db,
@@ -474,6 +483,7 @@ def trigger_integration_sync(
             "reason": payload.reason,
             "status": "queued",
             "job_id": str(job.id),
+            "created": created,
         },
     )
 
@@ -713,3 +723,16 @@ def list_integration_control_mappings(
         for row in list_control_mappings(db.db, tenant_id=tenant.id, provider=provider)
     ]
     return IntegrationControlMappingListResponse(items=items)
+
+
+@router.get(
+    "/admin/integrations/worker/status",
+    response_model=IntegrationWorkerStatusResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def get_integration_worker_status(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> IntegrationWorkerStatusResponse:
+    status = integration_worker_status(db.db, tenant_id=tenant.id)
+    return IntegrationWorkerStatusResponse(**status)

@@ -98,6 +98,15 @@ class Settings(BaseSettings):
     integration_worker_enabled: bool = True
     integration_worker_poll_interval_seconds: int = 15
     integration_worker_batch_size: int = 2
+    integration_worker_schedule_enabled: bool = True
+    integration_worker_schedule_interval_seconds: int = 1800
+    integration_worker_schedule_jitter_seconds: int = 120
+    integration_worker_schedule_max_enqueues_per_cycle: int = 10
+    integration_worker_max_job_runtime_seconds: int = 900
+    integration_worker_max_attempts: int = 4
+    integration_worker_retry_schedule_seconds: list[int] = Field(
+        default_factory=lambda: [60, 180, 600]
+    )
     integration_worker_m365_page_limit: int = 200
     integration_worker_m365_timeout_seconds: int = 20
     integration_worker_stub_mode: bool = True
