@@ -313,5 +313,5 @@ import { Notification } from '@mantine/core'
 
 For questions about control plane UI patterns or design system usage, see:
 - [Design System](.interface-design/system.md)
-- [Main README](../readme.md)
+- [Main README](../README.md)
 - [Architecture Docs](../docs/architecture/)

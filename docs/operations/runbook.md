@@ -45,6 +45,27 @@ docker logs baseliner-nginx --tail 200
 docker logs baseliner-certbot --tail 200
 ```
 
+## Release + sync tenant instance images
+
+From repo root:
+
+```bash
+scripts/release_instance_images.sh --environment prod --instance-id <instance-id>
+```
+
+Dry-run preview:
+
+```bash
+scripts/release_instance_images.sh --environment prod --instance-id <instance-id> --dry-run
+```
+
+Verify target instance after sync:
+
+```bash
+curl -sS -H "X-Control-Admin-Key: $CONTROL_ADMIN_KEY" "$CONTROL_API/instances/<instance-id>"
+curl -sS "https://api-<slug>.baseliner.online/version"
+```
+
 ## Dev seeding
 
 ### One-shot seed (token + policy + optional assignment)

@@ -4,7 +4,7 @@
 
 - Python **3.12** (server + agent tooling)
 - Docker + Docker Compose (recommended for API + Postgres + UI)
-- Node.js 18+ (UI development)
+- Node.js **22.12.0** (UI and control-ui development)
 
 ## Quick start (Docker, recommended)
 
@@ -65,6 +65,17 @@ UI_API_BASE_URL=http://localhost:8000 npm run dev
 ```
 
 Vite serves the UI at `http://localhost:5173`.
+
+## Control UI development (Vite)
+
+```bash
+cd control-ui
+npm install
+VITE_CONTROL_API_ENABLED=true \
+VITE_CONTROL_API_BASE_URL=http://localhost:8100 \
+VITE_CONTROL_API_KEY=change-me-control \
+npm run dev
+```
 
 ## Agent development (Windows)
 

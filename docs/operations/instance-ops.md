@@ -15,6 +15,36 @@ The provisioning script:
 
 See `deploy/INSTANCE_OPS.md` for step-by-step commands.
 
+## Releasing updates to instances
+
+Use the release script from repo root:
+
+```bash
+scripts/release_instance_images.sh --environment prod --instance-id <instance-id>
+```
+
+What it does:
+
+1. `docker compose build api ui`
+2. tags immutable images (`baseliner-api:release-*`, `baseliner-ui:release-*`)
+3. imports images into k3s containerd
+4. updates control-plane rollout defaults (`stable` and `beta`)
+5. triggers `/instances/sync`
+
+Recommended verification after sync:
+
+```bash
+curl -sS https://api-<slug>.baseliner.online/version
+curl -sS -H "X-Control-Admin-Key: $CONTROL_ADMIN_KEY" \
+  "$CONTROL_API/instances/<instance-id>"
+```
+
+Expected:
+
+- API version reflects the release
+- `syncStatus` is `synced`
+- latest instance event shows release/sync reason
+
 ## Single-tenant guidance
 
 ### Admin key bootstrap + rotation
