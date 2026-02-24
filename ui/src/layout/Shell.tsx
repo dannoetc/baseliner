@@ -10,8 +10,10 @@ import {
   Box,
   Divider,
   Group,
+  Indicator,
   Paper,
   Menu,
+  ScrollArea,
   Stack,
   Text,
   TextInput,
@@ -22,6 +24,7 @@ import {
 import { useDisclosure, useMediaQuery, useLocalStorage } from '@mantine/hooks'
 import {
   IconBell,
+  IconCheck,
   IconChevronDown,
   IconDeviceDesktop,
   IconFileText,
@@ -34,9 +37,17 @@ import {
   IconShieldCheck,
   IconSearch,
   IconSettings,
+  IconTrash,
 } from '@tabler/icons-react'
 import { api, type ApiError, type TenantSummary } from '../lib/api'
 import { clearSession, loadSession, saveSession } from '../lib/auth'
+import {
+  clearNotifications,
+  listAppNotifications,
+  markAllNotificationsRead,
+  subscribeNotificationCenter,
+  type AppNotification,
+} from '../lib/notificationCenter'
 
 const HEADER_H = 64
 
@@ -74,7 +85,7 @@ function makeNavBackground(offsetY: number): CSSProperties {
   }
 }
 
-type NavItem = { label: string; icon: ElementType; to: string }
+type NavItem = { label: string; icon: ElementType; to: string; adminOnly?: boolean }
 type SearchResult = {
   id: string
   label: string
@@ -198,6 +209,13 @@ function scoreSearchResult(result: SearchResult, query: string) {
   return 3
 }
 
+function notificationColor(level: AppNotification['level']): string {
+  if (level === 'success') return 'green'
+  if (level === 'warning') return 'yellow'
+  if (level === 'error') return 'red'
+  return 'blue'
+}
+
 export default function Shell() {
   const isMobile = useMediaQuery('(max-width: 768px)')
   const location = useLocation()
@@ -209,6 +227,9 @@ export default function Shell() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
+  const [appNotifications, setAppNotifications] = useState<AppNotification[]>(() =>
+    listAppNotifications()
+  )
   const [creatingTenant, setCreatingTenant] = useState(false)
   const reqIdRef = useRef(0);
   const navBg = makeNavBackground(-HEADER_H)
@@ -309,6 +330,20 @@ export default function Shell() {
     if (scope === 'superadmin') return true
     return Boolean(whoami?.admin?.oidc_admin || whoami?.oidc_admin)
   }, [whoami])
+  const hasOpsAccess = useMemo(() => {
+    const scope = whoami?.admin?.admin_key?.scope || whoami?.admin_key?.scope
+    const scopeVal = String(scope ?? '')
+    if (scopeVal === 'tenant_admin' || scopeVal === 'superadmin') return true
+    return Boolean(whoami?.admin?.oidc_admin || whoami?.oidc_admin)
+  }, [whoami])
+  const visibleNavItems = useMemo(
+    () => navItems.filter((item) => !item.adminOnly || hasOpsAccess),
+    [hasOpsAccess]
+  )
+  const unreadNotifications = useMemo(
+    () => appNotifications.filter((item) => !item.readAt).length,
+    [appNotifications]
+  )
 
   const selectedTenantId = isOidc
     ? whoami?.user?.selected_tenant_id || whoami?.admin?.effective_tenant_id || session?.tenantId
@@ -318,6 +353,13 @@ export default function Shell() {
       tenants.find((tenant) => tenant.id === selectedTenantId)?.name ||
       UNNAMED_TENANT
     : 'Select tenant'
+
+  useEffect(() => {
+    setAppNotifications(listAppNotifications())
+    return subscribeNotificationCenter(() => {
+      setAppNotifications(listAppNotifications())
+    })
+  }, [])
 
   useEffect(() => {
     const trimmed = searchQuery.trim()
@@ -558,6 +600,79 @@ export default function Shell() {
     </Box>
   )
 
+  const notificationBell = (
+    <Menu position="bottom-end" shadow="md" width={340}>
+      <Menu.Target>
+        <Indicator
+          inline
+          size={16}
+          offset={4}
+          disabled={unreadNotifications === 0}
+          label={unreadNotifications > 9 ? '9+' : unreadNotifications}
+          color="red"
+        >
+          <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
+            <IconBell size={23} />
+          </ActionIcon>
+        </Indicator>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Group justify="space-between" px="xs" pb={4}>
+          <Text fw={700} size="sm">Notifications</Text>
+          <Group gap={4}>
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              aria-label="Mark all read"
+              onClick={() => markAllNotificationsRead()}
+            >
+              <IconCheck size={14} />
+            </ActionIcon>
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="red"
+              aria-label="Clear notifications"
+              onClick={() => clearNotifications()}
+            >
+              <IconTrash size={14} />
+            </ActionIcon>
+          </Group>
+        </Group>
+        <Menu.Divider />
+        <ScrollArea type="auto" h={260}>
+          <Stack gap={6} p="xs">
+            {appNotifications.length === 0 ? (
+              <Text c="dimmed" size="sm">No notifications yet.</Text>
+            ) : (
+              appNotifications.slice(0, 25).map((item) => (
+                <Paper
+                  key={item.id}
+                  withBorder
+                  p="xs"
+                  style={{
+                    background: item.readAt ? 'var(--mantine-color-gray-0)' : 'rgba(125, 148, 95, 0.08)',
+                  }}
+                >
+                  <Group justify="space-between" align="flex-start" wrap="nowrap">
+                    <Text fw={600} size="sm">{item.title}</Text>
+                    <Text size="xs" c="dimmed">{new Date(item.createdAt).toLocaleTimeString()}</Text>
+                  </Group>
+                  <Text size="xs" mt={2}>{item.message}</Text>
+                  <Group mt={6}>
+                    <Text size="xs" c={notificationColor(item.level)} fw={700} tt="uppercase">
+                      {item.level}
+                    </Text>
+                  </Group>
+                </Paper>
+              ))
+            )}
+          </Stack>
+        </ScrollArea>
+      </Menu.Dropdown>
+    </Menu>
+  )
+
   return (
     <AppShell
       navbar={{ width: navbarWidth, breakpoint: 'sm', collapsed: { mobile: !mobileOpened } }}
@@ -572,7 +687,7 @@ export default function Shell() {
       <AppShell.Navbar p={0}>
         <Stack gap="md" style={{ height: '100%' }}>
           <Stack gap={6} px={navCompact ? 'xs' : 'md'} pt="md">
-            {navItems.map((item) => {
+            {visibleNavItems.map((item) => {
               const active = location.pathname.startsWith(item.to)
               return (
                 <NavEntry
@@ -697,9 +812,7 @@ export default function Shell() {
                   <IconHelpCircle size={22} />
                 </ActionIcon>
 
-                <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
-                  <IconBell size={22} />
-                </ActionIcon>
+                {notificationBell}
 
                 <Menu position="bottom-end" shadow="md" width={220}>
                   <Menu.Target>
@@ -734,9 +847,7 @@ export default function Shell() {
             <Group gap="md" wrap="nowrap">
               <Box style={{ width: 'clamp(280px, 34vw, 520px)' }}>{searchInput}</Box>
 
-              <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Notifications">
-                <IconBell size={23} />
-              </ActionIcon>
+              {notificationBell}
               <ActionIcon variant="subtle" radius="md" size="lg" color="gray" aria-label="Help">
                 <IconHelpCircle size={23} />
               </ActionIcon>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Accordion,
   Alert,
@@ -24,7 +24,9 @@ import {
   Title,
 } from "@mantine/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { notifications } from "@mantine/notifications";
 import * as adminApi from "../../lib/adminApi";
+import { pushAppNotification } from "../../lib/notificationCenter";
 
 function statusColor(status: string): string {
   if (status === "connected") return "green";
@@ -33,14 +35,26 @@ function statusColor(status: string): string {
   return "gray";
 }
 
+function statCount(stats: Record<string, unknown> | undefined, primary: string, fallback: string): number {
+  const first = stats?.[primary];
+  if (typeof first === "number") return first;
+  const second = stats?.[fallback];
+  if (typeof second === "number") return second;
+  return 0;
+}
+
 export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string | null }) {
   const queryClient = useQueryClient();
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
+  const [telemetryTab, setTelemetryTab] = useState<string | null>("runs");
+  const [assetFocusRunId, setAssetFocusRunId] = useState<string | null>(null);
+  const [inspectedAsset, setInspectedAsset] = useState<adminApi.IntegrationAssetSummary | null>(null);
   const [remediationFinding, setRemediationFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
   const [remediationPolicyId, setRemediationPolicyId] = useState<string | null>(null);
   const [remediationMode, setRemediationMode] = useState<"enforce" | "audit">("enforce");
   const [remediationPriority, setRemediationPriority] = useState<number>(100);
   const [remediationDeviceIds, setRemediationDeviceIds] = useState<string[]>([]);
+  const seenRunStatusesRef = useRef<Record<string, string>>({});
 
   const providersQ = useQuery({
     queryKey: ["admin", "integrations", "providers"],
@@ -117,8 +131,19 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       if (!tenantId) throw new Error("tenant id required");
       return adminApi.syncIntegrationConnection(tenantId, provider, "manual_admin_dashboard_sync");
     },
-    onSuccess: async () => {
+    onSuccess: async (_, provider) => {
+      notifications.show({
+        title: "Integration sync queued",
+        message: `${provider} sync queued. The run will start when worker capacity is available.`,
+        color: "blue",
+      });
+      pushAppNotification({
+        title: "Integration sync queued",
+        message: `${provider} sync requested for this tenant.`,
+        level: "info",
+      });
       await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "connections", tenantId] });
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "sync-runs", tenantId, providerFilter] });
     },
   });
 
@@ -147,6 +172,24 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId && !!providerFilter,
     staleTime: 20_000,
   });
+  const focusedRun = useMemo(
+    () => (syncRunsQ.data?.items ?? []).find((run) => run.id === assetFocusRunId) ?? null,
+    [assetFocusRunId, syncRunsQ.data?.items]
+  );
+  const filteredAssets = useMemo(() => {
+    const items = assetsQ.data?.items ?? [];
+    if (!focusedRun || !focusedRun.started_at) return items;
+    const startedAt = new Date(focusedRun.started_at).getTime();
+    const finishedAt = focusedRun.finished_at
+      ? new Date(focusedRun.finished_at).getTime()
+      : Date.now();
+    const from = startedAt - 15_000;
+    const to = finishedAt + 120_000;
+    return items.filter((item) => {
+      const seenAt = new Date(item.last_seen_at).getTime();
+      return seenAt >= from && seenAt <= to;
+    });
+  }, [assetsQ.data?.items, focusedRun]);
 
   const findingsQ = useQuery({
     queryKey: ["admin", "integrations", "findings", tenantId, providerFilter],
@@ -172,6 +215,43 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId,
     staleTime: 10_000,
   });
+
+  useEffect(() => {
+    const runs = syncRunsQ.data?.items ?? [];
+    for (const run of runs) {
+      const previous = seenRunStatusesRef.current[run.id];
+      seenRunStatusesRef.current[run.id] = run.status;
+      if (!previous || previous === run.status) continue;
+      if (run.status === "completed") {
+        const assetsChanged = statCount(run.stats, "assets_upserted", "assets_updated");
+        const findingsChanged = statCount(run.stats, "findings_upserted", "findings_updated");
+        const message = `${providerFilter ?? "integration"} sync completed: ${assetsChanged} assets, ${findingsChanged} findings.`;
+        notifications.show({
+          title: "Integration sync completed",
+          message,
+          color: "green",
+        });
+        pushAppNotification({
+          title: "Integration sync completed",
+          message,
+          level: "success",
+        });
+      } else if (run.status === "failed") {
+        const detail = run.error_summary?.split("\n")[0] ?? "See sync run details.";
+        const message = `${providerFilter ?? "integration"} sync failed: ${detail}`;
+        notifications.show({
+          title: "Integration sync failed",
+          message,
+          color: "red",
+        });
+        pushAppNotification({
+          title: "Integration sync failed",
+          message,
+          level: "error",
+        });
+      }
+    }
+  }, [providerFilter, syncRunsQ.data?.items]);
 
   const testM = useMutation({
     mutationFn: async (provider: string) => {
@@ -488,7 +568,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             Select an integration provider above to inspect sync status, inventory, and findings.
           </Text>
         ) : (
-          <Tabs defaultValue="runs" keepMounted={false}>
+          <Tabs value={telemetryTab} onChange={setTelemetryTab} keepMounted={false}>
             <SimpleGrid cols={{ base: 1, md: 4 }} mb="sm">
               <Paper withBorder p="xs">
                 <Text size="xs" c="dimmed" tt="uppercase" fw={700}>
@@ -548,31 +628,64 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                       <Table.Th>Attempt</Table.Th>
                       <Table.Th>Trigger</Table.Th>
                       <Table.Th>Available</Table.Th>
-                      <Table.Th>Stats</Table.Th>
+                      <Table.Th>Assets</Table.Th>
+                      <Table.Th>Findings</Table.Th>
                       <Table.Th>Error</Table.Th>
+                      <Table.Th>Action</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
                     {(syncRunsQ.data?.items ?? []).map((item) => (
+                      (() => {
+                        const assetsChanged = statCount(item.stats, "assets_upserted", "assets_updated");
+                        const findingsChanged = statCount(item.stats, "findings_upserted", "findings_updated");
+                        return (
                       <Table.Tr key={item.id}>
                         <Table.Td>{new Date(item.created_at).toLocaleString()}</Table.Td>
                         <Table.Td>
                           <Badge color={item.status === "completed" ? "green" : item.status === "failed" ? "red" : "yellow"}>
                             {item.status}
                           </Badge>
+                          {item.status === "pending" ? (
+                            <Text size="xs" c="dimmed" mt={4}>
+                              Queued until {new Date(item.available_at).toLocaleTimeString()}
+                            </Text>
+                          ) : null}
                         </Table.Td>
                         <Table.Td>{item.attempt}</Table.Td>
                         <Table.Td>{item.trigger}</Table.Td>
                         <Table.Td>{new Date(item.available_at).toLocaleString()}</Table.Td>
                         <Table.Td>
-                          <Code>{JSON.stringify(item.stats ?? {})}</Code>
+                          {assetsChanged}
                         </Table.Td>
-                        <Table.Td>{item.error_summary ?? "—"}</Table.Td>
+                        <Table.Td>
+                          {findingsChanged}
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm" lineClamp={2}>
+                            {item.error_summary ?? "—"}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Button
+                            size="xs"
+                            variant="light"
+                            disabled={assetsChanged <= 0}
+                            onClick={() => {
+                              setAssetFocusRunId(item.id);
+                              setTelemetryTab("assets");
+                            }}
+                          >
+                            View assets
+                          </Button>
+                        </Table.Td>
                       </Table.Tr>
+                        );
+                      })()
                     ))}
                     {!(syncRunsQ.data?.items.length ?? 0) && (
                       <Table.Tr>
-                        <Table.Td colSpan={7}>
+                        <Table.Td colSpan={9}>
                           <Text size="sm" c="dimmed">
                             No sync runs recorded yet.
                           </Text>
@@ -585,6 +698,22 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             </Tabs.Panel>
 
             <Tabs.Panel value="assets" pt="sm">
+              {focusedRun ? (
+                <Alert
+                  color="blue"
+                  title="Showing assets from selected sync run"
+                  mb="sm"
+                >
+                  <Group justify="space-between" align="center">
+                    <Text size="sm">
+                      Run {focusedRun.id.slice(0, 8)} • {focusedRun.status.toUpperCase()} • {new Date(focusedRun.created_at).toLocaleString()}
+                    </Text>
+                    <Button size="xs" variant="default" onClick={() => setAssetFocusRunId(null)}>
+                      Show all assets
+                    </Button>
+                  </Group>
+                </Alert>
+              ) : null}
               <ScrollArea type="auto" h={280}>
                 <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
                   <Table.Thead>
@@ -593,22 +722,28 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                       <Table.Th>Name</Table.Th>
                       <Table.Th>Status</Table.Th>
                       <Table.Th>Last seen</Table.Th>
+                      <Table.Th>Action</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {(assetsQ.data?.items ?? []).map((item) => (
+                    {filteredAssets.map((item) => (
                       <Table.Tr key={item.id}>
                         <Table.Td>{item.asset_type}</Table.Td>
                         <Table.Td>{item.display_name ?? item.external_id}</Table.Td>
                         <Table.Td>{item.status ?? "unknown"}</Table.Td>
                         <Table.Td>{new Date(item.last_seen_at).toLocaleString()}</Table.Td>
+                        <Table.Td>
+                          <Button size="xs" variant="light" onClick={() => setInspectedAsset(item)}>
+                            Inspect
+                          </Button>
+                        </Table.Td>
                       </Table.Tr>
                     ))}
-                    {!(assetsQ.data?.items.length ?? 0) && (
+                    {!filteredAssets.length && (
                       <Table.Tr>
-                        <Table.Td colSpan={4}>
+                        <Table.Td colSpan={5}>
                           <Text size="sm" c="dimmed">
-                            No assets discovered yet.
+                            No assets discovered for this selection yet.
                           </Text>
                         </Table.Td>
                       </Table.Tr>
@@ -708,6 +843,22 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           </Tabs>
         )}
       </Paper>
+
+      <Modal opened={!!inspectedAsset} onClose={() => setInspectedAsset(null)} title="Asset details" size="lg" centered>
+        {inspectedAsset ? (
+          <Stack gap="xs">
+            <SimpleGrid cols={{ base: 1, md: 2 }}>
+              <Text size="sm"><strong>Type:</strong> {inspectedAsset.asset_type}</Text>
+              <Text size="sm"><strong>Status:</strong> {inspectedAsset.status ?? "unknown"}</Text>
+              <Text size="sm"><strong>Name:</strong> {inspectedAsset.display_name ?? "—"}</Text>
+              <Text size="sm"><strong>External ID:</strong> {inspectedAsset.external_id}</Text>
+              <Text size="sm"><strong>Discovered:</strong> {new Date(inspectedAsset.discovered_at).toLocaleString()}</Text>
+              <Text size="sm"><strong>Last seen:</strong> {new Date(inspectedAsset.last_seen_at).toLocaleString()}</Text>
+            </SimpleGrid>
+            <Code block>{JSON.stringify(inspectedAsset, null, 2)}</Code>
+          </Stack>
+        ) : null}
+      </Modal>
 
       <Modal
         opened={!!remediationFinding}

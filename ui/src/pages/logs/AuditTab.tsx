@@ -124,6 +124,12 @@ function inferRangePreset(startTs: string, endTs: string) {
   return 'custom'
 }
 
+function formatActorLabel(actorType: string, actorId: string) {
+  const full = `${actorType}:${actorId}`
+  if (full.length <= 44) return full
+  return `${full.slice(0, 20)}…${full.slice(-12)}`
+}
+
 export default function AuditTab() {
   const [searchParams, setSearchParams] = useSearchParams()
   const [items, setItems] = useState<AuditEvent[]>([])
@@ -457,12 +463,12 @@ export default function AuditTab() {
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Timestamp</Table.Th>
-              <Table.Th>Actor</Table.Th>
+              <Table.Th style={{ width: '260px' }}>Actor</Table.Th>
               <Table.Th>Action</Table.Th>
               <Table.Th>Target</Table.Th>
               <Table.Th>Request Path</Table.Th>
               <Table.Th>Summary</Table.Th>
-              <Table.Th />
+              <Table.Th style={{ width: '164px' }} />
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -470,7 +476,11 @@ export default function AuditTab() {
               <Table.Tr key={event.id} tabIndex={0} onKeyDown={(e) => e.key === 'Enter' && setExpanded(event)}>
                 <Table.Td>{new Date(event.ts).toLocaleString()}</Table.Td>
                 <Table.Td>
-                  {event.actor_type}:{event.actor_id}
+                  <Tooltip label={`${event.actor_type}:${event.actor_id}`} withArrow>
+                    <Text size="sm" ff="monospace" truncate style={{ maxWidth: 240 }}>
+                      {formatActorLabel(event.actor_type, event.actor_id)}
+                    </Text>
+                  </Tooltip>
                 </Table.Td>
                 <Table.Td>{event.action}</Table.Td>
                 <Table.Td>

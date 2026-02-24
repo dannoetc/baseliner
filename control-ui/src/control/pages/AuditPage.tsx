@@ -9,6 +9,7 @@ import {
   Table,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
@@ -19,6 +20,12 @@ import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState, TableSkeleton } from '../components/States'
 import { controlApi } from '../lib/api'
+
+function formatActorLabel(actor: string): string {
+  const trimmed = actor.trim()
+  if (trimmed.length <= 36) return trimmed
+  return `${trimmed.slice(0, 14)}…${trimmed.slice(-8)}`
+}
 
 export default function AuditPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -137,7 +144,7 @@ export default function AuditPage() {
             <CompactTable>
               <Table.Thead>
                 <Table.Tr>
-                  <Table.Th>Actor</Table.Th>
+                  <Table.Th style={{ width: '240px' }}>Actor</Table.Th>
                   <Table.Th>Action</Table.Th>
                   <Table.Th>Instance</Table.Th>
                   <Table.Th>Timestamp</Table.Th>
@@ -146,7 +153,13 @@ export default function AuditPage() {
               <Table.Tbody>
                 {query.data.items.map((entry) => (
                   <Table.Tr key={entry.id}>
-                    <Table.Td>{entry.actor}</Table.Td>
+                    <Table.Td>
+                      <Tooltip label={entry.actor} withArrow>
+                        <Text size="sm" ff="monospace" truncate>
+                          {formatActorLabel(entry.actor)}
+                        </Text>
+                      </Tooltip>
+                    </Table.Td>
                     <Table.Td>{entry.action}</Table.Td>
                     <Table.Td>{entry.instanceName ?? '—'}</Table.Td>
                     <Table.Td>{new Date(entry.timestamp).toLocaleString()}</Table.Td>

@@ -9,11 +9,19 @@ import DashboardPage from './pages/DashboardPage'
 import RunsPage from './pages/RunsPage'
 import ReportsPage from './pages/ReportsPage'
 import SettingsPage from './pages/SettingsPage'
-import AdminDashboardPage from './pages/AdminDashboardPage'
 import Shell from './layout/Shell'
 import LibraryCenterPage from './pages/LibraryCenterPage'
 import LogsPage from './pages/LogsPage'
 import CompliancePage from './pages/CompliancePage'
+import OpsLayout from './components/ops/OpsLayout'
+import OpsOverviewPage from './pages/ops/OpsOverviewPage'
+import OpsTenantsPage from './pages/ops/OpsTenantsPage'
+import OpsIntegrationsPage from './pages/ops/OpsIntegrationsPage'
+import OpsAccessPage from './pages/ops/OpsAccessPage'
+import OpsEnrollmentPage from './pages/ops/OpsEnrollmentPage'
+import OpsAuditPage from './pages/ops/OpsAuditPage'
+import OpsMaintenancePage from './pages/ops/OpsMaintenancePage'
+import OpsSettingsPage from './pages/ops/OpsSettingsPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const session = loadSession()
@@ -46,8 +54,17 @@ export default function App() {
         <Route path="logs" element={<LogsPage />} />
         <Route path="compliance" element={<CompliancePage />} />
         <Route path="settings" element={<SettingsPage />} />
-        {/* Not in navbar yet: visit /admin-dashboard */}
-        <Route path="admin-dashboard" element={<AdminDashboardPage />} />
+        <Route path="ops" element={<OpsLayout />}>
+          <Route index element={<OpsOverviewPage />} />
+          <Route path="tenants" element={<OpsTenantsPage />} />
+          <Route path="integrations" element={<OpsIntegrationsPage />} />
+          <Route path="access" element={<OpsAccessPage />} />
+          <Route path="enrollment" element={<OpsEnrollmentPage />} />
+          <Route path="audit" element={<OpsAuditPage />} />
+          <Route path="maintenance" element={<OpsMaintenancePage />} />
+          <Route path="settings" element={<OpsSettingsPage />} />
+        </Route>
+        <Route path="admin-dashboard" element={<Navigate to="/ops" replace />} />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
