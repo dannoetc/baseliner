@@ -376,6 +376,36 @@ export interface IntegrationFindingSummary {
   last_seen_at: string;
 }
 
+export interface IntegrationRemediationPolicySummary {
+  policy_id: string;
+  policy_name: string;
+  score: number;
+  rationale: string;
+}
+
+export interface RemediateIntegrationFindingRequest {
+  policy_id: string;
+  mode?: "enforce" | "audit";
+  priority?: number;
+  target_device_ids?: string[];
+  reason?: string | null;
+}
+
+export interface RemediateIntegrationFindingResponse {
+  finding_id: string;
+  policy_id: string;
+  mode: "enforce" | "audit";
+  priority: number;
+  targeted_device_count: number;
+  assigned_count: number;
+  updated_count: number;
+  skipped_unsupported_count: number;
+  skipped_not_found_count: number;
+  affected_device_ids: string[];
+  skipped_unsupported_device_ids: string[];
+  skipped_not_found_device_ids: string[];
+}
+
 export interface IntegrationControlMappingSummary {
   provider: string;
   control_id: string;
@@ -922,6 +952,33 @@ export async function listIntegrationMappings(
   return apiFetch(
     `/api/v1/admin/integrations/mappings${buildQueryString(params)}`,
     withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationFindingRecommendedPolicies(
+  tenantId: string,
+  findingId: string
+): Promise<{ finding_id: string; items: IntegrationRemediationPolicySummary[] }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/findings/${encodeURIComponent(findingId)}/recommended-policies`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function remediateIntegrationFinding(
+  tenantId: string,
+  findingId: string,
+  payload: RemediateIntegrationFindingRequest
+): Promise<RemediateIntegrationFindingResponse> {
+  return apiFetch(
+    `/api/v1/admin/integrations/findings/${encodeURIComponent(findingId)}/remediate`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
   );
 }
 

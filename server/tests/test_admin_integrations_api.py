@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import uuid
+
 from baseliner_server.core.config import settings
+from baseliner_server.core.time import utcnow
+from baseliner_server.db.models import (
+    Device,
+    Policy,
+    TenantIntegrationConnection,
+    TenantIntegrationFinding,
+)
 
 
 def _create_tenant_and_key(client) -> tuple[str, str]:
@@ -107,3 +116,89 @@ def test_tenant_integration_worker_status_visible(client):
     assert status.status_code == 200, status.text
     payload = status.json()
     assert {"pending", "running", "stale_running"}.issubset(payload.keys())
+
+
+def test_finding_remediation_assigns_policy(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    device = Device(
+        tenant_id=tenant_uuid,
+        device_key="DESKTOP-REMEDIATE",
+        hostname="DESKTOP-REMEDIATE",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={},
+        enrolled_at=utcnow(),
+    )
+    policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Integration Remediation Policy",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "id": "winget.package-notepadpp",
+                    "type": "winget.package",
+                    "package_id": "Notepad++.Notepad++",
+                    "ensure": "present",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    connection_id = uuid.uuid4()
+    connection = TenantIntegrationConnection(
+        id=connection_id,
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    finding = TenantIntegrationFinding(
+        tenant_id=tenant_uuid,
+        connection_id=connection_id,
+        provider="microsoft365",
+        finding_key="test-finding-1",
+        control_id="CM-6",
+        title="Test finding",
+        severity="high",
+        status="open",
+        asset_external_id="asset-1",
+        evidence={},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add_all([device, policy, connection])
+    db.flush()
+    db.add(finding)
+    db.commit()
+
+    suggested = client.get(
+        f"/api/v1/admin/integrations/findings/{finding.id}/recommended-policies",
+        headers=headers,
+    )
+    assert suggested.status_code == 200, suggested.text
+
+    remediate = client.post(
+        f"/api/v1/admin/integrations/findings/{finding.id}/remediate",
+        headers=headers,
+        json={"policy_id": str(policy.id), "mode": "enforce", "priority": 90},
+    )
+    assert remediate.status_code == 200, remediate.text
+    body = remediate.json()
+    assert body["assigned_count"] == 1
+    assert body["targeted_device_count"] == 1

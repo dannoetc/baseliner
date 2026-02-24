@@ -7,9 +7,13 @@ import {
   Code,
   Group,
   Loader,
+  Modal,
+  MultiSelect,
+  NumberInput,
   Paper,
   PasswordInput,
   ScrollArea,
+  Select,
   SimpleGrid,
   Stack,
   Switch,
@@ -32,6 +36,11 @@ function statusColor(status: string): string {
 export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string | null }) {
   const queryClient = useQueryClient();
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
+  const [remediationFinding, setRemediationFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
+  const [remediationPolicyId, setRemediationPolicyId] = useState<string | null>(null);
+  const [remediationMode, setRemediationMode] = useState<"enforce" | "audit">("enforce");
+  const [remediationPriority, setRemediationPriority] = useState<number>(100);
+  const [remediationDeviceIds, setRemediationDeviceIds] = useState<string[]>([]);
 
   const providersQ = useQuery({
     queryKey: ["admin", "integrations", "providers"],
@@ -170,6 +179,54 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       return adminApi.testIntegrationConnection(tenantId, provider);
     },
   });
+  const remediationPoliciesQ = useQuery({
+    queryKey: ["admin", "integrations", "finding-remediation-policies", tenantId, remediationFinding?.id],
+    queryFn: () =>
+      adminApi.listIntegrationFindingRecommendedPolicies(tenantId!, remediationFinding!.id),
+    enabled: !!tenantId && !!remediationFinding?.id,
+    staleTime: 20_000,
+  });
+  const tenantPoliciesQ = useQuery({
+    queryKey: ["admin", "integrations", "tenant-policies", tenantId],
+    queryFn: () => adminApi.listPolicies({ include_inactive: false, limit: 500 }),
+    enabled: !!tenantId,
+    staleTime: 20_000,
+  });
+  const tenantDevicesQ = useQuery({
+    queryKey: ["admin", "integrations", "tenant-devices", tenantId],
+    queryFn: () => adminApi.listDevices({ limit: 500 }),
+    enabled: !!tenantId,
+    staleTime: 20_000,
+  });
+  const remediateM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !remediationFinding || !remediationPolicyId) {
+        throw new Error("Missing remediation context");
+      }
+      return adminApi.remediateIntegrationFinding(tenantId, remediationFinding.id, {
+        policy_id: remediationPolicyId,
+        mode: remediationMode,
+        priority: remediationPriority,
+        target_device_ids: remediationDeviceIds,
+        reason: "manual_integration_finding_remediation",
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "findings", tenantId, providerFilter] });
+      setRemediationFinding(null);
+      setRemediationPolicyId(null);
+      setRemediationDeviceIds([]);
+      setRemediationPriority(100);
+      setRemediationMode("enforce");
+    },
+  });
+
+  useEffect(() => {
+    if (!remediationFinding) return;
+    if (remediationPolicyId) return;
+    const suggested = remediationPoliciesQ.data?.items?.[0]?.policy_id;
+    if (suggested) setRemediationPolicyId(suggested);
+  }, [remediationFinding, remediationPolicyId, remediationPoliciesQ.data]);
 
   if (!tenantId) {
     return (
@@ -571,6 +628,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                       <Table.Th>Severity</Table.Th>
                       <Table.Th>Status</Table.Th>
                       <Table.Th>Asset</Table.Th>
+                      <Table.Th>Action</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -583,11 +641,24 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                           <Badge color={item.status === "open" ? "red" : "green"}>{item.status}</Badge>
                         </Table.Td>
                         <Table.Td>{item.asset_external_id ?? "—"}</Table.Td>
+                        <Table.Td>
+                          <Button
+                            size="xs"
+                            variant="light"
+                            onClick={() => {
+                              setRemediationFinding(item);
+                              setRemediationPolicyId(null);
+                              setRemediationDeviceIds([]);
+                            }}
+                          >
+                            Remediate
+                          </Button>
+                        </Table.Td>
                       </Table.Tr>
                     ))}
                     {!(findingsQ.data?.items.length ?? 0) && (
                       <Table.Tr>
-                        <Table.Td colSpan={5}>
+                        <Table.Td colSpan={6}>
                           <Text size="sm" c="dimmed">
                             No findings generated yet.
                           </Text>
@@ -637,6 +708,92 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           </Tabs>
         )}
       </Paper>
+
+      <Modal
+        opened={!!remediationFinding}
+        onClose={() => {
+          setRemediationFinding(null);
+          setRemediationPolicyId(null);
+          setRemediationDeviceIds([]);
+        }}
+        title="Remediate finding"
+        size="lg"
+        centered
+      >
+        <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            {remediationFinding?.title ?? ""}
+          </Text>
+          <Select
+            label="Policy"
+            placeholder="Select policy"
+            data={[
+              ...(remediationPoliciesQ.data?.items ?? []).map((item) => ({
+                value: item.policy_id,
+                label: `${item.policy_name} (${item.rationale})`,
+              })),
+              ...((tenantPoliciesQ.data?.items ?? []) as Array<{ id: string; name?: string | null }>)
+                .filter((item) => !remediationPoliciesQ.data?.items?.some((x) => x.policy_id === item.id))
+                .map((item) => ({ value: item.id, label: item.name || item.id })),
+            ]}
+            value={remediationPolicyId}
+            searchable
+            onChange={(value) => setRemediationPolicyId(value)}
+          />
+          <Group grow>
+            <Select
+              label="Mode"
+              data={[
+                { value: "enforce", label: "Enforce" },
+                { value: "audit", label: "Audit" },
+              ]}
+              value={remediationMode}
+              onChange={(value) => setRemediationMode((value as "enforce" | "audit") ?? "enforce")}
+            />
+            <NumberInput
+              label="Priority"
+              min={0}
+              max={1000}
+              value={remediationPriority}
+              onChange={(value) => setRemediationPriority(Number(value) || 100)}
+            />
+          </Group>
+          <MultiSelect
+            label="Target devices (optional)"
+            description="Leave empty to apply to all active devices."
+            data={((tenantDevicesQ.data?.items ?? []) as Array<{ id: string; hostname?: string | null }>).map((d) => ({
+              value: d.id,
+              label: d.hostname ? `${d.hostname} (${d.id.slice(0, 8)}…)` : d.id,
+            }))}
+            value={remediationDeviceIds}
+            searchable
+            onChange={setRemediationDeviceIds}
+          />
+          {remediateM.data ? (
+            <Alert color="green" title="Remediation queued">
+              Assigned {remediateM.data.assigned_count}, updated {remediateM.data.updated_count}, unsupported{" "}
+              {remediateM.data.skipped_unsupported_count}.
+            </Alert>
+          ) : null}
+          {remediateM.isError ? (
+            <Alert color="red" title="Remediation failed">
+              {adminApi.formatAdminError(remediateM.error)}
+            </Alert>
+          ) : null}
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setRemediationFinding(null)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => remediateM.mutate()}
+              disabled={!remediationPolicyId}
+              loading={remediateM.isPending}
+            >
+              Apply remediation
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   );
 }

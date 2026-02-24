@@ -182,3 +182,38 @@ class IntegrationWorkerStatusResponse(BaseModel):
     schedule_interval_seconds: int
     retry_schedule_seconds: list[int] = Field(default_factory=list)
     max_attempts: int
+
+
+class RemediateIntegrationFindingRequest(BaseModel):
+    policy_id: str
+    mode: Literal["enforce", "audit"] = "enforce"
+    priority: int = Field(default=100, ge=0, le=1000)
+    target_device_ids: list[str] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=256)
+
+
+class RemediateIntegrationFindingResponse(BaseModel):
+    finding_id: str
+    policy_id: str
+    mode: Literal["enforce", "audit"]
+    priority: int
+    targeted_device_count: int
+    assigned_count: int
+    updated_count: int
+    skipped_unsupported_count: int
+    skipped_not_found_count: int
+    affected_device_ids: list[str] = Field(default_factory=list)
+    skipped_unsupported_device_ids: list[str] = Field(default_factory=list)
+    skipped_not_found_device_ids: list[str] = Field(default_factory=list)
+
+
+class IntegrationRemediationPolicySummary(BaseModel):
+    policy_id: str
+    policy_name: str
+    score: int
+    rationale: str
+
+
+class IntegrationRemediationPolicyListResponse(BaseModel):
+    finding_id: str
+    items: list[IntegrationRemediationPolicySummary] = Field(default_factory=list)

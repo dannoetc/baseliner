@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from sqlalchemy import func, select
+from sqlalchemy import desc, func, select
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
@@ -13,12 +13,20 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
+from baseliner_server.api.v1.admin._common import _invalidate_device_policies
 from baseliner_server.core.config import settings
 from baseliner_server.core.integration_secrets import decrypt_secret, encrypt_secret
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     AdminScope,
+    AssignmentMode,
+    Control,
+    Device,
+    DeviceStatus,
+    Policy,
+    PolicyAssignment,
+    PolicyResourceControl,
     TenantIntegrationAsset,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
@@ -34,9 +42,13 @@ from baseliner_server.schemas.integrations_admin import (
     IntegrationProviderField,
     IntegrationProvidersResponse,
     IntegrationProviderSummary,
+    IntegrationRemediationPolicyListResponse,
+    IntegrationRemediationPolicySummary,
     IntegrationSyncRunListResponse,
     IntegrationSyncRunSummary,
     IntegrationWorkerStatusResponse,
+    RemediateIntegrationFindingRequest,
+    RemediateIntegrationFindingResponse,
     TenantIntegrationConnectionHealthResponse,
     TenantIntegrationConnectionsResponse,
     TenantIntegrationConnectionSummary,
@@ -47,6 +59,9 @@ from baseliner_server.schemas.integrations_admin import (
     ValidateTenantIntegrationConnectionResponse,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.device_capabilities import (
+    unsupported_policy_resource_types_for_device,
+)
 from baseliner_server.services.integration_sync import (
     enqueue_sync_job,
     integration_worker_status,
@@ -268,6 +283,56 @@ def _finding_summary(row: TenantIntegrationFinding) -> IntegrationFindingSummary
         first_seen_at=row.first_seen_at,
         last_seen_at=row.last_seen_at,
     )
+
+
+def _recommended_policies_for_finding(
+    db: TenantScopedSession, *, tenant_id: uuid.UUID, finding: TenantIntegrationFinding
+) -> list[IntegrationRemediationPolicySummary]:
+    control_id = str(finding.control_id or "").strip()
+    if not control_id:
+        return []
+
+    mapped_rows = db.execute(
+        select(Policy.id, Policy.name, func.count().label("match_count"))
+        .join(PolicyResourceControl, PolicyResourceControl.policy_id == Policy.id)
+        .join(Control, Control.id == PolicyResourceControl.control_pk)
+        .where(
+            Policy.tenant_id == tenant_id,
+            Policy.is_active.is_(True),
+            Control.tenant_id == tenant_id,
+            Control.control_id == control_id,
+        )
+        .group_by(Policy.id, Policy.name)
+        .order_by(desc(func.count()), Policy.name.asc())
+        .limit(20)
+    ).all()
+
+    if mapped_rows:
+        return [
+            IntegrationRemediationPolicySummary(
+                policy_id=str(policy_id),
+                policy_name=str(policy_name),
+                score=int(match_count or 1),
+                rationale=f"Mapped to control_id={control_id}",
+            )
+            for policy_id, policy_name, match_count in mapped_rows
+        ]
+
+    fallback = db.execute(
+        select(Policy.id, Policy.name)
+        .where(Policy.tenant_id == tenant_id, Policy.is_active.is_(True))
+        .order_by(Policy.updated_at.desc(), Policy.created_at.desc())
+        .limit(20)
+    ).all()
+    return [
+        IntegrationRemediationPolicySummary(
+            policy_id=str(policy_id),
+            policy_name=str(policy_name),
+            score=1,
+            rationale="Fallback recent active policy",
+        )
+        for policy_id, policy_name in fallback
+    ]
 
 
 @router.get(
@@ -723,6 +788,195 @@ def list_integration_control_mappings(
         for row in list_control_mappings(db.db, tenant_id=tenant.id, provider=provider)
     ]
     return IntegrationControlMappingListResponse(items=items)
+
+
+@router.get(
+    "/admin/integrations/findings/{finding_id}/recommended-policies",
+    response_model=IntegrationRemediationPolicyListResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def get_integration_finding_recommended_policies(
+    finding_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> IntegrationRemediationPolicyListResponse:
+    try:
+        finding_uuid = uuid.UUID(finding_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid finding ID") from exc
+
+    finding = db.scalar(
+        select(TenantIntegrationFinding).where(
+            TenantIntegrationFinding.id == finding_uuid,
+            TenantIntegrationFinding.tenant_id == tenant.id,
+        )
+    )
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+    items = _recommended_policies_for_finding(db, tenant_id=tenant.id, finding=finding)
+    return IntegrationRemediationPolicyListResponse(finding_id=finding_id, items=items)
+
+
+@router.post(
+    "/admin/integrations/findings/{finding_id}/remediate",
+    response_model=RemediateIntegrationFindingResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def remediate_integration_finding(
+    request: Request,
+    payload: RemediateIntegrationFindingRequest,
+    finding_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RemediateIntegrationFindingResponse:
+    try:
+        finding_uuid = uuid.UUID(finding_id)
+        policy_uuid = uuid.UUID(payload.policy_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid UUID in request") from exc
+
+    finding = db.scalar(
+        select(TenantIntegrationFinding).where(
+            TenantIntegrationFinding.id == finding_uuid,
+            TenantIntegrationFinding.tenant_id == tenant.id,
+        )
+    )
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+    policy = db.scalar(
+        select(Policy).where(
+            Policy.id == policy_uuid,
+            Policy.tenant_id == tenant.id,
+            Policy.is_active.is_(True),
+        )
+    )
+    if policy is None:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    requested_device_ids: list[uuid.UUID] = []
+    skipped_not_found: list[str] = []
+    if payload.target_device_ids:
+        for raw in payload.target_device_ids:
+            try:
+                requested_device_ids.append(uuid.UUID(str(raw)))
+            except Exception:
+                skipped_not_found.append(str(raw))
+
+    devices_q = select(Device).where(
+        Device.tenant_id == tenant.id,
+        Device.status == DeviceStatus.active,
+    )
+    if requested_device_ids:
+        devices_q = devices_q.where(Device.id.in_(requested_device_ids))
+    devices = list(db.scalars(devices_q).all())
+    found_device_ids = {d.id for d in devices}
+    for req_id in requested_device_ids:
+        if req_id not in found_device_ids:
+            skipped_not_found.append(str(req_id))
+
+    mode = AssignmentMode.enforce if payload.mode == "enforce" else AssignmentMode.audit
+    assigned_count = 0
+    updated_count = 0
+    unsupported_ids: list[str] = []
+    affected_ids: list[uuid.UUID] = []
+
+    for device in devices:
+        unsupported = unsupported_policy_resource_types_for_device(policy.document, device)
+        if unsupported:
+            unsupported_ids.append(str(device.id))
+            continue
+
+        existing = db.scalar(
+            select(PolicyAssignment).where(
+                PolicyAssignment.tenant_id == tenant.id,
+                PolicyAssignment.device_id == device.id,
+                PolicyAssignment.policy_id == policy.id,
+            )
+        )
+        if existing is None:
+            db.add(
+                PolicyAssignment(
+                    tenant_id=tenant.id,
+                    device_id=device.id,
+                    policy_id=policy.id,
+                    mode=mode,
+                    priority=int(payload.priority),
+                    active=True,
+                )
+            )
+            assigned_count += 1
+        else:
+            existing.mode = mode
+            existing.priority = int(payload.priority)
+            existing.active = True
+            db.add(existing)
+            updated_count += 1
+        affected_ids.append(device.id)
+
+    if affected_ids:
+        _invalidate_device_policies(db.db, affected_ids)
+
+    finding.status = "in_progress"
+    finding.evidence = {
+        **dict(finding.evidence or {}),
+        "last_remediation": {
+            "policy_id": str(policy.id),
+            "policy_name": policy.name,
+            "mode": payload.mode,
+            "priority": int(payload.priority),
+            "reason": payload.reason,
+            "requested_by": actor,
+            "requested_at": utcnow().isoformat(),
+            "targeted_device_count": len(devices),
+            "assigned_count": assigned_count,
+            "updated_count": updated_count,
+            "skipped_unsupported_count": len(unsupported_ids),
+            "skipped_not_found_count": len(skipped_not_found),
+        },
+    }
+    db.add(finding)
+
+    emit_admin_audit(
+        db.db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor,
+        action="integration.finding.remediate",
+        target_type="integration_finding",
+        target_id=str(finding.id),
+        data={
+            "provider": finding.provider,
+            "control_id": finding.control_id,
+            "policy_id": str(policy.id),
+            "policy_name": policy.name,
+            "mode": payload.mode,
+            "priority": int(payload.priority),
+            "targeted_device_count": len(devices),
+            "assigned_count": assigned_count,
+            "updated_count": updated_count,
+            "skipped_unsupported_count": len(unsupported_ids),
+            "skipped_not_found_count": len(skipped_not_found),
+        },
+    )
+    db.commit()
+
+    return RemediateIntegrationFindingResponse(
+        finding_id=str(finding.id),
+        policy_id=str(policy.id),
+        mode=payload.mode,
+        priority=int(payload.priority),
+        targeted_device_count=len(devices),
+        assigned_count=assigned_count,
+        updated_count=updated_count,
+        skipped_unsupported_count=len(unsupported_ids),
+        skipped_not_found_count=len(skipped_not_found),
+        affected_device_ids=[str(x) for x in affected_ids],
+        skipped_unsupported_device_ids=unsupported_ids,
+        skipped_not_found_device_ids=skipped_not_found,
+    )
 
 
 @router.get(
