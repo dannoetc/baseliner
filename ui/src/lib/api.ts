@@ -253,6 +253,97 @@ export type RunLogEvent = {
   run_item_id?: string | null
 }
 
+export type PolicyOperationsRuleSummary = {
+  id: string
+  enabled: boolean
+  fix_script_id?: string | null
+  fix_params_json: Record<string, unknown>
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type PolicyOperationsPlaybookSummary = {
+  id: string
+  status: string
+  terminal_reason?: string | null
+  human_action_required?: boolean
+  human_action_hint?: string | null
+  device_id: string
+  device_name?: string | null
+  created_at: string
+  updated_at: string
+  evidence_run_id?: string | null
+  diagnostic_command_id?: string | null
+}
+
+export type PolicyOperationsResourceSummary = {
+  resource_key: string
+  resource_type: string
+  resource_id: string
+  display_name: string
+  rule?: PolicyOperationsRuleSummary | null
+  recent_runs_24h: number
+  failed_runs_24h: number
+  open_runs: number
+  latest_playbook?: PolicyOperationsPlaybookSummary | null
+}
+
+export type PolicyOperationsSummaryResponse = {
+  policy_id: string
+  policy_name: string
+  is_active: boolean
+  heuristic_threshold_count: number
+  heuristic_window_hours: number
+  automation_suppressed: boolean
+  suppression_reason?: string | null
+  resources: PolicyOperationsResourceSummary[]
+}
+
+export type PolicyOperationsRuleUpsertRequest = {
+  enabled: boolean
+  fix_script_id?: string | null
+  fix_params_json?: Record<string, unknown>
+}
+
+export type RemediationPlaybookStepOut = {
+  id: string
+  step_ordinal: number
+  step_type: string
+  status: string
+  command_id?: string | null
+  run_id?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  result_json?: Record<string, unknown>
+  error_json?: Record<string, unknown>
+}
+
+export type RemediationPlaybookRunOut = {
+  id: string
+  tenant_id: string
+  playbook_id?: string | null
+  device_id: string
+  resource_type: string
+  resource_id: string
+  trigger_run_id?: string | null
+  trigger_reason: string
+  status: string
+  started_at?: string | null
+  ended_at?: string | null
+  evidence_run_id?: string | null
+  diagnostic_command_id?: string | null
+  diagnostic_meta_json?: Record<string, unknown>
+  terminal_reason?: string | null
+  human_action_required?: boolean
+  human_action_hint?: string | null
+  last_error?: string | null
+  last_transition_at?: string | null
+  created_at: string
+  updated_at: string
+  steps?: RemediationPlaybookStepOut[]
+}
+
 export type RunDetailResponse = {
   id: string
   device_id: string
@@ -1036,6 +1127,44 @@ export const api = {
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
+  getPolicyOperations: (policyId: string) =>
+    apiFetch<PolicyOperationsSummaryResponse>(`/api/v1/admin/policies/${policyId}/operations`),
+  upsertPolicyOperationsRule: (
+    policyId: string,
+    resourceKey: string,
+    payload: PolicyOperationsRuleUpsertRequest
+  ) =>
+    apiFetch<PolicyOperationsRuleSummary>(
+      `/api/v1/admin/policies/${policyId}/operations/resources/${encodeURIComponent(resourceKey)}/rule`,
+      { method: 'PUT', body: JSON.stringify(payload) }
+    ),
+  listRemediationPlaybookRuns: (params: {
+    device_id?: string
+    resource_type?: string
+    resource_id?: string
+    status?: string
+    trigger_run_id?: string
+    limit?: number
+    offset?: number
+  } = {}) =>
+    apiFetch<RemediationPlaybookRunOut[]>(
+      `/api/v1/admin/remediation/playbooks/runs${buildQueryString(params)}`
+    ),
+  resumeRemediationPlaybookRun: (playbookRunId: string) =>
+    apiFetch<RemediationPlaybookRunOut>(
+      `/api/v1/admin/remediation/playbooks/runs/${playbookRunId}/resume`,
+      { method: 'POST' }
+    ),
+  cancelRemediationPlaybookRun: (playbookRunId: string) =>
+    apiFetch<RemediationPlaybookRunOut>(
+      `/api/v1/admin/remediation/playbooks/runs/${playbookRunId}/cancel`,
+      { method: 'POST' }
+    ),
+  retryRemediationPlaybookRun: (playbookRunId: string) =>
+    apiFetch<RemediationPlaybookRunOut>(
+      `/api/v1/admin/remediation/playbooks/runs/${playbookRunId}/retry`,
+      { method: 'POST' }
+    ),
 
   // -----------------------------
   // Targeting (device groups / devices)

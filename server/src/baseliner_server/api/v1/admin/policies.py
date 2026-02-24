@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
@@ -33,11 +34,14 @@ from baseliner_server.db.models import (
     AdminKey,
     AdminScope,
     AssignmentMode,
+    AutomationWindow,
     Device,
     DeviceGroup,
     DeviceStatus,
     Policy,
     PolicyAssignment,
+    RemediationPlaybook,
+    RemediationPlaybookRun,
     Tenant,
 )
 from baseliner_server.schemas.admin import (
@@ -56,6 +60,11 @@ from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
     PolicyComplianceValidationResponse,
     PolicyDetailResponse,
+    PolicyOperationsPlaybookSummary,
+    PolicyOperationsResourceSummary,
+    PolicyOperationsRuleSummary,
+    PolicyOperationsRuleUpsertRequest,
+    PolicyOperationsSummaryResponse,
     PolicySummary,
     UpsertPolicyRequest,
     UpsertPolicyResponse,
@@ -146,6 +155,56 @@ def _is_production_env() -> bool:
     return env not in {"", "dev", "development", "test", "ci", "local"}
 
 
+def _resource_key(resource_type: str, resource_id: str) -> str:
+    return f"{resource_type}:{resource_id}"
+
+
+def _parse_policy_resources(document: dict[str, Any] | None) -> list[tuple[str, str, str]]:
+    if not isinstance(document, dict):
+        return []
+    resources = document.get("resources")
+    if not isinstance(resources, list):
+        return []
+
+    out: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for resource in resources:
+        if not isinstance(resource, dict):
+            continue
+        resource_type = str(resource.get("type") or "").strip().lower()
+        if not resource_type:
+            continue
+        resource_id = str(
+            resource.get("id")
+            or resource.get("resource_id")
+            or resource.get("package_id")
+            or resource.get("setting_name")
+            or resource.get("service_name")
+            or ""
+        ).strip().lower()
+        if not resource_id:
+            continue
+        label = str(resource.get("name") or resource.get("package_id") or resource_id).strip() or resource_id
+        key = _resource_key(resource_type, resource_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((resource_type, resource_id, label))
+    return out
+
+
+def _parse_resource_key(resource_key: str) -> tuple[str, str]:
+    raw = str(resource_key or "").strip()
+    if ":" not in raw:
+        raise HTTPException(status_code=400, detail="resource_key must be <resource_type>:<resource_id>")
+    resource_type, resource_id = raw.split(":", 1)
+    resource_type = resource_type.strip().lower()
+    resource_id = resource_id.strip().lower()
+    if not resource_type or not resource_id:
+        raise HTTPException(status_code=400, detail="resource_key must include both resource type and id")
+    return resource_type, resource_id
+
+
 def _raise_policy_device_capability_conflict(
     *,
     policy: Policy,
@@ -164,6 +223,244 @@ def _raise_policy_device_capability_conflict(
             "unsupported_resource_types": unsupported_resource_types,
             "supported_resource_types": sorted(device_supported_resource_types(device)),
         },
+    )
+
+
+@router.get(
+    "/admin/policies/{policy_id}/operations",
+    response_model=PolicyOperationsSummaryResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_policy_operations_summary(
+    policy_id: uuid.UUID = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> PolicyOperationsSummaryResponse:
+    policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    resources = _parse_policy_resources(policy.document)
+
+    playbook_rows = list(
+        db.scalars(select(RemediationPlaybook).where(RemediationPlaybook.tenant_id == tenant.id))
+    )
+    playbook_by_key: dict[str, RemediationPlaybook] = {
+        _resource_key(row.resource_type, row.resource_id): row for row in playbook_rows
+    }
+
+    now = utcnow()
+    window_start = now - timedelta(hours=max(int(settings.remediation_heuristic_window_hours), 1))
+    open_statuses = {"queued", "running", "paused"}
+
+    automation_suppressed = False
+    suppression_reason: str | None = None
+    active_window = db.scalar(
+        select(AutomationWindow)
+        .where(
+            AutomationWindow.tenant_id == tenant.id,
+            AutomationWindow.is_active.is_(True),
+            AutomationWindow.starts_at <= now,
+            AutomationWindow.ends_at >= now,
+        )
+        .order_by(AutomationWindow.created_at.desc())
+        .limit(1)
+    )
+    if active_window is not None:
+        automation_suppressed = True
+        suppression_reason = active_window.reason
+
+    resource_summaries: list[PolicyOperationsResourceSummary] = []
+    for resource_type, resource_id, label in resources:
+        latest_run = db.scalar(
+            select(RemediationPlaybookRun)
+            .where(
+                RemediationPlaybookRun.tenant_id == tenant.id,
+                RemediationPlaybookRun.resource_type == resource_type,
+                RemediationPlaybookRun.resource_id == resource_id,
+            )
+            .order_by(RemediationPlaybookRun.created_at.desc())
+            .limit(1)
+        )
+        recent_runs_24h = int(
+            db.scalar(
+                select(func.count())
+                .select_from(RemediationPlaybookRun)
+                .where(
+                    RemediationPlaybookRun.tenant_id == tenant.id,
+                    RemediationPlaybookRun.resource_type == resource_type,
+                    RemediationPlaybookRun.resource_id == resource_id,
+                    RemediationPlaybookRun.created_at >= window_start,
+                )
+            )
+            or 0
+        )
+        failed_runs_24h = int(
+            db.scalar(
+                select(func.count())
+                .select_from(RemediationPlaybookRun)
+                .where(
+                    RemediationPlaybookRun.tenant_id == tenant.id,
+                    RemediationPlaybookRun.resource_type == resource_type,
+                    RemediationPlaybookRun.resource_id == resource_id,
+                    RemediationPlaybookRun.created_at >= window_start,
+                    RemediationPlaybookRun.status.in_(["failed", "canceled"]),
+                )
+            )
+            or 0
+        )
+        open_runs = int(
+            db.scalar(
+                select(func.count())
+                .select_from(RemediationPlaybookRun)
+                .where(
+                    RemediationPlaybookRun.tenant_id == tenant.id,
+                    RemediationPlaybookRun.resource_type == resource_type,
+                    RemediationPlaybookRun.resource_id == resource_id,
+                    RemediationPlaybookRun.status.in_(list(open_statuses)),
+                )
+            )
+            or 0
+        )
+
+        latest_summary: PolicyOperationsPlaybookSummary | None = None
+        if latest_run is not None:
+            device_name = None
+            device = db.get(Device, latest_run.device_id)
+            if device is not None:
+                device_name = device.hostname or device.device_key
+            latest_summary = PolicyOperationsPlaybookSummary(
+                id=str(latest_run.id),
+                status=latest_run.status,
+                terminal_reason=latest_run.terminal_reason,
+                human_action_required=bool(latest_run.human_action_required),
+                human_action_hint=latest_run.human_action_hint,
+                device_id=str(latest_run.device_id),
+                device_name=device_name,
+                created_at=latest_run.created_at,
+                updated_at=latest_run.updated_at,
+                evidence_run_id=str(latest_run.evidence_run_id) if latest_run.evidence_run_id else None,
+                diagnostic_command_id=(
+                    str(latest_run.diagnostic_command_id) if latest_run.diagnostic_command_id else None
+                ),
+            )
+
+        playbook = playbook_by_key.get(_resource_key(resource_type, resource_id))
+        rule_summary: PolicyOperationsRuleSummary | None = None
+        if playbook is not None:
+            rule_summary = PolicyOperationsRuleSummary(
+                id=str(playbook.id),
+                enabled=bool(playbook.enabled),
+                fix_script_id=str(playbook.fix_script_id) if playbook.fix_script_id else None,
+                fix_params_json=playbook.fix_params_json or {},
+                created_by=playbook.created_by,
+                created_at=playbook.created_at,
+                updated_at=playbook.updated_at,
+            )
+
+        summary = PolicyOperationsResourceSummary(
+            resource_key=_resource_key(resource_type, resource_id),
+            resource_type=resource_type,
+            resource_id=resource_id,
+            display_name=label,
+            rule=rule_summary,
+            recent_runs_24h=recent_runs_24h,
+            failed_runs_24h=failed_runs_24h,
+            open_runs=open_runs,
+            latest_playbook=latest_summary,
+        )
+        resource_summaries.append(summary)
+
+    resource_summaries.sort(key=lambda r: (r.resource_type, r.resource_id))
+    return PolicyOperationsSummaryResponse(
+        policy_id=str(policy.id),
+        policy_name=policy.name,
+        is_active=bool(policy.is_active),
+        heuristic_threshold_count=int(settings.remediation_heuristic_failure_threshold),
+        heuristic_window_hours=int(settings.remediation_heuristic_window_hours),
+        automation_suppressed=automation_suppressed,
+        suppression_reason=suppression_reason,
+        resources=resource_summaries,
+    )
+
+
+@router.put(
+    "/admin/policies/{policy_id}/operations/resources/{resource_key}/rule",
+    response_model=PolicyOperationsRuleSummary,
+)
+def upsert_policy_operations_rule(
+    request: Request,
+    payload: PolicyOperationsRuleUpsertRequest,
+    policy_id: uuid.UUID = Path(...),
+    resource_key: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> PolicyOperationsRuleSummary:
+    policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+    policy_resource_keys = {
+        _resource_key(resource_type, resource_id)
+        for resource_type, resource_id, _ in _parse_policy_resources(policy.document)
+    }
+
+    resource_type, resource_id = _parse_resource_key(resource_key)
+    normalized_key = _resource_key(resource_type, resource_id)
+    if normalized_key not in policy_resource_keys:
+        raise HTTPException(status_code=404, detail="Resource not found in policy")
+
+    row = db.scalar(
+        select(RemediationPlaybook).where(
+            RemediationPlaybook.tenant_id == tenant.id,
+            RemediationPlaybook.resource_type == resource_type,
+            RemediationPlaybook.resource_id == resource_id,
+        )
+    )
+    fix_script_uuid = uuid.UUID(payload.fix_script_id) if payload.fix_script_id else None
+    created = row is None
+    if row is None:
+        row = RemediationPlaybook(
+            tenant_id=tenant.id,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            fix_script_id=fix_script_uuid,
+            fix_params_json=payload.fix_params_json or {},
+            enabled=bool(payload.enabled),
+            created_by=admin_actor,
+        )
+    else:
+        row.fix_script_id = fix_script_uuid
+        row.fix_params_json = payload.fix_params_json or {}
+        row.enabled = bool(payload.enabled)
+    db.add(row)
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="policy_operations.rule.upsert",
+        target_type="policy",
+        target_id=str(policy.id),
+        data={
+            "resource_key": normalized_key,
+            "created": created,
+            "enabled": bool(payload.enabled),
+            "fix_script_id": str(fix_script_uuid) if fix_script_uuid else None,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    return PolicyOperationsRuleSummary(
+        id=str(row.id),
+        enabled=bool(row.enabled),
+        fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
+        fix_params_json=row.fix_params_json or {},
+        created_by=row.created_by,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
     )
 
 

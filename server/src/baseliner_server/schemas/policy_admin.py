@@ -69,3 +69,56 @@ class PolicyComplianceValidationResponse(BaseModel):
     baseline_pack_coverage: dict[str, int | bool] = Field(default_factory=dict)
     errors: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+class PolicyOperationsRuleUpsertRequest(BaseModel):
+    enabled: bool = True
+    fix_script_id: str | None = None
+    fix_params_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class PolicyOperationsPlaybookSummary(BaseModel):
+    id: str
+    status: str
+    terminal_reason: str | None = None
+    human_action_required: bool = False
+    human_action_hint: str | None = None
+    device_id: str
+    device_name: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    evidence_run_id: str | None = None
+    diagnostic_command_id: str | None = None
+
+
+class PolicyOperationsRuleSummary(BaseModel):
+    id: str
+    enabled: bool
+    fix_script_id: str | None = None
+    fix_params_json: dict[str, Any] = Field(default_factory=dict)
+    created_by: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PolicyOperationsResourceSummary(BaseModel):
+    resource_key: str
+    resource_type: str
+    resource_id: str
+    display_name: str
+    rule: PolicyOperationsRuleSummary | None = None
+    recent_runs_24h: int = 0
+    failed_runs_24h: int = 0
+    open_runs: int = 0
+    latest_playbook: PolicyOperationsPlaybookSummary | None = None
+
+
+class PolicyOperationsSummaryResponse(BaseModel):
+    policy_id: str
+    policy_name: str
+    is_active: bool
+    heuristic_threshold_count: int
+    heuristic_window_hours: int
+    automation_suppressed: bool = False
+    suppression_reason: str | None = None
+    resources: list[PolicyOperationsResourceSummary] = Field(default_factory=list)

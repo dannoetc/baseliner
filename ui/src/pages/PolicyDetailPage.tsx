@@ -28,7 +28,14 @@ import {
   Collapse,
 } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconCopy } from '@tabler/icons-react'
-import { api, ScriptLibraryListItem, SoftwareLibraryListItem } from '../lib/api'
+import {
+  api,
+  ScriptLibraryListItem,
+  SoftwareLibraryListItem,
+  PolicyOperationsResourceSummary,
+  PolicyOperationsRuleSummary,
+  RemediationPlaybookRunOut,
+} from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
 import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
@@ -294,6 +301,12 @@ export default function PolicyDetailPage() {
     queryKey: ['script-library', session?.tenantId],
     enabled: !!session?.tenantId,
     queryFn: () => api.listScriptLibraryItems({ limit: 200, offset: 0, include_inactive: true })
+  })
+
+  const policyOperationsQuery = useQuery({
+    queryKey: ['policy-operations', policyId],
+    enabled: !!policyId && !isNew,
+    queryFn: () => api.getPolicyOperations(policyId!),
   })
 
 
@@ -764,6 +777,12 @@ export default function PolicyDetailPage() {
   const [lastSavedSnapshot, setLastSavedSnapshot] = useState<string>('')
   const [isMetaCollapsed, setIsMetaCollapsed] = useState(true)
   const [isPolicyFlowOpen, setIsPolicyFlowOpen] = useState(false)
+  const [selectedOpsResourceKey, setSelectedOpsResourceKey] = useState<string | null>(null)
+  const [opsFixScriptId, setOpsFixScriptId] = useState<string | null>(null)
+  const [opsRuleEnabled, setOpsRuleEnabled] = useState(true)
+  const [opsFixParamsText, setOpsFixParamsText] = useState('{}')
+  const [opsFixParamsError, setOpsFixParamsError] = useState<string | null>(null)
+  const [opsRunStatusFilter, setOpsRunStatusFilter] = useState<string>('all')
   const resourceCounter = useRef(1)
 
   useEffect(() => {
@@ -1748,6 +1767,104 @@ export default function PolicyDetailPage() {
       })
   })()
 
+  const policyOpsResources = useMemo(
+    () => policyOperationsQuery.data?.resources || [],
+    [policyOperationsQuery.data]
+  )
+
+  useEffect(() => {
+    if (policyOpsResources.length === 0) {
+      setSelectedOpsResourceKey(null)
+      return
+    }
+    if (!selectedOpsResourceKey || !policyOpsResources.some((r) => r.resource_key === selectedOpsResourceKey)) {
+      setSelectedOpsResourceKey(policyOpsResources[0]?.resource_key || null)
+    }
+  }, [policyOpsResources, selectedOpsResourceKey])
+
+  const selectedOpsResource: PolicyOperationsResourceSummary | null = useMemo(
+    () => policyOpsResources.find((resource) => resource.resource_key === selectedOpsResourceKey) || null,
+    [policyOpsResources, selectedOpsResourceKey]
+  )
+
+  useEffect(() => {
+    const rule: PolicyOperationsRuleSummary | null | undefined = selectedOpsResource?.rule
+    if (!selectedOpsResource) {
+      setOpsRuleEnabled(true)
+      setOpsFixScriptId(null)
+      setOpsFixParamsText('{}')
+      setOpsFixParamsError(null)
+      return
+    }
+    setOpsRuleEnabled(rule?.enabled ?? true)
+    setOpsFixScriptId(rule?.fix_script_id || null)
+    setOpsFixParamsText(pretty(rule?.fix_params_json || {}))
+    setOpsFixParamsError(null)
+  }, [selectedOpsResource])
+
+  const opsRunsQuery = useQuery({
+    queryKey: ['policy-operations-runs', selectedOpsResource?.resource_key, opsRunStatusFilter],
+    enabled: !!selectedOpsResource,
+    queryFn: () =>
+      api.listRemediationPlaybookRuns({
+        resource_type: selectedOpsResource?.resource_type,
+        resource_id: selectedOpsResource?.resource_id,
+        status: opsRunStatusFilter === 'all' ? undefined : opsRunStatusFilter,
+        limit: 20,
+        offset: 0,
+      }),
+  })
+
+  const saveOpsRule = useMutation({
+    mutationFn: async () => {
+      if (!policyId || !selectedOpsResource) throw new Error('Select a resource first')
+      let parsedParams: Record<string, unknown> = {}
+      try {
+        parsedParams = JSON.parse(opsFixParamsText || '{}')
+        if (!parsedParams || typeof parsedParams !== 'object' || Array.isArray(parsedParams)) {
+          throw new Error('Fix params must be a JSON object')
+        }
+      } catch (error: any) {
+        const message = error?.message || 'Invalid JSON'
+        setOpsFixParamsError(message)
+        throw new Error(message)
+      }
+      setOpsFixParamsError(null)
+      return api.upsertPolicyOperationsRule(policyId, selectedOpsResource.resource_key, {
+        enabled: opsRuleEnabled,
+        fix_script_id: opsFixScriptId || null,
+        fix_params_json: parsedParams,
+      })
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['policy-operations', policyId] })
+      setStatusMessage('Remediation rule updated')
+    },
+    onError: (error: any) => {
+      setStatusMessage(String(error?.message || error))
+    },
+  })
+
+  const playbookAction = useMutation({
+    mutationFn: async (args: { playbookRunId: string; action: 'retry' | 'resume' | 'cancel' }) => {
+      if (args.action === 'retry') {
+        return api.retryRemediationPlaybookRun(args.playbookRunId)
+      }
+      if (args.action === 'resume') {
+        return api.resumeRemediationPlaybookRun(args.playbookRunId)
+      }
+      return api.cancelRemediationPlaybookRun(args.playbookRunId)
+    },
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['policy-operations-runs'] })
+      await qc.invalidateQueries({ queryKey: ['policy-operations', policyId] })
+      setStatusMessage('Playbook action submitted')
+    },
+    onError: (error: any) => {
+      setStatusMessage(String(error?.message || error))
+    },
+  })
+
   const jsonErrorDetails = (() => {
     const parsed = parseJsonErrorDetails(jsonError)
     if (parsed.line || !jsonError || parsed.column == null) return parsed
@@ -1871,6 +1988,7 @@ export default function PolicyDetailPage() {
         >
           <Tabs.List>
             <Tabs.Tab value="builder">Builder</Tabs.Tab>
+            <Tabs.Tab value="operations">Operations</Tabs.Tab>
             <Tabs.Tab value="targets">Targets</Tabs.Tab>
             <Tabs.Tab value="json">JSON</Tabs.Tab>
           </Tabs.List>
@@ -2146,6 +2264,284 @@ export default function PolicyDetailPage() {
                   </Paper>
                 </Box>
               </SimpleGrid>
+            </Stack>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="operations" pt="md">
+            <Stack gap="md">
+              <Paper withBorder p="md" radius="md">
+                <Group justify="space-between" align="flex-start" wrap="wrap">
+                  <Stack gap={2}>
+                    <Title order={4}>Policy operations</Title>
+                    <Text size="sm" c="dimmed">
+                      Manage auto-remediation behavior and inspect playbook history for resources in this policy.
+                    </Text>
+                  </Stack>
+                  <Group gap="xs">
+                    <Badge variant="light">
+                      {policyOperationsQuery.data?.heuristic_threshold_count ?? 3} failures / {policyOperationsQuery.data?.heuristic_window_hours ?? 24}h
+                    </Badge>
+                    {policyOperationsQuery.data?.automation_suppressed ? (
+                      <Badge color="yellow" variant="light">
+                        Remediation suppressed
+                      </Badge>
+                    ) : (
+                      <Badge color="green" variant="light">
+                        Automation active
+                      </Badge>
+                    )}
+                  </Group>
+                </Group>
+                {policyOperationsQuery.data?.automation_suppressed ? (
+                  <Text size="sm" c="yellow" mt="xs">
+                    Maintenance/audit window is active.
+                    {policyOperationsQuery.data?.suppression_reason
+                      ? ` Reason: ${policyOperationsQuery.data.suppression_reason}`
+                      : ''}
+                  </Text>
+                ) : null}
+              </Paper>
+
+              {policyOperationsQuery.isLoading ? (
+                <Group>
+                  <Loader size="sm" />
+                  <Text size="sm" c="dimmed">
+                    Loading policy operations…
+                  </Text>
+                </Group>
+              ) : policyOperationsQuery.isError ? (
+                <Text size="sm" c="red">
+                  {String((policyOperationsQuery.error as any)?.message || policyOperationsQuery.error)}
+                </Text>
+              ) : (
+                <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+                  <Paper withBorder p="md" radius="md">
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="center">
+                        <Text fw={600}>Policy resources</Text>
+                        <Badge variant="light">{policyOpsResources.length}</Badge>
+                      </Group>
+                      {policyOpsResources.length === 0 ? (
+                        <Text size="sm" c="dimmed">
+                          No resources in this policy.
+                        </Text>
+                      ) : (
+                        <Stack gap="xs">
+                          {policyOpsResources.map((resource) => {
+                            const selected = selectedOpsResourceKey === resource.resource_key
+                            return (
+                              <Paper
+                                key={resource.resource_key}
+                                withBorder
+                                p="sm"
+                                radius="md"
+                                onClick={() => setSelectedOpsResourceKey(resource.resource_key)}
+                                style={{
+                                  cursor: 'pointer',
+                                  borderColor: selected ? 'var(--mantine-color-blue-5)' : undefined,
+                                }}
+                              >
+                                <Group justify="space-between" align="flex-start" wrap="nowrap">
+                                  <Stack gap={2}>
+                                    <Text fw={500}>{resource.display_name || resource.resource_id}</Text>
+                                    <Text size="sm" c="dimmed">
+                                      {resource.resource_type}:{resource.resource_id}
+                                    </Text>
+                                    <Group gap={6}>
+                                      <Badge size="xs" variant="light" color={resource.rule ? 'green' : 'gray'}>
+                                        {resource.rule ? 'Rule configured' : 'No rule'}
+                                      </Badge>
+                                      {resource.open_runs > 0 ? (
+                                        <Badge size="xs" variant="light" color="yellow">
+                                          {resource.open_runs} active
+                                        </Badge>
+                                      ) : null}
+                                      {resource.failed_runs_24h > 0 ? (
+                                        <Badge size="xs" variant="light" color="red">
+                                          {resource.failed_runs_24h} failed (24h)
+                                        </Badge>
+                                      ) : null}
+                                    </Group>
+                                  </Stack>
+                                </Group>
+                              </Paper>
+                            )
+                          })}
+                        </Stack>
+                      )}
+                    </Stack>
+                  </Paper>
+
+                  <Paper withBorder p="md" radius="md">
+                    <Stack gap="sm">
+                      {selectedOpsResource ? (
+                        <>
+                          <Group justify="space-between" align="center">
+                            <Title order={4}>Auto-remediation rule</Title>
+                            <Text size="sm" c="dimmed">
+                              {selectedOpsResource.resource_key}
+                            </Text>
+                          </Group>
+                          <Switch
+                            label="Rule enabled"
+                            checked={opsRuleEnabled}
+                            onChange={(e) => setOpsRuleEnabled(e.currentTarget.checked)}
+                          />
+                          <Select
+                            label="Fix script"
+                            placeholder={scriptOptions.length ? 'Select script (optional)' : 'No scripts available'}
+                            data={scriptOptions}
+                            searchable
+                            clearable
+                            value={opsFixScriptId}
+                            onChange={(value) => setOpsFixScriptId(value || null)}
+                          />
+                          <Textarea
+                            label="Fix parameters (JSON)"
+                            minRows={4}
+                            value={opsFixParamsText}
+                            onChange={(e) => {
+                              setOpsFixParamsText(e.currentTarget.value)
+                              setOpsFixParamsError(null)
+                            }}
+                          />
+                          {opsFixParamsError ? (
+                            <Text size="sm" c="red">
+                              {opsFixParamsError}
+                            </Text>
+                          ) : null}
+                          <Group justify="flex-end">
+                            <Button
+                              onClick={() => saveOpsRule.mutate()}
+                              loading={saveOpsRule.isPending}
+                            >
+                              Save rule
+                            </Button>
+                          </Group>
+                          <Text size="xs" c="dimmed">
+                            Heuristic threshold is currently fixed at{' '}
+                            {policyOperationsQuery.data?.heuristic_threshold_count ?? 3} failures in{' '}
+                            {policyOperationsQuery.data?.heuristic_window_hours ?? 24} hours.
+                          </Text>
+
+                          <Paper withBorder p="sm" radius="md">
+                            <Group justify="space-between" align="center">
+                              <Text fw={600}>Playbook runs</Text>
+                              <Select
+                                size="xs"
+                                w={140}
+                                value={opsRunStatusFilter}
+                                onChange={(value) => setOpsRunStatusFilter(value || 'all')}
+                                data={[
+                                  { value: 'all', label: 'All' },
+                                  { value: 'queued', label: 'Queued' },
+                                  { value: 'running', label: 'Running' },
+                                  { value: 'paused', label: 'Paused' },
+                                  { value: 'failed', label: 'Failed' },
+                                  { value: 'succeeded', label: 'Succeeded' },
+                                  { value: 'canceled', label: 'Canceled' },
+                                ]}
+                              />
+                            </Group>
+                            {opsRunsQuery.isLoading ? (
+                              <Text size="sm" c="dimmed" mt="xs">
+                                Loading runs…
+                              </Text>
+                            ) : opsRunsQuery.isError ? (
+                              <Text size="sm" c="red" mt="xs">
+                                {String((opsRunsQuery.error as any)?.message || opsRunsQuery.error)}
+                              </Text>
+                            ) : (opsRunsQuery.data || []).length === 0 ? (
+                              <Text size="sm" c="dimmed" mt="xs">
+                                No runs yet for this resource.
+                              </Text>
+                            ) : (
+                              <Table withTableBorder mt="xs" verticalSpacing="xs">
+                                <Table.Thead>
+                                  <Table.Tr>
+                                    <Table.Th>Status</Table.Th>
+                                    <Table.Th>Device</Table.Th>
+                                    <Table.Th>Updated</Table.Th>
+                                    <Table.Th></Table.Th>
+                                  </Table.Tr>
+                                </Table.Thead>
+                                <Table.Tbody>
+                                  {(opsRunsQuery.data || []).map((run: RemediationPlaybookRunOut) => (
+                                    <Table.Tr key={run.id}>
+                                      <Table.Td>
+                                        <Badge
+                                          size="xs"
+                                          variant="light"
+                                          color={
+                                            run.status === 'failed'
+                                              ? 'red'
+                                              : run.status === 'succeeded'
+                                              ? 'green'
+                                              : 'yellow'
+                                          }
+                                        >
+                                          {run.status}
+                                        </Badge>
+                                      </Table.Td>
+                                      <Table.Td>
+                                        <Text size="sm">{run.device_id.slice(0, 8)}…</Text>
+                                      </Table.Td>
+                                      <Table.Td>
+                                        <Text size="sm">
+                                          {run.updated_at ? new Date(run.updated_at).toLocaleString() : '—'}
+                                        </Text>
+                                      </Table.Td>
+                                      <Table.Td>
+                                        <Group gap={4} justify="flex-end">
+                                          <Button
+                                            size="xs"
+                                            variant="light"
+                                            onClick={() =>
+                                              playbookAction.mutate({ playbookRunId: run.id, action: 'retry' })
+                                            }
+                                            loading={playbookAction.isPending}
+                                          >
+                                            Retry
+                                          </Button>
+                                          <Button
+                                            size="xs"
+                                            variant="light"
+                                            onClick={() =>
+                                              playbookAction.mutate({ playbookRunId: run.id, action: 'resume' })
+                                            }
+                                            loading={playbookAction.isPending}
+                                          >
+                                            Resume
+                                          </Button>
+                                          <Button
+                                            size="xs"
+                                            color="red"
+                                            variant="light"
+                                            onClick={() =>
+                                              playbookAction.mutate({ playbookRunId: run.id, action: 'cancel' })
+                                            }
+                                            loading={playbookAction.isPending}
+                                          >
+                                            Cancel
+                                          </Button>
+                                        </Group>
+                                      </Table.Td>
+                                    </Table.Tr>
+                                  ))}
+                                </Table.Tbody>
+                              </Table>
+                            )}
+                          </Paper>
+                        </>
+                      ) : (
+                        <Text size="sm" c="dimmed">
+                          Select a resource to manage remediation and playbook operations.
+                        </Text>
+                      )}
+                    </Stack>
+                  </Paper>
+                </SimpleGrid>
+              )}
             </Stack>
           </Tabs.Panel>
 
