@@ -16,6 +16,7 @@ depends_on = None
 
 
 def upgrade() -> None:
+    dialect = op.get_bind().dialect.name
     op.add_column(
         "tenant_integration_sync_runs",
         sa.Column("attempt", sa.Integer(), nullable=False, server_default="1"),
@@ -43,8 +44,10 @@ def upgrade() -> None:
         ["tenant_id", "available_at"],
         unique=False,
     )
-    op.alter_column("tenant_integration_sync_runs", "attempt", server_default=None)
-    op.alter_column("tenant_integration_sync_runs", "available_at", server_default=None)
+    # SQLite cannot DROP COLUMN defaults via ALTER COLUMN syntax.
+    if dialect != "sqlite":
+        op.alter_column("tenant_integration_sync_runs", "attempt", server_default=None)
+        op.alter_column("tenant_integration_sync_runs", "available_at", server_default=None)
 
 
 def downgrade() -> None:

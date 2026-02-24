@@ -59,7 +59,9 @@ def _normalize_as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(UTC)
 
 
-def _validate_policy_exists(db: Session, *, tenant_id: uuid.UUID, baseline_pack_id: uuid.UUID) -> None:
+def _validate_policy_exists(
+    db: Session, *, tenant_id: uuid.UUID, baseline_pack_id: uuid.UUID
+) -> None:
     policy = db.scalar(
         select(Policy.id).where(Policy.id == baseline_pack_id, Policy.tenant_id == tenant_id)
     )
@@ -91,9 +93,13 @@ def build_compliance_scorecard(
     )
 
     controls_total = len(snapshot.control_summary)
-    controls_compliant = sum(1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0)
+    controls_compliant = sum(
+        1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0
+    )
     controls_noncompliant = sum(1 for item in snapshot.control_summary if item.noncompliant > 0)
-    controls_unknown = sum(1 for item in snapshot.control_summary if item.unknown > 0 and item.noncompliant == 0)
+    controls_unknown = sum(
+        1 for item in snapshot.control_summary if item.unknown > 0 and item.noncompliant == 0
+    )
     controls_waived = sum(item.exceptions for item in snapshot.control_summary)
 
     device_counts: dict[str, _DeviceAggregate] = {}
@@ -110,9 +116,13 @@ def build_compliance_scorecard(
         device_counts[device.device_id] = agg
 
     devices_total = len(device_counts)
-    devices_compliant = sum(1 for agg in device_counts.values() if agg.noncompliant == 0 and agg.unknown == 0)
+    devices_compliant = sum(
+        1 for agg in device_counts.values() if agg.noncompliant == 0 and agg.unknown == 0
+    )
     devices_at_risk = sum(1 for agg in device_counts.values() if agg.noncompliant > 0)
-    devices_unknown = sum(1 for agg in device_counts.values() if agg.unknown > 0 and agg.noncompliant == 0)
+    devices_unknown = sum(
+        1 for agg in device_counts.values() if agg.unknown > 0 and agg.noncompliant == 0
+    )
 
     control_pass_rate = 0.0
     if controls_total > 0:
@@ -185,7 +195,9 @@ def build_device_posture_trend(
                 if noncompliant == 0 and unknown == 0:
                     controls_compliant += 1
             control_pass_rate = (
-                round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+                round((controls_compliant / controls_total) * 100.0, 2)
+                if controls_total > 0
+                else 0.0
             )
 
             devices_compliant = 0
@@ -197,7 +209,11 @@ def build_device_posture_trend(
                 controls = device.get("controls")
                 if not isinstance(controls, list):
                     continue
-                statuses = [str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)]
+                statuses = [
+                    str(item.get("status") or "").lower()
+                    for item in controls
+                    if isinstance(item, dict)
+                ]
                 if any(status == "noncompliant" for status in statuses):
                     devices_noncompliant += 1
                 elif statuses and all(status in {"compliant", "waived"} for status in statuses):
@@ -256,9 +272,7 @@ def build_device_posture_trend(
 
         controls_total = len(snapshot.control_summary)
         controls_compliant = sum(
-            1
-            for item in snapshot.control_summary
-            if item.noncompliant == 0 and item.unknown == 0
+            1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0
         )
         control_pass_rate = (
             round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
@@ -495,26 +509,40 @@ def create_compliance_report_export(
             "devices_at_risk",
             "devices_unknown",
         ],
-        [[
-            scorecard.baseline_pack_id,
-            scorecard.generated_at.isoformat(),
-            scorecard.controls_total,
-            scorecard.controls_compliant,
-            scorecard.controls_noncompliant,
-            scorecard.controls_unknown,
-            scorecard.controls_waived,
-            scorecard.control_pass_rate,
-            scorecard.devices_total,
-            scorecard.devices_compliant,
-            scorecard.devices_at_risk,
-            scorecard.devices_unknown,
-        ]],
+        [
+            [
+                scorecard.baseline_pack_id,
+                scorecard.generated_at.isoformat(),
+                scorecard.controls_total,
+                scorecard.controls_compliant,
+                scorecard.controls_noncompliant,
+                scorecard.controls_unknown,
+                scorecard.controls_waived,
+                scorecard.control_pass_rate,
+                scorecard.devices_total,
+                scorecard.devices_compliant,
+                scorecard.devices_at_risk,
+                scorecard.devices_unknown,
+            ]
+        ],
     )
 
     trend_csv = _csv_bytes(
-        ["date", "devices_compliant", "devices_noncompliant", "devices_unknown", "control_pass_rate"],
         [
-            [point.date, point.devices_compliant, point.devices_noncompliant, point.devices_unknown, point.control_pass_rate]
+            "date",
+            "devices_compliant",
+            "devices_noncompliant",
+            "devices_unknown",
+            "control_pass_rate",
+        ],
+        [
+            [
+                point.date,
+                point.devices_compliant,
+                point.devices_noncompliant,
+                point.devices_unknown,
+                point.control_pass_rate,
+            ]
             for point in trend.points
         ],
     )

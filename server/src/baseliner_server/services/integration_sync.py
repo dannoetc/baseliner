@@ -198,7 +198,9 @@ def enqueue_sync_job(
     return job, True
 
 
-def claim_next_pending_sync_job(db: Session, *, lease_owner: str) -> TenantIntegrationSyncRun | None:
+def claim_next_pending_sync_job(
+    db: Session, *, lease_owner: str
+) -> TenantIntegrationSyncRun | None:
     now = _utcnow()
     candidate_id = db.scalar(
         select(TenantIntegrationSyncRun.id)
@@ -629,7 +631,9 @@ def _inventory_to_findings(
     return findings
 
 
-def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> TenantIntegrationSyncRun:
+def process_claimed_sync_job(
+    db: Session, *, job: TenantIntegrationSyncRun
+) -> TenantIntegrationSyncRun:
     started = _utcnow()
     job.started_at = started
     job.status = "running"
@@ -682,7 +686,9 @@ def process_claimed_sync_job(db: Session, *, job: TenantIntegrationSyncRun) -> T
                     except Exception:
                         client_secret = encrypted_secret
                 if not tenant_id or not client_id or not client_secret:
-                    raise RuntimeError("microsoft365 connection missing tenant_id/client_id/client_secret")
+                    raise RuntimeError(
+                        "microsoft365 connection missing tenant_id/client_id/client_secret"
+                    )
                 client = MicrosoftGraphClient(
                     creds=M365ClientCredentials(
                         tenant_id=tenant_id,
@@ -836,14 +842,14 @@ def process_pending_sync_jobs(
     return processed
 
 
-def list_control_mappings(db: Session, *, tenant_id: uuid.UUID, provider: str | None = None) -> list[dict[str, Any]]:
+def list_control_mappings(
+    db: Session, *, tenant_id: uuid.UUID, provider: str | None = None
+) -> list[dict[str, Any]]:
     query = select(
         TenantIntegrationFinding.control_id,
         TenantIntegrationFinding.provider,
         func.count().label("count_total"),
-        func.sum(case((TenantIntegrationFinding.status == "open", 1), else_=0)).label(
-            "count_open"
-        ),
+        func.sum(case((TenantIntegrationFinding.status == "open", 1), else_=0)).label("count_open"),
     ).where(TenantIntegrationFinding.tenant_id == tenant_id)
     if provider:
         query = query.where(TenantIntegrationFinding.provider == provider)

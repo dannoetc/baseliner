@@ -1766,7 +1766,9 @@ def revoke_support_grant(
     dependencies=[Depends(require_admin_key)],
     response_model=list[IntegrationProvider],
 )
-def list_integration_providers(state: ControlPlaneState = Depends(_state_dep)) -> list[IntegrationProvider]:
+def list_integration_providers(
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[IntegrationProvider]:
     return state.list_integration_providers()
 
 

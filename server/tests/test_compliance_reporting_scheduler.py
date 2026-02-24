@@ -52,7 +52,9 @@ def test_reporting_snapshot_scheduler_enqueues_and_deduplicates(db):
     first = enqueue_reporting_daily_snapshots(db, backfill_days=3, max_enqueues_per_cycle=20)
     assert first == 3
 
-    jobs = db.query(ComplianceJob).filter(ComplianceJob.job_type == ComplianceJobType.snapshot).all()
+    jobs = (
+        db.query(ComplianceJob).filter(ComplianceJob.job_type == ComplianceJobType.snapshot).all()
+    )
     assert len(jobs) == 3
     assert all(job.requested_by == REPORTING_SNAPSHOT_REQUESTED_BY for job in jobs)
     assert all(job.request_payload.get("baseline_pack_id") == str(baseline.id) for job in jobs)
@@ -90,4 +92,3 @@ def test_reporting_snapshot_scheduler_respects_max_enqueues(db):
 
     enqueued = enqueue_reporting_daily_snapshots(db, backfill_days=10, max_enqueues_per_cycle=2)
     assert enqueued == 2
-

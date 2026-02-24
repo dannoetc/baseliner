@@ -5316,9 +5316,7 @@ class ControlPlaneState:
         )
 
     @staticmethod
-    def _integration_secret_get(
-        session, *, connection_id: str, secret_kind: str
-    ) -> str | None:
+    def _integration_secret_get(session, *, connection_id: str, secret_kind: str) -> str | None:
         row = session.scalars(
             select(CPIntegrationSecret).where(
                 CPIntegrationSecret.connection_id == connection_id,
@@ -5360,7 +5358,9 @@ class ControlPlaneState:
     ) -> list[IntegrationConnection]:
         with self.lock:
             with self.db.session() as session:
-                query = select(CPIntegrationConnection).order_by(CPIntegrationConnection.updated_at.desc())
+                query = select(CPIntegrationConnection).order_by(
+                    CPIntegrationConnection.updated_at.desc()
+                )
                 if instance_id:
                     query = query.where(CPIntegrationConnection.instance_id == instance_id)
                 rows = session.scalars(query).all()
@@ -5480,9 +5480,7 @@ class ControlPlaneState:
                     oauth_state = uuid4().hex
                     metadata = dict(row.metadata_json or {})
                     metadata["oauth_state"] = oauth_state
-                    redirect_uri = (
-                        f"{public_api_base_url.rstrip('/')}/integrations/oauth/microsoft365/callback"
-                    )
+                    redirect_uri = f"{public_api_base_url.rstrip('/')}/integrations/oauth/microsoft365/callback"
                     scope_text = " ".join(scopes)
                     auth_url = (
                         f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/authorize?"
@@ -5506,8 +5504,8 @@ class ControlPlaneState:
                     if not token:
                         raise ValueError("api token is required")
                     resolved_base_url = (
-                        (api_base_url or str(current_config.get("apiBaseUrl", ""))).strip()
-                    )
+                        api_base_url or str(current_config.get("apiBaseUrl", ""))
+                    ).strip()
                     if not resolved_base_url:
                         raise ValueError("api base url is required")
                     self._integration_secret_set(
@@ -5880,7 +5878,9 @@ class ControlPlaneState:
     ) -> list[IntegrationSyncRun]:
         with self.lock:
             with self.db.session() as session:
-                query = select(CPIntegrationSyncRun).order_by(CPIntegrationSyncRun.started_at.desc())
+                query = select(CPIntegrationSyncRun).order_by(
+                    CPIntegrationSyncRun.started_at.desc()
+                )
                 if instance_id:
                     query = query.where(CPIntegrationSyncRun.instance_id == instance_id)
                 if connection_id:
@@ -5899,7 +5899,8 @@ class ControlPlaneState:
                     provider = provider_by_connection.get(row.connection_id, "syncro")
                     items.append(
                         self._integration_sync_run_model(
-                            row, provider  # type: ignore[arg-type]
+                            row,
+                            provider,  # type: ignore[arg-type]
                         )
                     )
                 return items

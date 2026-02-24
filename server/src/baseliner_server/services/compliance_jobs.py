@@ -302,7 +302,9 @@ def enqueue_reporting_daily_snapshots(
     known_tenants = {
         tenant.id for tenant in db.scalars(select(Tenant).where(Tenant.id.in_(tenant_ids))).all()
     }
-    baseline_policies = [policy for policy in baseline_policies if policy.tenant_id in known_tenants]
+    baseline_policies = [
+        policy for policy in baseline_policies if policy.tenant_id in known_tenants
+    ]
 
     existing_jobs = db.scalars(
         select(ComplianceJob).where(

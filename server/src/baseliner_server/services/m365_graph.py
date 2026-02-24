@@ -92,9 +92,7 @@ class MicrosoftGraphClient:
         raise RuntimeError("request retry loop exhausted")
 
     def _access_token(self, *, scope: str = "https://graph.microsoft.com/.default") -> str:
-        token_url = (
-            f"https://login.microsoftonline.com/{self._creds.tenant_id}/oauth2/v2.0/token"
-        )
+        token_url = f"https://login.microsoftonline.com/{self._creds.tenant_id}/oauth2/v2.0/token"
         payload = {
             "client_id": self._creds.client_id,
             "client_secret": self._creds.client_secret,
@@ -167,18 +165,27 @@ class MicrosoftGraphClient:
         }
 
     def fetch_inventory(self, *, page_limit: int = 200) -> dict[str, list[dict[str, Any]]]:
-        users = self._get_paginated("users?$select=id,displayName,userPrincipalName,accountEnabled", top=page_limit)
-        groups = self._get_paginated("groups?$select=id,displayName,mailEnabled,securityEnabled", top=page_limit)
-        devices = self._get_paginated("devices?$select=id,displayName,deviceId,accountEnabled,approximateLastSignInDateTime", top=page_limit)
+        users = self._get_paginated(
+            "users?$select=id,displayName,userPrincipalName,accountEnabled", top=page_limit
+        )
+        groups = self._get_paginated(
+            "groups?$select=id,displayName,mailEnabled,securityEnabled", top=page_limit
+        )
+        devices = self._get_paginated(
+            "devices?$select=id,displayName,deviceId,accountEnabled,approximateLastSignInDateTime",
+            top=page_limit,
+        )
         managed_devices = self._get_paginated(
             "deviceManagement/managedDevices?$select=id,azureADDeviceId,deviceName,operatingSystem,osVersion,ownerType,managementState,complianceState,lastSyncDateTime",
             top=page_limit,
         )
         device_configurations = self._get_paginated(
-            "deviceManagement/deviceConfigurations?$select=id,displayName,lastModifiedDateTime", top=page_limit
+            "deviceManagement/deviceConfigurations?$select=id,displayName,lastModifiedDateTime",
+            top=page_limit,
         )
         compliance_policies = self._get_paginated(
-            "deviceManagement/deviceCompliancePolicies?$select=id,displayName,lastModifiedDateTime", top=page_limit
+            "deviceManagement/deviceCompliancePolicies?$select=id,displayName,lastModifiedDateTime",
+            top=page_limit,
         )
         return {
             "entra_users": users,

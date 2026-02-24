@@ -47,7 +47,9 @@ def test_integration_connection_lifecycle(cp_state: ControlPlaneState) -> None:
     assert sync.status == "succeeded"
     assert sync.stats.get("fetched", 0) >= 0
 
-    runs = cp_state.list_integration_sync_runs(principal=principal, instance_id="inst-003", limit=10)
+    runs = cp_state.list_integration_sync_runs(
+        principal=principal, instance_id="inst-003", limit=10
+    )
     assert any(item.id == sync.id for item in runs)
 
     health = cp_state.integration_connection_health(connection_id=created.id, principal=principal)
