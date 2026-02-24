@@ -239,6 +239,7 @@ export default function RunDetailModal({
           <Tabs defaultValue="results">
             <Tabs.List>
               <Tabs.Tab value="results">Results</Tabs.Tab>
+              <Tabs.Tab value="remediation">Remediation timeline</Tabs.Tab>
               <Tabs.Tab value="logs">Logs</Tabs.Tab>
               <Tabs.Tab value="evidence">Evidence</Tabs.Tab>
             </Tabs.List>
@@ -283,6 +284,54 @@ export default function RunDetailModal({
                             </Table.Td>
                           </Table.Tr>
                         ))}
+                      </Table.Tbody>
+                    </Table>
+                  </ScrollArea>
+                )}
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="remediation" pt="md">
+              <Stack gap="sm">
+                {data.automation_suppressed ? (
+                  <Alert color="yellow" variant="light">
+                    Maintenance/audit window is active. Automatic remediation is currently suppressed.
+                  </Alert>
+                ) : null}
+                {(data.remediation_timeline || []).length === 0 ? (
+                  <Text c="dimmed">No automated remediation attempts were recorded for this run.</Text>
+                ) : (
+                  <ScrollArea h={320}>
+                    <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Resource</Table.Th>
+                          <Table.Th>Step</Table.Th>
+                          <Table.Th>Status</Table.Th>
+                          <Table.Th>Started</Table.Th>
+                          <Table.Th>Ended</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {(data.remediation_timeline || []).flatMap((timeline) =>
+                          (timeline.steps || []).map((step) => (
+                            <Table.Tr key={`${timeline.id}:${step.id}`}>
+                              <Table.Td>
+                                <Text fz={12}>
+                                  {timeline.resource_type}:{timeline.resource_id}
+                                </Text>
+                              </Table.Td>
+                              <Table.Td>
+                                <Text fz={12}>
+                                  {step.step_ordinal}. {step.step_type}
+                                </Text>
+                              </Table.Td>
+                              <Table.Td>{step.status}</Table.Td>
+                              <Table.Td>{formatTimestamp(step.started_at)}</Table.Td>
+                              <Table.Td>{formatTimestamp(step.ended_at)}</Table.Td>
+                            </Table.Tr>
+                          ))
+                        )}
                       </Table.Tbody>
                     </Table>
                   </ScrollArea>

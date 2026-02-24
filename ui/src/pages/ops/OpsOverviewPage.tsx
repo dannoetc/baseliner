@@ -1,9 +1,11 @@
-import { Alert, Button, Card, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core'
+import { Alert, Badge, Button, Card, Group, SimpleGrid, Stack, Text, Title } from '@mantine/core'
 import { Link } from 'react-router-dom'
 import { useOpsContext } from '../../features/ops/context'
 
 export default function OpsOverviewPage() {
-  const { isSuperadmin, selectedTenantId, tenantsQ } = useOpsContext()
+  const { isSuperadmin, selectedTenantId, tenantsQ, tenantOptions } = useOpsContext()
+  const currentTenant = tenantOptions.find((option) => option.value === selectedTenantId)?.label
+  const hasTenantContext = Boolean(selectedTenantId)
 
   return (
     <Stack gap="md">
@@ -16,8 +18,8 @@ export default function OpsOverviewPage() {
       <SimpleGrid cols={{ base: 1, md: 3 }}>
         <Card withBorder>
           <Text size="xs" c="dimmed" tt="uppercase" fw={700}>Tenant context</Text>
-          <Title order={3} mt={4}>{selectedTenantId ? selectedTenantId.slice(0, 8) : 'None selected'}</Title>
-          <Text size="sm" c="dimmed" mt={6}>Current context used for tenant-scoped operations.</Text>
+          <Title order={3} mt={4}>{currentTenant ?? 'None selected'}</Title>
+          <Text size="sm" c="dimmed" mt={6}>Current context for tenant-scoped operations and actions.</Text>
         </Card>
         <Card withBorder>
           <Text size="xs" c="dimmed" tt="uppercase" fw={700}>Role</Text>
@@ -31,15 +33,76 @@ export default function OpsOverviewPage() {
         </Card>
       </SimpleGrid>
 
+      <SimpleGrid cols={{ base: 1, md: 2 }}>
+        <Card withBorder>
+          <Text fw={700} mb="xs">Primary workflows</Text>
+          <Stack gap="sm">
+            <Group justify="space-between">
+              <Stack gap={2}>
+                <Text fw={600}>Connect integrations</Text>
+                <Text size="sm" c="dimmed">Configure M365/PSA/RMM and run an initial sync.</Text>
+              </Stack>
+              <Button component={Link} to="/ops/integrations" variant="light">Open</Button>
+            </Group>
+            <Group justify="space-between">
+              <Stack gap={2}>
+                <Text fw={600}>Manage access</Text>
+                <Text size="sm" c="dimmed">Issue admin/service keys and update membership.</Text>
+              </Stack>
+              <Button component={Link} to="/ops/access" variant="light">Open</Button>
+            </Group>
+            <Group justify="space-between">
+              <Stack gap={2}>
+                <Text fw={600}>Review audit trail</Text>
+                <Text size="sm" c="dimmed">Inspect high-risk admin actions and auth changes.</Text>
+              </Stack>
+              <Button component={Link} to="/ops/audit" variant="light">Open</Button>
+            </Group>
+          </Stack>
+        </Card>
+
+        <Card withBorder>
+          <Text fw={700} mb="xs">Readiness</Text>
+          <Stack gap="sm">
+            <Group justify="space-between">
+              <Text size="sm">Tenant context selected</Text>
+              <Badge color={hasTenantContext ? 'green' : 'yellow'} variant="light">
+                {hasTenantContext ? 'Ready' : 'Required'}
+              </Badge>
+            </Group>
+            <Group justify="space-between">
+              <Text size="sm">Role scope</Text>
+              <Badge color={isSuperadmin ? 'olive' : 'gray'} variant="light">
+                {isSuperadmin ? 'Superadmin' : 'Tenant admin'}
+              </Badge>
+            </Group>
+            <Group justify="space-between">
+              <Text size="sm">Visible tenants</Text>
+              <Badge color="blue" variant="light">{isSuperadmin ? (tenantsQ.data?.length ?? 0) : 1}</Badge>
+            </Group>
+            {isSuperadmin ? (
+              <Group justify="space-between">
+                <Text size="sm">Tenant lifecycle controls</Text>
+                <Button component={Link} to="/ops/tenants" variant="subtle" size="xs">
+                  Open tenants
+                </Button>
+              </Group>
+            ) : null}
+          </Stack>
+        </Card>
+      </SimpleGrid>
+
       <Card withBorder>
-        <Text fw={700} mb="xs">Quick actions</Text>
-        <Group>
-          <Button component={Link} to="/ops/integrations" variant="light">Open Integrations</Button>
-          <Button component={Link} to="/ops/access" variant="light">Open Access</Button>
-          <Button component={Link} to="/ops/audit" variant="light">Open Audit</Button>
-          {isSuperadmin ? (
-            <Button component={Link} to="/ops/tenants" variant="light">Manage Tenants</Button>
-          ) : null}
+        <Group justify="space-between">
+          <Stack gap={2}>
+            <Text fw={700}>What changed in this refactor</Text>
+            <Text size="sm" c="dimmed">
+              Ops is now task-first: start from workflow links above, then use section tabs for detailed execution.
+            </Text>
+          </Stack>
+          <Button component={Link} to="/ops/integrations" variant="filled" color="olive">
+            Continue setup
+          </Button>
         </Group>
       </Card>
     </Stack>

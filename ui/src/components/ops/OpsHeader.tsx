@@ -25,6 +25,13 @@ export default function OpsHeader() {
   } = useOpsContext()
 
   const meta = TITLES[location.pathname] ?? TITLES['/ops']
+  const adminIdentity =
+    whoamiQ.data?.oidc_admin?.email ||
+    whoamiQ.data?.oidc_admin?.user_id ||
+    whoamiQ.data?.admin_key?.id ||
+    'unknown'
+  const shortIdentity =
+    adminIdentity.length > 18 ? `${adminIdentity.slice(0, 8)}…${adminIdentity.slice(-6)}` : adminIdentity
 
   return (
     <Box>
@@ -32,10 +39,14 @@ export default function OpsHeader() {
         <Stack gap={2}>
           <Title order={2}>{meta.title}</Title>
           <Text c="dimmed">{meta.description}</Text>
-          <Text c="dimmed" size="sm">
-            Admin key <Code>{whoamiQ.data?.admin_key?.id ?? whoamiQ.data?.oidc_admin?.user_id ?? 'unknown'}</Code> • scope{' '}
-            <Badge variant="light">{isSuperadmin ? 'superadmin' : 'tenant_admin'}</Badge>
-          </Text>
+          <Group gap="xs">
+            <Badge variant="light" color={isSuperadmin ? 'olive' : 'gray'}>
+              {isSuperadmin ? 'superadmin' : 'tenant_admin'}
+            </Badge>
+            <Text c="dimmed" size="sm">
+              session <Code>{shortIdentity}</Code>
+            </Text>
+          </Group>
         </Stack>
 
         <Select

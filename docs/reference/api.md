@@ -184,6 +184,23 @@ Tenant-scoped keys:
 
 - `GET /api/v1/admin/audit`
 - `POST /api/v1/admin/maintenance/prune`
+- `GET /api/v1/admin/automation/windows`
+- `POST /api/v1/admin/automation/windows`
+- `PATCH /api/v1/admin/automation/windows/{window_id}`
+- `DELETE /api/v1/admin/automation/windows/{window_id}`
+- `GET /api/v1/admin/automation/schedules`
+- `POST /api/v1/admin/automation/schedules`
+- `PATCH /api/v1/admin/automation/schedules/{schedule_id}`
+- `DELETE /api/v1/admin/automation/schedules/{schedule_id}`
+- `GET /api/v1/admin/remediation/playbooks`
+- `POST /api/v1/admin/remediation/playbooks`
+- `PATCH /api/v1/admin/remediation/playbooks/{playbook_id}`
+- `DELETE /api/v1/admin/remediation/playbooks/{playbook_id}`
+- `GET /api/v1/admin/remediation/playbooks/runs`
+- `GET /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}`
+- `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/resume`
+- `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/cancel`
+- `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/retry`
 
 ## Auth helper endpoints
 

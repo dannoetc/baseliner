@@ -75,7 +75,15 @@ function OpsLayoutContent() {
   return (
     <Stack gap="md">
       <OpsHeader />
-      <Card withBorder p="xs">
+      <Card
+        withBorder
+        p="xs"
+        style={{
+          position: 'sticky',
+          top: 72,
+          zIndex: 20,
+        }}
+      >
         <ScrollArea type="never" offsetScrollbars={false}>
           <Group gap="xs" wrap="nowrap">
             {visibleItems.map((item) => {
@@ -85,12 +93,15 @@ function OpsLayoutContent() {
                   key={item.to}
                   component={RouterNavLink}
                   to={item.to}
-                  variant={active ? 'filled' : 'subtle'}
+                  variant={active ? 'filled' : 'light'}
                   color={active ? 'olive' : 'gray'}
                   leftSection={<item.icon size={16} stroke={2.1} />}
+                  size="md"
                   styles={{
                     root: {
                       flexShrink: 0,
+                      fontWeight: active ? 700 : 600,
+                      borderColor: active ? undefined : 'var(--mantine-color-gray-3)',
                     },
                   }}
                 >

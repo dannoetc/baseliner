@@ -51,6 +51,7 @@ from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
+from baseliner_server.services.remediation_automation import enqueue_playbook_for_repeated_failures
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
@@ -646,6 +647,13 @@ def _submit_report_impl(
             record_report_ingest(outcome="success", reason="other")
             return SubmitReportResponse(run_id=str(existing_run.id))
         raise
+
+    try:
+        enqueue_playbook_for_repeated_failures(db, run_id=run.id)
+        db.commit()
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to enqueue remediation playbook for run %s", run.id)
 
     try:
         base_url = str(request.base_url).rstrip("/") if request is not None else None

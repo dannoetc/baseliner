@@ -154,9 +154,46 @@ export interface PruneResponse {
   dry_run: boolean;
   keep_days: number;
   keep_runs_per_device: number;
-  deleted_device_runs: number;
-  deleted_policies: number;
-  deleted_policy_runs: number;
+  runs_targeted?: number;
+  counts?: {
+    runs: number;
+    run_items: number;
+    log_events: number;
+  };
+  notes?: Record<string, unknown>;
+}
+
+export interface AutomationWindowRecord {
+  id: string;
+  tenant_id: string;
+  scope_type: "tenant" | "device" | "group" | string;
+  scope_id?: string | null;
+  mode: "audit_window" | string;
+  starts_at: string;
+  ends_at: string;
+  reason?: string | null;
+  is_active: boolean;
+  created_by?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AutomationScheduleRecord {
+  id: string;
+  tenant_id: string;
+  name: string;
+  action_type: "trigger_run" | "run_library_script" | "playbook_scan" | string;
+  scope_type: "tenant" | "device" | "group" | string;
+  scope_id?: string | null;
+  interval_seconds: number;
+  timezone: string;
+  jitter_seconds: number;
+  enabled: boolean;
+  payload_json: Record<string, unknown>;
+  next_run_at?: string | null;
+  last_run_at?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface TenantOidcSettings {
@@ -651,6 +688,64 @@ export async function pruneTenant(
     method: "POST",
     body: JSON.stringify(payload),
   }, tenantId));
+}
+
+export async function listAutomationWindows(tenantId: string): Promise<AutomationWindowRecord[]> {
+  return apiFetch(`/api/v1/admin/automation/windows`, withTenant(undefined, tenantId))
+}
+
+export async function createAutomationWindow(
+  tenantId: string,
+  payload: {
+    scope_type: "tenant" | "device" | "group"
+    scope_id?: string | null
+    mode?: "audit_window"
+    starts_at: string
+    ends_at: string
+    reason?: string | null
+    is_active?: boolean
+  }
+): Promise<AutomationWindowRecord> {
+  return apiFetch(
+    `/api/v1/admin/automation/windows`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function listAutomationSchedules(tenantId: string): Promise<AutomationScheduleRecord[]> {
+  return apiFetch(`/api/v1/admin/automation/schedules`, withTenant(undefined, tenantId))
+}
+
+export async function createAutomationSchedule(
+  tenantId: string,
+  payload: {
+    name: string
+    action_type: "trigger_run" | "run_library_script" | "playbook_scan"
+    scope_type?: "tenant" | "device" | "group"
+    scope_id?: string | null
+    interval_seconds?: number
+    timezone?: string
+    jitter_seconds?: number
+    enabled?: boolean
+    payload_json?: Record<string, unknown>
+  }
+): Promise<AutomationScheduleRecord> {
+  return apiFetch(
+    `/api/v1/admin/automation/schedules`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
 }
 
 export async function listAudit(tenantId: string, cursor?: string | null): Promise<AuditListResponse> {

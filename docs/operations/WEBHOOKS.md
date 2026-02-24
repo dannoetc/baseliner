@@ -65,6 +65,7 @@ Minimum supported events:
 - `run.succeeded`
 - `drift.detected`
 - `remediation.failed`
+- `remediation.playbook`
 - `policy.changed` (reserved)
 
 If `event_types` is empty, the endpoint receives all events.

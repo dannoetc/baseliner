@@ -40,6 +40,7 @@ WEBHOOK_EVENT_TYPES = [
     "run.succeeded",
     "drift.detected",
     "remediation.failed",
+    "remediation.playbook",
     "policy.changed",
 ]
 

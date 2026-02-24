@@ -113,6 +113,13 @@ class Settings(BaseSettings):
     integration_worker_m365_page_limit: int = 200
     integration_worker_m365_timeout_seconds: int = 20
     integration_worker_stub_mode: bool = True
+    remediation_worker_enabled: bool = True
+    remediation_worker_poll_interval_seconds: int = 20
+    remediation_worker_batch_size: int = 8
+    remediation_heuristic_window_hours: int = 24
+    remediation_heuristic_failure_threshold: int = 3
+    remediation_step_timeout_seconds: int = 900
+    remediation_scheduler_max_enqueues_per_cycle: int = 100
 
     # --- Global feed sync ---
     feed_base_url: str = Field(

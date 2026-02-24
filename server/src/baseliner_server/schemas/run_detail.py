@@ -56,6 +56,8 @@ class RunDetailResponse(BaseModel):
 
     items: list[RunItemDetail] = []
     logs: list[LogEventDetail] = []
+    remediation_timeline: list[dict[str, Any]] = []
+    automation_suppressed: bool = False
 
 
 # Backwards-compatible alias (older clients/tests referenced this symbol)

@@ -1712,6 +1712,215 @@ class PolicyAssignment(Base):
     )
 
 
+class AutomationWindow(Base):
+    __tablename__ = "automation_windows"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False, default="tenant")
+    scope_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    mode: Mapped[str] = mapped_column(String(32), nullable=False, default="audit_window")
+    starts_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        Index("ix_automation_windows_tenant_scope", "tenant_id", "scope_type", "scope_id"),
+        Index(
+            "ix_automation_windows_active_time",
+            "tenant_id",
+            "is_active",
+            "starts_at",
+            "ends_at",
+        ),
+    )
+
+
+class AutomationSchedule(Base):
+    __tablename__ = "automation_schedules"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False, default="tenant")
+    scope_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    interval_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=3600)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    jitter_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    payload_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        Index("ix_automation_schedules_tenant_enabled", "tenant_id", "enabled"),
+        Index("ix_automation_schedules_due", "enabled", "next_run_at"),
+    )
+
+
+class RemediationPlaybook(Base):
+    __tablename__ = "remediation_playbooks"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    fix_script_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("script_library_items.id", ondelete="SET NULL"), nullable=True
+    )
+    fix_params_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "resource_type",
+            "resource_id",
+            name="uq_remediation_playbooks_tenant_resource",
+        ),
+        Index("ix_remediation_playbooks_tenant_enabled", "tenant_id", "enabled"),
+    )
+
+
+class RemediationPlaybookRun(Base):
+    __tablename__ = "remediation_playbook_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    playbook_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("remediation_playbooks.id", ondelete="SET NULL"), nullable=True
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    trigger_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    trigger_reason: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="heuristic_3x_24h"
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    evidence_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    diagnostic_command_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("device_commands.id", ondelete="SET NULL"), nullable=True
+    )
+    diagnostic_meta_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        Index("ix_remediation_playbook_runs_tenant_status", "tenant_id", "status"),
+        Index(
+            "ix_remediation_playbook_runs_tenant_resource",
+            "tenant_id",
+            "device_id",
+            "resource_type",
+            "resource_id",
+        ),
+        Index("ix_remediation_playbook_runs_trigger_run", "trigger_run_id"),
+    )
+
+
+class RemediationPlaybookStep(Base):
+    __tablename__ = "remediation_playbook_steps"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    playbook_run_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("remediation_playbook_runs.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    step_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    command_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("device_commands.id", ondelete="SET NULL"), nullable=True
+    )
+    run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    result_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    error_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "playbook_run_id",
+            "step_ordinal",
+            name="uq_remediation_playbook_steps_run_ordinal",
+        ),
+        Index("ix_remediation_playbook_steps_run_status", "playbook_run_id", "status"),
+        Index("ix_remediation_playbook_steps_command_id", "command_id"),
+    )
+
+
 class Run(Base):
     __tablename__ = "runs"
 

@@ -4,16 +4,17 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from starlette.requests import Request
 
 from baseliner_server.api.deps import get_admin_tenant_context, get_scoped_session, require_admin
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
-from baseliner_server.db.models import LogEvent, Run, RunItem
+from baseliner_server.db.models import LogEvent, RemediationPlaybookRun, RemediationPlaybookStep, Run, RunItem
 from baseliner_server.schemas.admin_list import RunsListResponse, RunSummary
 from baseliner_server.schemas.evidence import EvidencePayload
 from baseliner_server.schemas.run_detail import LogEventDetail, RunDetailResponse, RunItemDetail
 from baseliner_server.services.evidence import build_evidence_payload, render_evidence_text
+from baseliner_server.services.remediation_automation import is_automation_suppressed
 
 from ._common import _status
 
@@ -110,6 +111,58 @@ def get_run_detail(
             .order_by(LogEvent.ts.asc())
         ).all()
     )
+    playbook_runs = list(
+        db.scalars(
+            select(RemediationPlaybookRun)
+            .where(
+                RemediationPlaybookRun.tenant_id == tenant.id,
+                or_(
+                    RemediationPlaybookRun.trigger_run_id == run.id,
+                    RemediationPlaybookRun.evidence_run_id == run.id,
+                ),
+            )
+            .order_by(RemediationPlaybookRun.created_at.asc())
+        ).all()
+    )
+    remediation_timeline: list[dict[str, object]] = []
+    for pb_run in playbook_runs:
+        steps = list(
+            db.scalars(
+                select(RemediationPlaybookStep)
+                .where(RemediationPlaybookStep.playbook_run_id == pb_run.id)
+                .order_by(RemediationPlaybookStep.step_ordinal.asc())
+            ).all()
+        )
+        remediation_timeline.append(
+            {
+                "id": str(pb_run.id),
+                "status": pb_run.status,
+                "trigger_reason": pb_run.trigger_reason,
+                "resource_type": pb_run.resource_type,
+                "resource_id": pb_run.resource_id,
+                "started_at": pb_run.started_at,
+                "ended_at": pb_run.ended_at,
+                "diagnostic_meta": pb_run.diagnostic_meta_json or {},
+                "steps": [
+                    {
+                        "id": str(step.id),
+                        "step_ordinal": step.step_ordinal,
+                        "step_type": step.step_type,
+                        "status": step.status,
+                        "command_id": str(step.command_id) if step.command_id else None,
+                        "run_id": str(step.run_id) if step.run_id else None,
+                        "started_at": step.started_at,
+                        "ended_at": step.ended_at,
+                        "result": step.result_json or {},
+                        "error": step.error_json or {},
+                    }
+                    for step in steps
+                ],
+            }
+        )
+    suppressed, _suppression_meta = is_automation_suppressed(
+        db, tenant_id=tenant.id, device_id=run.device_id
+    )
 
     return RunDetailResponse(
         id=str(run.id),
@@ -155,6 +208,8 @@ def get_run_detail(
             )
             for log_event in logs
         ],
+        remediation_timeline=remediation_timeline,
+        automation_suppressed=suppressed,
     )
 
 

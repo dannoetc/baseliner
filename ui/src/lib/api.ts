@@ -266,6 +266,29 @@ export type RunDetailResponse = {
   policy_snapshot?: Record<string, unknown>
   items: RunItemDetail[]
   logs: RunLogEvent[]
+  remediation_timeline?: Array<{
+    id: string
+    status: string
+    trigger_reason?: string
+    resource_type: string
+    resource_id: string
+    started_at?: string | null
+    ended_at?: string | null
+    diagnostic_meta?: Record<string, unknown>
+    steps: Array<{
+      id: string
+      step_ordinal: number
+      step_type: string
+      status: string
+      command_id?: string | null
+      run_id?: string | null
+      started_at?: string | null
+      ended_at?: string | null
+      result?: Record<string, unknown>
+      error?: Record<string, unknown>
+    }>
+  }>
+  automation_suppressed?: boolean
 }
 
 export type AuditEvent = {
