@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 from typing import Any
@@ -13,6 +14,7 @@ from baseliner_agent.winget import (
     install_package,
     list_package,
     package_id_exists_ex,
+    parse_list_entry_output,
     parse_version_from_list_output,
     uninstall_package,
     upgrade_package,
@@ -32,6 +34,114 @@ _DEFAULT_REMEDIATE_TIMEOUT_S = 900
 _DEFAULT_SCRIPT_TIMEOUT_S = 120
 _MIN_SCRIPT_TIMEOUT_S = 30
 _MAX_SCRIPT_TIMEOUT_S = 7200
+
+_LOCAL_FOOTPRINT_PROBE_SCRIPT = r"""
+$ErrorActionPreference = 'Continue'
+$target = $env:BASELINER_FOOTPRINT_DISPLAY_NAME
+
+if (-not $target) {
+    @{ status = 'skipped'; reason = 'missing_display_name' } | ConvertTo-Json -Depth 6 -Compress
+    return
+}
+
+$paths = @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+
+function Extract-ExePath([string]$value) {
+    if (-not $value) { return $null }
+    $v = $value.Trim()
+    if ($v -match '"([^"]+\.exe)"') { return $matches[1] }
+    if ($v -match '^([A-Za-z]:\\[^ ]+\.exe)') { return $matches[1] }
+    return $null
+}
+
+$matches = @()
+foreach ($path in $paths) {
+    try {
+        $entries = Get-ItemProperty -Path $path -ErrorAction SilentlyContinue | Where-Object {
+            $_.DisplayName -and $_.DisplayName.Trim() -ieq $target
+        }
+        if ($entries) { $matches += @($entries) }
+    } catch { }
+}
+
+$rows = @()
+foreach ($m in $matches) {
+    $probes = @()
+    $installLocationPath = $null
+    $installLocationExists = $false
+    $installLocationHasExe = $false
+    $installLocationExeCount = 0
+    if ($m.InstallLocation) {
+        $loc = [string]$m.InstallLocation
+        if ($loc.Trim()) {
+            $installLocationPath = $loc
+            $installLocationExists = (Test-Path $loc)
+            if ($installLocationExists) {
+                try {
+                    $installLocationExeCount = @(
+                        Get-ChildItem -LiteralPath $loc -Filter '*.exe' -File -ErrorAction SilentlyContinue
+                    ).Count
+                    $installLocationHasExe = ($installLocationExeCount -gt 0)
+                } catch { }
+            }
+        }
+    }
+    $iconPath = Extract-ExePath ([string]$m.DisplayIcon)
+    if ($iconPath) {
+        $probes += @{
+            source = 'display_icon'
+            path = $iconPath
+            exists = (Test-Path $iconPath)
+        }
+    }
+    $uninstallPath = Extract-ExePath ([string]$m.UninstallString)
+    if ($uninstallPath) {
+        $probes += @{
+            source = 'uninstall_string'
+            path = $uninstallPath
+            exists = (Test-Path $uninstallPath)
+        }
+    }
+
+    $has_probe = @($probes).Count -gt 0 -or $installLocationPath
+    $any_probe_exists = @($probes | Where-Object { $_.exists }).Count -gt 0
+    $all_missing = $false
+    if (@($probes).Count -gt 0) {
+        $all_missing = (@($probes | Where-Object { -not $_.exists }).Count -eq @($probes).Count)
+    }
+    $no_executable_signal = (-not $any_probe_exists) -and (-not $installLocationHasExe)
+
+    $rows += @{
+        display_name = $m.DisplayName
+        display_version = $m.DisplayVersion
+        publisher = $m.Publisher
+        install_location = $installLocationPath
+        install_location_exists = $installLocationExists
+        install_location_has_exe = $installLocationHasExe
+        install_location_exe_count = $installLocationExeCount
+        probes = @($probes)
+        has_probe = $has_probe
+        any_probe_exists = $any_probe_exists
+        all_probe_paths_missing = $all_missing
+        no_executable_signal = $no_executable_signal
+    }
+}
+
+$orphaned = (@($rows | Where-Object { $_.has_probe -and $_.no_executable_signal }).Count -gt 0)
+
+@{
+    status = 'ok'
+    display_name = $target
+    matched_count = @($rows).Count
+    orphaned = $orphaned
+    matches = @($rows)
+} | ConvertTo-Json -Depth 8 -Compress
+"""
 
 
 def _get_timeout_seconds(res: dict[str, Any]) -> int:
@@ -121,6 +231,55 @@ def _verify_sha(script: str, expected: str | None) -> tuple[bool, str]:
     if expected and actual != expected:
         return False, actual
     return True, actual
+
+
+def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] | None:
+    if not display_name or not str(display_name).strip():
+        return None
+
+    old_target = os.environ.get("BASELINER_FOOTPRINT_DISPLAY_NAME")
+    os.environ["BASELINER_FOOTPRINT_DISPLAY_NAME"] = str(display_name).strip()
+    try:
+        ps = run_ps(_LOCAL_FOOTPRINT_PROBE_SCRIPT, timeout_s=30)
+    finally:
+        if old_target is None:
+            os.environ.pop("BASELINER_FOOTPRINT_DISPLAY_NAME", None)
+        else:
+            os.environ["BASELINER_FOOTPRINT_DISPLAY_NAME"] = old_target
+
+    if ps.exit_code != 0:
+        return {
+            "status": "error",
+            "display_name": display_name,
+            "error": f"powershell_exit_{ps.exit_code}",
+            "stderr": truncate(ps.stderr),
+        }
+
+    out = (ps.stdout or "").strip()
+    if not out:
+        return {
+            "status": "error",
+            "display_name": display_name,
+            "error": "no_output",
+        }
+
+    try:
+        payload = json.loads(out)
+    except Exception as e:
+        return {
+            "status": "error",
+            "display_name": display_name,
+            "error": f"json_parse_error: {e}",
+            "stdout": truncate(out),
+        }
+
+    if not isinstance(payload, dict):
+        return {
+            "status": "error",
+            "display_name": display_name,
+            "error": "invalid_payload_type",
+        }
+    return payload
 
 
 def _version_eq(a: str | None, b: str | None) -> bool:
@@ -267,6 +426,8 @@ class WingetPackageHandler:
 
         detect = list_package(package_id, source=source, timeout_s=detect_timeout_s)
 
+        detect_list_entry = parse_list_entry_output(detect.stdout, package_id) or {}
+        detect_display_name = detect_list_entry.get("name")
         installed_ver = parse_version_from_list_output(detect.stdout, package_id)
         installed = bool(installed_ver) and detect.exit_code == 0
         # NOTE: for some packages, list output may not include a version even when installed.
@@ -278,6 +439,17 @@ class WingetPackageHandler:
                 for ln in (detect.stdout or "").splitlines()
                 for tok in ln.split()
             )
+
+        detect_footprint = (
+            _probe_local_install_footprint(detect_display_name) if installed else None
+        )
+        detect_orphaned = bool(
+            isinstance(detect_footprint, dict)
+            and detect_footprint.get("status") == "ok"
+            and detect_footprint.get("orphaned") is True
+        )
+        if detect_orphaned:
+            installed = False
 
         if ensure == "present":
             if pinned_version:
@@ -304,12 +476,16 @@ class WingetPackageHandler:
                 "stderr": truncate(detect.stderr),
                 "installed": installed,
                 "version": installed_ver,
+                "display_name": detect_display_name,
                 "pinned_version": pinned_version,
                 "min_version": min_version,
                 "allow_upgrade": allow_upgrade,
                 "timeout_seconds": detect_timeout_s,
             },
         }
+        if detect_footprint is not None:
+            evidence["detect"]["local_install_footprint"] = detect_footprint
+            evidence["detect"]["stale_registration_detected"] = detect_orphaned
 
         status_detect = "ok" if detect.exit_code == 0 else "fail"
         status_remediate = "skipped"
@@ -679,6 +855,8 @@ class WingetPackageHandler:
 
         # Validate (re-list)
         val = list_package(package_id, source=source, timeout_s=validate_timeout_s)
+        val_list_entry = parse_list_entry_output(val.stdout, package_id) or {}
+        val_display_name = val_list_entry.get("name")
         ver_after = parse_version_from_list_output(val.stdout, package_id)
         installed_after = bool(ver_after) and val.exit_code == 0
         if not installed_after and val.exit_code == 0:
@@ -686,6 +864,17 @@ class WingetPackageHandler:
             installed_after = any(
                 pid == (tok.lower()) for ln in (val.stdout or "").splitlines() for tok in ln.split()
             )
+
+        validate_footprint = (
+            _probe_local_install_footprint(val_display_name) if installed_after else None
+        )
+        validate_orphaned = bool(
+            isinstance(validate_footprint, dict)
+            and validate_footprint.get("status") == "ok"
+            and validate_footprint.get("orphaned") is True
+        )
+        if validate_orphaned:
+            installed_after = False
 
         if ensure == "present":
             if pinned_version:
@@ -706,20 +895,30 @@ class WingetPackageHandler:
             "stderr": truncate(val.stderr),
             "installed": installed_after,
             "version": ver_after,
+            "display_name": val_display_name,
             "pinned_version": pinned_version,
             "min_version": min_version,
             "allow_upgrade": allow_upgrade,
             "timeout_seconds": validate_timeout_s,
         }
+        if validate_footprint is not None:
+            evidence["validate"]["local_install_footprint"] = validate_footprint
+            evidence["validate"]["stale_registration_detected"] = validate_orphaned
 
         # Final success gate
         if ensure == "present":
             if not installed_after:
                 success = False
-                error = error or {
-                    "type": "not_installed_after",
-                    "message": "Package still not installed after remediation",
-                }
+                if validate_orphaned:
+                    error = error or {
+                        "type": "stale_registration_detected_after",
+                        "message": "winget reports package installed but local install footprint is missing",
+                    }
+                else:
+                    error = error or {
+                        "type": "not_installed_after",
+                        "message": "Package still not installed after remediation",
+                    }
             elif pinned_version and not _version_eq(ver_after, pinned_version):
                 success = False
                 error = error or {
@@ -777,6 +976,8 @@ class WingetPackageHandler:
                     "pinned_version": pinned_version,
                     "min_version": min_version,
                     "allow_upgrade": allow_upgrade,
+                    "stale_registration_detected_detect": detect_orphaned,
+                    "stale_registration_detected_validate": validate_orphaned,
                 },
                 "run_item_ordinal": ordinal,
             }

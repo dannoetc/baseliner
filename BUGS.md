@@ -51,6 +51,80 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260225-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-02-25 18:22 UTC`
+- Last updated: `2026-02-25 18:44 UTC`
+- Reported by: `operator report (local host)`
+- Owner: `codex`
+- Area: `agent`
+- Environment: `local` (`control-plane host: C:\Users\Administrator\Documents\GitHub\baseliner`)
+
+#### Symptoms
+- Agent inventory reports Firefox as installed.
+- Actual Firefox executable is not present on disk.
+- Reported source appears to be Windows package metadata/Winget path.
+
+#### Reproduction
+1. Run Baseliner agent inventory/reporting on local Windows host.
+2. Observe Firefox marked as installed in agent output/policy evidence.
+3. Validate local filesystem and installed-app artifacts:
+   - `C:\Program Files\Mozilla Firefox\firefox.exe` missing
+   - `C:\Program Files(x86)\Mozilla Firefox\firefox.exe` missing
+   - `C:\Users\Administrator\AppData\Local\Mozilla Firefox\firefox.exe` missing
+4. Compare with Windows uninstall metadata showing `Mozilla Firefox (x64 en-US)` entry.
+
+#### Evidence
+- Host checks (2026-02-25 18:22 UTC):
+  - File checks: all standard Firefox executable paths missing.
+  - Registry uninstall entries: `Mozilla Firefox (x64 en-US)` present (`DisplayVersion 146.0`, `Publisher Mozilla`).
+- Agent behavior: operator-observed false positive in installed software reporting for Firefox.
+- Host checks (2026-02-25 18:30 UTC):
+  - `winget list --id Mozilla.Firefox --exact --scope machine` reports `Mozilla Firefox (x64 en-US) Mozilla.Firefox 146.0`.
+  - `C:\Program Files\Mozilla Firefox` exists but contains no top-level `*.exe` artifacts (residual files only).
+  - Local probe now classifies the entry as `orphaned: true` with `no_executable_signal: true`.
+- Post-deploy verification (2026-02-25 18:42-18:44 UTC):
+  - Installed agent `0.4.0` via `agent/packaging/Build-Agent.ps1` + `Install-BaselinerAgent.ps1` on host.
+  - `run-once` heartbeat run succeeded (`run_id=5758b8dc-44eb-427f-b0ff-70b73b9634d2`, `status=succeeded`, `agent_version=0.4.0`).
+  - Forced apply run captured drift and failed as expected (`run_id=e40b71b7-1c3e-40f4-b936-e2bdbac2b94a`, Firefox item has `stale_registration_detected=true`, `local_install_footprint.orphaned=true`).
+
+#### Impact
+- Installed-software evidence can be incorrect (false positives), reducing trust in compliance and vulnerability posture data.
+- Policy decisions that depend on software presence may be evaluated incorrectly.
+
+#### Root Cause
+- `winget.package` detect/validate logic trusted `winget list` output as authoritative installed state.
+- On this host, stale registration metadata remained (`Mozilla.Firefox` list/registry entry) while executable footprint was missing, producing a false-positive compliance result.
+
+#### Resolution
+- Code changes:
+  - `agent/src/baseliner_agent/resources/winget_package.py`: add local install-footprint probe and stale-registration classification (`local_install_footprint`, `stale_registration_detected`) in detect/validate evidence; treat orphaned registration as not installed.
+  - `agent/src/baseliner_agent/winget.py`: add `parse_list_entry_output` helper to extract display name/id/version from `winget list` rows for evidence correlation.
+  - `agent/tests/test_winget_package_scripts.py`: add regression test for stale registration (winget reports installed, local executable footprint missing).
+  - Version bump (behavior change): `0.3.3` -> `0.4.0` in:
+    - `agent/pyproject.toml`
+    - `agent/src/baseliner_agent/__init__.py`
+    - `agent/src/baseliner_agent/state.py`
+- Ops changes: build and deploy updated agent binary, then verify run-item evidence on this host.
+- References: working tree changes (commit/PR pending).
+
+#### Verification
+- Automated:
+  - `pytest -q agent/tests/test_winget_package_scripts.py` -> `7 passed`
+  - `pytest -q agent/tests/test_winget_resolution_wrapper.py` -> `13 passed`
+  - `ruff check` on modified files -> pass
+- Manual:
+  - Live host probe confirms stale-registration state is detectable:
+    - winget row parsed as `Mozilla Firefox (x64 en-US) / Mozilla.Firefox / 146.0`
+    - footprint probe returns `orphaned: true`, `install_location_has_exe: false`, `no_executable_signal: true`
+  - End-to-end validation from deployed `0.4.0` agent confirms server-side run evidence includes stale-registration fields for Firefox.
+- Result: `pass`
+
+#### Follow-ups
+- Consider adding a defensive verification layer for package presence (for example, executable existence checks for selected software rules) and regression tests for stale package metadata scenarios.
+
 Use this template for each new bug:
 
 ```md

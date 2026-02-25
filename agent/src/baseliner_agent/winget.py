@@ -985,9 +985,22 @@ def uninstall_package(
 
 
 def _find_id_token_and_version(stdout: str, package_id: str) -> tuple[bool, Optional[str]]:
+    parsed = parse_list_entry_output(stdout, package_id)
+    if not parsed:
+        return (False, None)
+    return (True, parsed.get("version"))
+
+
+def parse_list_entry_output(stdout: str, package_id: str) -> dict[str, str | None] | None:
+    """
+    Parse a matching `winget list` row and return name/id/version/raw_line.
+
+    The parser is intentionally lightweight and token-based so it works with the
+    plain table output across winget versions.
+    """
     pid = (package_id or "").strip().lower()
     if not pid:
-        return (False, None)
+        return None
 
     id_re = re.compile(rf"(?<!\S){re.escape(pid)}(?!\S)", re.IGNORECASE)
 
@@ -1009,12 +1022,23 @@ def _find_id_token_and_version(stdout: str, package_id: str) -> tuple[bool, Opti
                 idx = i
                 break
         if idx is None:
-            return (True, None)
+            return {
+                "name": None,
+                "id": package_id,
+                "version": None,
+                "raw_line": s,
+            }
 
+        name = " ".join(toks[:idx]).strip() or None
         ver = toks[idx + 1] if idx + 1 < len(toks) else None
-        return (True, ver)
+        return {
+            "name": name,
+            "id": toks[idx],
+            "version": ver,
+            "raw_line": s,
+        }
 
-    return (False, None)
+    return None
 
 
 def installed_from_list_output(stdout: str, package_id: str) -> bool:

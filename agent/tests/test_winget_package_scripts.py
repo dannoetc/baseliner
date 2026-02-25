@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
+import json
 import sys
 import uuid
 from pathlib import Path
@@ -13,8 +14,13 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 
-def _dummy_windll(*_args, **_kwargs) -> SimpleNamespace:
-    return SimpleNamespace()
+class _DummyWinDLL:
+    def __getattr__(self, _name: str):
+        return SimpleNamespace()
+
+
+def _dummy_windll(*_args, **_kwargs) -> _DummyWinDLL:
+    return _DummyWinDLL()
 
 
 ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
@@ -285,3 +291,66 @@ def test_script_library_ref_sha_mismatch_blocks(monkeypatch, tmp_path):
     assert not run_calls
     evidence = result.item["evidence"]
     assert evidence["pre_install_script"]["error"]
+
+
+def test_detects_stale_registration_as_not_installed(monkeypatch):
+    def fake_list(package_id, source=None, timeout_s=None):
+        return WingetResult(
+            exit_code=0,
+            stdout=f"Mozilla Firefox (x64 en-US) {package_id} 146.0 winget",
+            stderr="",
+        )
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+
+    def fake_run_ps(script, timeout_s):
+        if "BASELINER_FOOTPRINT_DISPLAY_NAME" in script:
+            payload = {
+                "status": "ok",
+                "display_name": "Mozilla Firefox (x64 en-US)",
+                "matched_count": 1,
+                "orphaned": True,
+                "matches": [
+                    {
+                        "display_name": "Mozilla Firefox (x64 en-US)",
+                        "has_probe": True,
+                        "all_probe_paths_missing": True,
+                        "probes": [
+                            {
+                                "source": "display_icon",
+                                "path": "C:\\Program Files\\Mozilla Firefox\\firefox.exe",
+                                "exists": False,
+                            }
+                        ],
+                    }
+                ],
+            }
+            return PowerShellResult(
+                exit_code=0,
+                stdout=json.dumps(payload),
+                stderr="",
+                engine="pwsh",
+            )
+        return PowerShellResult(exit_code=0, stdout="", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {"id": "mozilla.firefox", "package_id": "Mozilla.Firefox", "ensure": "present"},
+        ordinal=1,
+        mode="audit",
+    )
+
+    assert result.success is False
+    detect = result.item["evidence"]["detect"]
+    validate = result.item["evidence"]["validate"]
+    assert detect["installed"] is False
+    assert detect["stale_registration_detected"] is True
+    assert validate["installed"] is False
+    assert validate["stale_registration_detected"] is True
+    assert result.item["error"]["type"] == "stale_registration_detected_after"
