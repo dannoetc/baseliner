@@ -20,9 +20,45 @@ $maxItems = [int]$env:MAX_ITEMS
 if (-not $maxItems -or $maxItems -le 0) { $maxItems = 50 }
 
 # Try Get-NetAdapter (available on Win8+/Server 2012+)
+$allAdapters = @()
 try {
-    $adapters = Get-NetAdapter -ErrorAction Stop | Select-Object -First $maxItems Name, InterfaceDescription, Status, MacAddress, LinkSpeed
-    $result.adapters = @($adapters | ForEach-Object {
+    $allAdapters = @(Get-NetAdapter -ErrorAction Stop | Select-Object Name, InterfaceDescription, Status, MacAddress, LinkSpeed)
+} catch {
+    $result.errors += "Get-NetAdapter failed: $($_.Exception.Message)"
+}
+
+# Try Get-NetIPAddress
+try {
+    $ips = Get-NetIPAddress -ErrorAction Stop | Select-Object -First ($maxItems * 3) InterfaceAlias, AddressFamily, IPAddress, PrefixLength
+    $result.ip_addresses = @($ips | Where-Object {
+        $_.IPAddress -and
+        $_.IPAddress -notlike '169.254.*' -and
+        $_.IPAddress -ne '::1' -and
+        $_.IPAddress -notlike 'fe80::*'
+    } | ForEach-Object {
+        @{
+            interface_alias = $_.InterfaceAlias
+            address_family = $_.AddressFamily
+            ip_address = $_.IPAddress
+            prefix_length = $_.PrefixLength
+        }
+    } | Select-Object -First $maxItems)
+} catch {
+    $result.errors += "Get-NetIPAddress failed: $($_.Exception.Message)"
+}
+
+# Prefer adapters that are active, have an IP, or are wireless-like names.
+$ipAliases = @($result.ip_addresses | ForEach-Object { $_.interface_alias } | Where-Object { $_ } | Select-Object -Unique)
+$preferredAdapters = @($allAdapters | Where-Object {
+    $_.Status -eq 'Up' -or
+    $ipAliases -contains $_.Name -or
+    $_.Name -match '(?i)wi-?fi|wireless|wlan' -or
+    $_.InterfaceDescription -match '(?i)wi-?fi|wireless|wlan'
+})
+if ($preferredAdapters.Count -eq 0) {
+    $preferredAdapters = $allAdapters
+}
+$result.adapters = @($preferredAdapters | Select-Object -First $maxItems | ForEach-Object {
         @{
             name = $_.Name
             interface_description = $_.InterfaceDescription
@@ -31,24 +67,9 @@ try {
             link_speed = $_.LinkSpeed
         }
     })
-} catch {
-    $result.errors += "Get-NetAdapter failed: $($_.Exception.Message)"
-}
 
-# Try Get-NetIPAddress
-try {
-    $ips = Get-NetIPAddress -ErrorAction Stop | Select-Object -First $maxItems InterfaceAlias, AddressFamily, IPAddress, PrefixLength
-    $result.ip_addresses = @($ips | ForEach-Object {
-        @{
-            interface_alias = $_.InterfaceAlias
-            address_family = $_.AddressFamily
-            ip_address = $_.IPAddress
-            prefix_length = $_.PrefixLength
-        }
-    })
-} catch {
-    $result.errors += "Get-NetIPAddress failed: $($_.Exception.Message)"
-}
+$result.total_adapters = $allAdapters.Count
+$result.filtered_inactive_count = [Math]::Max(0, $allAdapters.Count - $result.adapters.Count)
 
 # Try Get-DnsClientServerAddress
 try {

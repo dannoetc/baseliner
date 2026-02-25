@@ -231,6 +231,7 @@ export default function DeviceDetailPage() {
     const output = latestPreflightDetailQuery.data?.output
     return parseCommandOutput(output)
   }, [latestPreflightDetailQuery.data?.output])
+  const preflightData = (preflightParsed.parsed ?? {}) as Record<string, any>
 
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
@@ -297,6 +298,36 @@ export default function DeviceDetailPage() {
     if (historyFilter === 'commands') return merged.filter((e) => e.source === 'command')
     return merged
   }, [runs, commands, historyFilter])
+
+  const inventorySummary = useMemo(() => {
+    const network = (preflightData.network ?? {}) as Record<string, any>
+    const software = (preflightData.installed_software ?? {}) as Record<string, any>
+    const adapters = Array.isArray(network.adapters) ? network.adapters : []
+    const ipRows = Array.isArray(network.ip_addresses) ? network.ip_addresses : []
+    const activeAdapters = adapters.filter(
+      (adapter: any) => String(adapter?.status ?? '').toLowerCase() === 'up'
+    )
+    const primaryInterface =
+      ipRows.find((ip: any) => ip?.address_family === 'IPv4')?.interface_alias ??
+      ipRows[0]?.interface_alias ??
+      activeAdapters[0]?.name ??
+      null
+
+    return {
+      collectedAt: typeof preflightData.collected_at === 'string' ? preflightData.collected_at : null,
+      softwareTotal:
+        typeof software.total_found === 'number'
+          ? software.total_found
+          : Array.isArray(software.items)
+            ? software.items.length
+            : 0,
+      activeAdapters: activeAdapters.length,
+      totalAdapters:
+        typeof network.total_adapters === 'number' ? network.total_adapters : adapters.length,
+      primaryInterface,
+      wingetAvailable: Boolean(preflightData.winget?.available),
+    }
+  }, [preflightData])
 
   const pillStyles = {
     root: {
@@ -696,6 +727,66 @@ export default function DeviceDetailPage() {
 
             <Stack gap="lg">
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={800}>Inventory snapshot</Text>
+                  <Button
+                    size="xs"
+                    variant="light"
+                    onClick={() =>
+                      queueCommand('Refresh inventory', {
+                        type: 'one_off',
+                        priority: 20,
+                        payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                      })
+                    }
+                    loading={actionLoading === 'Refresh inventory'}
+                  >
+                    Refresh
+                  </Button>
+                </Group>
+                <SimpleGrid cols={{ base: 2, sm: 2 }} spacing="sm">
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Software
+                    </Text>
+                    <Text fz={14} fw={700}>
+                      {inventorySummary.softwareTotal}
+                    </Text>
+                  </Box>
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Winget
+                    </Text>
+                    <Text fz={14} fw={700}>
+                      {inventorySummary.wingetAvailable ? 'Available' : 'Unavailable'}
+                    </Text>
+                  </Box>
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Active adapters
+                    </Text>
+                    <Text fz={14} fw={700}>
+                      {inventorySummary.activeAdapters}/{inventorySummary.totalAdapters}
+                    </Text>
+                  </Box>
+                  <Box>
+                    <Text c="gray.6" fz={11} tt="uppercase">
+                      Primary interface
+                    </Text>
+                    <Text fz={14} fw={700}>
+                      {inventorySummary.primaryInterface ?? '—'}
+                    </Text>
+                  </Box>
+                </SimpleGrid>
+                <Text c="dimmed" fz={12} mt="sm">
+                  Last collected:{' '}
+                  {inventorySummary.collectedAt
+                    ? new Date(inventorySummary.collectedAt).toLocaleString()
+                    : 'Not collected yet'}
+                </Text>
+              </Card>
+
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Text fw={800} mb="sm">
                   Current policy
                 </Text>
@@ -740,6 +831,34 @@ export default function DeviceDetailPage() {
                     ? new Date(latestPreflightCommand.created_at).toLocaleString()
                     : 'Never'}
                 </Text>
+                <Divider my="sm" />
+                <Text fw={700} fz={12} mb={6}>
+                  Recent commands
+                </Text>
+                <Stack gap={4}>
+                  {commands.slice(0, 4).map((cmd) => (
+                    <Group key={cmd.id} justify="space-between" wrap="nowrap">
+                      <Text
+                        size="xs"
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => {
+                          setSelectedCommandId(cmd.id)
+                          setCommandModalOpen(true)
+                        }}
+                      >
+                        {cmd.type}
+                      </Text>
+                      <Badge variant="light" size="xs" color={runStatusColor(cmd.status)}>
+                        {cmd.status}
+                      </Badge>
+                    </Group>
+                  ))}
+                  {commands.length === 0 ? (
+                    <Text size="xs" c="dimmed">
+                      No command history.
+                    </Text>
+                  ) : null}
+                </Stack>
               </Card>
             </Stack>
           </SimpleGrid>

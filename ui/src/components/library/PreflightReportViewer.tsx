@@ -39,6 +39,8 @@ type PreflightData = {
         error?: string
     }
     network?: {
+        total_adapters?: number
+        filtered_inactive_count?: number
         adapters?: Array<{
             name?: string
             status?: string
@@ -69,6 +71,7 @@ type Props = {
 
 export default function PreflightReportViewer({ data, rawJson }: Props) {
     const [softwareSearch, setSoftwareSearch] = useState('')
+    const [showInactiveAdapters, setShowInactiveAdapters] = useState(false)
 
     const pillStyles = {
         root: {
@@ -96,6 +99,8 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
     const winget = normalizedData.winget || {}
     const software = normalizedData.installed_software || {}
     const network = normalizedData.network || {}
+    const activeAdapters = (network.adapters || []).filter((adapter) => String(adapter.status || '').toLowerCase() === 'up')
+    const displayedAdapters = showInactiveAdapters ? (network.adapters || []) : activeAdapters
 
     const filteredSoftware = (software.items || []).filter((item) => {
         if (!softwareSearch.trim()) return true
@@ -127,7 +132,7 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                 {network.adapters && (
                     <Box>
                         <Text fz={11} c="dimmed" tt="uppercase">Network Adapters</Text>
-                        <Text fw={700} fz={16}>{network.adapters.length}</Text>
+                        <Text fw={700} fz={16}>{activeAdapters.length}</Text>
                     </Box>
                 )}
                 {winget.available !== undefined && (
@@ -293,7 +298,7 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                             <Text fw={600}>Network Configuration</Text>
                             {network.adapters && (
                                 <Badge styles={pillStyles} variant="light">
-                                    {network.adapters.length} adapter{network.adapters.length !== 1 ? 's' : ''}
+                                    {activeAdapters.length} active adapter{activeAdapters.length !== 1 ? 's' : ''}
                                 </Badge>
                             )}
                         </Group>
@@ -313,10 +318,28 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                                 </Card>
                             )}
 
+                            {(network.total_adapters !== undefined || network.filtered_inactive_count !== undefined) && (
+                                <Group gap="xs">
+                                    {network.total_adapters !== undefined && (
+                                        <Text fz={12} c="dimmed">Total adapters seen: {network.total_adapters}</Text>
+                                    )}
+                                    {network.filtered_inactive_count !== undefined && network.filtered_inactive_count > 0 && (
+                                        <Text fz={12} c="dimmed">Hidden inactive: {network.filtered_inactive_count}</Text>
+                                    )}
+                                    <Button
+                                        size="xs"
+                                        variant="subtle"
+                                        onClick={() => setShowInactiveAdapters((v) => !v)}
+                                    >
+                                        {showInactiveAdapters ? 'Hide inactive' : 'Show inactive'}
+                                    </Button>
+                                </Group>
+                            )}
+
                             {network.adapters && network.adapters.length > 0 && (
                                 <Box>
                                     <Text fw={600} fz={13} mb="xs">
-                                        Network Adapters
+                                        Network Adapters {showInactiveAdapters ? '(all)' : '(active)'}
                                     </Text>
                                     <Table striped highlightOnHover>
                                         <Table.Thead>
@@ -328,7 +351,7 @@ export default function PreflightReportViewer({ data, rawJson }: Props) {
                                             </Table.Tr>
                                         </Table.Thead>
                                         <Table.Tbody>
-                                            {network.adapters.map((adapter, idx) => (
+                                            {displayedAdapters.map((adapter, idx) => (
                                                 <Table.Tr key={idx}>
                                                     <Table.Td>
                                                         <Text fz={12}>{adapter.name || '—'}</Text>
