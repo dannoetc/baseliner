@@ -69,6 +69,28 @@ integration_worker_queue_depth = Gauge(
     labelnames=["status"],
 )
 
+device_command_queue_depth = Gauge(
+    "device_command_queue_depth",
+    "Device command queue depth by state",
+    labelnames=["state"],
+)
+
+device_command_oldest_pending_age_seconds = Gauge(
+    "device_command_oldest_pending_age_seconds",
+    "Age in seconds of the oldest pending device command",
+)
+
+device_command_lease_latency_seconds = Histogram(
+    "device_command_lease_latency_seconds",
+    "Latency from device command creation to lease in seconds",
+)
+
+device_command_completed_total = Counter(
+    "device_command_completed_total",
+    "Device commands completed by status",
+    labelnames=["status"],
+)
+
 
 def _coerce_label(value: str, allowed: Iterable[str], *, default: str) -> str:
     value = (value or "").strip().lower()
@@ -133,6 +155,28 @@ def record_integration_worker_batch(*, outcome: str) -> None:
 def set_integration_worker_queue_depth(*, pending: int, running: int) -> None:
     integration_worker_queue_depth.labels(status="pending").set(max(0, int(pending)))
     integration_worker_queue_depth.labels(status="running").set(max(0, int(running)))
+
+
+def set_device_command_queue_depth(*, pending: int, leased: int) -> None:
+    device_command_queue_depth.labels(state="pending").set(max(0, int(pending)))
+    device_command_queue_depth.labels(state="leased").set(max(0, int(leased)))
+
+
+def set_device_command_oldest_pending_age_seconds(*, age_seconds: int) -> None:
+    device_command_oldest_pending_age_seconds.set(max(0, int(age_seconds)))
+
+
+def record_device_command_lease_latency(*, latency_seconds: float) -> None:
+    device_command_lease_latency_seconds.observe(max(0.0, float(latency_seconds)))
+
+
+def record_device_command_completion(*, status: str) -> None:
+    status_val = _coerce_label(
+        status,
+        allowed=["succeeded", "failed", "expired", "canceled"],
+        default="failed",
+    )
+    device_command_completed_total.labels(status=status_val).inc()
 
 
 def generate_metrics_response() -> tuple[bytes, str]:

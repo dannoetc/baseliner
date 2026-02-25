@@ -870,6 +870,7 @@ class DeviceCommand(Base):
 
     type: Mapped[DeviceCommandType] = mapped_column(Enum(DeviceCommandType), nullable=False)
     payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
 
     status: Mapped[DeviceCommandStatus] = mapped_column(
         Enum(DeviceCommandStatus), nullable=False, default=DeviceCommandStatus.pending
@@ -894,6 +895,7 @@ class DeviceCommand(Base):
         Index("ix_device_commands_tenant_id", "tenant_id"),
         Index("ix_device_commands_device_id", "device_id"),
         Index("ix_device_commands_status", "status"),
+        Index("ix_device_commands_status_priority_created", "status", "priority", "created_at"),
         Index("ix_device_commands_expires_at", "expires_at"),
         Index("ix_device_commands_lease_expires_at", "lease_expires_at"),
     )

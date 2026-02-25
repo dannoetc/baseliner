@@ -11,6 +11,7 @@ class EnqueueDeviceCommandRequest(BaseModel):
     type: str = Field(min_length=1, max_length=32)
     payload: dict[str, Any] = Field(default_factory=dict)
     ttl_seconds: int | None = Field(default=None, ge=1, le=60 * 60 * 24 * 30)
+    priority: int = Field(default=100, ge=1, le=1000)
 
 
 class CompleteDeviceCommandRequest(BaseModel):
@@ -27,6 +28,7 @@ class DeviceCommandRecord(BaseModel):
     device_id: uuid.UUID
     type: str
     payload: dict[str, Any]
+    priority: int = 100
     status: str
     created_at: datetime
     expires_at: datetime | None = None
@@ -45,3 +47,12 @@ class DeviceCommandListResponse(BaseModel):
     limit: int
     offset: int
     total: int
+
+
+class DeviceCommandQueueTelemetry(BaseModel):
+    pending_count: int
+    leased_count: int
+    running_count: int
+    oldest_pending_age_seconds: int
+    average_lease_latency_seconds: float
+    p95_lease_latency_seconds: float

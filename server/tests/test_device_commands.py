@@ -233,6 +233,74 @@ def test_enqueue_fetch_lease_complete_happy_path(client: TestClient, db):
     assert none.status_code == 204, none.text
 
 
+def test_next_command_prefers_priority_then_created_at(client: TestClient, db):
+    token = "cmd-priority-token"
+    device = _create_device(db, token=token)
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+
+    first = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={"type": "trigger_run", "payload": {"reason": "first"}, "priority": 200},
+    )
+    assert first.status_code == 200, first.text
+
+    second = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={"type": "trigger_run", "payload": {"reason": "second"}, "priority": 10},
+    )
+    assert second.status_code == 200, second.text
+
+    nxt = client.get(
+        "/api/v1/device/commands/next",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert nxt.status_code == 200, nxt.text
+    assert nxt.json()["id"] == second.json()["id"]
+    assert nxt.json()["priority"] == 10
+
+
+def test_queue_telemetry_reports_depth_and_lease_latency(client: TestClient, db, admin_headers):
+    token = "cmd-telemetry-token"
+    device = _create_device(db, token=token)
+    now = _utcnow()
+    pending = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        priority=80,
+        status=DeviceCommandStatus.pending,
+        created_at=now - timedelta(seconds=60),
+    )
+    leased = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        priority=40,
+        status=DeviceCommandStatus.leased,
+        created_at=now - timedelta(seconds=40),
+        leased_at=now - timedelta(seconds=20),
+        lease_expires_at=now + timedelta(minutes=5),
+        leased_by_device_id=device.id,
+    )
+    db.add_all([pending, leased])
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/queue/device-commands/telemetry",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["pending_count"] >= 1
+    assert body["leased_count"] >= 1
+    assert body["oldest_pending_age_seconds"] >= 50
+    assert body["average_lease_latency_seconds"] >= 19.0
+
+
 def test_enqueue_run_library_script_populates_hash_and_version(client: TestClient, db):
     token = "cmd-token-script"
     device = _create_device(db, token=token)

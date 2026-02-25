@@ -44,6 +44,24 @@ _TERMINAL_SUCCESS = {
     "resource_recovered_after_fix",
 }
 
+_TERMINAL_FAILURE = {
+    "playbook_failed",
+    "command_not_found",
+    "retry_run_command_failed",
+    "retry_run_timed_out",
+    "post_fix_validation_command_failed",
+    "post_fix_validation_timed_out",
+    "resource_still_non_compliant_after_retry",
+    "resource_still_non_compliant_after_fix",
+    "fix_script_not_configured",
+    "fix_script_failed",
+    "diagnostics_failed",
+}
+
+_TERMINAL_SUPPRESSED = {
+    "suppressed_by_maintenance_window",
+}
+
 
 def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -308,6 +326,28 @@ def _set_terminal_outcome(
     playbook_run.updated_at = _utcnow_naive()
 
 
+def _finalize_run_terminal_state(playbook_run: RemediationPlaybookRun) -> None:
+    reason = (playbook_run.terminal_reason or "").strip().lower()
+    if not reason:
+        return
+    if reason in _TERMINAL_SUPPRESSED:
+        playbook_run.status = "paused"
+        playbook_run.last_transition_at = _utcnow_naive()
+        return
+    if reason in _TERMINAL_SUCCESS:
+        playbook_run.status = "succeeded"
+        playbook_run.human_action_required = False
+        if playbook_run.ended_at is None:
+            playbook_run.ended_at = _utcnow_naive()
+        playbook_run.last_transition_at = _utcnow_naive()
+        return
+    if reason in _TERMINAL_FAILURE:
+        playbook_run.status = "failed"
+        if playbook_run.ended_at is None:
+            playbook_run.ended_at = _utcnow_naive()
+        playbook_run.last_transition_at = _utcnow_naive()
+
+
 def _get_playbook(db: Session, *, playbook_run: RemediationPlaybookRun) -> RemediationPlaybook | None:
     if playbook_run.playbook_id:
         return db.get(RemediationPlaybook, playbook_run.playbook_id)
@@ -328,6 +368,7 @@ def _enqueue_command(
     device_id: uuid.UUID,
     cmd_type: DeviceCommandType,
     payload: dict[str, Any],
+    priority: int = 100,
 ) -> DeviceCommand:
     now = _utcnow_naive()
     cmd = DeviceCommand(
@@ -335,6 +376,7 @@ def _enqueue_command(
         device_id=device_id,
         type=cmd_type,
         payload=payload,
+        priority=max(1, int(priority)),
         status=DeviceCommandStatus.pending,
         created_at=now,
     )
@@ -428,6 +470,7 @@ def _process_step(
                     "playbook_run_id": str(playbook_run.id),
                     "step_type": step.step_type,
                 },
+                priority=10,
             )
             step.command_id = cmd.id
             db.add(step)
@@ -489,6 +532,7 @@ def _process_step(
                     "source": "auto_playbook",
                     "playbook_run_id": str(playbook_run.id),
                 },
+                priority=10,
             )
             step.command_id = cmd.id
             db.add(step)
@@ -512,6 +556,7 @@ def _process_step(
                     "source": "auto_playbook",
                     "playbook_run_id": str(playbook_run.id),
                 },
+                priority=10,
             )
             step.command_id = cmd.id
             db.add(step)
@@ -572,6 +617,7 @@ def _process_step(
                 Run.tenant_id == playbook_run.tenant_id,
                 Run.device_id == playbook_run.device_id,
                 Run.started_at >= started,
+                Run.kind == "apply",
             )
             .order_by(desc(Run.started_at))
         )
@@ -765,10 +811,12 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
                     human_action_hint="Review failed remediation steps and execute manual remediation.",
                 )
             run.ended_at = run.ended_at or now
+            _finalize_run_terminal_state(run)
             db.add(run)
             processed += 1
             continue
         _process_step(db, playbook_run=run, step=next_step)
+        _finalize_run_terminal_state(run)
         db.add(run)
         processed += 1
     return processed

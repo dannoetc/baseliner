@@ -8,14 +8,20 @@ from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     Device,
     DeviceCommand,
+    DeviceCommandStatus,
     DeviceCommandType,
     RemediationPlaybook,
     RemediationPlaybookRun,
     RemediationPlaybookStep,
+    Run,
+    RunItem,
+    RunKind,
+    RunStatus,
     ScriptLibraryItem,
     ScriptLibraryScope,
     ScriptLibraryVersion,
     ScriptVersionStatus,
+    StepStatus,
 )
 from baseliner_server.services.remediation_automation import process_pending_playbook_runs
 from baseliner_server.services.script_library import script_sha256
@@ -207,3 +213,153 @@ def test_run_fix_script_enqueues_sha256_and_version_id(db, monkeypatch):
     assert cmd.payload["script_id"] == str(item.id)
     assert cmd.payload["script_sha256"] == script_hash
     assert cmd.payload["script_version_id"] == str(version.id)
+
+
+def test_retry_run_uses_apply_only_evidence(db, monkeypatch):
+    monkeypatch.setattr(settings, "remediation_worker_enabled", False)
+    device = _create_device(db, token="apply-only-token")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={"source": "auto_playbook"},
+        status=DeviceCommandStatus.succeeded,
+        created_at=now,
+        leased_at=now,
+        completed_at=now,
+    )
+    db.add(cmd)
+    db.flush()
+
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        trigger_reason="heuristic_repeated_failures",
+        status="running",
+    )
+    db.add(run)
+    db.flush()
+    step = RemediationPlaybookStep(
+        playbook_run_id=run.id,
+        step_ordinal=1,
+        step_type="retry_run",
+        status="running",
+        command_id=cmd.id,
+        started_at=now,
+    )
+    db.add(step)
+    db.flush()
+
+    heartbeat = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.heartbeat,
+        started_at=now,
+        ended_at=now,
+        summary={},
+    )
+    db.add(heartbeat)
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+    db.refresh(step)
+    db.refresh(run)
+    assert step.status == "running"
+    assert run.terminal_reason is None
+    assert run.status == "running"
+
+    apply_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=now,
+        ended_at=now,
+        summary={},
+    )
+    db.add(apply_run)
+    db.flush()
+    db.add(
+        # Successful apply result for the tracked resource.
+        # No error + compliant_after=True marks resource healthy in this run.
+        RunItem(
+            run_id=apply_run.id,
+            ordinal=0,
+            resource_type="winget.package",
+            resource_id="vendor.app",
+            status_detect=StepStatus.ok,
+            status_remediate=StepStatus.ok,
+            status_validate=StepStatus.ok,
+            compliant_before=False,
+            compliant_after=True,
+            changed=False,
+            evidence={},
+            error={},
+        )
+    )
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+    db.refresh(step)
+    db.refresh(run)
+    assert step.status == "succeeded"
+    assert run.terminal_reason == "resource_recovered_after_retry"
+    assert run.status == "succeeded"
+
+
+def test_terminal_reason_forces_consistent_failed_status(db, monkeypatch):
+    monkeypatch.setattr(settings, "remediation_worker_enabled", False)
+    device = _create_device(db, token="terminal-consistency-token")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.run_library_script,
+        payload={"source": "auto_playbook"},
+        status=DeviceCommandStatus.failed,
+        created_at=now,
+        leased_at=now,
+        completed_at=now,
+    )
+    db.add(cmd)
+    db.flush()
+
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        trigger_reason="heuristic_repeated_failures",
+        status="running",
+    )
+    db.add(run)
+    db.flush()
+    step = RemediationPlaybookStep(
+        playbook_run_id=run.id,
+        step_ordinal=2,
+        step_type="run_fix_script",
+        status="running",
+        command_id=cmd.id,
+        started_at=now,
+    )
+    db.add(step)
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+    db.refresh(run)
+    db.refresh(step)
+    assert step.status == "failed"
+    assert run.terminal_reason == "fix_script_failed"
+    assert run.status == "failed"

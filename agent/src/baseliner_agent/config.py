@@ -24,7 +24,9 @@ class AgentConfig:
     poll_interval_seconds: int = 900
     heartbeat_interval_seconds: int = 0
     # How often to poll the server command queue.
-    command_poll_interval_seconds: int = 15
+    command_poll_interval_seconds: int = 10
+    command_burst_repoll_limit: int = 2
+    command_burst_repoll_delay_seconds: int = 1
     jitter_seconds: int = 0
 
     log_level: str = "info"
@@ -149,6 +151,12 @@ def load_config(
         cfg.heartbeat_interval_seconds = raw["heartbeat_interval_seconds"]
     if isinstance(raw.get("command_poll_interval_seconds"), int):
         cfg.command_poll_interval_seconds = raw["command_poll_interval_seconds"]
+    if isinstance(raw.get("command_burst_repoll_limit"), int):
+        cfg.command_burst_repoll_limit = max(0, int(raw["command_burst_repoll_limit"]))
+    if isinstance(raw.get("command_burst_repoll_delay_seconds"), int):
+        cfg.command_burst_repoll_delay_seconds = max(
+            0, int(raw["command_burst_repoll_delay_seconds"])
+        )
     if isinstance(raw.get("jitter_seconds"), int):
         cfg.jitter_seconds = raw["jitter_seconds"]
     if isinstance(raw.get("log_level"), str):
@@ -229,6 +237,20 @@ def load_config(
     if env.get("BASELINER_COMMAND_POLL_INTERVAL_SECONDS"):
         try:
             cfg.command_poll_interval_seconds = int(env["BASELINER_COMMAND_POLL_INTERVAL_SECONDS"])
+        except Exception:
+            pass
+    if env.get("BASELINER_COMMAND_BURST_REPOLL_LIMIT"):
+        try:
+            cfg.command_burst_repoll_limit = max(
+                0, int(env["BASELINER_COMMAND_BURST_REPOLL_LIMIT"])
+            )
+        except Exception:
+            pass
+    if env.get("BASELINER_COMMAND_BURST_REPOLL_DELAY_SECONDS"):
+        try:
+            cfg.command_burst_repoll_delay_seconds = max(
+                0, int(env["BASELINER_COMMAND_BURST_REPOLL_DELAY_SECONDS"])
+            )
         except Exception:
             pass
 

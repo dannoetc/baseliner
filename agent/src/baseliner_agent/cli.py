@@ -192,7 +192,7 @@ def main(argv: list[str] | None = None) -> int:
     p_loop.add_argument(
         "--command-poll-interval",
         type=int,
-        default=getattr(cfg, "command_poll_interval_seconds", 15),
+        default=getattr(cfg, "command_poll_interval_seconds", 10),
         help="Poll for remote commands on this interval in seconds (default: %(default)s)",
     )
     p_loop.add_argument(
@@ -341,6 +341,12 @@ def main(argv: list[str] | None = None) -> int:
                 apply_interval=int(args.interval),
                 heartbeat_interval=int(args.heartbeat_interval),
                 command_poll_interval=int(args.command_poll_interval),
+                command_burst_repoll_limit=int(
+                    getattr(cfg, "command_burst_repoll_limit", 2)
+                ),
+                command_burst_repoll_delay_seconds=int(
+                    getattr(cfg, "command_burst_repoll_delay_seconds", 1)
+                ),
                 jitter=int(args.jitter),
                 force=bool(args.force),
                 allow_run_library_script_commands=bool(
@@ -388,6 +394,8 @@ def _run_loop(
     apply_interval: int,
     heartbeat_interval: int,
     command_poll_interval: int,
+    command_burst_repoll_limit: int = 2,
+    command_burst_repoll_delay_seconds: int = 1,
     jitter: int,
     force: bool,
     allow_run_library_script_commands: bool,
@@ -395,12 +403,16 @@ def _run_loop(
     apply_interval = max(1, int(apply_interval))
     heartbeat_interval = max(0, int(heartbeat_interval))
     command_poll_interval = max(1, int(command_poll_interval))
+    command_burst_repoll_limit = max(0, int(command_burst_repoll_limit))
+    command_burst_repoll_delay_seconds = max(0, int(command_burst_repoll_delay_seconds))
     jitter = max(0, int(jitter))
 
     print(
         f"[baseliner-agent] run-loop: apply_interval={apply_interval}s "
         f"heartbeat_interval={heartbeat_interval}s "
         f"command_poll_interval={command_poll_interval}s "
+        f"command_burst_repoll_limit={command_burst_repoll_limit} "
+        f"command_burst_repoll_delay={command_burst_repoll_delay_seconds}s "
         f"jitter={jitter}s server={server}"
     )
 
@@ -414,6 +426,7 @@ def _run_loop(
     next_apply = time.time()
     next_hb: float | None = time.time() if heartbeat_interval > 0 else None
     next_cmd: float = time.time()
+    command_burst_used = 0
     apply_failures = 0
 
     while True:
@@ -424,14 +437,20 @@ def _run_loop(
             try:
                 from baseliner_agent.device_commands import process_device_commands_once
 
-                process_device_commands_once(
+                processed_command = process_device_commands_once(
                     server=server,
                     state_dir=state_dir,
                     allow_run_library_script_commands=allow_run_library_script_commands,
                 )
+                if processed_command and command_burst_used < command_burst_repoll_limit:
+                    command_burst_used += 1
+                    next_cmd = time.time() + command_burst_repoll_delay_seconds
+                else:
+                    command_burst_used = 0
+                    next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
             except Exception:
-                pass
-            next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
+                command_burst_used = 0
+                next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
 
         # Heartbeat: keeps server last_seen fresh and can trigger an immediate apply.
         if next_hb is not None and now >= next_hb:
@@ -555,6 +574,11 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "bulk_secret": "***redacted***" if getattr(cfg, "bulk_secret", None) else None,
         "poll_interval_seconds": cfg.poll_interval_seconds,
         "heartbeat_interval_seconds": getattr(cfg, "heartbeat_interval_seconds", 0),
+        "command_poll_interval_seconds": getattr(cfg, "command_poll_interval_seconds", 10),
+        "command_burst_repoll_limit": getattr(cfg, "command_burst_repoll_limit", 2),
+        "command_burst_repoll_delay_seconds": getattr(
+            cfg, "command_burst_repoll_delay_seconds", 1
+        ),
         "jitter_seconds": getattr(cfg, "jitter_seconds", 0),
         "log_level": cfg.log_level,
         "tags": cfg.tags or {},

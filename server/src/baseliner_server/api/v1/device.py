@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
 # NOTE: dependencies live in api.deps; core.auth only contains the auth logic.
@@ -26,7 +26,13 @@ from baseliner_server.db.models import (
     StepStatus,
 )
 from baseliner_server.middleware.rate_limit import enforce_device_reports_rate_limit
-from baseliner_server.observability.metrics import record_report_ingest
+from baseliner_server.observability.metrics import (
+    record_device_command_completion,
+    record_device_command_lease_latency,
+    record_report_ingest,
+    set_device_command_oldest_pending_age_seconds,
+    set_device_command_queue_depth,
+)
 from baseliner_server.schemas.device_commands import (
     CompleteDeviceCommandRequest,
     DeviceCommandRecord,
@@ -47,11 +53,11 @@ from baseliner_server.services.policy_cache import (
     policy_snapshot_cache,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.remediation_automation import enqueue_playbook_for_repeated_failures
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
-from baseliner_server.services.remediation_automation import enqueue_playbook_for_repeated_failures
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
@@ -691,6 +697,39 @@ def _truncate_utf8(value: str | None, *, max_bytes: int) -> str | None:
     return raw[:max_bytes].decode("utf-8", errors="ignore")
 
 
+def _refresh_device_command_queue_metrics(db: TenantScopedSession) -> None:
+    now = _as_utc_naive(utcnow())
+    pending_count = int(
+        db.scalar(
+            select(func.count()).select_from(DeviceCommand).where(
+                DeviceCommand.status == DeviceCommandStatus.pending,
+                or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+            )
+        )
+        or 0
+    )
+    leased_count = int(
+        db.scalar(
+            select(func.count()).select_from(DeviceCommand).where(
+                DeviceCommand.status == DeviceCommandStatus.leased,
+                or_(DeviceCommand.lease_expires_at.is_(None), DeviceCommand.lease_expires_at > now),
+            )
+        )
+        or 0
+    )
+    oldest_pending = db.scalar(
+        select(func.min(DeviceCommand.created_at)).where(
+            DeviceCommand.status == DeviceCommandStatus.pending,
+            or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+        )
+    )
+    age_seconds = 0
+    if oldest_pending:
+        age_seconds = max(0, int((now - _as_utc_naive(oldest_pending)).total_seconds()))
+    set_device_command_queue_depth(pending=pending_count, leased=leased_count)
+    set_device_command_oldest_pending_age_seconds(age_seconds=age_seconds)
+
+
 @router.get("/device/commands/next", response_model=DeviceCommandRecord)
 def get_next_command(
     device: Device = Depends(get_current_device),
@@ -705,7 +744,7 @@ def get_next_command(
             DeviceCommand.status == DeviceCommandStatus.pending,
             or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
         )
-        .order_by(DeviceCommand.created_at.asc())
+        .order_by(DeviceCommand.priority.asc(), DeviceCommand.created_at.asc())
     )
     if not row:
         return Response(status_code=204)
@@ -716,6 +755,7 @@ def get_next_command(
         device_id=row.device_id,
         type=row.type.value,
         payload=row.payload or {},
+        priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
         expires_at=row.expires_at,
@@ -783,6 +823,12 @@ def lease_command(
     db.flush()
     row = db.get(DeviceCommand, command_id)
     assert row is not None
+    record_device_command_lease_latency(
+        latency_seconds=max(
+            0.0, (_as_utc_naive(now) - _as_utc_naive(row.created_at)).total_seconds()
+        )
+    )
+    _refresh_device_command_queue_metrics(db)
 
     emit_admin_audit(
         db,
@@ -804,6 +850,7 @@ def lease_command(
         device_id=row.device_id,
         type=row.type.value,
         payload=row.payload or {},
+        priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
         expires_at=row.expires_at,
@@ -860,6 +907,8 @@ def complete_command(
     db.flush()
     row = db.get(DeviceCommand, command_id)
     assert row is not None
+    record_device_command_completion(status=status_in)
+    _refresh_device_command_queue_metrics(db)
 
     emit_admin_audit(
         db,
@@ -885,6 +934,7 @@ def complete_command(
         device_id=row.device_id,
         type=row.type.value,
         payload=row.payload or {},
+        priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
         expires_at=row.expires_at,

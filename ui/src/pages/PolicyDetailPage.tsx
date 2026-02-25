@@ -78,6 +78,45 @@ function shortId(value?: string | null): string {
   return value.length > 10 ? `${value.slice(0, 10)}…` : value
 }
 
+function formatOpsDuration(startedAt?: string | null, endedAt?: string | null): string {
+  if (!startedAt) return '—'
+  const start = new Date(startedAt).getTime()
+  const end = endedAt ? new Date(endedAt).getTime() : Date.now()
+  const seconds = Math.max(0, Math.round((end - start) / 1000))
+  return `${seconds}s`
+}
+
+function deriveCommandState(
+  run: RemediationPlaybookRunOut
+): { label: string; color: string; detail: string } {
+  const steps = [...(run.steps || [])].sort((a, b) => b.step_ordinal - a.step_ordinal)
+  const commandStep = steps.find((step) => !!step.command_id)
+  if (!commandStep) return { label: 'None', color: 'gray', detail: 'No command step' }
+
+  const resultStatus =
+    (typeof commandStep.result_json?.command_status === 'string' &&
+      commandStep.result_json?.command_status) ||
+    (typeof commandStep.error_json?.command_status === 'string' &&
+      commandStep.error_json?.command_status) ||
+    null
+  const normalized = String(
+    resultStatus || (commandStep.status === 'running' ? 'leased' : commandStep.status)
+  ).toLowerCase()
+  if (normalized === 'succeeded') {
+    return { label: 'Completed', color: 'green', detail: commandStep.step_type }
+  }
+  if (normalized === 'failed' || normalized === 'expired' || normalized === 'canceled') {
+    return { label: 'Failed', color: 'red', detail: commandStep.step_type }
+  }
+  if (normalized === 'leased') {
+    return { label: 'Executing', color: 'blue', detail: commandStep.step_type }
+  }
+  if (normalized === 'pending') {
+    return { label: 'Queued', color: 'yellow', detail: commandStep.step_type }
+  }
+  return { label: shortId(normalized) || 'Unknown', color: 'gray', detail: commandStep.step_type }
+}
+
 function normalizeResources(raw: any[]): any[] {
   const out: any[] = []
   const used = new Set<string>()
@@ -1848,6 +1887,31 @@ export default function PolicyDetailPage() {
     [policyOpsResources, selectedOpsResourceKey]
   )
 
+  const softwareOpsDisplayNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    resources.forEach((resource) => {
+      if ((resource as any)?.type !== 'software.library_item') return
+      const softwareResource = resource as SoftwareLibraryResource
+      const libraryName = libraryById.get(softwareResource.id)?.name || softwareResource.id
+      if (softwareResource.id) map.set(softwareResource.id, libraryName)
+      if (softwareResource.resource_id) map.set(softwareResource.resource_id, libraryName)
+    })
+    return map
+  }, [resources, libraryById])
+
+  const policyOpsResourceTitle = (resource: PolicyOperationsResourceSummary): string => {
+    if (resource.display_name) return resource.display_name
+    if (resource.resource_type === 'software.library_item') {
+      const keyId = String(resource.resource_key || '').split(':')[1] || ''
+      return (
+        softwareOpsDisplayNameById.get(resource.resource_id) ||
+        softwareOpsDisplayNameById.get(keyId) ||
+        resource.resource_id
+      )
+    }
+    return resource.resource_id
+  }
+
   useEffect(() => {
     const rule: PolicyOperationsRuleSummary | null | undefined = selectedOpsResource?.rule
     if (!selectedOpsResource) {
@@ -1874,6 +1938,12 @@ export default function PolicyDetailPage() {
         limit: 20,
         offset: 0,
       }),
+    refetchInterval: (query) => {
+      const rows = (query.state.data as RemediationPlaybookRunOut[] | undefined) || []
+      return rows.some((row) => ['queued', 'running'].includes(String(row.status || '').toLowerCase()))
+        ? 5000
+        : false
+    },
   })
 
   const saveOpsRule = useMutation({
@@ -2407,7 +2477,7 @@ export default function PolicyDetailPage() {
                               >
                                 <Group justify="space-between" align="flex-start" wrap="nowrap">
                                   <Stack gap={2}>
-                                    <Text fw={500}>{resource.display_name || resource.resource_id}</Text>
+                                    <Text fw={500}>{policyOpsResourceTitle(resource)}</Text>
                                     <Text size="sm" c="dimmed">
                                       {resource.resource_type}:{resource.resource_id}
                                     </Text>
@@ -2525,7 +2595,9 @@ export default function PolicyDetailPage() {
                                   <Table.Tr>
                                     <Table.Th>Status</Table.Th>
                                     <Table.Th>Device</Table.Th>
+                                    <Table.Th>Command</Table.Th>
                                     <Table.Th>Updated</Table.Th>
+                                    <Table.Th>Duration</Table.Th>
                                     <Table.Th></Table.Th>
                                   </Table.Tr>
                                 </Table.Thead>
@@ -2551,9 +2623,27 @@ export default function PolicyDetailPage() {
                                         <Text size="sm">{run.device_id.slice(0, 8)}…</Text>
                                       </Table.Td>
                                       <Table.Td>
+                                        {(() => {
+                                          const commandState = deriveCommandState(run)
+                                          return (
+                                            <Stack gap={0}>
+                                              <Badge size="xs" variant="light" color={commandState.color}>
+                                                {commandState.label}
+                                              </Badge>
+                                              <Text size="xs" c="dimmed">
+                                                {commandState.detail}
+                                              </Text>
+                                            </Stack>
+                                          )
+                                        })()}
+                                      </Table.Td>
+                                      <Table.Td>
                                         <Text size="sm">
                                           {run.updated_at ? new Date(run.updated_at).toLocaleString() : '—'}
                                         </Text>
+                                      </Table.Td>
+                                      <Table.Td>
+                                        <Text size="sm">{formatOpsDuration(run.started_at, run.ended_at)}</Text>
                                       </Table.Td>
                                       <Table.Td>
                                         <Group gap={4} justify="flex-end">

@@ -67,6 +67,10 @@ from baseliner_server.dynamic_groups.services import (
     recompute_group,
     refresh_group_field_index,
 )
+from baseliner_server.observability.metrics import (
+    set_device_command_oldest_pending_age_seconds,
+    set_device_command_queue_depth,
+)
 from baseliner_server.schemas.admin import (
     CreateAgentInstallerRequest,
     CreateEnrollTokenRequest,
@@ -101,6 +105,7 @@ from baseliner_server.schemas.admin import (
 from baseliner_server.schemas.admin_list import DevicesListResponse, DeviceSummary
 from baseliner_server.schemas.device_commands import (
     DeviceCommandListResponse,
+    DeviceCommandQueueTelemetry,
     DeviceCommandRecord,
     EnqueueDeviceCommandRequest,
 )
@@ -733,6 +738,7 @@ def _command_to_record(
         device_id=row.device_id,
         type=row.type.value,
         payload=row.payload or {},
+        priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
         expires_at=row.expires_at,
@@ -742,6 +748,75 @@ def _command_to_record(
         completed_at=row.completed_at,
         output=output,
         error=error,
+    )
+
+
+def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueueTelemetry:
+    now = utcnow()
+    pending_count = int(
+        db.scalar(
+            select(func.count()).select_from(DeviceCommand).where(
+                DeviceCommand.tenant_id == tenant_id,
+                DeviceCommand.status == DeviceCommandStatus.pending,
+                or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+            )
+        )
+        or 0
+    )
+    leased_count = int(
+        db.scalar(
+            select(func.count()).select_from(DeviceCommand).where(
+                DeviceCommand.tenant_id == tenant_id,
+                DeviceCommand.status == DeviceCommandStatus.leased,
+                or_(DeviceCommand.lease_expires_at.is_(None), DeviceCommand.lease_expires_at > now),
+            )
+        )
+        or 0
+    )
+    oldest_pending_created = db.scalar(
+        select(func.min(DeviceCommand.created_at)).where(
+            DeviceCommand.tenant_id == tenant_id,
+            DeviceCommand.status == DeviceCommandStatus.pending,
+            or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
+        )
+    )
+    oldest_pending_age_seconds = 0
+    if oldest_pending_created:
+        oldest_pending_age_seconds = max(0, int((now - oldest_pending_created).total_seconds()))
+
+    lease_samples = list(
+        db.scalars(
+            select(DeviceCommand).where(
+                DeviceCommand.tenant_id == tenant_id,
+                DeviceCommand.leased_at.is_not(None),
+                DeviceCommand.created_at.is_not(None),
+            )
+            .order_by(desc(DeviceCommand.leased_at))
+            .limit(500)
+        )
+    )
+    lease_latencies = sorted(
+        max(0.0, (row.leased_at - row.created_at).total_seconds())
+        for row in lease_samples
+        if row.leased_at and row.created_at
+    )
+    avg_lease = 0.0
+    p95_lease = 0.0
+    if lease_latencies:
+        avg_lease = sum(lease_latencies) / len(lease_latencies)
+        p95_index = max(0, int(round((len(lease_latencies) - 1) * 0.95)))
+        p95_lease = lease_latencies[p95_index]
+
+    set_device_command_queue_depth(pending=pending_count, leased=leased_count)
+    set_device_command_oldest_pending_age_seconds(age_seconds=oldest_pending_age_seconds)
+
+    return DeviceCommandQueueTelemetry(
+        pending_count=pending_count,
+        leased_count=leased_count,
+        running_count=leased_count,
+        oldest_pending_age_seconds=oldest_pending_age_seconds,
+        average_lease_latency_seconds=avg_lease,
+        p95_lease_latency_seconds=p95_lease,
     )
 
 
@@ -840,6 +915,7 @@ def enqueue_device_command(
         device_id=device.id,
         type=DeviceCommandType(cmd_type),
         payload=payload_dict,
+        priority=int(payload.priority or 100),
         status=DeviceCommandStatus.pending,
         created_at=utcnow(),
         expires_at=expires_at,
@@ -880,6 +956,7 @@ def enqueue_device_command(
     )
 
     db.commit()
+    _queue_telemetry(db, tenant_id=tenant.id)
 
     return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
 
@@ -995,6 +1072,7 @@ def cancel_device_command(
         )
 
     db.commit()
+    _queue_telemetry(db, tenant_id=tenant.id)
 
     return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
 
@@ -1035,6 +1113,7 @@ def retry_device_command(
         device_id=original.device_id,
         type=original.type,
         payload=dict(original.payload or {}),
+        priority=int(original.priority or 100),
         status=DeviceCommandStatus.pending,
         created_at=utcnow(),
         expires_at=expires_at,
@@ -1059,8 +1138,23 @@ def retry_device_command(
     )
 
     db.commit()
+    _queue_telemetry(db, tenant_id=tenant.id)
 
     return _command_to_record(new_row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/queue/device-commands/telemetry",
+    response_model=DeviceCommandQueueTelemetry,
+)
+def get_device_command_queue_telemetry(
+    tenant_id: uuid.UUID,
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandQueueTelemetry:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "devices:read")
+    return _queue_telemetry(db, tenant_id=tenant.id)
 
 
 # ---------------------------------------------------------------------------
