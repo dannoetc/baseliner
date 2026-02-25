@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260225-002
 
-- Status: `triaged`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-02-25 19:22 UTC`
-- Last updated: `2026-02-25 19:29 UTC`
+- Last updated: `2026-02-25 19:40 UTC`
 - Reported by: `operator + live remediation test`
 - Owner: `codex`
 - Area: `server/agent remediation automation`
@@ -92,20 +92,29 @@ Purpose:
 - Operator trust in remediation timeline and status semantics is reduced.
 
 #### Root Cause
-- Under investigation.
-- Observed defects suggest:
-  - automation-enqueued `run_library_script` payload omitted required script metadata (`script_sha256`, likely `script_version_id`);
-  - uploaded/served script content may be malformed for runtime parsing in agent shell execution path.
+- Confirmed.
+- `run_fix_script` automation path in `server/src/baseliner_server/services/remediation_automation.py`
+  enqueued `run_library_script` commands with `script_id` only, but agent runtime requires
+  `script_sha256` and `script_version_id`.
+- Result: remediation command failed immediately with
+  `"script_sha256 is required for run_library_script"`.
 
 #### Resolution
-- Pending.
-- Operator is actively patching `run_fix_script` automation path.
+- Code changes:
+  - `server/src/baseliner_server/services/remediation_automation.py`
+    - resolve fix script library item for tenant visibility/active checks;
+    - derive content hash/version via `resolved_script_content(...)`;
+    - include `script_sha256` and `script_version_id` in auto-playbook command payload.
+  - `server/tests/test_remediation_automation.py`
+    - add regression test `test_run_fix_script_enqueues_sha256_and_version_id`.
+- References: working tree changes (commit pending).
 
 #### Verification
-- Automated: pending.
+- Automated:
+  - `cd server && pytest -q tests/test_remediation_automation.py tests/test_device_commands.py -k "run_fix_script_enqueues_sha256_and_version_id or enqueue_run_library_script_populates_hash_and_version"` -> `2 passed`
 - Manual:
-  - Reproduced on prod tenant/device with concrete command and playbook IDs above.
-- Result: `pending`
+  - pending live re-test on instance `dbcheck1771548489` (run_fix_script step should enqueue complete payload and execute on agent).
+- Result: `fixed_pending_verify`
 
 #### Follow-ups
 - Add regression coverage for remediation `run_fix_script` payload completeness.

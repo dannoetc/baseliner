@@ -5,7 +5,20 @@ from datetime import datetime, timezone
 from baseliner_server.api.deps import hash_token
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import Device, RemediationPlaybookRun, RemediationPlaybookStep
+from baseliner_server.db.models import (
+    Device,
+    DeviceCommand,
+    DeviceCommandType,
+    RemediationPlaybook,
+    RemediationPlaybookRun,
+    RemediationPlaybookStep,
+    ScriptLibraryItem,
+    ScriptLibraryScope,
+    ScriptLibraryVersion,
+    ScriptVersionStatus,
+)
+from baseliner_server.services.remediation_automation import process_pending_playbook_runs
+from baseliner_server.services.script_library import script_sha256
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
@@ -109,3 +122,88 @@ def test_run_detail_includes_remediation_timeline(client: TestClient, db, monkey
         first = payload["remediation_timeline"][0]
         assert "terminal_reason" in first
         assert "human_action_required" in first
+
+
+def test_run_fix_script_enqueues_sha256_and_version_id(db, monkeypatch):
+    monkeypatch.setattr(settings, "remediation_worker_enabled", False)
+    token = "fix-script-token"
+    device = _create_device(db, token=token)
+
+    script_body = "Write-Output 'fix'"
+    script_hash = script_sha256(script_body)
+    item = ScriptLibraryItem(
+        tenant_id=DEFAULT_TENANT_ID,
+        scope=ScriptLibraryScope.local,
+        name="Fix script",
+        body="Write-Output 'fallback'",
+        sha256=script_sha256("Write-Output 'fallback'"),
+        language="powershell",
+        active=True,
+        created_by_actor_type="admin_key",
+        created_by_actor_id="test",
+    )
+    db.add(item)
+    db.flush()
+    version = ScriptLibraryVersion(
+        script_item_id=item.id,
+        content=script_body,
+        content_sha256=script_hash,
+        status=ScriptVersionStatus.published,
+        created_by="test",
+    )
+    db.add(version)
+    db.flush()
+    item.latest_published_version_id = version.id
+    db.add(item)
+
+    playbook = RemediationPlaybook(
+        tenant_id=DEFAULT_TENANT_ID,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        fix_script_id=item.id,
+        fix_params_json={"force": True},
+        enabled=True,
+        created_by="test",
+    )
+    db.add(playbook)
+    db.flush()
+
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        playbook_id=playbook.id,
+        device_id=device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        trigger_reason="manual_retry",
+        status="running",
+    )
+    db.add(run)
+    db.flush()
+    db.add(
+        RemediationPlaybookStep(
+            playbook_run_id=run.id,
+            step_ordinal=1,
+            step_type="run_fix_script",
+            status="pending",
+        )
+    )
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+
+    cmd = db.scalar(
+        select(DeviceCommand)
+        .where(
+            DeviceCommand.tenant_id == DEFAULT_TENANT_ID,
+            DeviceCommand.device_id == device.id,
+            DeviceCommand.type == DeviceCommandType.run_library_script,
+        )
+        .order_by(DeviceCommand.created_at.desc())
+        .limit(1)
+    )
+    assert cmd is not None
+    assert cmd.payload["script_id"] == str(item.id)
+    assert cmd.payload["script_sha256"] == script_hash
+    assert cmd.payload["script_version_id"] == str(version.id)

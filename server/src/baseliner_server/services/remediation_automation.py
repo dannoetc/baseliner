@@ -24,6 +24,10 @@ from baseliner_server.db.models import (
     Run,
     RunItem,
 )
+from baseliner_server.services.script_library import (
+    resolve_visible_script_library_item,
+    resolved_script_content,
+)
 from baseliner_server.services.webhooks import build_run_event_payload, enqueue_webhook_event
 
 _ACTIVE_PLAYBOOK_STATUSES = {"queued", "running", "paused"}
@@ -451,6 +455,27 @@ def _process_step(
                 )
                 db.add(step)
                 return
+            script_item = resolve_visible_script_library_item(
+                db,
+                tenant_id=playbook_run.tenant_id,
+                item_id=playbook.fix_script_id,
+                include_inactive=False,
+            )
+            if script_item is None:
+                _mark_step_terminal(
+                    step,
+                    status="failed",
+                    error_json={"message": "fix script is not visible or active"},
+                )
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="fix_script_not_configured",
+                    human_action_required=True,
+                    human_action_hint="Fix script is missing/inactive for this tenant. Reconfigure remediation rule.",
+                )
+                db.add(step)
+                return
+            _script_body, script_sha256, script_version_id = resolved_script_content(script_item)
             cmd = _enqueue_command(
                 db,
                 tenant_id=playbook_run.tenant_id,
@@ -458,6 +483,8 @@ def _process_step(
                 cmd_type=DeviceCommandType.run_library_script,
                 payload={
                     "script_id": str(playbook.fix_script_id),
+                    "script_sha256": script_sha256,
+                    "script_version_id": script_version_id or str(script_item.id),
                     "params": dict(playbook.fix_params_json or {}),
                     "source": "auto_playbook",
                     "playbook_run_id": str(playbook_run.id),
