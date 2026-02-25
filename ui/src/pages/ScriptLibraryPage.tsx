@@ -44,6 +44,7 @@ import CodeEditor from '../components/CodeEditor'
 import ScriptLibraryEditorModal from '../components/scriptLibrary/ScriptLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 import QueryStateCard from '../components/states/QueryStateCard'
+import { isCuratedScope, scopeUiLabel } from '../lib/libraryScope'
 
 type ScopeFilter = 'local' | 'global' | 'all'
 
@@ -64,7 +65,7 @@ function copyText(label: string, value?: string | null) {
 }
 
 function scopeBadge(scope: ScriptScope) {
-  return <Badge color={scope === 'global' ? 'violet' : 'blue'}>{scope.toUpperCase()}</Badge>
+  return <Badge color={scope === 'global' ? 'violet' : 'blue'}>{scopeUiLabel(scope)}</Badge>
 }
 
 export default function ScriptLibraryPage() {
@@ -266,6 +267,7 @@ export default function ScriptLibraryPage() {
           <Text fw={600}>{it.name}</Text>
           <Group gap={6} mt={4}>
             {scopeBadge(it.scope)}
+            {isCuratedScope(it.scope, it.support_tier) ? <Badge color="teal">Curated</Badge> : null}
             {it.deprecated ? <Badge color="red">Deprecated</Badge> : null}
             {!it.deprecated ? <Badge variant="light">{it.upstream_has_updates ? 'Updates available' : 'Up-to-date'}</Badge> : null}
           </Group>
@@ -291,8 +293,8 @@ export default function ScriptLibraryPage() {
     <Stack gap="md">
       <LibraryHeader
         title="Script Library"
-        subtitle="Global templates are read-only. Clone to local for customization and publish immutable versions."
-        actions={<Button leftSection={<IconPlus size={16} />} onClick={createHandlers.open}>New local script</Button>}
+        subtitle="Shared templates are read-only and may be Baseliner curated. Clone to tenant for customization, then publish immutable versions."
+        actions={<Button leftSection={<IconPlus size={16} />} onClick={createHandlers.open}>New tenant script</Button>}
       />
 
       <Group>
@@ -303,12 +305,12 @@ export default function ScriptLibraryPage() {
             next.set('scriptsScope', v)
             setParams(next, { replace: true })
           }}
-          data={[{ label: 'Local', value: 'local' }, { label: 'Global', value: 'global' }, { label: 'All', value: 'all' }]}
+          data={[{ label: 'Tenant', value: 'local' }, { label: 'Shared', value: 'global' }, { label: 'All', value: 'all' }]}
         />
         <TextInput leftSection={<IconSearch size={16} />} placeholder="Search by name / tags / id" value={search} onChange={(e) => setSearch(e.currentTarget.value)} style={{ flex: 1 }} />
       </Group>
       <Group>
-        <Checkbox label="Forked from global" checked={forkedOnly} onChange={(e) => setForkedOnly(e.currentTarget.checked)} />
+        <Checkbox label="Forked from shared" checked={forkedOnly} onChange={(e) => setForkedOnly(e.currentTarget.checked)} />
         <Checkbox label="Upstream updates available" checked={upstreamOnly} onChange={(e) => setUpstreamOnly(e.currentTarget.checked)} />
         <Checkbox label="Show deprecated" checked={showDeprecated} onChange={(e) => setShowDeprecated(e.currentTarget.checked)} />
       </Group>
@@ -334,7 +336,7 @@ export default function ScriptLibraryPage() {
                 actions={
                   <Group gap={6}>
                     {selectedItem.scope === 'global' ? (
-                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Local)`); cloneHandlers.open() }}>Clone to Local</Button>
+                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Tenant)`); cloneHandlers.open() }}>Clone to Tenant</Button>
                     ) : (
                       <>
                         <Tooltip label="Edit draft"><ActionIcon onClick={() => startDraftMutation.mutate()}><IconPencil size={16} /></ActionIcon></Tooltip>
@@ -349,6 +351,7 @@ export default function ScriptLibraryPage() {
               <Group>
                 <Badge color={selectedItem.deprecated ? 'red' : 'green'}>{selectedItem.deprecated ? 'Deprecated' : 'Active'}</Badge>
                 {scopeBadge(selectedItem.scope)}
+                {isCuratedScope(selectedItem.scope, selectedItem.support_tier) ? <Badge color="teal">Curated</Badge> : null}
                 {selectedItem.upstream_has_updates ? <Badge color="orange">Updates available</Badge> : <Badge color="green">Up-to-date</Badge>}
               </Group>
 
@@ -411,9 +414,9 @@ export default function ScriptLibraryPage() {
 
       <ScriptLibraryEditorModal opened={createOpened} onClose={createHandlers.close} initialScope="local" onSaved={async () => { await qc.invalidateQueries({ queryKey: ['scriptLibrary'] }) }} />
 
-      <Modal opened={cloneOpened} onClose={cloneHandlers.close} title="Clone Global Script" centered>
+      <Modal opened={cloneOpened} onClose={cloneHandlers.close} title="Clone Shared Script" centered>
         <Stack>
-          <TextInput label="New local name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
+          <TextInput label="New tenant name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
           <TextInput label="Notes" value={cloneNotes} onChange={(e) => setCloneNotes(e.currentTarget.value)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={cloneHandlers.close}>Cancel</Button>
@@ -426,7 +429,18 @@ export default function ScriptLibraryPage() {
         <Stack>
           <Badge color="yellow">Draft: publishing creates immutable evidence version</Badge>
           <TextInput label="Draft message" value={draftMessage} onChange={(e) => setDraftMessage(e.currentTarget.value)} />
-          <CodeEditor value={draftBody} onChange={setDraftBody} minHeight={320} ariaLabel="Draft body" language="powershell" />
+          <CodeEditor
+            value={draftBody}
+            onChange={setDraftBody}
+            minHeight={320}
+            ariaLabel="Draft body"
+            language="powershell"
+            showFullscreenToggle
+            fullscreenTitle={`Draft editor${selectedItem?.name ? `: ${selectedItem.name}` : ''}`}
+            onSaveShortcut={() => {
+              if (!saveDraftMutation.isPending) saveDraftMutation.mutate()
+            }}
+          />
           {draftVersion ? <Text size="sm">Draft id: {draftVersion.id} · SHA: {draftVersion.content_sha256}</Text> : null}
           <Group justify="space-between">
             <Button variant="default" onClick={draftHandlers.close}>Close</Button>

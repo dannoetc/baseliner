@@ -45,6 +45,7 @@ export default function App() {
         <Route path="devices" element={<DevicesPage />} />
         <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
         <Route path="policies" element={<PoliciesPage />} />
+        <Route path="policy-center" element={<Navigate to="/policies" replace />} />
         <Route path="policies/:policyId" element={<PolicyDetailPage />} />
         <Route path="runs" element={<RunsPage />} />
         <Route path="library" element={<LibraryCenterPage />} />

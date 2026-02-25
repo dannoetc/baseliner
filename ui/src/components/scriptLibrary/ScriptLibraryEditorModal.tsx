@@ -3,6 +3,7 @@ import { Button, Group, Modal, Select, Stack, Switch, Text, TextInput } from '@m
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, ScriptScope, ScriptLanguage } from '../../lib/api'
 import CodeEditor from '../CodeEditor'
+import { scopeUiDescription } from '../../lib/libraryScope'
 
 type Props = {
   opened: boolean
@@ -14,8 +15,8 @@ type Props = {
 const LANGUAGE_OPTIONS: { value: ScriptLanguage; label: string }[] = [{ value: 'powershell', label: 'PowerShell' }]
 
 const SCOPE_OPTIONS: { value: ScriptScope; label: string }[] = [
-  { value: 'local', label: 'Local' },
-  { value: 'global', label: 'Global' },
+  { value: 'local', label: 'Tenant' },
+  { value: 'global', label: 'Shared' },
 ]
 
 export default function ScriptLibraryEditorModal({
@@ -63,7 +64,7 @@ export default function ScriptLibraryEditorModal({
   })
 
   return (
-    <Modal opened={opened} onClose={onClose} title="New script" size="lg" centered>
+    <Modal opened={opened} onClose={onClose} title="New script" size="xl" centered>
       <Stack gap="md">
         <TextInput label="Name" value={name} onChange={(e) => setName(e.currentTarget.value)} required />
         <TextInput label="Description" value={description} onChange={(e) => setDescription(e.currentTarget.value)} />
@@ -76,17 +77,26 @@ export default function ScriptLibraryEditorModal({
             allowDeselect={false}
           />
           <Select
-            label="Scope"
+            label="Visibility"
             data={SCOPE_OPTIONS}
             value={scope}
             onChange={(v) => setScope((v as ScriptScope) || 'local')}
             allowDeselect={false}
+            description={scopeUiDescription(scope)}
           />
         </Group>
         <TextInput label="Version message" value={message} onChange={(e) => setMessage(e.currentTarget.value)} />
         <Stack gap={6}>
           <Text size="sm" fw={500}>Body</Text>
-          <CodeEditor value={body} onChange={setBody} minHeight={280} ariaLabel="Script body" language="powershell" />
+          <CodeEditor
+            value={body}
+            onChange={setBody}
+            minHeight={320}
+            ariaLabel="Script body"
+            language="powershell"
+            showFullscreenToggle
+            fullscreenTitle={`Script body${name.trim() ? `: ${name.trim()}` : ''}`}
+          />
         </Stack>
         <Switch label="Active" checked={active} onChange={(e) => setActive(e.currentTarget.checked)} />
         <Group justify="flex-end">

@@ -25,6 +25,7 @@ import { api, SoftwareLibraryListItem, SoftwareLibraryVersionSummary } from '../
 import SoftwareLibraryEditorModal from '../components/softwareLibrary/SoftwareLibraryEditorModal'
 import { LibraryDetailHeader, LibraryHeader } from '../components/library'
 import QueryStateCard from '../components/states/QueryStateCard'
+import { isCuratedScope, scopeUiLabel } from '../lib/libraryScope'
 
 type ScopeFilter = 'local' | 'global' | 'all'
 
@@ -119,7 +120,8 @@ export default function SoftwareLibraryPage() {
       <Table.Td>
         <Text fw={600}>{it.name}</Text>
         <Group gap={6} mt={4}>
-          <Badge color={it.scope === 'global' ? 'violet' : 'blue'}>{(it.scope || 'local').toUpperCase()}</Badge>
+          <Badge color={it.scope === 'global' ? 'violet' : 'blue'}>{scopeUiLabel(it.scope)}</Badge>
+          {isCuratedScope(it.scope, it.support_tier) ? <Badge color="teal">Curated</Badge> : null}
           {it.deprecated ? <Badge color="red">Deprecated</Badge> : null}
           {!it.deprecated ? <Badge variant="light">{it.upstream_has_updates ? 'Updates available' : 'Up-to-date'}</Badge> : null}
         </Group>
@@ -135,12 +137,12 @@ export default function SoftwareLibraryPage() {
     <Stack gap="md">
       <LibraryHeader
         title="Software Library"
-        subtitle="Global items are curated and read-only. Clone to local before editing, then publish immutable versions."
+        subtitle="Shared items are read-only and may be Baseliner curated. Clone to tenant before editing, then publish immutable versions."
         actions={<Button onClick={() => { setEditorItem(null); setEditorOpen(true) }}>Add item</Button>}
       />
 
       <Group>
-        <SegmentedControl value={scope} onChange={(v) => setScope(v as ScopeFilter)} data={[{ label: 'Local', value: 'local' }, { label: 'Global', value: 'global' }, { label: 'All', value: 'all' }]} />
+        <SegmentedControl value={scope} onChange={(v) => setScope(v as ScopeFilter)} data={[{ label: 'Tenant', value: 'local' }, { label: 'Shared', value: 'global' }, { label: 'All', value: 'all' }]} />
         <TextInput placeholder="Search by name/id/package" value={search} onChange={(e) => setSearch(e.currentTarget.value)} style={{ flex: 1 }} />
       </Group>
 
@@ -165,7 +167,7 @@ export default function SoftwareLibraryPage() {
                 selectedItem ? (
                   <Group gap="xs">
                     {selectedItem.scope === 'global' ? (
-                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Local)`); setCloneOpen(true) }}>Clone to Local</Button>
+                      <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Tenant)`); setCloneOpen(true) }}>Clone to Tenant</Button>
                     ) : (
                       <>
                         <Tooltip label="Edit draft">
@@ -196,7 +198,8 @@ export default function SoftwareLibraryPage() {
               <Stack gap="xs">
                 <Group gap={6}>
                   <Badge color={detailQuery.data.item.deprecated ? 'red' : 'green'}>{detailQuery.data.item.deprecated ? 'Deprecated' : 'Active'}</Badge>
-                  <Badge color={detailQuery.data.item.scope === 'global' ? 'violet' : 'blue'}>{(detailQuery.data.item.scope || 'local').toUpperCase()}</Badge>
+                  <Badge color={detailQuery.data.item.scope === 'global' ? 'violet' : 'blue'}>{scopeUiLabel(detailQuery.data.item.scope)}</Badge>
+                  {isCuratedScope(detailQuery.data.item.scope, detailQuery.data.item.support_tier) ? <Badge color="teal">Curated</Badge> : null}
                   {detailQuery.data.item.upstream_has_updates ? <Badge color="orange">Updates available</Badge> : <Badge color="green">Up-to-date</Badge>}
                 </Group>
 
@@ -223,6 +226,7 @@ export default function SoftwareLibraryPage() {
                 <Stack gap={2}>
                   <Text size="xs" fw={600} c="dimmed">Details</Text>
                   <Text size="sm">Support tier: {detailQuery.data.item.support_tier || 'local'}</Text>
+                  <Text size="sm">Visibility: {scopeUiLabel(detailQuery.data.item.scope)}</Text>
                   <Text size="sm">Source type: {detailQuery.data.item.source_type || '—'}</Text>
                   <Text size="sm">Winget package: {detailQuery.data.item.winget_id || '—'} · version: {detailQuery.data.item.winget_version || 'latest'}</Text>
                 </Stack>
@@ -273,9 +277,9 @@ export default function SoftwareLibraryPage() {
         }}
       />
 
-      <Modal opened={cloneOpen} onClose={() => setCloneOpen(false)} title="Clone to Local" centered>
+      <Modal opened={cloneOpen} onClose={() => setCloneOpen(false)} title="Clone to Tenant" centered>
         <Stack>
-          <TextInput label="New local name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
+          <TextInput label="New tenant name" value={cloneName} onChange={(e) => setCloneName(e.currentTarget.value)} />
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setCloneOpen(false)}>Cancel</Button>
             <Button onClick={() => cloneMutation.mutate()} loading={cloneMutation.isPending}>Clone</Button>

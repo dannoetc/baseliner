@@ -4,6 +4,7 @@ import { Button, Group, Modal, SegmentedControl, Stack, Switch, Text, TextInput,
 import { api, SoftwareLibraryItemDetail, SoftwareLibraryScope } from '../../lib/api'
 import CodeEditor from '../CodeEditor'
 import ScriptLibrarySelect from '../scriptLibrary/ScriptLibrarySelect'
+import { scopeUiDescription, scopeUiLabel } from '../../lib/libraryScope'
 
 function formatError(err: unknown): string {
   if (!err) return 'Unknown error'
@@ -190,6 +191,9 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
       styles={{ body: { overflow: 'visible' } }}
     >
       <Stack gap="sm">
+        <Text size="xs" c="dimmed">
+          Visibility: <b>{scopeUiLabel(scope)}</b>. {scopeUiDescription(scope)}
+        </Text>
         <TextInput
           label="Name"
           value={form.name}
@@ -250,6 +254,8 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               placeholder="Detect script"
               ariaLabel="Detect script"
               language="powershell"
+              showFullscreenToggle
+              fullscreenTitle="Detect script"
             />
             {detectMissing ? (
               <Text size="xs" c="red">
@@ -266,6 +272,8 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               placeholder="Install script"
               ariaLabel="Install script"
               language="powershell"
+              showFullscreenToggle
+              fullscreenTitle="Install script"
             />
             {installMissing ? (
               <Text size="xs" c="red">
@@ -282,6 +290,8 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
               placeholder="Uninstall script (optional)"
               ariaLabel="Uninstall script"
               language="powershell"
+              showFullscreenToggle
+              fullscreenTitle="Uninstall script"
             />
           </>
         ) : (
@@ -315,13 +325,13 @@ export default function SoftwareLibraryEditorModal({ opened, scope, tenantId, in
                 label="Pre-install script (optional)"
                 value={form.pre_install_script_id || null}
                 onChange={(v) => setForm((s) => ({ ...s, pre_install_script_id: v || '' }))}
-                description="Optional script run before install/upgrade."
+                description="Optional script from Script Library, run before install/upgrade."
               />
               <ScriptLibrarySelect
                 label="Post-install script (optional)"
                 value={form.post_install_script_id || null}
                 onChange={(v) => setForm((s) => ({ ...s, post_install_script_id: v || '' }))}
-                description="Optional script run after install/upgrade."
+                description="Optional script from Script Library, run after install/upgrade."
               />
             </Group>
           </>

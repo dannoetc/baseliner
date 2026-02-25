@@ -31,6 +31,7 @@ import {
   SoftwareLibraryListItem
 } from '../../lib/api'
 import { loadSession } from '../../lib/auth'
+import { isCuratedScope, scopeUiLabel } from '../../lib/libraryScope'
 import { displayResourceType } from '../../lib/resourceDisplay'
 import PreviewModal from './PreviewModal'
 
@@ -47,6 +48,7 @@ type Props = {
   opened: boolean
   onClose: () => void
   onAddSoftware: (resource: { id: string; ensure: 'present' | 'absent' }) => void
+  onAddSoftwareBatch?: (resources: Array<{ id: string; ensure: 'present' | 'absent' }>) => void
   onAddScript: (payload: { scriptItem: ScriptLibraryListItem; applyMode: ScriptApplyMode }) => void
   onAddTemplate?: (
     resourceType:
@@ -56,7 +58,7 @@ type Props = {
       | 'windows.firewall.profile'
       | 'windows.user_rights_assignment'
   ) => void
-  selectedResource?: { type: string; resource_id: string } | null
+  selectedResource?: { type: string; resource_id: string; display_name?: string } | null
 }
 
 function shortSha(val?: string | null): string {
@@ -69,6 +71,10 @@ function displayKind(item: LibraryListItem): string {
   if (item.source_type === 'powershell') return displayResourceType('script.powershell')
   if (item.source_type === 'winget') return displayResourceType('winget.package')
   return displayResourceType(item.source_type || 'resource')
+}
+
+function sourceLabel(source: LibraryListItem['source']): string {
+  return source === 'global' ? 'Shared' : 'Tenant'
 }
 
 function displaySha(item: LibraryListItem, detail?: SoftwareLibraryItemDetail): string {
@@ -303,7 +309,10 @@ function SoftwareListPane({
                           </Group>
                         </Table.Td>
                         <Table.Td>
-                          <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
+                          <Group gap={4}>
+                            <Badge color={item.source === 'tenant' ? 'blue' : 'violet'}>{sourceLabel(item.source)}</Badge>
+                            {isCuratedScope(item.source === 'global' ? 'global' : 'local', item.support_tier) ? <Badge color="teal">Curated</Badge> : null}
+                          </Group>
                         </Table.Td>
                         <Table.Td>{item.winget_version || '—'}</Table.Td>
                       </Table.Tr>
@@ -448,7 +457,10 @@ function ScriptListPane({
                         </Group>
                       </Table.Td>
                       <Table.Td>
-                        <Badge color={item.scope === 'tenant' ? 'blue' : 'gray'}>{item.scope}</Badge>
+                        <Group gap={4}>
+                          <Badge color={item.scope === 'global' ? 'violet' : 'blue'}>{scopeUiLabel(item.scope)}</Badge>
+                          {isCuratedScope(item.scope, item.support_tier) ? <Badge color="teal">Curated</Badge> : null}
+                        </Group>
                       </Table.Td>
                       <Table.Td>{item.updated_at?.slice(0, 10) || '—'}</Table.Td>
                     </Table.Tr>
@@ -522,7 +534,8 @@ function SoftwareDetailPane({
               <Group gap="xs">
                 <Title order={4}>{item.name}</Title>
                 <Badge variant="light">{kindLabel}</Badge>
-                <Badge color={item.source === 'tenant' ? 'blue' : 'gray'}>{item.source}</Badge>
+                <Badge color={item.source === 'tenant' ? 'blue' : 'violet'}>{sourceLabel(item.source)}</Badge>
+                {isCuratedScope(item.source === 'global' ? 'global' : 'local', item.support_tier) ? <Badge color="teal">Curated</Badge> : null}
               </Group>
               <Stack gap={2}>
                 <Group gap={6}>
@@ -727,7 +740,8 @@ function ScriptDetailPane({
               <Group gap="xs">
                 <Title order={4}>{item.name}</Title>
                 <Badge variant="light">{displayResourceType(`script.${item.language || 'script'}`)}</Badge>
-                <Badge color={item.scope === 'tenant' ? 'blue' : 'gray'}>{item.scope}</Badge>
+                <Badge color={item.scope === 'global' ? 'violet' : 'blue'}>{scopeUiLabel(item.scope)}</Badge>
+                {isCuratedScope(item.scope, item.support_tier) ? <Badge color="teal">Curated</Badge> : null}
               </Group>
               <ScriptDetailMeta item={item} />
             </Stack>

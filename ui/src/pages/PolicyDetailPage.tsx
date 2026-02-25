@@ -72,6 +72,11 @@ function lineColumnFromPosition(source: string, position: number): { line?: numb
   return { line, column: col }
 }
 
+function shortId(value?: string | null): string {
+  if (!value) return ''
+  return value.length > 10 ? `${value.slice(0, 10)}…` : value
+}
+
 function normalizeResources(raw: any[]): any[] {
   const out: any[] = []
   const used = new Set<string>()
@@ -1061,6 +1066,19 @@ export default function PolicyDetailPage() {
     setLibraryPickerOpen(false)
   }
 
+  const handleAddLibraryResourcesBatch = (payloads: Array<{ id: string; ensure: 'present' | 'absent' }>) => {
+    if (!payloads.length) return
+    const additions: SoftwareLibraryResource[] = payloads.map((payload) => ({
+      type: 'software.library_item',
+      id: payload.id,
+      ensure: payload.ensure || 'present',
+      resource_id: nextResourceId('swlib'),
+    }))
+    syncDocument({ ...documentValue, resources: [...resources, ...additions] })
+    setSelectedResourceId(additions[0]?.resource_id || null)
+    setLibraryPickerOpen(false)
+  }
+
   const handleAddScriptResource = (payload: { scriptItem: ScriptLibraryListItem; applyMode: ScriptApplyMode }) => {
     const scriptRef = {
       id: payload.scriptItem.id,
@@ -1173,9 +1191,6 @@ export default function PolicyDetailPage() {
   // FIX: avoid hooks-after-early-return. Compute selectedResource without useMemo.
   const selectedResource =
     resources.find((resource) => resource.resource_id === selectedResourceId) || null
-
-  if (!isNew && q.isLoading) return <Text>Loading…</Text>
-  if (!isNew && q.isError) return <Text>{JSON.stringify(q.error)}</Text>
 
   const handleScriptRefChange = (
     resource: ScriptResource,
@@ -1399,20 +1414,53 @@ export default function PolicyDetailPage() {
 
   const renderSoftwareLibraryItem = (resource: SoftwareLibraryResource) => {
     const targetId = resource.resource_id || resource.id
+    const selectedLibraryItem = libraryById.get(resource.id)
+    const libraryChoices = combinedLibrary
+      .map((item) => ({
+        value: item.id,
+        label: `${item.name}${item.source ? ` (${item.source})` : ''}`,
+      }))
+      .sort((a, b) => a.label.localeCompare(b.label))
 
     return (
       <Stack gap="sm">
-        <TextInput
-          label="Resource ID"
-          value={resource.resource_id || ''}
-          placeholder="Auto-generated if left blank"
-          onChange={(e) => updateResource(targetId, { resource_id: e.currentTarget.value })}
-        />
-        <TextInput
-          label="Library item ID"
+        <Select
+          label="Library item"
+          searchable
+          placeholder="Select library item"
+          data={libraryChoices}
           value={resource.id}
-          onChange={(e) => updateResource(targetId, { id: e.currentTarget.value })}
+          onChange={(value) => {
+            if (!value) return
+            updateResource(targetId, { id: value })
+          }}
         />
+        <Group gap={6} wrap="nowrap">
+          <Tooltip label={resource.id} withArrow>
+            <Text
+              size="xs"
+              c="dimmed"
+              style={{ fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace' }}
+            >
+              Reference ID: {shortId(resource.id)}
+            </Text>
+          </Tooltip>
+          <Tooltip label="Copy reference ID" withArrow>
+            <ActionIcon
+              variant="subtle"
+              size="xs"
+              onClick={() => navigator.clipboard?.writeText(resource.id)}
+              aria-label="Copy reference ID"
+            >
+              <IconCopy size={12} />
+            </ActionIcon>
+          </Tooltip>
+        </Group>
+        {selectedLibraryItem?.winget_id ? (
+          <Text size="sm" c="dimmed">
+            Package: {selectedLibraryItem.winget_id}
+          </Text>
+        ) : null}
         <SegmentedControl
           data={[
             { value: 'present', label: 'Present' },
@@ -1428,6 +1476,12 @@ export default function PolicyDetailPage() {
           value={resource.version || ''}
           placeholder="Optional: override version for this policy"
           onChange={(e) => updateResource(targetId, { version: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Resource key (advanced)"
+          value={resource.resource_id || ''}
+          placeholder="Auto-generated if left blank"
+          onChange={(e) => updateResource(targetId, { resource_id: e.currentTarget.value })}
         />
       </Stack>
     )
@@ -1864,6 +1918,9 @@ export default function PolicyDetailPage() {
       setStatusMessage(String(error?.message || error))
     },
   })
+
+  if (!isNew && q.isLoading) return <Text>Loading…</Text>
+  if (!isNew && q.isError) return <Text>{JSON.stringify(q.error)}</Text>
 
   const jsonErrorDetails = (() => {
     const parsed = parseJsonErrorDetails(jsonError)
@@ -2880,10 +2937,20 @@ export default function PolicyDetailPage() {
         onClose={() => setLibraryPickerOpen(false)}
         onAddTemplate={addResource}
         onAddSoftware={handleAddLibraryResource}
+        onAddSoftwareBatch={handleAddLibraryResourcesBatch}
         onAddScript={handleAddScriptResource}
         selectedResource={
           selectedResource && (selectedResource.resource_id || selectedResourceId)
-            ? { type: selectedResource.type, resource_id: selectedResource.resource_id || selectedResourceId! }
+            ? {
+                type: selectedResource.type,
+                resource_id: selectedResource.resource_id || selectedResourceId!,
+                display_name:
+                  (selectedResource as any).name ||
+                  (selectedResource as any).package_id ||
+                  (selectedResource as any).service_name ||
+                  (selectedResource as any).id ||
+                  (selectedResource.resource_id || selectedResourceId!),
+              }
             : null
         }
       />

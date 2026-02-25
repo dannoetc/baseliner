@@ -3,6 +3,7 @@ import { Select } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { api, ScriptLibraryListItem } from '../../lib/api'
 import { usePinnedIds } from '../../lib/pins'
+import { isCuratedScope, scopeUiLabel } from '../../lib/libraryScope'
 
 type Props = {
   label: string
@@ -13,7 +14,7 @@ type Props = {
   allowClear?: boolean
   onlyActive?: boolean
   language?: string
-  scope?: 'tenant' | 'global' | 'all'
+  scope?: 'local' | 'tenant' | 'global' | 'all'
 }
 
 export default function ScriptLibrarySelect({
@@ -37,10 +38,11 @@ export default function ScriptLibrarySelect({
   const items = (listQuery.data?.items ?? []) as ScriptLibraryListItem[]
 
   const options = useMemo(() => {
+    const normalizedScope = scope === 'tenant' ? 'local' : scope
     let filtered = items
     if (onlyActive) filtered = filtered.filter((it: ScriptLibraryListItem) => it.active)
     if (language) filtered = filtered.filter((it: ScriptLibraryListItem) => it.language === language)
-    if (scope !== 'all') filtered = filtered.filter((it: ScriptLibraryListItem) => it.scope === scope)
+    if (normalizedScope !== 'all') filtered = filtered.filter((it: ScriptLibraryListItem) => it.scope === normalizedScope)
 
     const sorted = [...filtered].sort((a: ScriptLibraryListItem, b: ScriptLibraryListItem) => {
       const ap = pinnedSet.has(a.id) ? 0 : 1
@@ -51,7 +53,7 @@ export default function ScriptLibrarySelect({
 
     return sorted.map((it) => ({
       value: it.id,
-      label: it.name
+      label: `${it.name} · ${scopeUiLabel(it.scope)}${isCuratedScope(it.scope, it.support_tier) ? ' · Curated' : ''}`
     }))
   }, [items, pinnedSet, onlyActive, language, scope])
 

@@ -4,7 +4,7 @@ import {
   Button,
   Card,
   Group,
-  Menu,
+  ScrollArea,
   SegmentedControl,
   SimpleGrid,
   Stack,
@@ -12,7 +12,7 @@ import {
   Text,
   Timeline,
 } from '@mantine/core'
-import { IconDotsVertical, IconExternalLink, IconRefresh } from '@tabler/icons-react'
+import { IconRefresh } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -203,73 +203,55 @@ export default function DashboardPage() {
                 ]}
               />
             </Group>
+            <Text size="xs" c="dimmed">
+              Tip: open full details from the customer link.
+            </Text>
 
-            <CompactTable>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Instance</Table.Th>
-                  <Table.Th>Health</Table.Th>
-                  <Table.Th>Heartbeat</Table.Th>
-                  <Table.Th>Channel</Table.Th>
-                  <Table.Th>Revision</Table.Th>
-                  <Table.Th>Sync</Table.Th>
-                  <Table.Th>Actions</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {filteredInstances.map((instance) => (
-                  <Table.Tr key={instance.id}>
-                    <Table.Td>
-                      <Stack gap={0}>
-                        <Anchor component={Link} to={`/instances/${instance.id}`} size="sm" fw={600}>
-                          {instance.slug}
+            <ScrollArea.Autosize mah={460}>
+              <CompactTable>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Customer</Table.Th>
+                    <Table.Th>Env / Region</Table.Th>
+                    <Table.Th>Health</Table.Th>
+                    <Table.Th>Channel</Table.Th>
+                    <Table.Th>Sync</Table.Th>
+                    <Table.Th>Last heartbeat</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {filteredInstances.map((instance) => (
+                    <Table.Tr key={instance.id}>
+                      <Table.Td>
+                        <Anchor component={Link} to={`/instances/${instance.id}`} size="sm" fw={700}>
+                          {instance.customer}
                         </Anchor>
                         <Text size="xs" c="dimmed">
-                          {instance.customer}
+                          {instance.slug}
                         </Text>
-                      </Stack>
-                    </Table.Td>
-                    <Table.Td>
-                      <HealthBadge status={instance.health} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{timeAgo(instance.lastHeartbeat)}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <ChannelBadge channel={instance.channel} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{instance.lastRevision}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <SyncBadge status={instance.syncStatus} />
-                    </Table.Td>
-                    <Table.Td>
-                      <Menu position="bottom-end" withArrow>
-                        <Menu.Target>
-                          <Button variant="subtle" size="xs">
-                            <IconDotsVertical size={16} />
-                          </Button>
-                        </Menu.Target>
-                        <Menu.Dropdown>
-                          <Menu.Item
-                            leftSection={<IconExternalLink size={16} />}
-                            component="a"
-                            href={instance.tenantUrl}
-                            target="_blank"
-                          >
-                            Open tenant UI
-                          </Menu.Item>
-                          <Menu.Item leftSection={<IconRefresh size={16} />}>
-                            Trigger sync
-                          </Menu.Item>
-                        </Menu.Dropdown>
-                      </Menu>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </CompactTable>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">
+                          {instance.environment} • {instance.region}
+                        </Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <HealthBadge status={instance.health} />
+                      </Table.Td>
+                      <Table.Td>
+                        <ChannelBadge channel={instance.channel} />
+                      </Table.Td>
+                      <Table.Td>
+                        <SyncBadge status={instance.syncStatus} />
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{timeAgo(instance.lastHeartbeat)}</Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                </Table.Tbody>
+              </CompactTable>
+            </ScrollArea.Autosize>
           </Stack>
         </Card>
 

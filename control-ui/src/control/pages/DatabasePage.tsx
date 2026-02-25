@@ -1,24 +1,27 @@
 import {
   Anchor,
   Badge,
+  Box,
   Button,
   Card,
-  Drawer,
   Grid,
   Group,
-  SegmentedControl,
+  ScrollArea,
+  Select,
+  SimpleGrid,
   Stack,
   Table,
   Text,
   TextInput,
 } from '@mantine/core'
+import { useMediaQuery } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
-import { ErrorState, LoadingState } from '../components/States'
+import { EmptyState, ErrorState, LoadingState } from '../components/States'
 import { controlApi, type InstanceDatabaseStats } from '../lib/api'
 
 type StatusFilter = 'all' | 'healthy' | 'degraded' | 'offline' | 'unknown'
@@ -65,11 +68,12 @@ function compareRows(
 }
 
 export default function DatabasePage() {
+  const isLargeLayout = useMediaQuery('(min-width: 1200px)')
   const [filter, setFilter] = useState<StatusFilter>('all')
   const [search, setSearch] = useState('')
   const [sortField, setSortField] = useState<SortField>('size')
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
-  const [selected, setSelected] = useState<InstanceDatabaseStats | null>(null)
+  const [selectedInstanceId, setSelectedInstanceId] = useState<string | null>(null)
 
   const overviewQuery = useQuery({
     queryKey: ['control', 'database', 'overview'],
@@ -90,15 +94,43 @@ export default function DatabasePage() {
         q.length === 0
           ? true
           : row.slug.toLowerCase().includes(q) ||
-              row.databaseName.toLowerCase().includes(q) ||
-              row.databaseHost.toLowerCase().includes(q)
+            row.databaseName.toLowerCase().includes(q) ||
+            row.databaseHost.toLowerCase().includes(q)
       )
       .sort((left, right) => compareRows(left, right, sortField, sortDirection))
   }, [filter, rows, search, sortDirection, sortField])
 
+  useEffect(() => {
+    if (filteredRows.length === 0) {
+      setSelectedInstanceId(null)
+      return
+    }
+    if (!selectedInstanceId || !filteredRows.some((row) => row.instanceId === selectedInstanceId)) {
+      setSelectedInstanceId(filteredRows[0].instanceId)
+    }
+  }, [filteredRows, selectedInstanceId])
+
+  const selected = useMemo(
+    () => rows.find((row) => row.instanceId === selectedInstanceId) ?? null,
+    [rows, selectedInstanceId]
+  )
+
+  const paneMinHeight = isLargeLayout ? 620 : 460
+
+  const selectByOffset = (offset: number) => {
+    if (filteredRows.length === 0) return
+    const current = selectedInstanceId
+      ? filteredRows.findIndex((row) => row.instanceId === selectedInstanceId)
+      : 0
+    const safeCurrent = current < 0 ? 0 : current
+    const next = Math.min(filteredRows.length - 1, Math.max(0, safeCurrent + offset))
+    setSelectedInstanceId(filteredRows[next].instanceId)
+  }
+
   if (overviewQuery.isLoading || instancesQuery.isLoading) {
     return <LoadingState message="Loading tenant database status..." />
   }
+
   if (overviewQuery.isError || instancesQuery.isError || !overviewQuery.data || !instancesQuery.data) {
     return <ErrorState message="Unable to load database status." />
   }
@@ -136,259 +168,320 @@ export default function DatabasePage() {
           { label: 'Degraded', value: overview.degradedDatabases },
           { label: 'Offline', value: overview.offlineDatabases },
           { label: 'Unknown', value: overview.unknownDatabases },
-          { label: 'Size (GiB)', value: Number((overview.totalSizeBytes / (1024 ** 3)).toFixed(2)) },
+          { label: 'Size (GiB)', value: Number((overview.totalSizeBytes / 1024 ** 3).toFixed(2)) },
         ]}
       />
 
       <Card padding="md">
-        <Stack gap="sm">
-          <Group justify="space-between" align="flex-end" wrap="wrap">
-            <SegmentedControl
-              size="xs"
-              value={filter}
-              onChange={(value) => setFilter(value as StatusFilter)}
-              data={[
-                { label: 'All', value: 'all' },
-                { label: 'Healthy', value: 'healthy' },
-                { label: 'Degraded', value: 'degraded' },
-                { label: 'Offline', value: 'offline' },
-                { label: 'Unknown', value: 'unknown' },
-              ]}
-            />
+        <Grid gutter="md" align="end">
+          <Grid.Col span={{ base: 12, md: 6, lg: 4 }}>
             <TextInput
+              label="Search"
               value={search}
               onChange={(event) => setSearch(event.currentTarget.value)}
-              placeholder="Search slug, database, host"
-              w={360}
+              placeholder="Slug, database, host"
             />
-          </Group>
-
-          <Group gap={8}>
-            <SegmentedControl
-              size="xs"
+          </Grid.Col>
+          <Grid.Col span={{ base: 12, md: 6, lg: 2 }}>
+            <Select
+              label="Status"
+              value={filter}
+              onChange={(value) => setFilter((value as StatusFilter | null) ?? 'all')}
+              data={[
+                { value: 'all', label: 'All' },
+                { value: 'healthy', label: 'Healthy' },
+                { value: 'degraded', label: 'Degraded' },
+                { value: 'offline', label: 'Offline' },
+                { value: 'unknown', label: 'Unknown' },
+              ]}
+            />
+          </Grid.Col>
+          <Grid.Col span={{ base: 12, md: 6, lg: 2 }}>
+            <Select
+              label="Sort by"
               value={sortField}
-              onChange={(value) => setSortField(value as SortField)}
+              onChange={(value) => setSortField((value as SortField | null) ?? 'size')}
               data={[
-                { label: 'Size', value: 'size' },
-                { label: 'Connections', value: 'connections' },
-                { label: 'Cache', value: 'cache' },
-                { label: 'Status', value: 'status' },
-                { label: 'Slug', value: 'slug' },
+                { value: 'size', label: 'Size' },
+                { value: 'connections', label: 'Connections' },
+                { value: 'cache', label: 'Cache hit' },
+                { value: 'status', label: 'Status' },
+                { value: 'slug', label: 'Slug' },
               ]}
             />
-            <SegmentedControl
-              size="xs"
+          </Grid.Col>
+          <Grid.Col span={{ base: 12, md: 6, lg: 2 }}>
+            <Select
+              label="Direction"
               value={sortDirection}
-              onChange={(value) => setSortDirection(value as SortDirection)}
+              onChange={(value) => setSortDirection((value as SortDirection | null) ?? 'desc')}
               data={[
-                { label: 'Desc', value: 'desc' },
-                { label: 'Asc', value: 'asc' },
+                { value: 'desc', label: 'Desc' },
+                { value: 'asc', label: 'Asc' },
               ]}
             />
-          </Group>
-
-          <CompactTable>
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th>Tenant</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Database</Table.Th>
-                <Table.Th>Size</Table.Th>
-                <Table.Th>Connections</Table.Th>
-                <Table.Th>Cache Hit</Table.Th>
-                <Table.Th>Txn Commit</Table.Th>
-                <Table.Th>Txn Rollback</Table.Th>
-                <Table.Th>Error</Table.Th>
-                <Table.Th>Details</Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {filteredRows.map((row) => (
-                <Table.Tr key={row.instanceId}>
-                  <Table.Td>
-                    <Stack gap={0}>
-                      <Anchor component={Link} to={`/instances/${row.instanceId}`} size="sm" fw={600}>
-                        {row.slug}
-                      </Anchor>
-                      <Text size="xs" c="dimmed">
-                        {row.instanceId}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge color={statusColor(row.status)} variant="light">
-                      {row.status}
-                    </Badge>
-                  </Table.Td>
-                  <Table.Td>
-                    <Stack gap={0}>
-                      <Text size="sm">{row.databaseName}</Text>
-                      <Text size="xs" c="dimmed">
-                        {row.databaseHost}
-                        {row.databasePort ? `:${row.databasePort}` : ''}
-                      </Text>
-                    </Stack>
-                  </Table.Td>
-                  <Table.Td>{formatBytes(row.sizeBytes)}</Table.Td>
-                  <Table.Td>{row.numBackends ?? '-'}</Table.Td>
-                  <Table.Td>
-                    {row.cacheHitRatio == null ? '-' : `${(row.cacheHitRatio * 100).toFixed(1)}%`}
-                  </Table.Td>
-                  <Table.Td>{row.xactCommit ?? '-'}</Table.Td>
-                  <Table.Td>{row.xactRollback ?? '-'}</Table.Td>
-                  <Table.Td>
-                    <Text size="xs" c={row.lastError ? 'red' : 'dimmed'}>
-                      {row.lastError || '-'}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Button size="xs" variant="light" onClick={() => setSelected(row)}>
-                      Inspect
-                    </Button>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </CompactTable>
-        </Stack>
+          </Grid.Col>
+          <Grid.Col span={{ base: 12, md: 6, lg: 2 }}>
+            <Button
+              variant="light"
+              fullWidth
+              onClick={() => {
+                setFilter('all')
+                setSearch('')
+                setSortField('size')
+                setSortDirection('desc')
+              }}
+            >
+              Reset
+            </Button>
+          </Grid.Col>
+        </Grid>
       </Card>
 
-      <Drawer
-        opened={selected !== null}
-        onClose={() => setSelected(null)}
-        title={selected ? `Database detail: ${selected.slug}` : 'Database detail'}
-        position="right"
-        size="lg"
-      >
-        {selected ? (
-          <Stack gap="md">
-            <Group justify="space-between">
-              <Stack gap={0}>
-                <Text fw={700} size="lg">
-                  {selected.databaseName}
-                </Text>
-                <Text size="sm" c="dimmed">
-                  {selected.databaseHost}
-                  {selected.databasePort ? `:${selected.databasePort}` : ''}
-                </Text>
-              </Stack>
-              <Badge color={statusColor(selected.status)} variant="light">
-                {selected.status}
-              </Badge>
-            </Group>
-
-            <Group gap={8}>
-              <Button component={Link} to={`/instances/${selected.instanceId}`} size="xs" variant="light">
-                Open Instance
-              </Button>
-              <Button
-                size="xs"
-                variant="light"
-                onClick={() => {
-                  void overviewQuery.refetch()
-                  void instancesQuery.refetch()
-                }}
-              >
-                Refresh Stats
-              </Button>
-            </Group>
-
-            <Grid>
-              <Grid.Col span={6}>
-                <Card withBorder padding="sm">
+      {filteredRows.length === 0 ? (
+        <Card padding="md">
+          <EmptyState
+            title="No databases found"
+            message={
+              filter !== 'all' || search.trim().length > 0
+                ? 'No databases matched your filters.'
+                : 'No tenant databases have been discovered yet.'
+            }
+            isFiltered={filter !== 'all' || search.trim().length > 0}
+          />
+        </Card>
+      ) : (
+        <Card padding="md">
+          <Grid gutter="md" align="stretch">
+            <Grid.Col span={{ base: 12, lg: 7 }} style={{ display: 'flex' }}>
+              <Card withBorder padding="sm" radius="md" style={{ flex: 1, minHeight: paneMinHeight }}>
+                <Stack gap="xs" h="100%">
                   <Text size="xs" c="dimmed">
-                    Size
+                    Tip: use Up/Down + Enter to inspect rows.
                   </Text>
-                  <Text fw={600}>{formatBytes(selected.sizeBytes)}</Text>
-                </Card>
-              </Grid.Col>
-              <Grid.Col span={6}>
-                <Card withBorder padding="sm">
-                  <Text size="xs" c="dimmed">
-                    Backends
+                  <Box style={{ flex: 1, minHeight: 0 }}>
+                    <ScrollArea h="100%">
+                      <CompactTable>
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>Tenant</Table.Th>
+                            <Table.Th>Status</Table.Th>
+                            <Table.Th>Database</Table.Th>
+                            <Table.Th>Size</Table.Th>
+                            <Table.Th>Connections</Table.Th>
+                            <Table.Th>Cache Hit</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {filteredRows.map((row) => {
+                            const active = row.instanceId === selectedInstanceId
+                            return (
+                              <Table.Tr
+                                key={row.instanceId}
+                                onClick={() => setSelectedInstanceId(row.instanceId)}
+                                tabIndex={0}
+                                aria-selected={active}
+                                onKeyDown={(event) => {
+                                  if (event.key === 'Enter' || event.key === ' ') {
+                                    event.preventDefault()
+                                    setSelectedInstanceId(row.instanceId)
+                                  }
+                                  if (event.key === 'ArrowDown') {
+                                    event.preventDefault()
+                                    selectByOffset(1)
+                                  }
+                                  if (event.key === 'ArrowUp') {
+                                    event.preventDefault()
+                                    selectByOffset(-1)
+                                  }
+                                }}
+                                style={{
+                                  cursor: 'pointer',
+                                  background: active ? 'var(--mantine-color-olive-0)' : 'transparent',
+                                }}
+                              >
+                                <Table.Td>
+                                  <Anchor component={Link} to={`/instances/${row.instanceId}`} size="sm" fw={700}>
+                                    {row.slug}
+                                  </Anchor>
+                                  <Text size="xs" c="dimmed">
+                                    {row.instanceId}
+                                  </Text>
+                                </Table.Td>
+                                <Table.Td>
+                                  <Badge color={statusColor(row.status)} variant="light">
+                                    {row.status}
+                                  </Badge>
+                                </Table.Td>
+                                <Table.Td>
+                                  <Text size="sm">{row.databaseName}</Text>
+                                  <Text size="xs" c="dimmed">
+                                    {row.databaseHost}
+                                    {row.databasePort ? `:${row.databasePort}` : ''}
+                                  </Text>
+                                </Table.Td>
+                                <Table.Td>{formatBytes(row.sizeBytes)}</Table.Td>
+                                <Table.Td>{row.numBackends ?? '-'}</Table.Td>
+                                <Table.Td>
+                                  {row.cacheHitRatio == null ? '-' : `${(row.cacheHitRatio * 100).toFixed(1)}%`}
+                                </Table.Td>
+                              </Table.Tr>
+                            )
+                          })}
+                        </Table.Tbody>
+                      </CompactTable>
+                    </ScrollArea>
+                  </Box>
+                  <Text size="sm" c="dimmed">
+                    {filteredRows.length} databases
                   </Text>
-                  <Text fw={600}>{selected.numBackends ?? '-'}</Text>
-                </Card>
-              </Grid.Col>
-              <Grid.Col span={6}>
-                <Card withBorder padding="sm">
-                  <Text size="xs" c="dimmed">
-                    Cache Hit
-                  </Text>
-                  <Text fw={600}>
-                    {selected.cacheHitRatio == null ? '-' : `${(selected.cacheHitRatio * 100).toFixed(2)}%`}
-                  </Text>
-                </Card>
-              </Grid.Col>
-              <Grid.Col span={6}>
-                <Card withBorder padding="sm">
-                  <Text size="xs" c="dimmed">
-                    User
-                  </Text>
-                  <Text fw={600}>{selected.databaseUser}</Text>
-                </Card>
-              </Grid.Col>
-            </Grid>
+                </Stack>
+              </Card>
+            </Grid.Col>
 
-            <Card withBorder padding="sm">
-              <Stack gap={6}>
-                <Text fw={600}>Transaction Counters</Text>
-                <Group justify="space-between">
-                  <Text size="sm">Commits</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.xactCommit ?? '-'}
-                  </Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="sm">Rollbacks</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.xactRollback ?? '-'}
-                  </Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="sm">Blocks Read</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.blksRead ?? '-'}
-                  </Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="sm">Blocks Hit</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.blksHit ?? '-'}
-                  </Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="sm">Deadlocks</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.deadlocks ?? '-'}
-                  </Text>
-                </Group>
-              </Stack>
-            </Card>
+            <Grid.Col
+              span={{ base: 12, lg: 5 }}
+              style={isLargeLayout ? { position: 'sticky', top: 84, alignSelf: 'flex-start' } : undefined}
+            >
+              <Card withBorder padding="md" radius="md" style={{ minHeight: paneMinHeight }}>
+                {!selected ? (
+                  <EmptyState message="Select a database row to inspect details." />
+                ) : (
+                  <Stack gap="sm">
+                    <Group justify="space-between" align="flex-start">
+                      <Stack gap={2}>
+                        <Text fw={700}>{selected.slug}</Text>
+                        <Text size="sm" c="dimmed">
+                          {selected.instanceId}
+                        </Text>
+                      </Stack>
+                      <Badge color={statusColor(selected.status)} variant="light">
+                        {selected.status}
+                      </Badge>
+                    </Group>
 
-            <Card withBorder padding="sm">
-              <Stack gap={6}>
-                <Text fw={600}>Health Metadata</Text>
-                <Group justify="space-between">
-                  <Text size="sm">Last Checked</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.lastCheckedAt ? new Date(selected.lastCheckedAt).toLocaleString() : '-'}
-                  </Text>
-                </Group>
-                <Group justify="space-between">
-                  <Text size="sm">Stats Reset</Text>
-                  <Text size="sm" fw={600}>
-                    {selected.statsReset ? new Date(selected.statsReset).toLocaleString() : '-'}
-                  </Text>
-                </Group>
-                <Text size="sm" c={selected.lastError ? 'red' : 'dimmed'}>
-                  {selected.lastError || 'No active database errors.'}
-                </Text>
-              </Stack>
-            </Card>
-          </Stack>
-        ) : null}
-      </Drawer>
+                    <SimpleGrid cols={2} spacing="sm">
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          Database
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {selected.databaseName}
+                        </Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          User
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {selected.databaseUser}
+                        </Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          Size
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {formatBytes(selected.sizeBytes)}
+                        </Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          Connections
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {selected.numBackends ?? '-'}
+                        </Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          Cache hit
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {selected.cacheHitRatio == null ? '-' : `${(selected.cacheHitRatio * 100).toFixed(2)}%`}
+                        </Text>
+                      </Card>
+                      <Card padding="sm">
+                        <Text size="xs" c="dimmed">
+                          Last checked
+                        </Text>
+                        <Text fw={700} size="sm">
+                          {selected.lastCheckedAt ? new Date(selected.lastCheckedAt).toLocaleString() : '-'}
+                        </Text>
+                      </Card>
+                    </SimpleGrid>
+
+                    <Card withBorder padding="sm">
+                      <Stack gap={6}>
+                        <Text fw={600}>Transaction counters</Text>
+                        <Group justify="space-between">
+                          <Text size="sm">Commits</Text>
+                          <Text size="sm" fw={600}>
+                            {selected.xactCommit ?? '-'}
+                          </Text>
+                        </Group>
+                        <Group justify="space-between">
+                          <Text size="sm">Rollbacks</Text>
+                          <Text size="sm" fw={600}>
+                            {selected.xactRollback ?? '-'}
+                          </Text>
+                        </Group>
+                        <Group justify="space-between">
+                          <Text size="sm">Blocks read / hit</Text>
+                          <Text size="sm" fw={600}>
+                            {(selected.blksRead ?? '-') + ' / ' + (selected.blksHit ?? '-')}
+                          </Text>
+                        </Group>
+                        <Group justify="space-between">
+                          <Text size="sm">Deadlocks</Text>
+                          <Text size="sm" fw={600}>
+                            {selected.deadlocks ?? '-'}
+                          </Text>
+                        </Group>
+                      </Stack>
+                    </Card>
+
+                    <Card withBorder padding="sm">
+                      <Stack gap={6}>
+                        <Text fw={600}>Error state</Text>
+                        <Text size="sm" c={selected.lastError ? 'red' : 'dimmed'}>
+                          {selected.lastError || 'No active database errors.'}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          Stats reset:{' '}
+                          {selected.statsReset ? new Date(selected.statsReset).toLocaleString() : 'unknown'}
+                        </Text>
+                      </Stack>
+                    </Card>
+
+                    <Group wrap="wrap">
+                      <Button size="xs" variant="light" onClick={() => selectByOffset(-1)}>
+                        Prev
+                      </Button>
+                      <Button size="xs" variant="light" onClick={() => selectByOffset(1)}>
+                        Next
+                      </Button>
+                      <Button size="xs" variant="light" component={Link} to={`/instances/${selected.instanceId}`}>
+                        Open Instance
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        onClick={() => {
+                          void overviewQuery.refetch()
+                          void instancesQuery.refetch()
+                        }}
+                      >
+                        Refresh stats
+                      </Button>
+                    </Group>
+                  </Stack>
+                )}
+              </Card>
+            </Grid.Col>
+          </Grid>
+        </Card>
+      )}
     </Stack>
   )
 }

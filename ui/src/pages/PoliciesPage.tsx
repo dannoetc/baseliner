@@ -106,7 +106,7 @@ export default function PoliciesPage() {
             Policies
           </Title>
           <Text fz={12} c="dimmed">
-            Review active coverage, recent policy changes, and assignment health across your fleet.
+            Review policy coverage, assignments, and operations readiness across your fleet.
           </Text>
         </div>
         <Button color="olive" onClick={() => nav('/policies/new')}>
