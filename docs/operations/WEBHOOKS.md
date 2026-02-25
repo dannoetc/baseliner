@@ -112,6 +112,21 @@ Each event is a versioned JSON payload with a stable schema:
 }
 ```
 
+### `remediation.playbook` extension
+
+For `event_type=remediation.playbook`, payload adds:
+
+- `playbook.id`, `playbook.status`, `playbook.terminal_reason`
+- `playbook.human_action_required`, `playbook.human_action_hint`
+- `playbook.resource_type`, `playbook.resource_id`
+- `playbook.steps[]` timeline:
+  - `step_ordinal`, `step_type`, `status`
+  - `command_id` and `run_id` when available
+  - `result` and `error`
+- `diagnostics` metadata from the diagnostics collection step
+
+This event is intended for ticket creation/escalation workflows when auto-remediation cannot close the issue.
+
 ## Signing & Verification
 
 Baseliner signs the payload using HMAC-SHA256. The signature covers `"<timestamp>.<payload>"` where the payload is the JSON body.

@@ -219,6 +219,52 @@ Cursor pagination:
 curl -sS "$BASE/api/v1/admin/audit?limit=100&cursor=$CURSOR" -H "X-Admin-Key: $ADMIN_KEY"
 ```
 
+## Remediation automation / playbooks
+
+List resource-level auto-remediation runs:
+
+```bash
+curl -sS "$BASE/api/v1/admin/remediation/playbooks/runs?limit=50" \
+  -H "X-Admin-Key: $ADMIN_KEY"
+```
+
+Inspect one playbook run (includes ordered step timeline):
+
+```bash
+curl -sS "$BASE/api/v1/admin/remediation/playbooks/runs/$PLAYBOOK_RUN_ID" \
+  -H "X-Admin-Key: $ADMIN_KEY"
+```
+
+Retry or resume a stuck/failed run:
+
+```bash
+curl -sS -X POST "$BASE/api/v1/admin/remediation/playbooks/runs/$PLAYBOOK_RUN_ID/retry" \
+  -H "X-Admin-Key: $ADMIN_KEY"
+
+curl -sS -X POST "$BASE/api/v1/admin/remediation/playbooks/runs/$PLAYBOOK_RUN_ID/resume" \
+  -H "X-Admin-Key: $ADMIN_KEY"
+```
+
+Create a maintenance window to suppress automation:
+
+```bash
+curl -sS -X POST "$BASE/api/v1/admin/automation/windows" \
+  -H "X-Admin-Key: $ADMIN_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "scope_type":"tenant",
+    "mode":"audit_only",
+    "starts_at":"2026-02-25T20:00:00Z",
+    "ends_at":"2026-02-25T22:00:00Z",
+    "reason":"maintenance",
+    "is_active":true
+  }'
+```
+
+For full behavior, tuning, and architecture, see:
+
+- `docs/operations/remediation-automation.md`
+
 ## Retention / pruning runs
 
 ### Dry run first

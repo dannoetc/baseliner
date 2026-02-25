@@ -123,6 +123,8 @@ Supported command types:
 - `GET /api/v1/admin/policies`
 - `POST /api/v1/admin/policies`
 - `PUT /api/v1/admin/policies/{policy_id}`
+- `GET /api/v1/admin/policies/{policy_id}/operations`
+- `PUT /api/v1/admin/policies/{policy_id}/operations/resources/{resource_key}/rule`
 - `POST /api/v1/admin/assign-policy`
 - `GET /api/v1/admin/devices/{device_id}/assignments`
 - `GET /api/v1/admin/tenants/{tenant_id}/device-groups/{group_id}/assignments`
@@ -201,6 +203,9 @@ Tenant-scoped keys:
 - `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/resume`
 - `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/cancel`
 - `POST /api/v1/admin/remediation/playbooks/runs/{playbook_run_id}/retry`
+
+See `docs/operations/remediation-automation.md` for end-to-end workflow automation behavior,
+heuristic triggering, suppression windows, and playbook execution semantics.
 
 ## Auth helper endpoints
 

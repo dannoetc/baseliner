@@ -4,6 +4,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Implement centralized secrets manager before production go-live
+  - Scope:
+    - Integrate a secrets manager (for example: Vault, AWS Secrets Manager, or GCP Secret Manager) for control-plane + tenant runtime secrets.
+    - Remove long-lived secret material from `.env` and static compose/k8s manifests (admin keys, OIDC secrets, registry creds, DNS tokens, DB admin creds).
+    - Add secret rotation workflows (scheduled + emergency) with audit logging and rollout safety checks.
+    - Update startup/deploy tooling to fetch runtime secrets via short-lived credentials/identity, not plaintext files.
+  - Acceptance:
+    - Production deploy path succeeds with secrets sourced from manager only.
+    - Rotation can be executed without service downtime and is auditable end-to-end.
+    - No production secret values are committed, logged, or stored in local env files on hosts.
+
 - [x] Run control-plane as non-root in containers (k8s + compose)
   - Scope:
     - Add non-root user in `control-plane/Dockerfile`.

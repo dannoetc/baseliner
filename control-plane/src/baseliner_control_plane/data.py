@@ -36,6 +36,9 @@ from .db import (
     CPIntegrationSecret,
     CPIntegrationSyncRun,
     CPLibraryItem,
+    CPLibrarySoftwareValidation,
+    CPLibrarySoftwareValidationEvidence,
+    CPLibrarySoftwareValidationHistory,
     CPNode,
     CPNodeCapacitySnapshot,
     CPNodeEvent,
@@ -92,6 +95,10 @@ from .models import (
     RolloutImages,
     ScriptValidationResult,
     SettingsInfo,
+    SoftwareValidationEvidence,
+    SoftwareValidationHistory,
+    SoftwareValidationQueueItem,
+    SoftwareValidationRecord,
     UserAccount,
 )
 from .provisioning import ProvisioningExecutor
@@ -1362,8 +1369,82 @@ class ControlPlaneState:
             row.stats_reset = stats["stats_reset"]  # type: ignore[assignment]
         return checked_at
 
-    def _library_item(self, row: CPLibraryItem) -> LibraryItem:
-        versions = [LibraryVersion.model_validate(item) for item in row.versions_json]
+    @staticmethod
+    def _library_version_id(item_id: str, version: str) -> str:
+        return f"{item_id}:{version}"
+
+    def _software_validation_by_version_id(
+        self, session, item_id: str
+    ) -> dict[str, CPLibrarySoftwareValidation]:
+        rows = session.scalars(
+            select(CPLibrarySoftwareValidation).where(
+                CPLibrarySoftwareValidation.software_item_id == item_id
+            )
+        ).all()
+        return {row.software_version_id: row for row in rows}
+
+    def _ensure_software_validation_record(
+        self, session, *, item_id: str, version: str
+    ) -> CPLibrarySoftwareValidation:
+        version_id = self._library_version_id(item_id, version)
+        row = session.scalars(
+            select(CPLibrarySoftwareValidation).where(
+                CPLibrarySoftwareValidation.software_version_id == version_id
+            )
+        ).first()
+        if row is not None:
+            return row
+        now = _now()
+        row = CPLibrarySoftwareValidation(
+            id=str(uuid4()),
+            software_item_id=item_id,
+            software_version_id=version_id,
+            status="pending",
+            validation_profile=None,
+            decision_summary=None,
+            decided_by=None,
+            decided_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        session.flush()
+        return row
+
+    def _library_item(self, session, row: CPLibraryItem) -> LibraryItem:
+        validation_by_version_id: dict[str, CPLibrarySoftwareValidation] = {}
+        if row.type == "software":
+            validation_by_version_id = self._software_validation_by_version_id(session, row.id)
+        versions: list[LibraryVersion] = []
+        for item in row.versions_json:
+            parsed = LibraryVersion.model_validate(item)
+            if row.type == "software":
+                version_id = self._library_version_id(row.id, parsed.version)
+                validation = validation_by_version_id.get(version_id)
+                parsed.validationStatus = (
+                    str(validation.status) if validation is not None else "pending"
+                )
+                parsed.validationProfile = (
+                    str(validation.validation_profile)
+                    if validation is not None and validation.validation_profile
+                    else None
+                )
+                parsed.validatedAt = (
+                    str(validation.decided_at)
+                    if validation is not None and validation.decided_at
+                    else None
+                )
+                parsed.validatedBy = (
+                    str(validation.decided_by)
+                    if validation is not None and validation.decided_by
+                    else None
+                )
+                parsed.validationSummary = (
+                    str(validation.decision_summary)
+                    if validation is not None and validation.decision_summary
+                    else None
+                )
+            versions.append(parsed)
         latest = next((item for item in versions if item.version == row.latest_version), None)
         metadata = {}
         if versions:
@@ -3525,14 +3606,14 @@ class ControlPlaneState:
             rows = session.scalars(
                 select(CPLibraryItem).where(CPLibraryItem.type == normalized_type)
             ).all()
-        return [self._library_item(row) for row in rows]
+        return [self._library_item(session, row) for row in rows]
 
     def library_detail(self, item_type: str, item_id: str) -> LibraryItem:
         normalized_type = _normalize_library_type(item_type)
         with self.db.session() as session:
             row = session.get(CPLibraryItem, item_id)
             if row is not None and row.type == normalized_type:
-                return self._library_item(row)
+                return self._library_item(session, row)
 
             fallback = session.scalars(
                 select(CPLibraryItem)
@@ -3541,7 +3622,7 @@ class ControlPlaneState:
             ).first()
             if fallback is None:
                 raise LookupError("library item not found")
-            return self._library_item(fallback)
+            return self._library_item(session, fallback)
 
     @staticmethod
     def _library_default_language(item_type: str) -> str:
@@ -3586,6 +3667,9 @@ class ControlPlaneState:
         notes: str | None,
         content: str | None,
         language: str | None,
+        source_type: str | None = None,
+        winget_id: str | None = None,
+        definition_json: dict[str, object] | None = None,
         actor: str = "operator@local",
     ) -> LibraryItem:
         normalized_type = _normalize_library_type(item_type)
@@ -3609,6 +3693,9 @@ class ControlPlaneState:
                     "notes": notes,
                     "content": content,
                     "language": (language or self._library_default_language(normalized_type)),
+                    "sourceType": (source_type or "").strip() or None,
+                    "wingetId": (winget_id or "").strip() or None,
+                    "definitionJson": dict(definition_json or {}),
                     "description": description,
                     "tags": normalized_tags,
                 }
@@ -3633,7 +3720,13 @@ class ControlPlaneState:
                         metadata_json={"id": item_id, "type": normalized_type, "version": version},
                     )
                 )
-                return self._library_item(row)
+                if normalized_type == "software":
+                    self._ensure_software_validation_record(
+                        session,
+                        item_id=item_id,
+                        version=version,
+                    )
+                return self._library_item(session, row)
 
     def update_library_item(
         self,
@@ -3680,7 +3773,7 @@ class ControlPlaneState:
                         metadata_json={"id": item_id, "type": normalized_type},
                     )
                 )
-                return self._library_item(row)
+                return self._library_item(session, row)
 
     def create_library_version(
         self,
@@ -3693,6 +3786,9 @@ class ControlPlaneState:
         notes: str | None = None,
         content: str | None = None,
         language: str | None = None,
+        source_type: str | None = None,
+        winget_id: str | None = None,
+        definition_json: dict[str, object] | None = None,
         actor: str = "operator@local",
     ) -> LibraryItem:
         normalized_type = _normalize_library_type(item_type)
@@ -3717,6 +3813,9 @@ class ControlPlaneState:
                         "notes": notes,
                         "content": content,
                         "language": (language or self._library_default_language(normalized_type)),
+                        "sourceType": (source_type or "").strip() or None,
+                        "wingetId": (winget_id or "").strip() or None,
+                        "definitionJson": dict(definition_json or {}),
                         "description": description,
                         "tags": tags,
                     }
@@ -3733,7 +3832,13 @@ class ControlPlaneState:
                         metadata_json={"id": item_id, "type": normalized_type, "version": version},
                     )
                 )
-                return self._library_item(row)
+                if normalized_type == "software":
+                    self._ensure_software_validation_record(
+                        session,
+                        item_id=item_id,
+                        version=version,
+                    )
+                return self._library_item(session, row)
 
     def set_library_latest(
         self,
@@ -3763,7 +3868,7 @@ class ControlPlaneState:
                         metadata_json={"id": item_id, "type": normalized_type, "version": version},
                     )
                 )
-                return self._library_item(row)
+                return self._library_item(session, row)
 
     def delete_library_item(
         self, *, item_type: str, item_id: str, actor: str = "operator@local"
@@ -3851,6 +3956,285 @@ class ControlPlaneState:
             sha256=sha256(content.encode("utf-8")).hexdigest(),
         )
 
+    @staticmethod
+    def _validation_transition_allowed(current: str, nxt: str) -> bool:
+        allowed: dict[str, set[str]] = {
+            "pending": {"pending", "in_testing", "validated", "rejected"},
+            "in_testing": {"in_testing", "validated", "rejected"},
+            "validated": {"validated", "revoked", "rejected"},
+            "rejected": {"rejected", "in_testing", "validated"},
+            "revoked": {"revoked", "in_testing", "validated"},
+        }
+        return nxt in allowed.get(current, set())
+
+    def _validation_evidence(self, session, validation_id: str) -> list[SoftwareValidationEvidence]:
+        rows = session.scalars(
+            select(CPLibrarySoftwareValidationEvidence)
+            .where(CPLibrarySoftwareValidationEvidence.validation_id == validation_id)
+            .order_by(CPLibrarySoftwareValidationEvidence.collected_at.desc())
+        ).all()
+        return [
+            SoftwareValidationEvidence(
+                id=row.id,
+                signalKey=row.signal_key,
+                signalValue=row.signal_value_json,
+                signalLevel=row.signal_level,  # type: ignore[arg-type]
+                source=row.source,  # type: ignore[arg-type]
+                collectedAt=row.collected_at,
+            )
+            for row in rows
+        ]
+
+    def _validation_history(self, session, validation_id: str) -> list[SoftwareValidationHistory]:
+        rows = session.scalars(
+            select(CPLibrarySoftwareValidationHistory)
+            .where(CPLibrarySoftwareValidationHistory.validation_id == validation_id)
+            .order_by(CPLibrarySoftwareValidationHistory.created_at.desc())
+        ).all()
+        return [
+            SoftwareValidationHistory(
+                id=row.id,
+                fromStatus=row.from_status,  # type: ignore[arg-type]
+                toStatus=row.to_status,  # type: ignore[arg-type]
+                reason=row.reason,
+                actor=row.actor,
+                correlationId=row.correlation_id,
+                createdAt=row.created_at,
+            )
+            for row in rows
+        ]
+
+    def get_software_validation(self, *, item_id: str, version: str) -> SoftwareValidationRecord:
+        with self.db.session() as session:
+            item = session.get(CPLibraryItem, item_id)
+            if item is None or item.type != "software":
+                raise LookupError("library item not found")
+            version_entry = next(
+                (entry for entry in (item.versions_json or []) if entry.get("version") == version),
+                None,
+            )
+            if version_entry is None:
+                raise LookupError("version not found")
+            validation = self._ensure_software_validation_record(
+                session,
+                item_id=item_id,
+                version=version,
+            )
+            return SoftwareValidationRecord(
+                id=validation.id,
+                itemId=item.id,
+                version=version,
+                versionId=validation.software_version_id,
+                status=validation.status,  # type: ignore[arg-type]
+                validationProfile=validation.validation_profile,
+                decisionSummary=validation.decision_summary,
+                decidedBy=validation.decided_by,
+                decidedAt=validation.decided_at,
+                createdAt=validation.created_at,
+                updatedAt=validation.updated_at,
+                evidence=self._validation_evidence(session, validation.id),
+                history=self._validation_history(session, validation.id),
+            )
+
+    def update_software_validation(
+        self,
+        *,
+        item_id: str,
+        version: str,
+        status: str,
+        validation_profile: str | None,
+        decision_summary: str | None,
+        reason: str | None,
+        correlation_id: str | None,
+        actor: str = "operator@local",
+    ) -> SoftwareValidationRecord:
+        next_status = status.strip().lower()
+        with self.lock:
+            with self.db.session() as session:
+                item = session.get(CPLibraryItem, item_id)
+                if item is None or item.type != "software":
+                    raise LookupError("library item not found")
+                if not any(entry.get("version") == version for entry in (item.versions_json or [])):
+                    raise LookupError("version not found")
+                validation = self._ensure_software_validation_record(
+                    session,
+                    item_id=item_id,
+                    version=version,
+                )
+                current_status = str(validation.status).strip().lower()
+                if not self._validation_transition_allowed(current_status, next_status):
+                    raise ValueError(f"invalid transition: {current_status} -> {next_status}")
+                now = _now()
+                validation.status = next_status
+                validation.validation_profile = (
+                    validation.validation_profile
+                    if validation_profile is None
+                    else validation_profile.strip() or None
+                )
+                validation.decision_summary = (
+                    validation.decision_summary
+                    if decision_summary is None
+                    else decision_summary.strip() or None
+                )
+                if next_status in {"validated", "rejected", "revoked"}:
+                    validation.decided_by = actor
+                    validation.decided_at = now
+                validation.updated_at = now
+                session.add(
+                    CPLibrarySoftwareValidationHistory(
+                        id=str(uuid4()),
+                        validation_id=validation.id,
+                        from_status=current_status,
+                        to_status=next_status,
+                        reason=(reason or "").strip() or None,
+                        actor=actor,
+                        correlation_id=(correlation_id or "").strip() or None,
+                        created_at=now,
+                    )
+                )
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.software.validation.updated",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=now,
+                        metadata_json={
+                            "item_id": item_id,
+                            "version": version,
+                            "from": current_status,
+                            "to": next_status,
+                        },
+                    )
+                )
+            return self.get_software_validation(item_id=item_id, version=version)
+
+    def add_software_validation_evidence(
+        self,
+        *,
+        item_id: str,
+        version: str,
+        signal_key: str,
+        signal_value: dict[str, object] | str | int | float | bool | None,
+        signal_level: str,
+        source: str,
+        collected_at: str | None = None,
+        actor: str = "operator@local",
+    ) -> SoftwareValidationRecord:
+        with self.lock:
+            with self.db.session() as session:
+                item = session.get(CPLibraryItem, item_id)
+                if item is None or item.type != "software":
+                    raise LookupError("library item not found")
+                if not any(entry.get("version") == version for entry in (item.versions_json or [])):
+                    raise LookupError("version not found")
+                validation = self._ensure_software_validation_record(
+                    session,
+                    item_id=item_id,
+                    version=version,
+                )
+                now = _now()
+                session.add(
+                    CPLibrarySoftwareValidationEvidence(
+                        id=str(uuid4()),
+                        validation_id=validation.id,
+                        signal_key=signal_key.strip(),
+                        signal_value_json=signal_value,
+                        signal_level=signal_level.strip().lower() or "info",
+                        source=source.strip().lower() or "manual",
+                        collected_at=collected_at or now,
+                    )
+                )
+                validation.updated_at = now
+                session.add(
+                    CPAuditEvent(
+                        id=str(uuid4()),
+                        actor=actor,
+                        action="library.software.validation.evidence.added",
+                        instance_id=None,
+                        instance_name=None,
+                        timestamp=now,
+                        metadata_json={
+                            "item_id": item_id,
+                            "version": version,
+                            "signal": signal_key.strip(),
+                        },
+                    )
+                )
+            return self.get_software_validation(item_id=item_id, version=version)
+
+    def software_validation_queue(
+        self, *, status_filter: str | None = None, search: str | None = None
+    ) -> list[SoftwareValidationQueueItem]:
+        normalized_status = (status_filter or "").strip().lower()
+        q = (search or "").strip().lower()
+        queue: list[SoftwareValidationQueueItem] = []
+        with self.db.session() as session:
+            rows = session.scalars(
+                select(CPLibraryItem)
+                .where(CPLibraryItem.type == "software")
+                .order_by(CPLibraryItem.name.asc())
+            ).all()
+            for row in rows:
+                validations = self._software_validation_by_version_id(session, row.id)
+                for version_entry in row.versions_json or []:
+                    version = str(version_entry.get("version", "")).strip()
+                    if not version:
+                        continue
+                    version_id = self._library_version_id(row.id, version)
+                    validation = validations.get(version_id)
+                    effective_status = (
+                        str(validation.status).strip().lower()
+                        if validation is not None
+                        else "pending"
+                    )
+                    if normalized_status and effective_status != normalized_status:
+                        continue
+                    if (
+                        q
+                        and q not in row.name.lower()
+                        and q not in row.id.lower()
+                        and q not in version.lower()
+                    ):
+                        continue
+                    latest_evidence = None
+                    if validation is not None:
+                        latest_evidence = session.scalars(
+                            select(CPLibrarySoftwareValidationEvidence.collected_at)
+                            .where(
+                                CPLibrarySoftwareValidationEvidence.validation_id == validation.id
+                            )
+                            .order_by(CPLibrarySoftwareValidationEvidence.collected_at.desc())
+                        ).first()
+                    queue.append(
+                        SoftwareValidationQueueItem(
+                            itemId=row.id,
+                            itemName=row.name,
+                            version=version,
+                            versionId=version_id,
+                            sourceType=str(version_entry.get("language") or "winget"),
+                            supportTier=row.support_tier,  # type: ignore[arg-type]
+                            status=effective_status,  # type: ignore[arg-type]
+                            latestEvidenceAt=latest_evidence,
+                            decidedAt=(validation.decided_at if validation is not None else None),
+                            decidedBy=(validation.decided_by if validation is not None else None),
+                            summary=(
+                                validation.decision_summary if validation is not None else None
+                            ),
+                        )
+                    )
+        queue.sort(
+            key=lambda item: (item.status, item.itemName.lower(), item.version), reverse=False
+        )
+        return queue
+
+    def software_validation_history(
+        self, *, item_id: str, version: str
+    ) -> list[SoftwareValidationHistory]:
+        record = self.get_software_validation(item_id=item_id, version=version)
+        return record.history
+
     def revisions(self, channel: str | None) -> list[FeedRevision]:
         with self.db.session() as session:
             rows = session.scalars(select(CPFeedRevision)).all()
@@ -3890,13 +4274,13 @@ class ControlPlaneState:
             revision = f"draft-{datetime.now(tz=UTC).strftime('%Y%m%d-%H%M%S')}"
             with self.db.session() as session:
                 scripts = [
-                    self._library_item(row).model_dump()
+                    self._library_item(session, row).model_dump()
                     for row in session.scalars(
                         select(CPLibraryItem).where(CPLibraryItem.type == "script")
                     ).all()
                 ]
                 software = [
-                    self._library_item(row).model_dump()
+                    self._library_item(session, row).model_dump()
                     for row in session.scalars(
                         select(CPLibraryItem).where(CPLibraryItem.type == "software")
                     ).all()
@@ -3918,9 +4302,11 @@ class ControlPlaneState:
                 )
             return revision
 
-    @staticmethod
-    def _publish_guardrail_issues(row: CPFeedRevision) -> list[PublishGuardrailIssue]:
+    def _publish_guardrail_issues(
+        self, session, row: CPFeedRevision
+    ) -> tuple[list[PublishGuardrailIssue], int]:
         issues: list[PublishGuardrailIssue] = []
+        blocked_unvalidated = 0
         for item_type, bundle in (("script", row.scripts_json), ("software", row.software_json)):
             for entry in bundle or []:
                 if not isinstance(entry, dict):
@@ -3951,19 +4337,49 @@ class ControlPlaneState:
                             reason=f"Latest status is {latest_status}, not published.",
                         )
                     )
-        return issues
+                if item_type == "software":
+                    latest_version = str(entry.get("latestVersion", "")).strip()
+                    if latest_version:
+                        version_id = self._library_version_id(item_id, latest_version)
+                        validation = session.scalars(
+                            select(CPLibrarySoftwareValidation).where(
+                                CPLibrarySoftwareValidation.software_version_id == version_id
+                            )
+                        ).first()
+                        validation_status = (
+                            str(validation.status).strip().lower()
+                            if validation is not None
+                            else "pending"
+                        )
+                        if validation_status != "validated":
+                            blocked_unvalidated += 1
+                            issues.append(
+                                PublishGuardrailIssue(
+                                    itemType=item_type,  # type: ignore[arg-type]
+                                    itemId=item_id,
+                                    name=name,
+                                    severity="error",
+                                    reason=(
+                                        "Latest version "
+                                        f"{latest_version} is not validated "
+                                        f"(status: {validation_status})."
+                                    ),
+                                )
+                            )
+        return issues, blocked_unvalidated
 
     def revision_publish_preflight(self, revision: str) -> PublishRevisionPreflight:
         with self.db.session() as session:
             row = session.get(CPFeedRevision, revision)
             if row is None:
                 raise LookupError("revision not found")
-            issues = self._publish_guardrail_issues(row)
+            issues, blocked_unvalidated_count = self._publish_guardrail_issues(session, row)
             return PublishRevisionPreflight(
                 revision=row.revision,
                 channel=row.channel,  # type: ignore[arg-type]
                 blocked=any(item.severity == "error" for item in issues),
                 issues=issues,
+                blockedUnvalidatedCount=blocked_unvalidated_count,
             )
 
     def publish_revision(
@@ -3979,14 +4395,34 @@ class ControlPlaneState:
                 row = session.get(CPFeedRevision, revision)
                 if row is None:
                     raise LookupError("revision not found")
-                issues = self._publish_guardrail_issues(row)
+                issues, blocked_unvalidated_count = self._publish_guardrail_issues(session, row)
                 blocked = any(item.severity == "error" for item in issues)
+                is_stable_channel = str(row.channel).strip().lower() == "stable"
                 preflight = PublishRevisionPreflight(
                     revision=row.revision,
                     channel=row.channel,  # type: ignore[arg-type]
                     blocked=blocked,
                     issues=issues,
+                    blockedUnvalidatedCount=blocked_unvalidated_count,
                 )
+                if is_stable_channel and blocked_unvalidated_count > 0:
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor=actor,
+                            action="feed.publish_blocked_unvalidated",
+                            instance_id=None,
+                            instance_name=None,
+                            timestamp=_now(),
+                            metadata_json={
+                                "channel": row.channel,
+                                "revision": row.revision,
+                                "blocked_unvalidated": str(blocked_unvalidated_count),
+                            },
+                        )
+                    )
+                    session.commit()
+                    raise ValueError("stable channel blocked: unvalidated software in revision")
                 if blocked and not force:
                     session.add(
                         CPAuditEvent(
@@ -4006,6 +4442,8 @@ class ControlPlaneState:
                     session.commit()
                     raise ValueError("revision blocked by publish guardrails")
                 if blocked and force:
+                    if is_stable_channel and blocked_unvalidated_count > 0:
+                        raise ValueError("stable channel cannot force publish unvalidated software")
                     session.add(
                         CPAuditEvent(
                             id=str(uuid4()),

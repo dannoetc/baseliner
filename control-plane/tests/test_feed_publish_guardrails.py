@@ -34,7 +34,7 @@ def test_publish_revision_guardrails_block_and_allow_override(cp_app, cp_state) 
     )
     draft = create_revision(
         payload=CreateRevisionPayload(
-            channel="stable",
+            channel="beta",
             notes="guardrail test",
             scripts=[],
             software=[],

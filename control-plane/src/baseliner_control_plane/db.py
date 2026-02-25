@@ -111,6 +111,50 @@ class CPLibraryItem(Base):
     versions_json: Mapped[list[dict[str, object]]] = mapped_column(JSON, nullable=False)
 
 
+class CPLibrarySoftwareValidation(Base):
+    __tablename__ = "cp_library_software_validations"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    software_item_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    software_version_id: Mapped[str] = mapped_column(
+        String(128), nullable=False, unique=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, index=True, default="pending")
+    validation_profile: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    decision_summary: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    decided_at: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPLibrarySoftwareValidationEvidence(Base):
+    __tablename__ = "cp_library_software_validation_evidence"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    validation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    signal_key: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    signal_value_json: Mapped[dict[str, object] | str | int | float | bool | None] = mapped_column(
+        JSON, nullable=True
+    )
+    signal_level: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    collected_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class CPLibrarySoftwareValidationHistory(Base):
+    __tablename__ = "cp_library_software_validation_history"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    validation_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    from_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    reason: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    actor: Mapped[str] = mapped_column(String(256), nullable=False)
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
 class CPFeedRevision(Base):
     __tablename__ = "cp_feed_revisions"
 

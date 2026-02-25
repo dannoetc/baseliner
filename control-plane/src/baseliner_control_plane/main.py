@@ -26,6 +26,7 @@ from .data import AccessPrincipal, ControlPlaneState
 from .db import ControlPlaneDatabase
 from .models import (
     ActivityItem,
+    AddSoftwareValidationEvidencePayload,
     AlertItem,
     ApiTokenInfo,
     AuthLoginPayload,
@@ -88,6 +89,9 @@ from .models import (
     ScriptValidationResult,
     SetLibraryLatestPayload,
     SettingsInfo,
+    SoftwareValidationHistory,
+    SoftwareValidationQueueItem,
+    SoftwareValidationRecord,
     SupportGrantCreatePayload,
     SupportGrantDecisionPayload,
     SyncRequest,
@@ -95,6 +99,7 @@ from .models import (
     UpdateInstanceMetadataPayload,
     UpdateLibraryItemPayload,
     UpdateRolePayload,
+    UpdateSoftwareValidationPayload,
     UserAccount,
 )
 from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
@@ -1340,6 +1345,9 @@ def create_library_item(
             notes=payload.notes,
             content=payload.content,
             language=payload.language,
+            source_type=payload.sourceType,
+            winget_id=payload.wingetId,
+            definition_json=payload.definitionJson,
             actor=_request_actor(request, settings),
         )
     except ValueError as exc:
@@ -1399,6 +1407,9 @@ def create_library_version(
             notes=payload.notes,
             content=payload.content,
             language=payload.language,
+            source_type=payload.sourceType,
+            winget_id=payload.wingetId,
+            definition_json=payload.definitionJson,
             actor=_request_actor(request, settings),
         )
     except LookupError as exc:
@@ -1450,6 +1461,109 @@ def delete_library_item(
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     return {"status": "deleted"}
+
+
+@app.get(
+    "/library/software/validation/queue",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[SoftwareValidationQueueItem],
+)
+def get_software_validation_queue(
+    status: str | None = None,
+    search: str | None = None,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[SoftwareValidationQueueItem]:
+    return state.software_validation_queue(status_filter=status, search=search)
+
+
+@app.get(
+    "/library/software/{item_id}/versions/{version}/validation",
+    dependencies=[Depends(require_admin_key)],
+    response_model=SoftwareValidationRecord,
+)
+def get_software_validation(
+    item_id: str,
+    version: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> SoftwareValidationRecord:
+    try:
+        return state.get_software_validation(item_id=item_id, version=version)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.put(
+    "/library/software/{item_id}/versions/{version}/validation",
+    dependencies=[Depends(require_admin_key)],
+    response_model=SoftwareValidationRecord,
+)
+def put_software_validation(
+    item_id: str,
+    version: str,
+    payload: UpdateSoftwareValidationPayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> SoftwareValidationRecord:
+    try:
+        return state.update_software_validation(
+            item_id=item_id,
+            version=version,
+            status=payload.status,
+            validation_profile=payload.validationProfile,
+            decision_summary=payload.decisionSummary,
+            reason=payload.reason,
+            correlation_id=payload.correlationId,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.post(
+    "/library/software/{item_id}/versions/{version}/validation/evidence",
+    dependencies=[Depends(require_admin_key)],
+    response_model=SoftwareValidationRecord,
+)
+def post_software_validation_evidence(
+    item_id: str,
+    version: str,
+    payload: AddSoftwareValidationEvidencePayload,
+    request: Request = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> SoftwareValidationRecord:
+    try:
+        return state.add_software_validation_evidence(
+            item_id=item_id,
+            version=version,
+            signal_key=payload.signalKey,
+            signal_value=payload.signalValue,
+            signal_level=payload.signalLevel,
+            source=payload.source,
+            collected_at=payload.collectedAt,
+            actor=_request_actor(request, settings),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/library/software/{item_id}/versions/{version}/validation/history",
+    dependencies=[Depends(require_admin_key)],
+    response_model=list[SoftwareValidationHistory],
+)
+def get_software_validation_history(
+    item_id: str,
+    version: str,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> list[SoftwareValidationHistory]:
+    try:
+        return state.software_validation_history(item_id=item_id, version=version)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @app.get(

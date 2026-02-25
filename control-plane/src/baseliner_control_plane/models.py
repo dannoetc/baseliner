@@ -8,6 +8,8 @@ HealthStatus = Literal["healthy", "degraded", "offline"]
 SyncStatus = Literal["synced", "pending", "failed", "frozen", "running", "succeeded"]
 FeedChannel = Literal["stable", "beta"]
 SupportTier = Literal["supported", "community", "local"]
+SoftwareValidationStatus = Literal["pending", "in_testing", "validated", "rejected", "revoked"]
+SoftwareValidationSignalLevel = Literal["info", "warn", "fail"]
 
 
 class DashboardMetrics(BaseModel):
@@ -126,6 +128,14 @@ class LibraryVersion(BaseModel):
     notes: str | None = None
     content: str | None = None
     language: str | None = None
+    sourceType: str | None = None
+    wingetId: str | None = None
+    definitionJson: dict[str, object] | None = None
+    validationStatus: SoftwareValidationStatus | None = None
+    validationProfile: str | None = None
+    validatedAt: str | None = None
+    validatedBy: str | None = None
+    validationSummary: str | None = None
 
 
 class LibraryItem(BaseModel):
@@ -142,6 +152,55 @@ class LibraryItem(BaseModel):
     latestSha256: str | None = None
 
 
+class SoftwareValidationEvidence(BaseModel):
+    id: str
+    signalKey: str
+    signalValue: dict[str, object] | str | int | float | bool | None
+    signalLevel: SoftwareValidationSignalLevel
+    source: Literal["manual", "agent", "ci"]
+    collectedAt: str
+
+
+class SoftwareValidationHistory(BaseModel):
+    id: str
+    fromStatus: SoftwareValidationStatus | None = None
+    toStatus: SoftwareValidationStatus
+    reason: str | None = None
+    actor: str
+    correlationId: str | None = None
+    createdAt: str
+
+
+class SoftwareValidationRecord(BaseModel):
+    id: str
+    itemId: str
+    version: str
+    versionId: str
+    status: SoftwareValidationStatus
+    validationProfile: str | None = None
+    decisionSummary: str | None = None
+    decidedBy: str | None = None
+    decidedAt: str | None = None
+    createdAt: str
+    updatedAt: str
+    evidence: list[SoftwareValidationEvidence] = Field(default_factory=list)
+    history: list[SoftwareValidationHistory] = Field(default_factory=list)
+
+
+class SoftwareValidationQueueItem(BaseModel):
+    itemId: str
+    itemName: str
+    version: str
+    versionId: str
+    sourceType: str | None = None
+    supportTier: SupportTier
+    status: SoftwareValidationStatus
+    latestEvidenceAt: str | None = None
+    decidedAt: str | None = None
+    decidedBy: str | None = None
+    summary: str | None = None
+
+
 class CreateLibraryItemPayload(BaseModel):
     name: str = Field(min_length=2, max_length=256)
     supportTier: SupportTier = "supported"
@@ -154,6 +213,9 @@ class CreateLibraryItemPayload(BaseModel):
     notes: str | None = Field(default=None, max_length=2048)
     content: str | None = Field(default=None, max_length=200000)
     language: str | None = Field(default=None, max_length=64)
+    sourceType: str | None = Field(default=None, max_length=64)
+    wingetId: str | None = Field(default=None, max_length=255)
+    definitionJson: dict[str, object] | None = None
 
 
 class UpdateLibraryItemPayload(BaseModel):
@@ -171,6 +233,25 @@ class CreateLibraryVersionPayload(BaseModel):
     notes: str | None = Field(default=None, max_length=2048)
     content: str | None = Field(default=None, max_length=200000)
     language: str | None = Field(default=None, max_length=64)
+    sourceType: str | None = Field(default=None, max_length=64)
+    wingetId: str | None = Field(default=None, max_length=255)
+    definitionJson: dict[str, object] | None = None
+
+
+class UpdateSoftwareValidationPayload(BaseModel):
+    status: SoftwareValidationStatus
+    validationProfile: str | None = Field(default=None, max_length=128)
+    decisionSummary: str | None = Field(default=None, max_length=2048)
+    reason: str | None = Field(default=None, max_length=2048)
+    correlationId: str | None = Field(default=None, max_length=128)
+
+
+class AddSoftwareValidationEvidencePayload(BaseModel):
+    signalKey: str = Field(min_length=1, max_length=128)
+    signalValue: dict[str, object] | str | int | float | bool | None = None
+    signalLevel: SoftwareValidationSignalLevel = "info"
+    source: Literal["manual", "agent", "ci"] = "manual"
+    collectedAt: str | None = None
 
 
 class SetLibraryLatestPayload(BaseModel):
@@ -231,6 +312,7 @@ class PublishRevisionPreflight(BaseModel):
     channel: FeedChannel
     blocked: bool
     issues: list[PublishGuardrailIssue] = Field(default_factory=list)
+    blockedUnvalidatedCount: int = 0
 
 
 class AuditEntry(BaseModel):

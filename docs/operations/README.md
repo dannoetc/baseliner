@@ -10,6 +10,8 @@ Docs for deploying and operating Baseliner.
 - **Database operations** (backups, migrations, downgrade policy): `database.md`
 - **Customer instance lifecycle + sync**: `instance-ops.md`
 - **Control-plane smoke validation**: `control-plane-smoke.md`
+- **Software validation contract (GLOBAL library)**: `software-validation-spec.md`
+- **Workflow automation + self-healing playbooks**: `remediation-automation.md`
 
 ## Notes
 

@@ -4,6 +4,8 @@ export type HealthStatus = 'healthy' | 'degraded' | 'offline'
 export type SyncStatus = 'synced' | 'pending' | 'failed' | 'frozen'
 export type FeedChannel = 'stable' | 'beta'
 export type SupportTier = 'supported' | 'community' | 'local'
+export type SoftwareValidationStatus = 'pending' | 'in_testing' | 'validated' | 'rejected' | 'revoked'
+export type SoftwareValidationSignalLevel = 'info' | 'warn' | 'fail'
 export type ControlEnvironment = 'dev' | 'prod'
 
 export type DashboardMetrics = {
@@ -112,6 +114,14 @@ export type LibraryVersion = {
   notes?: string | null
   content?: string | null
   language?: string | null
+  sourceType?: string | null
+  wingetId?: string | null
+  definitionJson?: Record<string, unknown> | null
+  validationStatus?: SoftwareValidationStatus | null
+  validationProfile?: string | null
+  validatedAt?: string | null
+  validatedBy?: string | null
+  validationSummary?: string | null
 }
 
 export type LibraryItem = {
@@ -140,6 +150,9 @@ export type CreateLibraryItemPayload = {
   notes?: string
   content?: string
   language?: string
+  sourceType?: string
+  wingetId?: string
+  definitionJson?: Record<string, unknown>
 }
 
 export type UpdateLibraryItemPayload = {
@@ -157,6 +170,9 @@ export type CreateLibraryVersionPayload = {
   notes?: string
   content?: string
   language?: string
+  sourceType?: string
+  wingetId?: string
+  definitionJson?: Record<string, unknown>
 }
 
 export type LibraryImpactRevision = {
@@ -171,6 +187,55 @@ export type LibraryImpactSummary = {
   itemType: 'software' | 'script'
   referenceCount: number
   revisions: LibraryImpactRevision[]
+}
+
+export type SoftwareValidationEvidence = {
+  id: string
+  signalKey: string
+  signalValue: Record<string, unknown> | string | number | boolean | null
+  signalLevel: SoftwareValidationSignalLevel
+  source: 'manual' | 'agent' | 'ci'
+  collectedAt: string
+}
+
+export type SoftwareValidationHistory = {
+  id: string
+  fromStatus?: SoftwareValidationStatus | null
+  toStatus: SoftwareValidationStatus
+  reason?: string | null
+  actor: string
+  correlationId?: string | null
+  createdAt: string
+}
+
+export type SoftwareValidationRecord = {
+  id: string
+  itemId: string
+  version: string
+  versionId: string
+  status: SoftwareValidationStatus
+  validationProfile?: string | null
+  decisionSummary?: string | null
+  decidedBy?: string | null
+  decidedAt?: string | null
+  createdAt: string
+  updatedAt: string
+  evidence: SoftwareValidationEvidence[]
+  history: SoftwareValidationHistory[]
+}
+
+export type SoftwareValidationQueueItem = {
+  itemId: string
+  itemName: string
+  version: string
+  versionId: string
+  sourceType?: string | null
+  supportTier: SupportTier
+  status: SoftwareValidationStatus
+  latestEvidenceAt?: string | null
+  decidedAt?: string | null
+  decidedBy?: string | null
+  summary?: string | null
 }
 
 export type ScriptValidationResult = {
@@ -209,6 +274,7 @@ export type PublishRevisionPreflight = {
   channel: FeedChannel
   blocked: boolean
   issues: PublishGuardrailIssue[]
+  blockedUnvalidatedCount?: number
 }
 
 export type AuditEntry = {
@@ -759,6 +825,38 @@ const mockLibraryItems: LibraryItem[] = [
     versions: mockLibraryVersions,
   },
 ]
+
+const mockSoftwareValidations = new Map<string, SoftwareValidationRecord>()
+
+function ensureMockSoftwareValidation(item: LibraryItem, version: LibraryVersion): SoftwareValidationRecord {
+  const key = `${item.id}:${version.version}`
+  const existing = mockSoftwareValidations.get(key)
+  if (existing) return existing
+  const now = new Date().toISOString()
+  const created: SoftwareValidationRecord = {
+    id: `sv-${Math.random().toString(16).slice(2, 10)}`,
+    itemId: item.id,
+    version: version.version,
+    versionId: key,
+    status: (version.validationStatus ?? 'pending') as SoftwareValidationStatus,
+    validationProfile: version.validationProfile ?? null,
+    decisionSummary: version.validationSummary ?? null,
+    decidedBy: version.validatedBy ?? null,
+    decidedAt: version.validatedAt ?? null,
+    createdAt: now,
+    updatedAt: now,
+    evidence: [],
+    history: [],
+  }
+  mockSoftwareValidations.set(key, created)
+  return created
+}
+
+for (const item of mockLibraryItems.filter((entry) => entry.type === 'software')) {
+  for (const version of item.versions) {
+    ensureMockSoftwareValidation(item, version)
+  }
+}
 
 const mockInstances: InstanceSummary[] = [
   {
@@ -1745,6 +1843,145 @@ export const controlApi = {
     return requestJson(`/library/${type}/${itemId}/impact`)
   },
 
+  async getSoftwareValidationQueue(filters?: {
+    status?: SoftwareValidationStatus
+    search?: string
+  }): Promise<SoftwareValidationQueueItem[]> {
+    if (!CONTROL_API_ENABLED) {
+      const items: SoftwareValidationQueueItem[] = []
+      for (const item of mockLibraryItems.filter((entry) => entry.type === 'software')) {
+        for (const version of item.versions) {
+          const record = ensureMockSoftwareValidation(item, version)
+          items.push({
+            itemId: item.id,
+            itemName: item.name,
+            version: version.version,
+            versionId: record.versionId,
+            sourceType: version.language ?? 'winget',
+            supportTier: item.supportTier,
+            status: record.status,
+            latestEvidenceAt: record.evidence[0]?.collectedAt ?? null,
+            decidedAt: record.decidedAt ?? null,
+            decidedBy: record.decidedBy ?? null,
+            summary: record.decisionSummary ?? null,
+          })
+        }
+      }
+      return items.filter((entry) => {
+        if (filters?.status && entry.status !== filters.status) return false
+        if (filters?.search) {
+          const q = filters.search.toLowerCase()
+          return (
+            entry.itemName.toLowerCase().includes(q) ||
+            entry.itemId.toLowerCase().includes(q) ||
+            entry.version.toLowerCase().includes(q)
+          )
+        }
+        return true
+      })
+    }
+    const params = new URLSearchParams()
+    if (filters?.status) params.set('status', filters.status)
+    if (filters?.search) params.set('search', filters.search)
+    const suffix = params.toString()
+    return requestJson(`/library/software/validation/queue${suffix ? `?${suffix}` : ''}`)
+  },
+
+  async getSoftwareValidation(itemId: string, version: string): Promise<SoftwareValidationRecord> {
+    if (!CONTROL_API_ENABLED) {
+      const item = mockLibraryItems.find((entry) => entry.id === itemId && entry.type === 'software')
+      if (!item) throw new Error('Item not found')
+      const versionRow = item.versions.find((entry) => entry.version === version)
+      if (!versionRow) throw new Error('Version not found')
+      return ensureMockSoftwareValidation(item, versionRow)
+    }
+    return requestJson(`/library/software/${itemId}/versions/${encodeURIComponent(version)}/validation`)
+  },
+
+  async updateSoftwareValidation(
+    itemId: string,
+    version: string,
+    payload: {
+      status: SoftwareValidationStatus
+      validationProfile?: string
+      decisionSummary?: string
+      reason?: string
+      correlationId?: string
+    }
+  ): Promise<SoftwareValidationRecord> {
+    if (!CONTROL_API_ENABLED) {
+      const item = mockLibraryItems.find((entry) => entry.id === itemId && entry.type === 'software')
+      if (!item) throw new Error('Item not found')
+      const versionRow = item.versions.find((entry) => entry.version === version)
+      if (!versionRow) throw new Error('Version not found')
+      const record = ensureMockSoftwareValidation(item, versionRow)
+      const now = new Date().toISOString()
+      record.history.unshift({
+        id: `svh-${Math.random().toString(16).slice(2, 10)}`,
+        fromStatus: record.status,
+        toStatus: payload.status,
+        reason: payload.reason ?? null,
+        actor: 'operator@local',
+        correlationId: payload.correlationId ?? null,
+        createdAt: now,
+      })
+      record.status = payload.status
+      record.validationProfile = payload.validationProfile ?? record.validationProfile
+      record.decisionSummary = payload.decisionSummary ?? record.decisionSummary
+      record.decidedBy = 'operator@local'
+      record.decidedAt = now
+      record.updatedAt = now
+      versionRow.validationStatus = payload.status
+      versionRow.validationProfile = record.validationProfile
+      versionRow.validationSummary = record.decisionSummary
+      versionRow.validatedAt = record.decidedAt
+      versionRow.validatedBy = record.decidedBy
+      return record
+    }
+    return requestJson(`/library/software/${itemId}/versions/${encodeURIComponent(version)}/validation`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    })
+  },
+
+  async addSoftwareValidationEvidence(
+    itemId: string,
+    version: string,
+    payload: {
+      signalKey: string
+      signalValue?: Record<string, unknown> | string | number | boolean | null
+      signalLevel?: SoftwareValidationSignalLevel
+      source?: 'manual' | 'agent' | 'ci'
+      collectedAt?: string
+    }
+  ): Promise<SoftwareValidationRecord> {
+    if (!CONTROL_API_ENABLED) {
+      const item = mockLibraryItems.find((entry) => entry.id === itemId && entry.type === 'software')
+      if (!item) throw new Error('Item not found')
+      const versionRow = item.versions.find((entry) => entry.version === version)
+      if (!versionRow) throw new Error('Version not found')
+      const record = ensureMockSoftwareValidation(item, versionRow)
+      const now = payload.collectedAt ?? new Date().toISOString()
+      record.evidence.unshift({
+        id: `sve-${Math.random().toString(16).slice(2, 10)}`,
+        signalKey: payload.signalKey,
+        signalValue: payload.signalValue ?? null,
+        signalLevel: payload.signalLevel ?? 'info',
+        source: payload.source ?? 'manual',
+        collectedAt: now,
+      })
+      record.updatedAt = now
+      return record
+    }
+    return requestJson(
+      `/library/software/${itemId}/versions/${encodeURIComponent(version)}/validation/evidence`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    )
+  },
+
   async validateScript(content: string): Promise<ScriptValidationResult> {
     if (!CONTROL_API_ENABLED) {
       const warnings: string[] = []
@@ -1790,10 +2027,17 @@ export const controlApi = {
             notes: payload.notes ?? null,
             content: payload.content ?? null,
             language: payload.language ?? (type === 'script' ? 'powershell' : 'generic'),
+            sourceType: payload.sourceType ?? null,
+            wingetId: payload.wingetId ?? null,
+            definitionJson: payload.definitionJson ?? null,
+            validationStatus: type === 'software' ? 'pending' : null,
           },
         ],
       }
       mockLibraryItems.unshift(item)
+      if (type === 'software') {
+        ensureMockSoftwareValidation(item, item.versions[0])
+      }
       return item
     }
     return requestJson(`/library/${type}`, {
@@ -1841,6 +2085,10 @@ export const controlApi = {
         notes: payload.notes ?? null,
         content: payload.content ?? null,
         language: payload.language ?? (type === 'script' ? 'powershell' : 'generic'),
+        sourceType: payload.sourceType ?? null,
+        wingetId: payload.wingetId ?? null,
+        definitionJson: payload.definitionJson ?? null,
+        validationStatus: type === 'software' ? 'pending' : null,
       }
       const current = mockLibraryItems[idx]
       mockLibraryItems[idx] = {
@@ -1849,6 +2097,9 @@ export const controlApi = {
         latestStatus: payload.status,
         latestSha256: version.sha256,
         versions: [...current.versions, version],
+      }
+      if (type === 'software') {
+        ensureMockSoftwareValidation(mockLibraryItems[idx], version)
       }
       return mockLibraryItems[idx]
     }
