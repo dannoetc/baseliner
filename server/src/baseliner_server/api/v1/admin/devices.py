@@ -732,12 +732,14 @@ def _command_to_record(
     output = _truncate_text(output, limit_bytes=truncate_bytes)
     error = _truncate_text(error, limit_bytes=truncate_bytes)
 
+    payload_obj = row.payload if isinstance(row.payload, dict) else {}
+
     return DeviceCommandRecord(
         id=row.id,
         tenant_id=row.tenant_id,
         device_id=row.device_id,
         type=row.type.value,
-        payload=row.payload or {},
+        payload=payload_obj,
         priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,

@@ -1,30 +1,38 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useParams } from 'react-router-dom'
-import { api } from '../lib/api'
-import { enqueueDeviceCommand } from '../lib/adminApi'
 import { notifications } from '@mantine/notifications'
-import { loadSession } from '../lib/auth'
-
 import {
   ActionIcon,
-  Accordion,
   Badge,
   Box,
+  Button,
   Card,
   Divider,
   Group,
+  Loader,
   Menu,
+  Modal,
+  ScrollArea,
   SimpleGrid,
   Stack,
   Table,
   Tabs,
   Text,
-  ScrollArea,
-  Loader,
   rem,
 } from '@mantine/core'
 
+import { api } from '../lib/api'
+import {
+  cancelDeviceCommand,
+  enqueueDeviceCommand,
+  getDeviceCommand,
+  listDeviceCommands,
+  retryDeviceCommand,
+} from '../lib/adminApi'
+import { loadSession } from '../lib/auth'
+import PreflightReportViewer from '../components/library/PreflightReportViewer'
+import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
 import RunDetailDrawer from './RunDetailDrawer'
 
 type DeviceAssignment = {
@@ -43,11 +51,43 @@ type DeviceLastRunItem = {
   outcome?: string
 }
 
+type CommandRecord = {
+  id: string
+  type: string
+  status: string
+  payload?: Record<string, unknown>
+  created_at?: string
+  leased_at?: string
+  completed_at?: string
+}
+
+type TimelineEvent =
+  | {
+      id: string
+      at: string
+      source: 'run'
+      status: string
+      kind: string
+      summary: string
+      durationLabel: string
+      raw: any
+    }
+  | {
+      id: string
+      at: string
+      source: 'command'
+      status: string
+      kind: string
+      summary: string
+      durationLabel: string
+      raw: CommandRecord
+    }
+
 export function parseCommandOutput(
   value: unknown
 ): { parsed: Record<string, unknown> | null; rawJson: string } {
   if (value == null) return { parsed: null, rawJson: '' }
-  if (typeof value === 'object') {
+  if (typeof value === 'object' && !Array.isArray(value)) {
     return { parsed: value as Record<string, unknown>, rawJson: JSON.stringify(value) }
   }
   if (typeof value !== 'string') return { parsed: null, rawJson: String(value) }
@@ -88,9 +128,8 @@ function coerceStringArray(value: unknown): string[] {
   return []
 }
 
-function asArray<T = any>(value: unknown, key?: string): T[] {
+function asArray<T = any>(value: unknown): T[] {
   if (Array.isArray(value)) return value as T[]
-  if (key && value && typeof value === 'object' && Array.isArray((value as any)[key])) return (value as any)[key] as T[]
   return []
 }
 
@@ -102,7 +141,7 @@ function normalizeStatus(raw?: string) {
   return 'UNKNOWN'
 }
 
-function statusColor(status: string) {
+function policyStatusColor(status: string) {
   if (status === 'PASSED') return 'olive'
   if (status === 'WARNING') return 'yellow'
   if (status === 'FAILED') return 'red'
@@ -111,14 +150,36 @@ function statusColor(status: string) {
 
 function runStatusColor(status?: string | null) {
   const s = String(status ?? '').toLowerCase()
-  if (['succeeded', 'success', 'ok'].includes(s)) return 'olive'
+  if (['succeeded', 'success', 'ok', 'passed'].includes(s)) return 'olive'
   if (['failed', 'error'].includes(s)) return 'red'
-  if (['running', 'in_progress'].includes(s)) return 'blue'
+  if (['running', 'in_progress', 'leased', 'pending'].includes(s)) return 'blue'
+  if (['canceled', 'expired'].includes(s)) return 'gray'
   return 'gray'
+}
+
+function durationLabel(start?: string | null, end?: string | null, durationMs?: number | null): string {
+  if (typeof durationMs === 'number') {
+    if (durationMs < 1000) return `${durationMs} ms`
+    return `${(durationMs / 1000).toFixed(2)} s`
+  }
+  if (!start || !end) return '—'
+  const s = new Date(start).getTime()
+  const e = new Date(end).getTime()
+  if (Number.isNaN(s) || Number.isNaN(e) || e < s) return '—'
+  const diff = e - s
+  if (diff < 1000) return `${diff} ms`
+  return `${(diff / 1000).toFixed(2)} s`
 }
 
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
+  const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null)
+  const [commandModalOpen, setCommandModalOpen] = useState(false)
+  const [runScriptOpen, setRunScriptOpen] = useState(false)
+  const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>('all')
 
   const debugQuery = useQuery({
     queryKey: ['deviceDebug', deviceId],
@@ -126,35 +187,56 @@ export default function DeviceDetailPage() {
     queryFn: () => api.deviceDebug(deviceId!),
   })
 
-  // Runs list for History tab
+  const data = debugQuery.data ?? null
+  const device = data?.device ?? null
+  const sessionTenantId = loadSession()?.tenantId
+  const tenantId = sessionTenantId ?? (device as any)?.tenant_id ?? null
+
   const runsQuery = useQuery({
     queryKey: ['deviceRuns', deviceId],
     enabled: !!deviceId,
     queryFn: () => api.listRuns({ device_id: deviceId, limit: 50, offset: 0 }),
   })
 
-  useEffect(() => {
-    if (debugQuery.data?.detail !== undefined) {
-      console.debug('Device debug detail', debugQuery.data.detail)
-    }
-  }, [debugQuery.data?.detail])
+  const commandsQuery = useQuery({
+    queryKey: ['deviceCommands', tenantId, deviceId],
+    enabled: !!tenantId && !!deviceId,
+    queryFn: () => listDeviceCommands(tenantId!, deviceId!, { limit: 100, offset: 0 }),
+    refetchInterval: 10_000,
+  })
 
-  // State for run drawer
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
+  const commandDetailQuery = useQuery({
+    queryKey: ['deviceCommandDetail', tenantId, selectedCommandId],
+    enabled: !!tenantId && !!selectedCommandId,
+    queryFn: () => getDeviceCommand(tenantId!, selectedCommandId!),
+  })
 
-  // Derived data (safe before early returns)
-  const data = debugQuery.data
-  const device = data?.device
-  const tenantId = (device as any)?.tenant_id as string | undefined
+  const runs = (runsQuery.data?.items ?? []) as any[]
+  const commands = (commandsQuery.data?.items ?? []) as CommandRecord[]
+
+  const latestPreflightCommand = useMemo(() => {
+    return commands.find((cmd) => {
+      const op = String((cmd.payload as any)?.op ?? '')
+      return cmd.type === 'one_off' && op === 'preflight_summary' && cmd.status === 'succeeded'
+    })
+  }, [commands])
+
+  const latestPreflightDetailQuery = useQuery({
+    queryKey: ['deviceCommandDetail', tenantId, latestPreflightCommand?.id],
+    enabled: !!tenantId && !!latestPreflightCommand?.id,
+    queryFn: () => getDeviceCommand(tenantId!, latestPreflightCommand!.id),
+  })
+
+  const preflightParsed = useMemo(() => {
+    const output = latestPreflightDetailQuery.data?.output
+    return parseCommandOutput(output)
+  }, [latestPreflightDetailQuery.data?.output])
+
   const health = device?.health ?? null
   const title = device?.hostname ?? device?.device_key ?? 'Device'
-  const healthUnavailable = health === null
-  const lastRunItems = (data?.last_run_items ?? []) as DeviceLastRunItem[]
   const tags = coerceStringArray((device as any)?.tags)
-
-  // Assignments might come as an array (your debug response shows that)
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
+  const lastRunItems = asArray<DeviceLastRunItem>(data?.last_run_items)
 
   const effectivePolicyName =
     data?.effective_policy?.policy?.name ??
@@ -166,29 +248,55 @@ export default function DeviceDetailPage() {
 
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
-
     for (const item of lastRunItems) {
       const policyName = item.policy_name ?? item.policy?.name ?? 'Unknown Policy'
       const arr = map.get(policyName) ?? []
       arr.push(item)
       map.set(policyName, arr)
     }
-
     return Array.from(map.entries()).map(([policyName, items]) => {
       const normalized = items.map((i) => normalizeStatus(i.status ?? i.result ?? i.outcome))
-
       let overall = 'PASSED'
       if (normalized.includes('FAILED')) overall = 'FAILED'
       else if (normalized.includes('WARNING')) overall = 'WARNING'
       else if (normalized.includes('UNKNOWN')) overall = 'UNKNOWN'
-
-      return {
-        policyName,
-        status: overall,
-        checks: items.length,
-      }
+      return { policyName, status: overall, checks: items.length }
     })
   }, [lastRunItems])
+
+  const timeline = useMemo<TimelineEvent[]>(() => {
+    const runEvents: TimelineEvent[] = runs
+      .filter((r) => !!r?.id && !!r?.started_at)
+      .map((r) => ({
+        id: String(r.id),
+        at: String(r.started_at),
+        source: 'run',
+        status: String(r.status ?? 'unknown'),
+        kind: String(r.kind ?? 'run'),
+        summary: String(r.summary?.reason ?? r.summary?.run_kind ?? 'Policy run'),
+        durationLabel: durationLabel(r.started_at, r.ended_at, r.duration_ms ?? null),
+        raw: r,
+      }))
+
+    const commandEvents: TimelineEvent[] = commands
+      .filter((c) => !!c?.id && !!c?.created_at)
+      .map((c) => ({
+        id: String(c.id),
+        at: String(c.completed_at ?? c.leased_at ?? c.created_at ?? ''),
+        source: 'command',
+        status: String(c.status ?? 'unknown'),
+        kind: String(c.type ?? 'command'),
+        summary: String((c.payload as any)?.op ?? (c.payload as any)?.script_id ?? ''),
+        durationLabel: durationLabel(c.leased_at, c.completed_at, null),
+        raw: c,
+      }))
+
+    const merged = [...runEvents, ...commandEvents].filter((e) => !!e.at)
+    merged.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())
+    if (historyFilter === 'runs') return merged.filter((e) => e.source === 'run')
+    if (historyFilter === 'commands') return merged.filter((e) => e.source === 'command')
+    return merged
+  }, [runs, commands, historyFilter])
 
   const pillStyles = {
     root: {
@@ -204,58 +312,213 @@ export default function DeviceDetailPage() {
     label: { lineHeight: 1 },
   } as const
 
-  // ✅ Enforce Now: enqueue a device command
-  async function enforceNow() {
-    if (!deviceId) return
-    if (enforceLoading) return // prevents double-click spam
-
-    setEnforceLoading(true)
-    try {
-      // 1) Prefer the tenant you’re currently operating under (from session)
-      const sessionTenantId = loadSession()?.tenantId
-
-      // 2) Fallback: use the device’s tenant_id from debug payload
-      const deviceTenantId = (data as any)?.device?.tenant_id
-
-      const tid = sessionTenantId ?? deviceTenantId
-
-      if (!tid) {
-        notifications.show({
-          title: 'Missing tenant id',
-          message: 'Could not determine tenantId (session + device debug). Cannot enqueue command.',
-          color: 'red',
-        })
-        return
-      }
-
-      await enqueueDeviceCommand(tid, deviceId, { type: 'trigger_run' })
-
+  async function queueCommand(
+    label: string,
+    payload: { type: string; payload?: Record<string, any>; priority?: number }
+  ) {
+    if (!tenantId || !deviceId) {
       notifications.show({
-        title: 'Enforce queued',
-        message: 'The device will run on its next check-in.',
+        title: 'Missing tenant/device context',
+        message: 'Cannot queue command without tenantId and deviceId.',
+        color: 'red',
       })
+      return
+    }
 
-      // refresh both: history + debug panel summary
-      runsQuery.refetch()
-      debugQuery.refetch()
-    } catch (e: any) {
+    setActionLoading(label)
+    try {
+      const rec = await enqueueDeviceCommand(tenantId, deviceId, payload)
       notifications.show({
-        title: 'Enforce failed',
-        message: e?.detail ? JSON.stringify(e.detail) : String(e),
+        title: `${label} queued`,
+        message: `Command ${String(rec.id).slice(0, 8)} queued for ${title}.`,
+        color: 'olive',
+      })
+      await Promise.all([debugQuery.refetch(), runsQuery.refetch(), commandsQuery.refetch()])
+    } catch (err: any) {
+      notifications.show({
+        title: `${label} failed`,
+        message: String(err?.detail ? JSON.stringify(err.detail) : err?.message ?? err),
         color: 'red',
       })
     } finally {
-      setEnforceLoading(false)
+      setActionLoading(null)
     }
   }
 
+  async function handleRunScript(scriptId: string, params: Record<string, any>) {
+    await queueCommand('Run script', {
+      type: 'run_library_script',
+      priority: 20,
+      payload: {
+        script_id: scriptId,
+        params,
+        source: 'device_detail.manual',
+      },
+    })
+  }
 
-  const runs = runsQuery.data?.items ?? []
-  const [enforceLoading, setEnforceLoading] = useState(false)
+  async function handleRetryCommand(commandId: string) {
+    if (!tenantId) return
+    setActionLoading('Retry command')
+    try {
+      await retryDeviceCommand(tenantId, commandId)
+      notifications.show({ title: 'Retry queued', message: 'Command was retried.', color: 'olive' })
+      await commandsQuery.refetch()
+      await commandDetailQuery.refetch()
+    } catch (err: any) {
+      notifications.show({
+        title: 'Retry failed',
+        message: String(err?.detail ? JSON.stringify(err.detail) : err?.message ?? err),
+        color: 'red',
+      })
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
+  async function handleCancelCommand(commandId: string) {
+    if (!tenantId) return
+    setActionLoading('Cancel command')
+    try {
+      await cancelDeviceCommand(tenantId, commandId)
+      notifications.show({ title: 'Command canceled', message: 'Pending command canceled.', color: 'olive' })
+      await commandsQuery.refetch()
+      await commandDetailQuery.refetch()
+    } catch (err: any) {
+      notifications.show({
+        title: 'Cancel failed',
+        message: String(err?.detail ? JSON.stringify(err.detail) : err?.message ?? err),
+        color: 'red',
+      })
+    } finally {
+      setActionLoading(null)
+    }
+  }
+
+  if (!deviceId) {
+    return <Text c="red">Missing device id</Text>
+  }
+
+  if (debugQuery.isLoading) {
+    return (
+      <Group justify="center" py="xl">
+        <Loader size="sm" />
+        <Text c="dimmed">Loading device details…</Text>
+      </Group>
+    )
+  }
+
+  if (debugQuery.isError) {
+    return <Text c="red">Failed to load device details.</Text>
+  }
 
   return (
     <Stack gap="lg">
-      {/* BREADCRUMB ROW */}
+      <RunLibraryScriptModal
+        opened={runScriptOpen}
+        onClose={() => setRunScriptOpen(false)}
+        onSubmit={handleRunScript}
+        title="Run Script"
+        confirmLabel="Queue"
+        deviceCount={1}
+      />
+
+      <Modal
+        opened={commandModalOpen}
+        onClose={() => setCommandModalOpen(false)}
+        title="Command detail"
+        size="lg"
+        centered
+      >
+        {commandDetailQuery.isLoading ? (
+          <Group gap="xs">
+            <Loader size="xs" />
+            <Text size="sm" c="dimmed">
+              Loading command…
+            </Text>
+          </Group>
+        ) : commandDetailQuery.data ? (
+          <Stack gap="sm">
+            <Group justify="space-between">
+              <Text size="sm" fw={600}>
+                {commandDetailQuery.data.type}
+              </Text>
+              <Badge variant="light" color={runStatusColor(commandDetailQuery.data.status)}>
+                {commandDetailQuery.data.status}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed">
+              ID: {commandDetailQuery.data.id}
+            </Text>
+            <Text size="xs" c="dimmed">
+              Created: {new Date(commandDetailQuery.data.created_at).toLocaleString()}
+            </Text>
+            <Divider />
+            <Text fw={600} size="sm">
+              Payload
+            </Text>
+            <ScrollArea h={120}>
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                {JSON.stringify(commandDetailQuery.data.payload ?? {}, null, 2)}
+              </pre>
+            </ScrollArea>
+            <Text fw={600} size="sm">
+              Output
+            </Text>
+            <ScrollArea h={140}>
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{commandDetailQuery.data.output ?? '—'}</pre>
+            </ScrollArea>
+            <Text fw={600} size="sm">
+              Error
+            </Text>
+            <ScrollArea h={100}>
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{commandDetailQuery.data.error ?? '—'}</pre>
+            </ScrollArea>
+            <Group justify="flex-end">
+              {(commandDetailQuery.data.status === 'failed' || commandDetailQuery.data.status === 'expired') && (
+                <Button
+                  variant="default"
+                  size="xs"
+                  onClick={() => void handleRetryCommand(commandDetailQuery.data!.id)}
+                  loading={actionLoading === 'Retry command'}
+                >
+                  Retry
+                </Button>
+              )}
+              {(commandDetailQuery.data.status === 'pending' || commandDetailQuery.data.status === 'leased') && (
+                <Button
+                  color="red"
+                  variant="light"
+                  size="xs"
+                  onClick={() => void handleCancelCommand(commandDetailQuery.data!.id)}
+                  loading={actionLoading === 'Cancel command'}
+                >
+                  Cancel
+                </Button>
+              )}
+            </Group>
+          </Stack>
+        ) : (
+          <Text c="dimmed" size="sm">
+            Command data unavailable.
+          </Text>
+        )}
+      </Modal>
+
+      <RunDetailDrawer
+        opened={runDrawerOpen}
+        onClose={() => setRunDrawerOpen(false)}
+        runId={selectedRunId}
+        deviceId={deviceId}
+        onRetry={() =>
+          queueCommand('Run now', {
+            type: 'trigger_run',
+            priority: 10,
+            payload: { source: 'device_detail.manual' },
+          })
+        }
+      />
+
       <Group justify="space-between" align="center">
         <Group gap="xs">
           <Text component={Link} to="/devices" fw={700} style={{ textDecoration: 'none' }}>
@@ -265,7 +528,6 @@ export default function DeviceDetailPage() {
           <Text fw={800}>{title}</Text>
         </Group>
 
-        {/* Actions menu */}
         <Menu withinPortal position="bottom-end">
           <Menu.Target>
             <ActionIcon variant="subtle" size="lg" aria-label="Actions">
@@ -275,32 +537,58 @@ export default function DeviceDetailPage() {
           <Menu.Dropdown>
             <Menu.Label>Device actions</Menu.Label>
             <Menu.Item
-              onClick={enforceNow}
-              disabled={enforceLoading}
-              rightSection={enforceLoading ? <Loader size="xs" /> : null}
+              onClick={() =>
+                queueCommand('Run now', {
+                  type: 'trigger_run',
+                  priority: 10,
+                  payload: { source: 'device_detail.manual' },
+                })
+              }
+              rightSection={actionLoading === 'Run now' ? <Loader size="xs" /> : null}
             >
-              {enforceLoading ? 'Enforcing…' : 'Enforce now'}
+              Run now
             </Menu.Item>
-
+            <Menu.Item
+              onClick={() =>
+                queueCommand('Refresh inventory', {
+                  type: 'one_off',
+                  priority: 20,
+                  payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                })
+              }
+              rightSection={actionLoading === 'Refresh inventory' ? <Loader size="xs" /> : null}
+            >
+              Refresh inventory
+            </Menu.Item>
+            <Menu.Item
+              onClick={() =>
+                queueCommand('Collect diagnostics', {
+                  type: 'one_off',
+                  priority: 20,
+                  payload: { op: 'collect_diagnostics', source: 'device_detail.manual' },
+                })
+              }
+              rightSection={actionLoading === 'Collect diagnostics' ? <Loader size="xs" /> : null}
+            >
+              Collect diagnostics
+            </Menu.Item>
+            <Menu.Item onClick={() => setRunScriptOpen(true)}>Run script</Menu.Item>
           </Menu.Dropdown>
         </Menu>
       </Group>
 
-      {/* Tabs (Tasks merged into History) */}
       <Tabs defaultValue="overview">
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
           <Tabs.Tab value="policies">Policies</Tabs.Tab>
           <Tabs.Tab value="history">History</Tabs.Tab>
           <Tabs.Tab value="raw">Raw Data</Tabs.Tab>
         </Tabs.List>
 
-        {/* OVERVIEW */}
         <Tabs.Panel value="overview" pt="md">
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-            {/* LEFT COLUMN */}
             <Stack gap="lg">
-              {/* Summary card */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" align="flex-start">
                   <Box>
@@ -316,7 +604,6 @@ export default function DeviceDetailPage() {
                     <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
                       {health ? (health.offline ? 'Offline' : 'Online') : 'Unknown'}
                     </Badge>
-
                     <Badge
                       styles={pillStyles}
                       color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
@@ -362,47 +649,41 @@ export default function DeviceDetailPage() {
                 </SimpleGrid>
               </Card>
 
-              {/* Policy Results */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
                 <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Policy Results</Text>
+                  <Text fw={800}>Policy results</Text>
                   <Text c="dimmed" fz={12}>
-                    (from last run items)
+                    from last run items
                   </Text>
                 </Group>
 
                 <Table verticalSpacing="sm" highlightOnHover>
                   <Table.Thead>
                     <Table.Tr>
-                      <Table.Th>Policy Name</Table.Th>
+                      <Table.Th>Policy</Table.Th>
                       <Table.Th>Checks</Table.Th>
                       <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
-
                   <Table.Tbody>
                     {policyRows.length === 0 ? (
                       <Table.Tr>
                         <Table.Td colSpan={3}>
                           <Text c="dimmed" fz={13}>
-                            No last run items yet. (Run the agent once and this will populate.)
+                            No policy result items yet.
                           </Text>
                         </Table.Td>
                       </Table.Tr>
                     ) : (
-                      policyRows.map((r) => (
-                        <Table.Tr key={r.policyName}>
+                      policyRows.map((row) => (
+                        <Table.Tr key={row.policyName}>
                           <Table.Td>
-                            <Text fw={700}>{r.policyName}</Text>
+                            <Text fw={700}>{row.policyName}</Text>
                           </Table.Td>
-                          <Table.Td>
-                            <Text c="dimmed" fz={12}>
-                              {r.checks}
-                            </Text>
-                          </Table.Td>
+                          <Table.Td>{row.checks}</Table.Td>
                           <Table.Td style={{ textAlign: 'right' }}>
-                            <Badge styles={pillStyles} color={statusColor(r.status)} variant="filled">
-                              {r.status}
+                            <Badge styles={pillStyles} color={policyStatusColor(row.status)} variant="filled">
+                              {row.status}
                             </Badge>
                           </Table.Td>
                         </Table.Tr>
@@ -411,302 +692,262 @@ export default function DeviceDetailPage() {
                   </Table.Tbody>
                 </Table>
               </Card>
-
-              {/* Accordion */}
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
-                <Accordion variant="separated" radius="md">
-                  <Accordion.Item value="hardware">
-                    <Accordion.Control>Hardware</Accordion.Control>
-                    <Accordion.Panel>
-                      <Stack gap={6}>
-                        <Text fz={13}>
-                          <b>OS:</b> {device?.os ?? '-'} {device?.os_version ?? ''}
-                        </Text>
-                        <Text fz={13}>
-                          <b>Arch:</b> {(device as any)?.arch ?? '-'}
-                        </Text>
-                        <Text fz={13}>
-                          <b>CPU:</b> {(device as any)?.cpu ?? '-'}
-                        </Text>
-                        <Text fz={13}>
-                          <b>Memory:</b> {(device as any)?.memory_mb ? `${(device as any).memory_mb} MB` : '-'}
-                        </Text>
-                      </Stack>
-                    </Accordion.Panel>
-                  </Accordion.Item>
-
-                  <Accordion.Item value="policies-applied">
-                    <Accordion.Control>Policies Applied</Accordion.Control>
-                    <Accordion.Panel>
-                      <Stack gap={6}>
-                        <Text fz={13}>
-                          <b>Effective policy:</b> {effectivePolicyName}
-                        </Text>
-                        <Text fz={13} c="dimmed">
-                          (The “effective policy” name may come from sources; runs often only have a hash.)
-                        </Text>
-                      </Stack>
-                    </Accordion.Panel>
-                  </Accordion.Item>
-
-                  <Accordion.Item value="tags">
-                    <Accordion.Control>Assigned Tags</Accordion.Control>
-                    <Accordion.Panel>
-                      <Group gap="xs">
-                        {tags.length === 0 ? (
-                          <Text c="dimmed" fz={13}>
-                            No tags
-                          </Text>
-                        ) : (
-                          tags.map((t) => (
-                            <Badge key={t} styles={pillStyles} variant="light">
-                              {t}
-                            </Badge>
-                          ))
-                        )}
-                      </Group>
-                    </Accordion.Panel>
-                  </Accordion.Item>
-                </Accordion>
-              </Card>
             </Stack>
 
-            {/* RIGHT COLUMN */}
             <Stack gap="lg">
-              {/* Health Status */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
-                <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Health Status</Text>
-                  <Badge styles={pillStyles} color={health?.status === 'ok' ? 'olive' : 'yellow'} variant="filled">
-                    {health?.status ?? 'Unknown'}
-                  </Badge>
-                </Group>
-
-                <Text c="dimmed" fz={13}>
-                  (Chart comes later — first we show the key numbers)
+                <Text fw={800} mb="sm">
+                  Current policy
                 </Text>
-
-                <Divider my="sm" />
-
-                <Stack gap={6}>
-                  <Text fz={13}>
-                    <b>Reasons:</b> {health?.reason ?? '-'}
-                  </Text>
-                  <Text fz={13}>
-                    <b>Stale:</b> {health?.stale ? 'Yes' : 'No'}
-                  </Text>
-                  <Text fz={13}>
-                    <b>Last run items changed:</b> {data?.last_run?.items_changed ?? '-'}
-                  </Text>
-                </Stack>
+                <Text fz={13}>
+                  <b>Name:</b> {effectivePolicyName}
+                </Text>
+                <Text fz={13}>
+                  <b>Mode:</b> {effectivePolicyMode}
+                </Text>
               </Card>
 
-              {/* Recent Activity */}
               <Card withBorder radius="md" shadow="sm" bg="gray.0">
-                <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Recent Activity</Text>
-                  <Text c="dimmed" fz={12}>
-                    (History tab shows full list)
-                  </Text>
+                <Text fw={800} mb="sm">
+                  Tags
+                </Text>
+                <Group gap="xs">
+                  {tags.length === 0 ? (
+                    <Text c="dimmed" fz={13}>
+                      No tags
+                    </Text>
+                  ) : (
+                    tags.map((t) => (
+                      <Badge key={t} styles={pillStyles} variant="light">
+                        {t}
+                      </Badge>
+                    ))
+                  )}
                 </Group>
+              </Card>
 
-                <Stack gap={8}>
-                  <Text fz={13}>
-                    • Last run: <b>{data?.last_run?.status ?? '-'}</b>
-                  </Text>
-                  <Text fz={13}>
-                    • Last seen: <b>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</b>
-                  </Text>
-                  <Text fz={13}>
-                    • Effective policy: <b>{effectivePolicyName}</b>
-                  </Text>
-                </Stack>
+              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+                <Text fw={800} mb="sm">
+                  Queue summary
+                </Text>
+                <Text fz={13}>
+                  <b>Pending commands:</b>{' '}
+                  {commands.filter((c) => c.status === 'pending' || c.status === 'leased').length}
+                </Text>
+                <Text fz={13}>
+                  <b>Last inventory refresh:</b>{' '}
+                  {latestPreflightCommand?.created_at
+                    ? new Date(latestPreflightCommand.created_at).toLocaleString()
+                    : 'Never'}
+                </Text>
               </Card>
             </Stack>
           </SimpleGrid>
         </Tabs.Panel>
 
-        {/* POLICIES */}
-        <Tabs.Panel value="policies" pt="md">
-          <Stack gap="lg">
-            {/* Effective Policy */}
-            <Card withBorder radius="md" shadow="sm" bg="gray.0">
-              <Group justify="space-between" mb="sm">
-                <Text fw={800}>Effective Policy</Text>
-                <Badge styles={pillStyles} variant="filled" color="gray">
-                  {effectivePolicyMode}
-                </Badge>
-              </Group>
+        <Tabs.Panel value="inventory" pt="md">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+            <Group justify="space-between" mb="sm">
+              <Text fw={800}>Inventory</Text>
+              <Button
+                size="xs"
+                onClick={() =>
+                  queueCommand('Refresh inventory', {
+                    type: 'one_off',
+                    priority: 20,
+                    payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                  })
+                }
+                loading={actionLoading === 'Refresh inventory'}
+              >
+                Refresh inventory
+              </Button>
+            </Group>
 
-              <Text fz={13}>
-                <b>Name:</b> {effectivePolicyName}
+            {!latestPreflightCommand ? (
+              <Text c="dimmed" fz={13}>
+                No inventory snapshot yet. Run "Refresh inventory" to collect preflight data.
               </Text>
-              <Text fz={13} c="dimmed">
-                The debug payload may not include a “final policy name” — sources and assignments are the reliable view.
-              </Text>
-            </Card>
-
-            {/* Assignments */}
-            <Card withBorder radius="md" shadow="sm" bg="gray.0">
-              <Group justify="space-between" mb="sm">
-                <Text fw={800}>Assignments</Text>
-                <Text c="dimmed" fz={12}>
-                  {assignments.length} total
+            ) : latestPreflightDetailQuery.isLoading ? (
+              <Group gap="xs">
+                <Loader size="xs" />
+                <Text c="dimmed" fz={13}>
+                  Loading inventory snapshot…
                 </Text>
               </Group>
+            ) : preflightParsed.parsed ? (
+              <PreflightReportViewer data={preflightParsed.parsed as any} rawJson={preflightParsed.rawJson} />
+            ) : (
+              <Stack gap="xs">
+                <Text c="dimmed" fz={13}>
+                  Inventory command exists but has no parseable JSON payload.
+                </Text>
+                <Text fz={12} c="dimmed">
+                  Command: {latestPreflightCommand.id}
+                </Text>
+              </Stack>
+            )}
+          </Card>
+        </Tabs.Panel>
 
+        <Tabs.Panel value="policies" pt="md">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+            <Group justify="space-between" mb="sm">
+              <Text fw={800}>Assignments</Text>
+              <Text c="dimmed" fz={12}>
+                {assignments.length} total
+              </Text>
+            </Group>
+
+            <Table verticalSpacing="sm" highlightOnHover>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Policy</Table.Th>
+                  <Table.Th>Mode</Table.Th>
+                  <Table.Th>Priority</Table.Th>
+                  <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {assignments.length === 0 ? (
+                  <Table.Tr>
+                    <Table.Td colSpan={4}>
+                      <Text c="dimmed" fz={13}>
+                        No assignments
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ) : (
+                  assignments.map((a) => (
+                    <Table.Tr key={a.assignment_id}>
+                      <Table.Td>
+                        <Text fw={700}>{a.policy_name}</Text>
+                      </Table.Td>
+                      <Table.Td>{a.mode}</Table.Td>
+                      <Table.Td>{a.priority}</Table.Td>
+                      <Table.Td style={{ textAlign: 'right' }}>
+                        <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
+                          {a.is_active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))
+                )}
+              </Table.Tbody>
+            </Table>
+          </Card>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="history" pt="md">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+            <Group justify="space-between" mb="sm">
+              <Text fw={800}>Device history</Text>
+              <Group gap={8}>
+                <Button
+                  size="xs"
+                  variant={historyFilter === 'all' ? 'filled' : 'light'}
+                  onClick={() => setHistoryFilter('all')}
+                >
+                  All
+                </Button>
+                <Button
+                  size="xs"
+                  variant={historyFilter === 'runs' ? 'filled' : 'light'}
+                  onClick={() => setHistoryFilter('runs')}
+                >
+                  Runs
+                </Button>
+                <Button
+                  size="xs"
+                  variant={historyFilter === 'commands' ? 'filled' : 'light'}
+                  onClick={() => setHistoryFilter('commands')}
+                >
+                  Commands
+                </Button>
+              </Group>
+            </Group>
+
+            <ScrollArea h={460}>
               <Table verticalSpacing="sm" highlightOnHover>
                 <Table.Thead>
                   <Table.Tr>
-                    <Table.Th>Policy</Table.Th>
-                    <Table.Th>Mode</Table.Th>
-                    <Table.Th>Priority</Table.Th>
-                    <Table.Th style={{ textAlign: 'right' }}>Status</Table.Th>
+                    <Table.Th>Time</Table.Th>
+                    <Table.Th>Source</Table.Th>
+                    <Table.Th>Kind</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Summary</Table.Th>
+                    <Table.Th>Duration</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
-
                 <Table.Tbody>
-                  {assignments.length === 0 ? (
+                  {timeline.length === 0 ? (
                     <Table.Tr>
-                      <Table.Td colSpan={4}>
+                      <Table.Td colSpan={6}>
                         <Text c="dimmed" fz={13}>
-                          No assignments
+                          No history events yet.
                         </Text>
                       </Table.Td>
                     </Table.Tr>
                   ) : (
-                    assignments.map((a) => (
-                      <Table.Tr key={a.assignment_id}>
+                    timeline.map((event) => (
+                      <Table.Tr
+                        key={`${event.source}-${event.id}`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => {
+                          if (event.source === 'run') {
+                            setSelectedRunId(event.id)
+                            setRunDrawerOpen(true)
+                          } else {
+                            setSelectedCommandId(event.id)
+                            setCommandModalOpen(true)
+                          }
+                        }}
+                      >
+                        <Table.Td>{new Date(event.at).toLocaleString()}</Table.Td>
                         <Table.Td>
-                          <Text fw={700}>{a.policy_name}</Text>
-                        </Table.Td>
-                        <Table.Td>{a.mode}</Table.Td>
-                        <Table.Td>{a.priority}</Table.Td>
-                        <Table.Td style={{ textAlign: 'right' }}>
-                          <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
-                            {a.is_active ? 'Active' : 'Inactive'}
+                          <Badge variant="light" color={event.source === 'run' ? 'blue' : 'grape'}>
+                            {event.source.toUpperCase()}
                           </Badge>
                         </Table.Td>
+                        <Table.Td>{event.kind}</Table.Td>
+                        <Table.Td>
+                          <Badge variant="light" color={runStatusColor(event.status)}>
+                            {event.status}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>{event.summary || '—'}</Table.Td>
+                        <Table.Td>{event.durationLabel}</Table.Td>
                       </Table.Tr>
                     ))
                   )}
                 </Table.Tbody>
               </Table>
-            </Card>
-          </Stack>
+            </ScrollArea>
+          </Card>
         </Tabs.Panel>
 
-        {/* HISTORY */}
-        <Tabs.Panel value="history" pt="md">
-          <Stack gap="lg">
-            <Card withBorder radius="md" shadow="sm" bg="gray.0">
-              <Group justify="space-between" mb="sm">
-                <Text fw={800}>Run History</Text>
-                <Text c="dimmed" fz={12}>
-                  {runs.length} runs (latest 50)
-                </Text>
-              </Group>
-
-              {runsQuery.isLoading ? (
-                <Text c="dimmed">Loading runs…</Text>
-              ) : runs.length === 0 ? (
-                <Text c="dimmed">No runs found for this device.</Text>
-              ) : (
-                <ScrollArea h={420}>
-                  <Table verticalSpacing="sm" highlightOnHover>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Started</Table.Th>
-                        <Table.Th>Kind</Table.Th>
-                        <Table.Th>Status</Table.Th>
-                        <Table.Th>Duration</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {runs.map((r: any) => (
-                        <Table.Tr
-                          key={r.id}
-                          style={{ cursor: 'pointer' }}
-                          onClick={() => {
-                            setSelectedRunId(r.id)
-                            setRunDrawerOpen(true)
-                            const [enforceLoading, setEnforceLoading] = useState(false);
-                          }}
-
-                        >
-                          <Table.Td>{r.started_at ? new Date(r.started_at).toLocaleString() : '—'}</Table.Td>
-                          <Table.Td>{r.kind ?? '—'}</Table.Td>
-                          <Table.Td>
-                            <Badge variant="light" color={runStatusColor(r.status)}>
-                              {r.status ?? '—'}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td>
-                            {typeof r.duration_ms === 'number'
-                              ? r.duration_ms < 1000
-                                ? `${r.duration_ms} ms`
-                                : `${(r.duration_ms / 1000).toFixed(2)} s`
-                              : '—'}
-                          </Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
-                </ScrollArea>
-              )}
-            </Card>
-
-            <RunDetailDrawer
-              opened={runDrawerOpen}
-              onClose={() => setRunDrawerOpen(false)}
-              runId={selectedRunId}
-              deviceId={deviceId ?? ''}
-              onRetry={enforceNow}
-            // onCancel is optional; leave it out until backend supports canceling runs directly
-            />
-          </Stack>
-        </Tabs.Panel>
-
-        {/* RAW */}
         <Tabs.Panel value="raw" pt="md">
           <Text fw={800} fz={20}>
             Device Debug (Raw)
           </Text>
           <Text c="dimmed" mb="sm">
-            This page uses <code>GET /api/v1/admin/devices/{deviceId ?? '{id}'}/debug</code>
+            This page uses GET /api/v1/admin/devices/{deviceId}/debug
           </Text>
 
-          {healthUnavailable ? (
-            <div
-              style={{
-                border: '1px solid #F59E0B',
-                backgroundColor: '#FFFBEB',
-                color: '#92400E',
-                padding: '12px',
-                borderRadius: '8px',
-                marginBottom: '16px',
-              }}
-            >
-              <strong>Health data is not available on server.</strong> Ensure the device agent is running and has
-              performed a heartbeat or run. On the device, run: <code>baseliner-agent health show</code> and{' '}
-              <code>baseliner-agent run-once</code>
-            </div>
-          ) : null}
+          <Text fw={700}>Summary</Text>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(device ?? null, null, 2)}</pre>
 
-          <h3>Summary</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.device, null, 2)}</pre>
+          <Text fw={700}>Assignments</Text>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.assignments ?? [], null, 2)}</pre>
 
-          <h3>Assignments</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.assignments, null, 2)}</pre>
+          <Text fw={700}>Effective policy</Text>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.effective_policy ?? null, null, 2)}</pre>
 
-          <h3>Effective policy</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.effective_policy, null, 2)}</pre>
+          <Text fw={700}>Last run</Text>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.last_run ?? null, null, 2)}</pre>
 
-          <h3>Last run</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run, null, 2)}</pre>
-
-          <h3>Last run items</h3>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data.last_run_items, null, 2)}</pre>
+          <Text fw={700}>Last run items</Text>
+          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.last_run_items ?? [], null, 2)}</pre>
         </Tabs.Panel>
       </Tabs>
     </Stack>

@@ -749,12 +749,13 @@ def get_next_command(
     if not row:
         return Response(status_code=204)
 
+    payload_obj = row.payload if isinstance(row.payload, dict) else {}
     return DeviceCommandRecord(
         id=row.id,
         tenant_id=row.tenant_id,
         device_id=row.device_id,
         type=row.type.value,
-        payload=row.payload or {},
+        payload=payload_obj,
         priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
@@ -844,12 +845,13 @@ def lease_command(
 
     db.commit()
 
+    payload_obj = row.payload if isinstance(row.payload, dict) else {}
     return DeviceCommandRecord(
         id=row.id,
         tenant_id=row.tenant_id,
         device_id=row.device_id,
         type=row.type.value,
-        payload=row.payload or {},
+        payload=payload_obj,
         priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,
@@ -928,12 +930,13 @@ def complete_command(
 
     db.commit()
 
+    payload_obj = row.payload if isinstance(row.payload, dict) else {}
     return DeviceCommandRecord(
         id=row.id,
         tenant_id=row.tenant_id,
         device_id=row.device_id,
         type=row.type.value,
-        payload=row.payload or {},
+        payload=payload_obj,
         priority=int(row.priority or 100),
         status=row.status.value,
         created_at=row.created_at,

@@ -98,6 +98,52 @@ def test_list_device_commands(client: TestClient, db, admin_headers):
     assert len(items) == 1 and items[0]["id"] == str(cmd2.id)
 
 
+def test_list_device_commands_coerces_legacy_non_object_payload(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok-legacy-list")
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload="legacy-payload",
+        status=DeviceCommandStatus.failed,
+        created_at=_utcnow(),
+    )
+    db.add(cmd)
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    item = (resp.json().get("items") or [])[0]
+    assert item["id"] == str(cmd.id)
+    assert item["payload"] == {}
+
+
+def test_get_device_command_detail_coerces_legacy_non_object_payload(client: TestClient, db, admin_headers):
+    device = _create_device(db, token="tok-legacy-detail")
+    cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload=["legacy", "payload"],
+        status=DeviceCommandStatus.succeeded,
+        created_at=_utcnow(),
+    )
+    db.add(cmd)
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd.id}",
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["id"] == str(cmd.id)
+    assert body["payload"] == {}
+
+
 def test_cancel_device_command_pending_and_leased(client: TestClient, db, admin_headers):
     device = _create_device(db, token="tok")
 

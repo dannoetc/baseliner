@@ -857,7 +857,7 @@ export async function getDeviceCommand(
 export async function enqueueDeviceCommand(
   tenantId: string,
   deviceId: string,
-  payload: { type: string; payload?: Record<string, any>; ttl_seconds?: number }
+  payload: { type: string; payload?: Record<string, any>; ttl_seconds?: number; priority?: number }
 ): Promise<DeviceCommandRecord> {
   if (!tenantId) throw new Error("tenantId is required");
   if (!deviceId) throw new Error("deviceId is required");
