@@ -41,6 +41,7 @@ import { loadSession } from '../lib/auth'
 import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibraryPicker'
 import DynamicGroupsPanel from '../components/dynamicGroups/DynamicGroupsPanel'
 import { displayResourceType } from '../lib/resourceDisplay'
+import CodeEditor from '../components/CodeEditor/CodeEditor'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -1330,11 +1331,14 @@ export default function PolicyDetailPage() {
               clearable
             />
           ) : (
-            <Textarea
-              label="Detect"
-              minRows={3}
+            <CodeEditor
               value={resource.detect || ''}
-              onChange={(e) => updateResource(resource.resource_id, { detect: e.currentTarget.value })}
+              onChange={(value) => updateResource(resource.resource_id, { detect: value })}
+              minHeight={220}
+              ariaLabel="Detect script"
+              language="powershell"
+              showFullscreenToggle
+              fullscreenTitle={`Detect script: ${resource.name || resource.resource_id}`}
             />
           )}
         </Stack>
@@ -1369,11 +1373,14 @@ export default function PolicyDetailPage() {
               clearable
             />
           ) : (
-            <Textarea
-              label="Remediate"
-              minRows={3}
+            <CodeEditor
               value={resource.remediate || ''}
-              onChange={(e) => updateResource(resource.resource_id, { remediate: e.currentTarget.value })}
+              onChange={(value) => updateResource(resource.resource_id, { remediate: value })}
+              minHeight={220}
+              ariaLabel="Remediate script"
+              language="powershell"
+              showFullscreenToggle
+              fullscreenTitle={`Remediate script: ${resource.name || resource.resource_id}`}
             />
           )}
         </Stack>
