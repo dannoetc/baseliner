@@ -43,6 +43,18 @@ This VM is a **control-plane host**, not a standalone tenant runtime.
 
 Use this process to release latest `api/ui` images and update a specific tenant instance (for example DB Check):
 
+0) Commit first (required on this host):
+```bash
+git status --short
+git add -A
+git commit -m "<describe release change>"
+git rev-parse --short HEAD
+```
+
+Rules:
+- Do not run `scripts/release_instance_images.sh` from a dirty working tree.
+- Release tags must map to a committed SHA so rollback and provenance are deterministic.
+
 1) Load control-plane env and list instances:
 ```bash
 source .env
@@ -100,6 +112,7 @@ Server API/version cadence (explicit):
 
 Build/release rule:
 - Do not ship/publish images after behavior changes unless version files are updated per rules above and CI checks are green.
+- On this control-plane host, always commit first, then release images from that commit SHA.
 
 Release checklist item:
 - Verify version constants are aligned before merge.
