@@ -1510,7 +1510,7 @@ def list_enroll_tokens(
 )
 def revoke_enroll_token(
     request: Request,
-    payload: RevokeEnrollTokenRequest,
+    payload: RevokeEnrollTokenRequest | None = None,
     token_ref: str = Path(..., description="Enroll token UUID or token hash"),
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
@@ -1540,7 +1540,7 @@ def revoke_enroll_token(
     if tok.revoked_at is None:
         tok.revoked_at = now
 
-    reason = (payload.reason or "").strip()
+    reason = ((payload.reason if payload else None) or "").strip()
     if reason:
         tok.note = ((tok.note or "").rstrip() + f"\nrevoked: {reason}").strip()
     elif tok.revoked_at == now:

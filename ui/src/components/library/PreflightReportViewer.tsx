@@ -1,511 +1,602 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import {
-    Accordion,
-    Badge,
-    Box,
-    Button,
-    Card,
-    Group,
-    Stack,
-    Table,
-    Text,
-    TextInput,
-    rem,
+  Badge,
+  Box,
+  Button,
+  Card,
+  Group,
+  ScrollArea,
+  SimpleGrid,
+  Stack,
+  Table,
+  Tabs,
+  Text,
+  TextInput,
+  rem,
 } from '@mantine/core'
 import { IconClipboard } from '@tabler/icons-react'
 import { notifications } from '@mantine/notifications'
 
 type PreflightData = {
-    collected_at?: string
-    diagnostics?: Record<string, any>
-    winget?: {
-        available?: boolean
-        needs_bootstrap?: boolean
-        actionable_message?: string | null
-        resolution?: Record<string, any>
-    }
-    installed_software?: {
-        method?: string
-        total_found?: number
-        returned?: number
-        truncated?: boolean
-        items?: Array<{
-            name?: string
-            version?: string
-            publisher?: string
-            install_date?: string
-            uninstall_string?: string
-        }>
-        error?: string
-    }
-    network?: {
-        total_adapters?: number
-        filtered_inactive_count?: number
-        adapters?: Array<{
-            name?: string
-            status?: string
-            mac_address?: string
-            link_speed?: string
-            interface_description?: string
-        }>
-        ip_addresses?: Array<{
-            interface_alias?: string
-            address_family?: string
-            ip_address?: string
-            prefix_length?: number
-        }>
-        dns_servers?: Array<{
-            interface_alias?: string
-            address_family?: string
-            server_addresses?: string[]
-        }>
-        raw_ipconfig?: string
-        errors?: string[]
-    }
+  collected_at?: string
+  diagnostics?: Record<string, unknown>
+  winget?: {
+    available?: boolean
+    needs_bootstrap?: boolean
+    actionable_message?: string | null
+    resolution?: Record<string, unknown>
+  }
+  installed_software?: {
+    method?: string
+    total_found?: number
+    returned?: number
+    truncated?: boolean
+    items?: Array<{
+      name?: string
+      version?: string
+      publisher?: string
+      install_date?: string
+      uninstall_string?: string
+    }>
+    error?: string
+  }
+  network?: {
+    total_adapters?: number
+    filtered_inactive_count?: number
+    adapters?: Array<{
+      name?: string
+      status?: string
+      mac_address?: string
+      link_speed?: string
+      interface_description?: string
+    }>
+    ip_addresses?: Array<{
+      interface_alias?: string
+      address_family?: string
+      ip_address?: string
+      prefix_length?: number
+    }>
+    dns_servers?: Array<{
+      interface_alias?: string
+      address_family?: string
+      server_addresses?: string[]
+    }>
+    raw_ipconfig?: string
+    errors?: string[]
+  }
 }
 
 type Props = {
-    data: PreflightData
-    rawJson: string
+  data: PreflightData
+  rawJson: string
+}
+
+function copyToClipboard(text: string, label: string) {
+  navigator.clipboard.writeText(text).then(() => {
+    notifications.show({ message: `${label} copied to clipboard`, color: 'olive' })
+  })
 }
 
 export default function PreflightReportViewer({ data, rawJson }: Props) {
-    const [softwareSearch, setSoftwareSearch] = useState('')
-    const [showInactiveAdapters, setShowInactiveAdapters] = useState(false)
+  const [softwareSearch, setSoftwareSearch] = useState('')
+  const [showInactiveAdapters, setShowInactiveAdapters] = useState(false)
 
-    const pillStyles = {
-        root: {
-            paddingTop: rem(6),
-            paddingBottom: rem(6),
-            paddingLeft: rem(10),
-            paddingRight: rem(10),
-            borderRadius: rem(10),
-        },
-        label: { lineHeight: 1 },
-    } as const
+  const pillStyles = {
+    root: {
+      paddingTop: rem(6),
+      paddingBottom: rem(6),
+      paddingLeft: rem(10),
+      paddingRight: rem(10),
+      borderRadius: rem(10),
+    },
+    label: { lineHeight: 1 },
+  } as const
 
-    const copyToClipboard = (text: string, label: string) => {
-        navigator.clipboard.writeText(text).then(() => {
-            notifications.show({ message: `${label} copied to clipboard`, color: 'olive' })
-        })
-    }
+  const normalizedData: PreflightData = (data as { data?: PreflightData })?.data ?? data ?? {}
+  const winget = normalizedData.winget || {}
+  const software = normalizedData.installed_software || {}
+  const network = normalizedData.network || {}
 
-    // Handle case where data might be nested under a "data" key or have been wrapped
-    const normalizedData: PreflightData = (data as any)?.data ?? data ?? {}
+  const softwareItems = software.items || []
+  const adapterRows = network.adapters || []
+  const ipRows = network.ip_addresses || []
+  const dnsRows = network.dns_servers || []
 
-    // Debug log
-    console.debug('PreflightReportViewer data:', { raw: data, normalized: normalizedData })
+  const activeAdapters = useMemo(
+    () => adapterRows.filter((adapter) => String(adapter.status || '').toLowerCase() === 'up'),
+    [adapterRows]
+  )
+  const displayedAdapters = showInactiveAdapters ? adapterRows : activeAdapters
 
-    const winget = normalizedData.winget || {}
-    const software = normalizedData.installed_software || {}
-    const network = normalizedData.network || {}
-    const activeAdapters = (network.adapters || []).filter((adapter) => String(adapter.status || '').toLowerCase() === 'up')
-    const displayedAdapters = showInactiveAdapters ? (network.adapters || []) : activeAdapters
-
-    const filteredSoftware = (software.items || []).filter((item) => {
-        if (!softwareSearch.trim()) return true
-        const search = softwareSearch.toLowerCase()
-        return (
-            (item.name || '').toLowerCase().includes(search) ||
-            (item.publisher || '').toLowerCase().includes(search) ||
-            (item.version || '').toLowerCase().includes(search)
-        )
+  const filteredSoftware = useMemo(() => {
+    if (!softwareSearch.trim()) return softwareItems
+    const search = softwareSearch.toLowerCase()
+    return softwareItems.filter((item) => {
+      return (
+        (item.name || '').toLowerCase().includes(search) ||
+        (item.publisher || '').toLowerCase().includes(search) ||
+        (item.version || '').toLowerCase().includes(search)
+      )
     })
+  }, [softwareItems, softwareSearch])
 
-    return (
-        <Stack gap="md">
-            {/* Metadata */}
-            {normalizedData.collected_at && (
-                <Text fz={12} c="dimmed">
-                    Collected: {new Date(normalizedData.collected_at).toLocaleString()}
+  const primaryInterface = useMemo(() => {
+    const preferredIp =
+      ipRows.find((ip) => ip.address_family === 'IPv4') ||
+      ipRows.find((ip) => ip.address_family === 'IPv6') ||
+      ipRows[0]
+    if (preferredIp?.interface_alias) return preferredIp.interface_alias
+    return activeAdapters[0]?.name || null
+  }, [activeAdapters, ipRows])
+
+  const totalAdapters = network.total_adapters ?? adapterRows.length
+  const hiddenInactive = network.filtered_inactive_count ?? Math.max(0, totalAdapters - activeAdapters.length)
+
+  const summaryCards = [
+    {
+      label: 'Software found',
+      value: String(software.total_found ?? softwareItems.length),
+      hint: `Returned ${software.returned ?? softwareItems.length}`,
+    },
+    {
+      label: 'Active adapters',
+      value: String(activeAdapters.length),
+      hint: `${totalAdapters} total`,
+    },
+    {
+      label: 'Primary interface',
+      value: primaryInterface ?? 'Unknown',
+      hint: `${ipRows.length} IP entries`,
+    },
+    {
+      label: 'Winget',
+      value: winget.available ? 'Available' : 'Unavailable',
+      hint: winget.needs_bootstrap ? 'Bootstrap required' : 'Ready',
+    },
+  ]
+
+  return (
+    <Stack gap="md">
+      {normalizedData.collected_at && (
+        <Text fz={12} c="dimmed">
+          Collected: {new Date(normalizedData.collected_at).toLocaleString()}
+        </Text>
+      )}
+
+      <SimpleGrid cols={{ base: 1, md: 2, xl: 4 }} spacing="sm">
+        {summaryCards.map((card) => (
+          <Card key={card.label} withBorder radius="md" bg="gray.0" padding="sm">
+            <Text c="gray.6" fz={11} tt="uppercase">
+              {card.label}
+            </Text>
+            <Text fw={800} fz={16}>
+              {card.value}
+            </Text>
+            <Text c="dimmed" fz={11}>
+              {card.hint}
+            </Text>
+          </Card>
+        ))}
+      </SimpleGrid>
+
+      <Tabs defaultValue="overview" variant="outline" radius="md">
+        <Tabs.List>
+          <Tabs.Tab value="overview">Overview</Tabs.Tab>
+          <Tabs.Tab value="software">Software</Tabs.Tab>
+          <Tabs.Tab value="network">Network</Tabs.Tab>
+          {normalizedData.diagnostics ? <Tabs.Tab value="diagnostics">Diagnostics</Tabs.Tab> : null}
+          <Tabs.Tab value="raw">Raw JSON</Tabs.Tab>
+        </Tabs.List>
+
+        <Tabs.Panel value="overview" pt="sm">
+          <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+            <Card withBorder radius="md" bg="gray.0">
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Software collection</Text>
+                {software.truncated ? (
+                  <Badge styles={pillStyles} color="yellow" variant="filled" size="sm">
+                    Truncated
+                  </Badge>
+                ) : null}
+              </Group>
+              {software.error ? (
+                <Text c="red" fz={13} mb="xs">
+                  {software.error}
                 </Text>
-            )}
+              ) : null}
+              <Stack gap={4}>
+                <Text fz={13}>
+                  <b>Method:</b> {software.method || 'unknown'}
+                </Text>
+                <Text fz={13}>
+                  <b>Total found:</b> {software.total_found ?? softwareItems.length}
+                </Text>
+                <Text fz={13}>
+                  <b>Returned:</b> {software.returned ?? softwareItems.length}
+                </Text>
+              </Stack>
+            </Card>
 
-            {/* Quick Summary */}
-            <Group gap="md" wrap="wrap">
-                {software.total_found !== undefined && (
-                    <Box>
-                        <Text fz={11} c="dimmed" tt="uppercase">Software Found</Text>
-                        <Text fw={700} fz={16}>{software.total_found}</Text>
-                    </Box>
-                )}
-                {network.adapters && (
-                    <Box>
-                        <Text fz={11} c="dimmed" tt="uppercase">Network Adapters</Text>
-                        <Text fw={700} fz={16}>{activeAdapters.length}</Text>
-                    </Box>
-                )}
-                {winget.available !== undefined && (
-                    <Box>
-                        <Text fz={11} c="dimmed" tt="uppercase">Winget</Text>
-                        <Text fw={700} fz={16}>{winget.available ? '✓ Available' : '✗ Unavailable'}</Text>
-                    </Box>
-                )}
+            <Card withBorder radius="md" bg="gray.0">
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Winget readiness</Text>
+                <Badge
+                  styles={pillStyles}
+                  color={winget.available ? 'olive' : 'red'}
+                  variant="filled"
+                  size="sm"
+                >
+                  {winget.available ? 'Available' : 'Unavailable'}
+                </Badge>
+              </Group>
+              {winget.needs_bootstrap ? (
+                <Badge styles={pillStyles} color="yellow" variant="filled" size="sm" mb={8}>
+                  Needs bootstrap
+                </Badge>
+              ) : null}
+              {winget.actionable_message ? (
+                <Text fz={13} mb="xs">
+                  {winget.actionable_message}
+                </Text>
+              ) : (
+                <Text c="dimmed" fz={13} mb="xs">
+                  No action message from agent.
+                </Text>
+              )}
+              <Button
+                size="xs"
+                variant="light"
+                leftSection={<IconClipboard size={14} />}
+                onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
+              >
+                Copy winget JSON
+              </Button>
+            </Card>
+
+            <Card withBorder radius="md" bg="gray.0">
+              <Text fw={700} mb="xs">
+                Network posture
+              </Text>
+              <Stack gap={4}>
+                <Text fz={13}>
+                  <b>Primary interface:</b> {primaryInterface ?? 'Unknown'}
+                </Text>
+                <Text fz={13}>
+                  <b>Active adapters:</b> {activeAdapters.length} / {totalAdapters}
+                </Text>
+                <Text fz={13}>
+                  <b>Hidden inactive:</b> {hiddenInactive}
+                </Text>
+                <Text fz={13}>
+                  <b>IP entries:</b> {ipRows.length}
+                </Text>
+                <Text fz={13}>
+                  <b>DNS rows:</b> {dnsRows.length}
+                </Text>
+              </Stack>
+            </Card>
+
+            <Card withBorder radius="md" bg="gray.0">
+              <Text fw={700} mb="xs">
+                Active interfaces
+              </Text>
+              {activeAdapters.length === 0 ? (
+                <Text c="dimmed" fz={13}>
+                  No active interfaces reported.
+                </Text>
+              ) : (
+                <Stack gap={6}>
+                  {activeAdapters.slice(0, 6).map((adapter, idx) => (
+                    <Group key={`${adapter.name || 'adapter'}-${idx}`} justify="space-between">
+                      <Text fz={13}>{adapter.name || 'Unknown adapter'}</Text>
+                      <Text c="dimmed" fz={12}>
+                        {adapter.link_speed || '—'}
+                      </Text>
+                    </Group>
+                  ))}
+                </Stack>
+              )}
+            </Card>
+          </SimpleGrid>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="software" pt="sm">
+          <Card withBorder radius="md" bg="gray.0">
+            <Group justify="space-between" mb="sm">
+              <Text fw={700}>Installed software</Text>
+              <Badge styles={pillStyles} variant="light">
+                {filteredSoftware.length} shown
+              </Badge>
             </Group>
+            <TextInput
+              placeholder="Search name, publisher, or version..."
+              value={softwareSearch}
+              onChange={(e) => setSoftwareSearch(e.currentTarget.value)}
+              size="xs"
+              mb="sm"
+            />
+            <ScrollArea h={420} type="auto">
+              <Table striped highlightOnHover>
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Name</Table.Th>
+                    <Table.Th>Version</Table.Th>
+                    <Table.Th>Publisher</Table.Th>
+                    <Table.Th>Install date</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {filteredSoftware.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text c="dimmed" fz={13}>
+                          No matching software entries.
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : (
+                    filteredSoftware.map((item, idx) => (
+                      <Table.Tr key={`${item.name || 'software'}-${idx}`}>
+                        <Table.Td>
+                          <Text fz={12}>{item.name || '—'}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12}>{item.version || '—'}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12}>{item.publisher || '—'}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text fz={12}>{item.install_date || '—'}</Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          </Card>
+        </Tabs.Panel>
 
-            <Accordion variant="separated" radius="md">
-                {/* Winget Section */}
-                <Accordion.Item value="winget">
-                    <Accordion.Control>
-                        <Group gap="sm">
-                            <Text fw={600}>Winget Status</Text>
-                            {winget.available !== undefined && (
-                                <Badge
-                                    styles={pillStyles}
-                                    color={winget.available ? 'olive' : 'red'}
-                                    variant="filled"
-                                    size="sm"
-                                >
-                                    {winget.available ? 'Available' : 'Unavailable'}
-                                </Badge>
-                            )}
-                            {winget.needs_bootstrap !== undefined && winget.needs_bootstrap && (
-                                <Badge styles={pillStyles} color="yellow" variant="filled" size="sm">
-                                    Needs Bootstrap
-                                </Badge>
-                            )}
-                        </Group>
-                    </Accordion.Control>
-                    <Accordion.Panel>
-                        <Stack gap="sm">
-                            {winget.actionable_message && (
-                                <Card withBorder padding="sm" radius="sm" bg="yellow.0">
-                                    <Text fz={13}>{winget.actionable_message}</Text>
-                                </Card>
-                            )}
-                            {Object.keys(winget).length === 0 ? (
-                                <>
-                                    <Text c="dimmed" fz={13}>
-                                        No winget data available
-                                    </Text>
-                                    <Button
-                                        size="xs"
-                                        variant="light"
-                                        leftSection={<IconClipboard size={14} />}
-                                        onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
-                                    >
-                                        View Full Report JSON
-                                    </Button>
-                                </>
-                            ) : (
-                                <Group gap="xs">
-                                    <Button
-                                        size="xs"
-                                        variant="light"
-                                        leftSection={<IconClipboard size={14} />}
-                                        onClick={() => copyToClipboard(JSON.stringify(winget, null, 2), 'Winget data')}
-                                    >
-                                        Copy JSON
-                                    </Button>
-                                </Group>
-                            )}
-                        </Stack>
-                    </Accordion.Panel>
-                </Accordion.Item>
+        <Tabs.Panel value="network" pt="sm">
+          <Stack gap="md">
+            <Card withBorder radius="md" bg="gray.0">
+              <Group justify="space-between">
+                <Group gap="xs">
+                  <Text fw={700}>Adapters</Text>
+                  <Badge styles={pillStyles} variant="light">
+                    {displayedAdapters.length} shown
+                  </Badge>
+                </Group>
+                <Button size="xs" variant="subtle" onClick={() => setShowInactiveAdapters((v) => !v)}>
+                  {showInactiveAdapters ? 'Hide inactive adapters' : 'Show inactive adapters'}
+                </Button>
+              </Group>
+              <ScrollArea h={260} type="auto" mt="sm">
+                <Table striped highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Name</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>MAC</Table.Th>
+                      <Table.Th>Speed</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {displayedAdapters.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={4}>
+                          <Text c="dimmed" fz={13}>
+                            No adapter rows available.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ) : (
+                      displayedAdapters.map((adapter, idx) => (
+                        <Table.Tr key={`${adapter.name || 'adapter'}-${idx}`}>
+                          <Table.Td>
+                            <Text fz={12}>{adapter.name || '—'}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge
+                              size="sm"
+                              color={String(adapter.status || '').toLowerCase() === 'up' ? 'olive' : 'gray'}
+                              variant="light"
+                            >
+                              {adapter.status || '—'}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text fz={11} ff="monospace">
+                              {adapter.mac_address || '—'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text fz={12}>{adapter.link_speed || '—'}</Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Card>
 
-                {/* Installed Software Section */}
-                <Accordion.Item value="software">
-                    <Accordion.Control>
-                        <Group gap="sm">
-                            <Text fw={600}>Installed Software</Text>
-                            {software.total_found !== undefined && (
-                                <Badge styles={pillStyles} variant="light">
-                                    {software.total_found} found
-                                </Badge>
-                            )}
-                            {software.truncated && (
-                                <Badge styles={pillStyles} color="yellow" variant="filled" size="sm">
-                                    Truncated
-                                </Badge>
-                            )}
-                        </Group>
-                    </Accordion.Control>
-                    <Accordion.Panel>
-                        <Stack gap="sm">
-                            {software.error && (
-                                <Card withBorder padding="sm" radius="sm" bg="red.0">
-                                    <Text fz={13} c="red">
-                                        Error: {software.error}
-                                    </Text>
-                                </Card>
-                            )}
+            <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
+              <Card withBorder radius="md" bg="gray.0">
+                <Text fw={700} mb="xs">
+                  IP addresses
+                </Text>
+                <ScrollArea h={220} type="auto">
+                  <Table striped highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Interface</Table.Th>
+                        <Table.Th>Family</Table.Th>
+                        <Table.Th>Address</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {ipRows.length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={3}>
+                            <Text c="dimmed" fz={13}>
+                              No IP rows available.
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : (
+                        ipRows.map((ip, idx) => (
+                          <Table.Tr key={`${ip.ip_address || 'ip'}-${idx}`}>
+                            <Table.Td>
+                              <Text fz={12}>{ip.interface_alias || '—'}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Badge size="sm" variant="light">
+                                {ip.address_family || '—'}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text fz={11} ff="monospace">
+                                {ip.ip_address || '—'}
+                                {typeof ip.prefix_length === 'number' ? `/${ip.prefix_length}` : ''}
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))
+                      )}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Card>
 
-                            {software.total_found !== undefined && (
-                                <Text fz={12} c="dimmed">
-                                    Total: {software.total_found} | Returned: {software.returned || 0} | Method:{' '}
-                                    {software.method || 'unknown'}
-                                </Text>
-                            )}
+              <Card withBorder radius="md" bg="gray.0">
+                <Text fw={700} mb="xs">
+                  DNS servers
+                </Text>
+                <ScrollArea h={220} type="auto">
+                  <Table striped highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Interface</Table.Th>
+                        <Table.Th>Family</Table.Th>
+                        <Table.Th>Servers</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {dnsRows.length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={3}>
+                            <Text c="dimmed" fz={13}>
+                              No DNS rows available.
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : (
+                        dnsRows.map((dns, idx) => (
+                          <Table.Tr key={`${dns.interface_alias || 'dns'}-${idx}`}>
+                            <Table.Td>
+                              <Text fz={12}>{dns.interface_alias || '—'}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Badge size="sm" variant="light">
+                                {dns.address_family || '—'}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text fz={11} ff="monospace">
+                                {dns.server_addresses?.join(', ') || '—'}
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))
+                      )}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Card>
+            </SimpleGrid>
 
-                            {software.items && software.items.length > 0 && (
-                                <>
-                                    <TextInput
-                                        placeholder="Search by name, publisher, or version..."
-                                        value={softwareSearch}
-                                        onChange={(e) => setSoftwareSearch(e.currentTarget.value)}
-                                        size="xs"
-                                    />
-                                    <Box style={{ maxHeight: 400, overflow: 'auto' }}>
-                                        <Table striped highlightOnHover>
-                                            <Table.Thead>
-                                                <Table.Tr>
-                                                    <Table.Th>Name</Table.Th>
-                                                    <Table.Th>Version</Table.Th>
-                                                    <Table.Th>Publisher</Table.Th>
-                                                    <Table.Th>Install Date</Table.Th>
-                                                </Table.Tr>
-                                            </Table.Thead>
-                                            <Table.Tbody>
-                                                {filteredSoftware.map((item, idx) => (
-                                                    <Table.Tr key={idx}>
-                                                        <Table.Td>
-                                                            <Text fz={12}>{item.name || '—'}</Text>
-                                                        </Table.Td>
-                                                        <Table.Td>
-                                                            <Text fz={12}>{item.version || '—'}</Text>
-                                                        </Table.Td>
-                                                        <Table.Td>
-                                                            <Text fz={12}>{item.publisher || '—'}</Text>
-                                                        </Table.Td>
-                                                        <Table.Td>
-                                                            <Text fz={12}>{item.install_date || '—'}</Text>
-                                                        </Table.Td>
-                                                    </Table.Tr>
-                                                ))}
-                                            </Table.Tbody>
-                                        </Table>
-                                    </Box>
-                                    {filteredSoftware.length !== software.items.length && (
-                                        <Text fz={11} c="dimmed">
-                                            Showing {filteredSoftware.length} of {software.items.length} items
-                                        </Text>
-                                    )}
-                                </>
-                            )}
-                            {(!software.items || software.items.length === 0) && Object.keys(software).length === 0 && (
-                                <Text c="dimmed" fz={13}>
-                                    No software data available
-                                </Text>
-                            )}
-                        </Stack>
-                    </Accordion.Panel>
-                </Accordion.Item>
+            {network.errors && network.errors.length > 0 ? (
+              <Card withBorder radius="md" bg="yellow.0">
+                <Text fw={700} mb="xs">
+                  Network collection warnings
+                </Text>
+                <Stack gap={4}>
+                  {network.errors.map((err, idx) => (
+                    <Text key={`net-err-${idx}`} fz={12} c="dimmed">
+                      • {err}
+                    </Text>
+                  ))}
+                </Stack>
+              </Card>
+            ) : null}
 
-                {/* Network Section */}
-                <Accordion.Item value="network">
-                    <Accordion.Control>
-                        <Group gap="sm">
-                            <Text fw={600}>Network Configuration</Text>
-                            {network.adapters && (
-                                <Badge styles={pillStyles} variant="light">
-                                    {activeAdapters.length} active adapter{activeAdapters.length !== 1 ? 's' : ''}
-                                </Badge>
-                            )}
-                        </Group>
-                    </Accordion.Control>
-                    <Accordion.Panel>
-                        <Stack gap="sm">
-                            {network.errors && network.errors.length > 0 && (
-                                <Card withBorder padding="sm" radius="sm" bg="yellow.0">
-                                    <Text fz={12} fw={600} mb="xs">
-                                        Errors:
-                                    </Text>
-                                    {network.errors.map((err, idx) => (
-                                        <Text key={idx} fz={11} c="dimmed">
-                                            • {err}
-                                        </Text>
-                                    ))}
-                                </Card>
-                            )}
-
-                            {(network.total_adapters !== undefined || network.filtered_inactive_count !== undefined) && (
-                                <Group gap="xs">
-                                    {network.total_adapters !== undefined && (
-                                        <Text fz={12} c="dimmed">Total adapters seen: {network.total_adapters}</Text>
-                                    )}
-                                    {network.filtered_inactive_count !== undefined && network.filtered_inactive_count > 0 && (
-                                        <Text fz={12} c="dimmed">Hidden inactive: {network.filtered_inactive_count}</Text>
-                                    )}
-                                    <Button
-                                        size="xs"
-                                        variant="subtle"
-                                        onClick={() => setShowInactiveAdapters((v) => !v)}
-                                    >
-                                        {showInactiveAdapters ? 'Hide inactive' : 'Show inactive'}
-                                    </Button>
-                                </Group>
-                            )}
-
-                            {network.adapters && network.adapters.length > 0 && (
-                                <Box>
-                                    <Text fw={600} fz={13} mb="xs">
-                                        Network Adapters {showInactiveAdapters ? '(all)' : '(active)'}
-                                    </Text>
-                                    <Table striped highlightOnHover>
-                                        <Table.Thead>
-                                            <Table.Tr>
-                                                <Table.Th>Name</Table.Th>
-                                                <Table.Th>Status</Table.Th>
-                                                <Table.Th>MAC Address</Table.Th>
-                                                <Table.Th>Link Speed</Table.Th>
-                                            </Table.Tr>
-                                        </Table.Thead>
-                                        <Table.Tbody>
-                                            {displayedAdapters.map((adapter, idx) => (
-                                                <Table.Tr key={idx}>
-                                                    <Table.Td>
-                                                        <Text fz={12}>{adapter.name || '—'}</Text>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Badge
-                                                            size="sm"
-                                                            color={adapter.status === 'Up' ? 'olive' : 'gray'}
-                                                            variant="light"
-                                                        >
-                                                            {adapter.status || '—'}
-                                                        </Badge>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Text fz={11} ff="monospace">
-                                                            {adapter.mac_address || '—'}
-                                                        </Text>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Text fz={12}>{adapter.link_speed || '—'}</Text>
-                                                    </Table.Td>
-                                                </Table.Tr>
-                                            ))}
-                                        </Table.Tbody>
-                                    </Table>
-                                </Box>
-                            )}
-
-                            {network.ip_addresses && network.ip_addresses.length > 0 && (
-                                <Box>
-                                    <Text fw={600} fz={13} mb="xs">
-                                        IP Addresses
-                                    </Text>
-                                    <Table striped highlightOnHover>
-                                        <Table.Thead>
-                                            <Table.Tr>
-                                                <Table.Th>Interface</Table.Th>
-                                                <Table.Th>Family</Table.Th>
-                                                <Table.Th>IP Address</Table.Th>
-                                                <Table.Th>Prefix</Table.Th>
-                                            </Table.Tr>
-                                        </Table.Thead>
-                                        <Table.Tbody>
-                                            {network.ip_addresses.map((ip, idx) => (
-                                                <Table.Tr key={idx}>
-                                                    <Table.Td>
-                                                        <Text fz={12}>{ip.interface_alias || '—'}</Text>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Badge size="sm" variant="light">
-                                                            {ip.address_family || '—'}
-                                                        </Badge>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Text fz={11} ff="monospace">
-                                                            {ip.ip_address || '—'}
-                                                        </Text>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Text fz={12}>{ip.prefix_length !== undefined ? `/${ip.prefix_length}` : '—'}</Text>
-                                                    </Table.Td>
-                                                </Table.Tr>
-                                            ))}
-                                        </Table.Tbody>
-                                    </Table>
-                                </Box>
-                            )}
-
-                            {network.dns_servers && network.dns_servers.length > 0 && (
-                                <Box>
-                                    <Text fw={600} fz={13} mb="xs">
-                                        DNS Servers
-                                    </Text>
-                                    <Table striped highlightOnHover>
-                                        <Table.Thead>
-                                            <Table.Tr>
-                                                <Table.Th>Interface</Table.Th>
-                                                <Table.Th>Family</Table.Th>
-                                                <Table.Th>Servers</Table.Th>
-                                            </Table.Tr>
-                                        </Table.Thead>
-                                        <Table.Tbody>
-                                            {network.dns_servers.map((dns, idx) => (
-                                                <Table.Tr key={idx}>
-                                                    <Table.Td>
-                                                        <Text fz={12}>{dns.interface_alias || '—'}</Text>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Badge size="sm" variant="light">
-                                                            {dns.address_family || '—'}
-                                                        </Badge>
-                                                    </Table.Td>
-                                                    <Table.Td>
-                                                        <Text fz={11} ff="monospace">
-                                                            {dns.server_addresses?.join(', ') || '—'}
-                                                        </Text>
-                                                    </Table.Td>
-                                                </Table.Tr>
-                                            ))}
-                                        </Table.Tbody>
-                                    </Table>
-                                </Box>
-                            )}
-
-                            {network.raw_ipconfig && (
-                                <Box>
-                                    <Text fw={600} fz={13} mb="xs">
-                                        Raw ipconfig (fallback)
-                                    </Text>
-                                    <Card withBorder padding="sm" radius="sm" bg="gray.0">
-                                        <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>
-                                            {network.raw_ipconfig}
-                                        </pre>
-                                    </Card>
-                                </Box>
-                            )}
-
-                            {(!network.adapters || network.adapters.length === 0) && (!network.ip_addresses || network.ip_addresses.length === 0) && (!network.dns_servers || network.dns_servers.length === 0) && !network.raw_ipconfig && Object.keys(network).length === 0 && (
-                                <Text c="dimmed" fz={13}>
-                                    No network data available
-                                </Text>
-                            )}
-                        </Stack>
-                    </Accordion.Panel>
-                </Accordion.Item>
-
-                {/* Diagnostics Section */}
-                {normalizedData.diagnostics && (
-                    <Accordion.Item value="diagnostics">
-                        <Accordion.Control>
-                            <Text fw={600}>Agent Diagnostics</Text>
-                        </Accordion.Control>
-                        <Accordion.Panel>
-                            <Card withBorder padding="sm" radius="sm" bg="gray.0">
-                                <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>
-                                    {JSON.stringify(normalizedData.diagnostics, null, 2)}
-                                </pre>
-                            </Card>
-                        </Accordion.Panel>
-                    </Accordion.Item>
-                )}
-            </Accordion>
-
-            {/* Raw JSON */}
-            <Group gap="xs">
-                <Button
+            {network.raw_ipconfig ? (
+              <Card withBorder radius="md" bg="gray.0">
+                <Group justify="space-between" mb="xs">
+                  <Text fw={700}>Raw ipconfig fallback</Text>
+                  <Button
                     size="xs"
                     variant="light"
                     leftSection={<IconClipboard size={14} />}
-                    onClick={() => copyToClipboard(rawJson, 'Full report')}
+                    onClick={() => copyToClipboard(network.raw_ipconfig || '', 'ipconfig output')}
+                  >
+                    Copy
+                  </Button>
+                </Group>
+                <ScrollArea h={220} type="auto">
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>{network.raw_ipconfig}</pre>
+                </ScrollArea>
+              </Card>
+            ) : null}
+          </Stack>
+        </Tabs.Panel>
+
+        {normalizedData.diagnostics ? (
+          <Tabs.Panel value="diagnostics" pt="sm">
+            <Card withBorder radius="md" bg="gray.0">
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Diagnostics</Text>
+                <Button
+                  size="xs"
+                  variant="light"
+                  leftSection={<IconClipboard size={14} />}
+                  onClick={() =>
+                    copyToClipboard(JSON.stringify(normalizedData.diagnostics, null, 2), 'Diagnostics JSON')
+                  }
                 >
-                    Copy Full JSON
+                  Copy
                 </Button>
+              </Group>
+              <ScrollArea h={360} type="auto">
+                <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>
+                  {JSON.stringify(normalizedData.diagnostics, null, 2)}
+                </pre>
+              </ScrollArea>
+            </Card>
+          </Tabs.Panel>
+        ) : null}
+
+        <Tabs.Panel value="raw" pt="sm">
+          <Card withBorder radius="md" bg="gray.0">
+            <Group justify="space-between" mb="xs">
+              <Text fw={700}>Full inventory payload</Text>
+              <Button
+                size="xs"
+                variant="light"
+                leftSection={<IconClipboard size={14} />}
+                onClick={() => copyToClipboard(rawJson, 'Full report JSON')}
+              >
+                Copy
+              </Button>
             </Group>
-        </Stack>
-    )
+            <ScrollArea h={420} type="auto">
+              <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontSize: 11 }}>{rawJson}</pre>
+            </ScrollArea>
+          </Card>
+        </Tabs.Panel>
+      </Tabs>
+    </Stack>
+  )
 }

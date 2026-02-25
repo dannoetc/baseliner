@@ -228,9 +228,9 @@ export default function TenantEnrollTokensPanel({ tenantId }: { tenantId: string
           setConfirmRevoke(null);
         }}
         title="Revoke enroll token"
-        description="Revoking a token prevents further enrollments. Type the token id to confirm."
-        confirmValue={confirmRevoke?.id ?? ""}
-        confirmLabel="Type token id"
+        description='Revoking a token prevents further enrollments. Type "revoke" to confirm.'
+        confirmValue="revoke"
+        confirmLabel='Type "revoke"'
         confirmButtonLabel="Revoke token"
         loading={revokeM.isPending}
       />

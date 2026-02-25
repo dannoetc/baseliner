@@ -246,6 +246,60 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260225-003
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-02-25 21:47 UTC`
+- Last updated: `2026-02-25 21:51 UTC`
+- Reported by: `operator report + live API repro`
+- Owner: `codex`
+- Area: `deploy/config + enroll token API`
+- Environment: `prod` (`instance dbcheck1771548489`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`)
+
+#### Symptoms
+- Creating bulk enrollment tokens returned `500 Internal Server Error`.
+- Revoking enrollment tokens from UI returned `422 Unprocessable Entity`.
+
+#### Reproduction
+1. POST `/api/v1/admin/enroll-tokens` with `{"kind":"bulk","max_uses":5,...}`.
+2. Observe HTTP `500`.
+3. Revoke token via UI action.
+4. Observe HTTP `422`.
+
+#### Evidence
+- API pod trace:
+  - `ValueError: Fernet key must be 32 url-safe base64-encoded bytes.`
+  - Source: `encrypt_secret(...)` in enroll token creation path.
+- Revoke endpoint contract required request body model while UI posted no body.
+
+#### Impact
+- Bulk onboarding token generation blocked.
+- Token lifecycle hygiene degraded (revoke action failing in UI).
+
+#### Root Cause
+- `BASELINER_BULK_SECRET_KEY` in DB Check instance env was a hex string, not Fernet key format.
+- Revoke API expected a non-optional `RevokeEnrollTokenRequest` body; UI sent no payload.
+
+#### Resolution
+- Ops fix:
+  - Generated valid Fernet key and updated DB Check env secret `baseliner-dbcheck1771548489-env`.
+  - Restarted DB Check API deployment to load updated env.
+  - Updated host `.env` `BASELINER_BULK_SECRET_KEY` to Fernet format for future rollouts.
+- Code fix:
+  - `server/src/baseliner_server/api/v1/admin/devices.py`:
+    - make revoke payload optional (`RevokeEnrollTokenRequest | None`) and handle empty body.
+  - `ui/src/lib/adminApi.ts`:
+    - send `{}` body on revoke enroll token call.
+  - `ui/src/components/admin/TenantEnrollTokensPanel.tsx`:
+    - confirmation UX changed to `type "revoke"` (instead of token-id re-entry).
+
+#### Verification
+- Manual:
+  - Bulk token create endpoint returned HTTP `200` with `kind: bulk` and `bulk_secret`.
+  - Revoke endpoint contract now supports empty payload and UI call path.
+- Result: `pass`
+
 ### BUG-20260222-003
 
 - Status: `resolved`

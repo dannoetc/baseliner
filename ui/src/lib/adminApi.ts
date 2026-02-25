@@ -677,7 +677,10 @@ export async function createEnrollToken(
 }
 
 export async function revokeEnrollToken(tenantId: string, tokenId: string): Promise<void> {
-  await apiFetch(`/api/v1/admin/enroll-tokens/${tokenId}/revoke`, withTenant({ method: "POST" }, tenantId));
+  await apiFetch(
+    `/api/v1/admin/enroll-tokens/${tokenId}/revoke`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
 }
 
 export async function pruneTenant(
