@@ -51,6 +51,66 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260225-002
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-02-25 19:22 UTC`
+- Last updated: `2026-02-25 19:29 UTC`
+- Reported by: `operator + live remediation test`
+- Owner: `codex`
+- Area: `server/agent remediation automation`
+- Environment: `prod` (`tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`, instance `dbcheck1771548489`)
+
+#### Symptoms
+- Remediation playbook `run_fix_script` step fails to execute fix script.
+- Playbook run may report contradictory terminal state (`status=failed` with `terminal_reason=resource_recovered_after_fix`).
+- Firefox remains not installed locally while Winget still reports it as installed.
+
+#### Reproduction
+1. Configure remediation playbook for `winget.package:mozilla.firefox` with script library item `b9990869-730b-455f-adba-a240107265b0`.
+2. Trigger repeated failure/manual retry to enter playbook flow.
+3. Observe step `run_fix_script` fail and resource remain stale (`firefox.exe` missing, `winget list` still returns Firefox).
+
+#### Evidence
+- Playbook run `81d8b918-0abb-475e-ab62-444cf69d3090`:
+  - `retry_run` failed (`resource remained non-compliant after retry run`).
+  - `run_fix_script` failed (`command_id=632eb23a-7ff7-4723-a3f6-39b538780b73`).
+  - `retry_run_validate` succeeded (`run_id=73f8156e-0b3f-4615-9024-c69c496b4fd1`).
+  - Final state inconsistent: `status=failed` + `terminal_reason=resource_recovered_after_fix`.
+- Device command `632eb23a-7ff7-4723-a3f6-39b538780b73` (`run_library_script`) failed with:
+  - `error: "script_sha256 is required for run_library_script"`.
+- Manual library command path (`46b7bb52-dae7-4154-ab90-16f3b401a012`) included `script_sha256/script_version_id` but failed parsing script body:
+  - `ParserError: Unexpected attribute 'CmdletBinding'.`
+- Local host verification at `2026-02-25 19:29 UTC`:
+  - `C:\Program Files\Mozilla Firefox\firefox.exe` => missing
+  - `winget list --id Mozilla.Firefox` => still reports `Mozilla Firefox (x64 en-US) 148.0`
+
+#### Impact
+- Auto-remediation does not reliably execute script library fixes.
+- Drift remains unresolved for stale Winget registrations.
+- Operator trust in remediation timeline and status semantics is reduced.
+
+#### Root Cause
+- Under investigation.
+- Observed defects suggest:
+  - automation-enqueued `run_library_script` payload omitted required script metadata (`script_sha256`, likely `script_version_id`);
+  - uploaded/served script content may be malformed for runtime parsing in agent shell execution path.
+
+#### Resolution
+- Pending.
+- Operator is actively patching `run_fix_script` automation path.
+
+#### Verification
+- Automated: pending.
+- Manual:
+  - Reproduced on prod tenant/device with concrete command and playbook IDs above.
+- Result: `pending`
+
+#### Follow-ups
+- Add regression coverage for remediation `run_fix_script` payload completeness.
+- Add integration test to ensure script library body executes under agent `run_library_script` path.
+
 ### BUG-20260225-001
 
 - Status: `resolved`
