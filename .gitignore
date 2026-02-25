@@ -155,3 +155,4 @@ deploy/nginx/certs/
 deploy/nginx/letsencrypt/
 letsencrypt/
 certbot/
+agent/scripts/remediate-firefox-stale-winget.ps1
