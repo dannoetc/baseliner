@@ -94,7 +94,11 @@ def _as_run_out(db: TenantScopedSession, row: RemediationPlaybookRun) -> Remedia
     )
 
 
-@router.get("/admin/automation/windows", response_model=list[AutomationWindowOut], dependencies=[Depends(require_admin)])
+@router.get(
+    "/admin/automation/windows",
+    response_model=list[AutomationWindowOut],
+    dependencies=[Depends(require_admin)],
+)
 def list_automation_windows(
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -185,7 +189,9 @@ def update_automation_window(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> AutomationWindowOut:
     row = db.scalar(
-        select(AutomationWindow).where(AutomationWindow.id == window_id, AutomationWindow.tenant_id == tenant.id)
+        select(AutomationWindow).where(
+            AutomationWindow.id == window_id, AutomationWindow.tenant_id == tenant.id
+        )
     )
     if not row:
         raise HTTPException(status_code=404, detail="Automation window not found")
@@ -231,7 +237,9 @@ def delete_automation_window(
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> dict[str, bool]:
     row = db.scalar(
-        select(AutomationWindow).where(AutomationWindow.id == window_id, AutomationWindow.tenant_id == tenant.id)
+        select(AutomationWindow).where(
+            AutomationWindow.id == window_id, AutomationWindow.tenant_id == tenant.id
+        )
     )
     if not row:
         raise HTTPException(status_code=404, detail="Automation window not found")
@@ -429,7 +437,11 @@ def delete_automation_schedule(
     return {"ok": True}
 
 
-@router.get("/admin/remediation/playbooks", response_model=list[RemediationPlaybookOut], dependencies=[Depends(require_admin)])
+@router.get(
+    "/admin/remediation/playbooks",
+    response_model=list[RemediationPlaybookOut],
+    dependencies=[Depends(require_admin)],
+)
 def list_playbooks(
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -612,7 +624,11 @@ def list_playbook_runs(
         stmt = stmt.where(RemediationPlaybookRun.status == status.strip().lower())
     if trigger_run_id:
         stmt = stmt.where(RemediationPlaybookRun.trigger_run_id == trigger_run_id)
-    rows = list(db.scalars(stmt.order_by(desc(RemediationPlaybookRun.created_at)).offset(offset).limit(limit)))
+    rows = list(
+        db.scalars(
+            stmt.order_by(desc(RemediationPlaybookRun.created_at)).offset(offset).limit(limit)
+        )
+    )
     return [_as_run_out(db, row) for row in rows]
 
 
@@ -628,7 +644,8 @@ def get_playbook_run(
 ) -> RemediationPlaybookRunOut:
     row = db.scalar(
         select(RemediationPlaybookRun).where(
-            RemediationPlaybookRun.id == playbook_run_id, RemediationPlaybookRun.tenant_id == tenant.id
+            RemediationPlaybookRun.id == playbook_run_id,
+            RemediationPlaybookRun.tenant_id == tenant.id,
         )
     )
     if not row:
@@ -636,7 +653,10 @@ def get_playbook_run(
     return _as_run_out(db, row)
 
 
-@router.post("/admin/remediation/playbooks/runs/{playbook_run_id}/resume", response_model=RemediationPlaybookRunOut)
+@router.post(
+    "/admin/remediation/playbooks/runs/{playbook_run_id}/resume",
+    response_model=RemediationPlaybookRunOut,
+)
 def resume_playbook_run(
     request: Request,
     playbook_run_id: uuid.UUID = Path(...),
@@ -647,7 +667,8 @@ def resume_playbook_run(
 ) -> RemediationPlaybookRunOut:
     row = db.scalar(
         select(RemediationPlaybookRun).where(
-            RemediationPlaybookRun.id == playbook_run_id, RemediationPlaybookRun.tenant_id == tenant.id
+            RemediationPlaybookRun.id == playbook_run_id,
+            RemediationPlaybookRun.tenant_id == tenant.id,
         )
     )
     if not row:
@@ -670,7 +691,10 @@ def resume_playbook_run(
     return _as_run_out(db, row)
 
 
-@router.post("/admin/remediation/playbooks/runs/{playbook_run_id}/cancel", response_model=RemediationPlaybookRunOut)
+@router.post(
+    "/admin/remediation/playbooks/runs/{playbook_run_id}/cancel",
+    response_model=RemediationPlaybookRunOut,
+)
 def cancel_playbook_run(
     request: Request,
     playbook_run_id: uuid.UUID = Path(...),
@@ -681,7 +705,8 @@ def cancel_playbook_run(
 ) -> RemediationPlaybookRunOut:
     row = db.scalar(
         select(RemediationPlaybookRun).where(
-            RemediationPlaybookRun.id == playbook_run_id, RemediationPlaybookRun.tenant_id == tenant.id
+            RemediationPlaybookRun.id == playbook_run_id,
+            RemediationPlaybookRun.tenant_id == tenant.id,
         )
     )
     if not row:
@@ -704,7 +729,10 @@ def cancel_playbook_run(
     return _as_run_out(db, row)
 
 
-@router.post("/admin/remediation/playbooks/runs/{playbook_run_id}/retry", response_model=RemediationPlaybookRunOut)
+@router.post(
+    "/admin/remediation/playbooks/runs/{playbook_run_id}/retry",
+    response_model=RemediationPlaybookRunOut,
+)
 def retry_playbook_run(
     request: Request,
     playbook_run_id: uuid.UUID = Path(...),
@@ -715,7 +743,8 @@ def retry_playbook_run(
 ) -> RemediationPlaybookRunOut:
     original = db.scalar(
         select(RemediationPlaybookRun).where(
-            RemediationPlaybookRun.id == playbook_run_id, RemediationPlaybookRun.tenant_id == tenant.id
+            RemediationPlaybookRun.id == playbook_run_id,
+            RemediationPlaybookRun.tenant_id == tenant.id,
         )
     )
     if not original:
@@ -737,7 +766,13 @@ def retry_playbook_run(
     db.add(clone)
     db.flush()
     for idx, step_type in enumerate(
-        ["retry_run", "run_fix_script", "retry_run_validate", "collect_diagnostics", "emit_webhook"],
+        [
+            "retry_run",
+            "run_fix_script",
+            "retry_run_validate",
+            "collect_diagnostics",
+            "emit_webhook",
+        ],
         start=1,
     ):
         db.add(

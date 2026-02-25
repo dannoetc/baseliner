@@ -39,11 +39,13 @@ def upgrade() -> None:
         "remediation_playbook_runs",
         sa.Column("last_transition_at", sa.DateTime(timezone=True), nullable=True),
     )
-    op.alter_column(
-        "remediation_playbook_runs",
-        "human_action_required",
-        server_default=None,
-    )
+    bind = op.get_bind()
+    if bind.dialect.name != "sqlite":
+        op.alter_column(
+            "remediation_playbook_runs",
+            "human_action_required",
+            server_default=None,
+        )
 
 
 def downgrade() -> None:

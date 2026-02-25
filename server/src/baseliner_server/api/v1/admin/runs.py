@@ -152,7 +152,9 @@ def get_run_detail(
                 "started_at": pb_run.started_at,
                 "ended_at": pb_run.ended_at,
                 "evidence_run_id": str(pb_run.evidence_run_id) if pb_run.evidence_run_id else None,
-                "diagnostic_command_id": str(pb_run.diagnostic_command_id) if pb_run.diagnostic_command_id else None,
+                "diagnostic_command_id": str(pb_run.diagnostic_command_id)
+                if pb_run.diagnostic_command_id
+                else None,
                 "diagnostic_meta": pb_run.diagnostic_meta_json or {},
                 "steps": [
                     {

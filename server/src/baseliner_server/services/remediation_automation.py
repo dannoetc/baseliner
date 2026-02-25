@@ -348,7 +348,9 @@ def _finalize_run_terminal_state(playbook_run: RemediationPlaybookRun) -> None:
         playbook_run.last_transition_at = _utcnow_naive()
 
 
-def _get_playbook(db: Session, *, playbook_run: RemediationPlaybookRun) -> RemediationPlaybook | None:
+def _get_playbook(
+    db: Session, *, playbook_run: RemediationPlaybookRun
+) -> RemediationPlaybook | None:
     if playbook_run.playbook_id:
         return db.get(RemediationPlaybook, playbook_run.playbook_id)
     return db.scalar(
@@ -439,7 +441,9 @@ def _emit_playbook_event(db: Session, *, playbook_run: RemediationPlaybookRun) -
     payload.setdefault("links", {})
     base = payload.get("instance_id")
     if isinstance(base, str) and base.startswith("http"):
-        payload["links"]["remediation_run"] = f"{base}/admin-dashboard?tab=maintenance&playbookRunId={playbook_run.id}"
+        payload["links"]["remediation_run"] = (
+            f"{base}/admin-dashboard?tab=maintenance&playbookRunId={playbook_run.id}"
+        )
     enqueue_webhook_event(
         db,
         tenant_id=playbook_run.tenant_id,
@@ -563,7 +567,9 @@ def _process_step(
             return
         if step.step_type == "emit_webhook":
             _emit_playbook_event(db, playbook_run=playbook_run)
-            _mark_step_terminal(step, status="succeeded", result_json={"event_type": "remediation.playbook"})
+            _mark_step_terminal(
+                step, status="succeeded", result_json={"event_type": "remediation.playbook"}
+            )
             db.add(step)
             return
         _mark_step_terminal(step, status="failed", error_json={"message": "unsupported step type"})
@@ -577,7 +583,9 @@ def _process_step(
     timed_out = now > (started + timedelta(seconds=timeout_seconds))
     cmd = db.get(DeviceCommand, step.command_id) if step.command_id else None
     cmd_status = (
-        str(getattr(cmd.status, "value", cmd.status)).lower() if cmd is not None and cmd.status else None
+        str(getattr(cmd.status, "value", cmd.status)).lower()
+        if cmd is not None and cmd.status
+        else None
     )
     if cmd is None and step.step_type != "emit_webhook":
         _mark_step_terminal(step, status="failed", error_json={"message": "command not found"})
@@ -653,7 +661,9 @@ def _process_step(
             resource_id=playbook_run.resource_id,
         )
         if healthy:
-            _mark_step_terminal(step, status="succeeded", result_json={"run_id": str(latest_run.id)})
+            _mark_step_terminal(
+                step, status="succeeded", result_json={"run_id": str(latest_run.id)}
+            )
             db.add(step)
             playbook_run.evidence_run_id = latest_run.id
             _set_terminal_outcome(
@@ -691,7 +701,9 @@ def _process_step(
         if cmd_status in {"pending", "leased"} and not timed_out:
             return
         if cmd_status == "succeeded":
-            _mark_step_terminal(step, status="succeeded", result_json={"command_status": cmd_status})
+            _mark_step_terminal(
+                step, status="succeeded", result_json={"command_status": cmd_status}
+            )
             db.add(step)
             playbook_run.last_error = None
             playbook_run.updated_at = _utcnow_naive()
@@ -750,7 +762,9 @@ def _process_step(
 
     if step.step_type == "emit_webhook":
         _emit_playbook_event(db, playbook_run=playbook_run)
-        _mark_step_terminal(step, status="succeeded", result_json={"event_type": "remediation.playbook"})
+        _mark_step_terminal(
+            step, status="succeeded", result_json={"event_type": "remediation.playbook"}
+        )
         db.add(step)
         return
 
@@ -887,11 +901,7 @@ def enqueue_playbook_for_repeated_failures(db: Session, *, run_id: uuid.UUID) ->
             trigger_run_id=run.id,
             trigger_reason="heuristic_3x_24h",
             status="paused" if suppressed else "queued",
-            terminal_reason=(
-                "suppressed_by_maintenance_window"
-                if suppressed
-                else None
-            ),
+            terminal_reason=("suppressed_by_maintenance_window" if suppressed else None),
             human_action_required=False,
             human_action_hint=None,
             diagnostic_meta_json=meta if suppressed else {},

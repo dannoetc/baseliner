@@ -341,9 +341,7 @@ def main(argv: list[str] | None = None) -> int:
                 apply_interval=int(args.interval),
                 heartbeat_interval=int(args.heartbeat_interval),
                 command_poll_interval=int(args.command_poll_interval),
-                command_burst_repoll_limit=int(
-                    getattr(cfg, "command_burst_repoll_limit", 2)
-                ),
+                command_burst_repoll_limit=int(getattr(cfg, "command_burst_repoll_limit", 2)),
                 command_burst_repoll_delay_seconds=int(
                     getattr(cfg, "command_burst_repoll_delay_seconds", 1)
                 ),
@@ -576,9 +574,7 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "heartbeat_interval_seconds": getattr(cfg, "heartbeat_interval_seconds", 0),
         "command_poll_interval_seconds": getattr(cfg, "command_poll_interval_seconds", 10),
         "command_burst_repoll_limit": getattr(cfg, "command_burst_repoll_limit", 2),
-        "command_burst_repoll_delay_seconds": getattr(
-            cfg, "command_burst_repoll_delay_seconds", 1
-        ),
+        "command_burst_repoll_delay_seconds": getattr(cfg, "command_burst_repoll_delay_seconds", 1),
         "jitter_seconds": getattr(cfg, "jitter_seconds", 0),
         "log_level": cfg.log_level,
         "tags": cfg.tags or {},

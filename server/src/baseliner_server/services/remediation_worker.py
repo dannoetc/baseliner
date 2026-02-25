@@ -64,4 +64,3 @@ def _process_once(*, batch_size: int) -> tuple[int, int]:
         raise
     finally:
         db.close()
-

@@ -118,7 +118,9 @@ def test_run_detail_includes_remediation_timeline(client: TestClient, db, monkey
     _post_failed_report(client, token)
     _post_failed_report(client, token)
 
-    resp = client.get(f"/api/v1/admin/runs/{run_id}", headers={"X-Admin-Key": settings.baseliner_admin_key})
+    resp = client.get(
+        f"/api/v1/admin/runs/{run_id}", headers={"X-Admin-Key": settings.baseliner_admin_key}
+    )
     assert resp.status_code == 200, resp.text
     payload = resp.json()
     assert "remediation_timeline" in payload

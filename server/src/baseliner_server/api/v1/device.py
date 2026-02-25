@@ -701,7 +701,9 @@ def _refresh_device_command_queue_metrics(db: TenantScopedSession) -> None:
     now = _as_utc_naive(utcnow())
     pending_count = int(
         db.scalar(
-            select(func.count()).select_from(DeviceCommand).where(
+            select(func.count())
+            .select_from(DeviceCommand)
+            .where(
                 DeviceCommand.status == DeviceCommandStatus.pending,
                 or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
             )
@@ -710,7 +712,9 @@ def _refresh_device_command_queue_metrics(db: TenantScopedSession) -> None:
     )
     leased_count = int(
         db.scalar(
-            select(func.count()).select_from(DeviceCommand).where(
+            select(func.count())
+            .select_from(DeviceCommand)
+            .where(
                 DeviceCommand.status == DeviceCommandStatus.leased,
                 or_(DeviceCommand.lease_expires_at.is_(None), DeviceCommand.lease_expires_at > now),
             )

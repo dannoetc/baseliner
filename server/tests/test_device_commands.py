@@ -98,7 +98,9 @@ def test_list_device_commands(client: TestClient, db, admin_headers):
     assert len(items) == 1 and items[0]["id"] == str(cmd2.id)
 
 
-def test_list_device_commands_coerces_legacy_non_object_payload(client: TestClient, db, admin_headers):
+def test_list_device_commands_coerces_legacy_non_object_payload(
+    client: TestClient, db, admin_headers
+):
     device = _create_device(db, token="tok-legacy-list")
     cmd = DeviceCommand(
         tenant_id=DEFAULT_TENANT_ID,
@@ -121,7 +123,9 @@ def test_list_device_commands_coerces_legacy_non_object_payload(client: TestClie
     assert item["payload"] == {}
 
 
-def test_get_device_command_detail_coerces_legacy_non_object_payload(client: TestClient, db, admin_headers):
+def test_get_device_command_detail_coerces_legacy_non_object_payload(
+    client: TestClient, db, admin_headers
+):
     device = _create_device(db, token="tok-legacy-detail")
     cmd = DeviceCommand(
         tenant_id=DEFAULT_TENANT_ID,

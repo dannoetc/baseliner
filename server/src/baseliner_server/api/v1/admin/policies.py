@@ -174,17 +174,24 @@ def _parse_policy_resources(document: dict[str, Any] | None) -> list[tuple[str, 
         resource_type = str(resource.get("type") or "").strip().lower()
         if not resource_type:
             continue
-        resource_id = str(
-            resource.get("id")
-            or resource.get("resource_id")
-            or resource.get("package_id")
-            or resource.get("setting_name")
-            or resource.get("service_name")
-            or ""
-        ).strip().lower()
+        resource_id = (
+            str(
+                resource.get("id")
+                or resource.get("resource_id")
+                or resource.get("package_id")
+                or resource.get("setting_name")
+                or resource.get("service_name")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         if not resource_id:
             continue
-        label = str(resource.get("name") or resource.get("package_id") or resource_id).strip() or resource_id
+        label = (
+            str(resource.get("name") or resource.get("package_id") or resource_id).strip()
+            or resource_id
+        )
         key = _resource_key(resource_type, resource_id)
         if key in seen:
             continue
@@ -196,12 +203,16 @@ def _parse_policy_resources(document: dict[str, Any] | None) -> list[tuple[str, 
 def _parse_resource_key(resource_key: str) -> tuple[str, str]:
     raw = str(resource_key or "").strip()
     if ":" not in raw:
-        raise HTTPException(status_code=400, detail="resource_key must be <resource_type>:<resource_id>")
+        raise HTTPException(
+            status_code=400, detail="resource_key must be <resource_type>:<resource_id>"
+        )
     resource_type, resource_id = raw.split(":", 1)
     resource_type = resource_type.strip().lower()
     resource_id = resource_id.strip().lower()
     if not resource_type or not resource_id:
-        raise HTTPException(status_code=400, detail="resource_key must include both resource type and id")
+        raise HTTPException(
+            status_code=400, detail="resource_key must include both resource type and id"
+        )
     return resource_type, resource_id
 
 
@@ -339,9 +350,13 @@ def get_policy_operations_summary(
                 device_name=device_name,
                 created_at=latest_run.created_at,
                 updated_at=latest_run.updated_at,
-                evidence_run_id=str(latest_run.evidence_run_id) if latest_run.evidence_run_id else None,
+                evidence_run_id=str(latest_run.evidence_run_id)
+                if latest_run.evidence_run_id
+                else None,
                 diagnostic_command_id=(
-                    str(latest_run.diagnostic_command_id) if latest_run.diagnostic_command_id else None
+                    str(latest_run.diagnostic_command_id)
+                    if latest_run.diagnostic_command_id
+                    else None
                 ),
             )
 

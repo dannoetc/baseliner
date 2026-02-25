@@ -757,7 +757,9 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
     now = utcnow()
     pending_count = int(
         db.scalar(
-            select(func.count()).select_from(DeviceCommand).where(
+            select(func.count())
+            .select_from(DeviceCommand)
+            .where(
                 DeviceCommand.tenant_id == tenant_id,
                 DeviceCommand.status == DeviceCommandStatus.pending,
                 or_(DeviceCommand.expires_at.is_(None), DeviceCommand.expires_at > now),
@@ -767,7 +769,9 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
     )
     leased_count = int(
         db.scalar(
-            select(func.count()).select_from(DeviceCommand).where(
+            select(func.count())
+            .select_from(DeviceCommand)
+            .where(
                 DeviceCommand.tenant_id == tenant_id,
                 DeviceCommand.status == DeviceCommandStatus.leased,
                 or_(DeviceCommand.lease_expires_at.is_(None), DeviceCommand.lease_expires_at > now),
@@ -788,7 +792,8 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
 
     lease_samples = list(
         db.scalars(
-            select(DeviceCommand).where(
+            select(DeviceCommand)
+            .where(
                 DeviceCommand.tenant_id == tenant_id,
                 DeviceCommand.leased_at.is_not(None),
                 DeviceCommand.created_at.is_not(None),

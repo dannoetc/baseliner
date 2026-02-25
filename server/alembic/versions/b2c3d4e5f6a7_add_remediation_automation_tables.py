@@ -90,7 +90,9 @@ def upgrade() -> None:
         sa.Column("created_by", sa.String(length=128), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(["fix_script_id"], ["script_library_items.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["fix_script_id"], ["script_library_items.id"], ondelete="SET NULL"
+        ),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
@@ -130,7 +132,9 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["trigger_run_id"], ["runs.id"], ondelete="SET NULL"),
         sa.ForeignKeyConstraint(["evidence_run_id"], ["runs.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["diagnostic_command_id"], ["device_commands.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["diagnostic_command_id"], ["device_commands.id"], ondelete="SET NULL"
+        ),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index(
@@ -191,15 +195,23 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_remediation_playbook_steps_command_id", table_name="remediation_playbook_steps")
-    op.drop_index("ix_remediation_playbook_steps_run_status", table_name="remediation_playbook_steps")
+    op.drop_index(
+        "ix_remediation_playbook_steps_command_id", table_name="remediation_playbook_steps"
+    )
+    op.drop_index(
+        "ix_remediation_playbook_steps_run_status", table_name="remediation_playbook_steps"
+    )
     op.drop_table("remediation_playbook_steps")
 
-    op.drop_index("ix_remediation_playbook_runs_trigger_run", table_name="remediation_playbook_runs")
+    op.drop_index(
+        "ix_remediation_playbook_runs_trigger_run", table_name="remediation_playbook_runs"
+    )
     op.drop_index(
         "ix_remediation_playbook_runs_tenant_resource", table_name="remediation_playbook_runs"
     )
-    op.drop_index("ix_remediation_playbook_runs_tenant_status", table_name="remediation_playbook_runs")
+    op.drop_index(
+        "ix_remediation_playbook_runs_tenant_status", table_name="remediation_playbook_runs"
+    )
     op.drop_table("remediation_playbook_runs")
 
     op.drop_index("ix_remediation_playbooks_tenant_enabled", table_name="remediation_playbooks")

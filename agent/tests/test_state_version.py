@@ -51,7 +51,9 @@ def test_get_installed_version_falls_back_to_package_version(monkeypatch) -> Non
         raise state_module.importlib.metadata.PackageNotFoundError
 
     monkeypatch.setattr(state_module.importlib.metadata, "version", _raise_package_not_found)
-    assert state_module.get_installed_agent_version() == "0.3.3"
+    assert state_module.get_installed_agent_version() == state_module.normalize_version(
+        state_module.PACKAGE_VERSION
+    )
 
 
 def test_load_recovers_from_corrupt_state_with_backup(tmp_path: Path) -> None:

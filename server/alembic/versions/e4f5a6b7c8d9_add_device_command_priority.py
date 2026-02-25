@@ -28,7 +28,9 @@ def upgrade() -> None:
         ["status", "priority", "created_at"],
         unique=False,
     )
-    op.alter_column("device_commands", "priority", server_default=None)
+    bind = op.get_bind()
+    if bind.dialect.name != "sqlite":
+        op.alter_column("device_commands", "priority", server_default=None)
 
 
 def downgrade() -> None:
