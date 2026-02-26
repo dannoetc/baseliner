@@ -173,8 +173,8 @@ export default function DatabasePage() {
       />
 
       <Card padding="md">
-        <Grid gutter="md" align="end">
-          <Grid.Col span={{ base: 12, md: 6, lg: 4 }}>
+        <Grid gutter="lg" align="end">
+          <Grid.Col span={{ base: 12, md: 6, lg: 5 }}>
             <TextInput
               label="Search"
               value={search}
@@ -221,7 +221,7 @@ export default function DatabasePage() {
               ]}
             />
           </Grid.Col>
-          <Grid.Col span={{ base: 12, md: 6, lg: 2 }}>
+          <Grid.Col span={{ base: 12, md: 6, lg: 1 }}>
             <Button
               variant="light"
               fullWidth
@@ -301,7 +301,14 @@ export default function DatabasePage() {
                                 }}
                               >
                                 <Table.Td>
-                                  <Anchor component={Link} to={`/instances/${row.instanceId}`} size="sm" fw={700}>
+                                  <Anchor
+                                    component={Link}
+                                    to={`/instances/${row.instanceId}`}
+                                    size="md"
+                                    fw={700}
+                                    c="olive.9"
+                                    underline="never"
+                                  >
                                     {row.slug}
                                   </Anchor>
                                   <Text size="xs" c="dimmed">

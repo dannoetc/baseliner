@@ -56,28 +56,28 @@ function WorkstreamHeader() {
         </Group>
 
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Badge size="xs" variant="light" color="olive" mb={6}>
               Step 1
             </Badge>
             <Text fw={600} size="sm">Compose policies</Text>
             <Text size="xs" c="dimmed">Define resources and targets in the builder.</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Badge size="xs" variant="light" color="olive" mb={6}>
               Step 2
             </Badge>
             <Text fw={600} size="sm">Validate baseline packs</Text>
             <Text size="xs" c="dimmed">Track framework mapping and export readiness.</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Badge size="xs" variant="light" color="olive" mb={6}>
               Step 3
             </Badge>
             <Text fw={600} size="sm">Stage onboarding plans</Text>
             <Text size="xs" c="dimmed">Roll out safely with canary and audit-first flows.</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Badge size="xs" variant="light" color="olive" mb={6}>
               Step 4
             </Badge>
@@ -178,8 +178,8 @@ function BaselinePacksPanel() {
   }
 
   return (
-    <Stack gap="md">
-      <Card withBorder radius="md" p="md">
+    <Card withBorder radius="lg" p="md">
+      <Stack gap="md">
         <Group justify="space-between" align="end" wrap="wrap">
           <Stack gap={2}>
             <Title order={4}>Baseline packs</Title>
@@ -195,7 +195,6 @@ function BaselinePacksPanel() {
             w={220}
           />
         </Group>
-      </Card>
 
       {q.isError ? (
         <Alert color="red" title="Failed to load baseline packs">
@@ -207,38 +206,38 @@ function BaselinePacksPanel() {
         <>
           <SimpleGrid cols={{ base: 2, md: 5 }}>
             {Array.from({ length: 5 }).map((_, i) => (
-              <Paper key={i} withBorder radius="md" p="sm">
+              <Paper key={i} withBorder radius="lg" p="sm">
                 <Skeleton h={10} mb={8} />
                 <Skeleton h={20} w="50%" />
               </Paper>
             ))}
           </SimpleGrid>
-          <Card withBorder radius="md" p={0}>
+          <Card withBorder radius="lg" p={0}>
             <Skeleton h={320} />
           </Card>
         </>
       ) : (
         <>
           <SimpleGrid cols={{ base: 2, md: 5 }}>
-            <Paper withBorder radius="md" p="sm">
+            <Paper withBorder radius="lg" p="sm">
               <Text size="xs" c="dimmed">Packs</Text>
               <Text fw={700} size="lg">{summary.packs}</Text>
             </Paper>
-            <Paper withBorder radius="md" p="sm">
+            <Paper withBorder radius="lg" p="sm">
               <Text size="xs" c="dimmed">Frameworks</Text>
               <Text fw={700} size="lg">{summary.frameworks}</Text>
             </Paper>
-            <Paper withBorder radius="md" p="sm">
+            <Paper withBorder radius="lg" p="sm">
               <Text size="xs" c="dimmed">Mapped resources</Text>
               <Text fw={700} size="lg">{summary.mappedResources}</Text>
             </Paper>
-            <Paper withBorder radius="md" p="sm">
+            <Paper withBorder radius="lg" p="sm">
               <Text size="xs" c="dimmed">Unmapped resources</Text>
               <Text fw={700} size="lg" c={summary.unmappedResources > 0 ? 'orange' : undefined}>
                 {summary.unmappedResources}
               </Text>
             </Paper>
-            <Paper withBorder radius="md" p="sm">
+            <Paper withBorder radius="lg" p="sm">
               <Text size="xs" c="dimmed">Packs with warnings</Text>
               <Text fw={700} size="lg" c={summary.packsWithWarnings > 0 ? 'orange' : undefined}>
                 {summary.packsWithWarnings}
@@ -251,7 +250,7 @@ function BaselinePacksPanel() {
               Create or update a policy with control mappings to seed your first baseline pack.
             </Alert>
           ) : (
-            <Card withBorder radius="md" p={0}>
+            <Card withBorder radius="lg" p={0}>
               <ScrollArea h={440}>
                 <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
                   <Table.Thead>
@@ -327,7 +326,8 @@ function BaselinePacksPanel() {
           )}
         </>
       )}
-    </Stack>
+      </Stack>
+    </Card>
   )
 }
 
@@ -381,8 +381,8 @@ function AssignmentsPanel() {
   const rows = summaryQ.data?.items || []
 
   return (
-    <Stack gap="md">
-      <Card withBorder radius="md" p="md">
+    <Card withBorder radius="lg" p="md">
+      <Stack gap="md">
         <Group justify="space-between" align="center" mb="sm">
           <Title order={4}>Assignments</Title>
           <Text size="sm" c="dimmed">Policy to target linkage with onboarding-plan matches.</Text>
@@ -435,7 +435,6 @@ function AssignmentsPanel() {
             }}
           />
         </SimpleGrid>
-      </Card>
 
       {summaryQ.isError ? (
         <Alert color="red" title="Failed to load assignments">
@@ -445,19 +444,19 @@ function AssignmentsPanel() {
 
       {!summaryQ.isLoading && !summaryQ.isError ? (
         <SimpleGrid cols={{ base: 2, md: 4 }}>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Text size="xs" c="dimmed">Total assignments</Text>
             <Text fw={700} size="lg">{summaryQ.data?.total_assignments ?? 0}</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Text size="xs" c="dimmed">Device assignments</Text>
             <Text fw={700} size="lg">{summaryQ.data?.device_assignments ?? 0}</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Text size="xs" c="dimmed">Group assignments</Text>
             <Text fw={700} size="lg">{summaryQ.data?.group_assignments ?? 0}</Text>
           </Paper>
-          <Paper withBorder radius="md" p="sm">
+          <Paper withBorder radius="lg" p="sm">
             <Text size="xs" c="dimmed">Baseline-pack assignments</Text>
             <Text fw={700} size="lg">{summaryQ.data?.baseline_pack_assignments ?? 0}</Text>
           </Paper>
@@ -465,11 +464,11 @@ function AssignmentsPanel() {
       ) : null}
 
       {summaryQ.isLoading ? (
-        <Card withBorder radius="md" p={0}>
+        <Card withBorder radius="lg" p={0}>
           <Skeleton h={360} />
         </Card>
       ) : (
-        <Card withBorder radius="md" p={0}>
+        <Card withBorder radius="lg" p={0}>
           <ScrollArea h={440}>
             <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
               <Table.Thead>
@@ -565,7 +564,8 @@ function AssignmentsPanel() {
           </Button>
         </Group>
       </Group>
-    </Stack>
+      </Stack>
+    </Card>
   )
 }
 
@@ -598,9 +598,11 @@ export default function PolicyCenterPage() {
           <BaselinePacksPanel />
         </Tabs.Panel>
         <Tabs.Panel value="onboarding" pt="md">
-          <OpsProvider>
-            <OpsOnboardingPage />
-          </OpsProvider>
+          <Card withBorder radius="lg" p="md">
+            <OpsProvider>
+              <OpsOnboardingPage />
+            </OpsProvider>
+          </Card>
         </Tabs.Panel>
         <Tabs.Panel value="assignments" pt="md">
           <AssignmentsPanel />

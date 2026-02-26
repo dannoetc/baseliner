@@ -223,7 +223,14 @@ export default function DashboardPage() {
                   {filteredInstances.map((instance) => (
                     <Table.Tr key={instance.id}>
                       <Table.Td>
-                        <Anchor component={Link} to={`/instances/${instance.id}`} size="sm" fw={700}>
+                        <Anchor
+                          component={Link}
+                          to={`/instances/${instance.id}`}
+                          size="md"
+                          fw={700}
+                          c="olive.9"
+                          underline="never"
+                        >
                           {instance.customer}
                         </Anchor>
                         <Text size="xs" c="dimmed">
@@ -300,7 +307,7 @@ export default function DashboardPage() {
               {databaseInstances.slice(0, 3).map((item) => (
                 <Group key={item.instanceId} justify="space-between" align="flex-start">
                   <Stack gap={0}>
-                    <Text size="sm" fw={600}>
+                    <Text size="md" fw={700} c="olive.9">
                       {item.slug}
                     </Text>
                     <Text size="xs" c="dimmed">
@@ -353,11 +360,14 @@ export default function DashboardPage() {
           </Card>
 
           <Card padding="md">
-            <Text fw={600} mb="sm">
-              Recent activity
-            </Text>
+            <Group justify="space-between" align="center" mb="sm">
+              <Text fw={600}>Recent activity</Text>
+              <Button component={Link} to="/audit" variant="subtle" size="xs">
+                View all
+              </Button>
+            </Group>
             <Timeline bulletSize={18} lineWidth={2}>
-              {activity.map((item) => (
+              {activity.slice(0, 4).map((item) => (
                 <Timeline.Item
                   key={item.id}
                   title={item.message}
@@ -385,6 +395,11 @@ export default function DashboardPage() {
                 </Timeline.Item>
               ))}
             </Timeline>
+            {activity.length > 4 ? (
+              <Text size="xs" c="dimmed" mt="xs">
+                Showing 4 of {activity.length} activity events.
+              </Text>
+            ) : null}
           </Card>
         </Stack>
       </SimpleGrid>
