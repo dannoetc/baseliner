@@ -1,0 +1,70 @@
+# Baseliner Control UI Design System
+
+## Direction and Feel
+- Neutral, operational, high-signal interface for control-plane workflows.
+- Retain Baseliner identity: existing olive/gray/orange/red palette, existing nav model, existing IBM Plex typography.
+- Emphasize consistency over novelty: repeatable page rhythm, predictable hierarchy, compact but readable data density.
+- Visual tone: calm structure, restrained emphasis, semantic color only for status/alerts/actions.
+
+## Depth Strategy
+- Primary strategy: `borders + subtle surface shifts` (no decorative or heavy shadows).
+- Page canvas: quiet gray field with low-contrast atmospheric tint.
+- Cards/Panels: white/near-white surfaces, consistent `1px` gray border, `md` radius.
+- Insets/details: use slightly darker neutral surface (`gray.1`) inside cards for grouped metadata.
+- Sticky table headers: frosted neutral overlay for scroll context, not high-contrast chrome.
+
+## Spacing System
+- Base unit: `8px`.
+- Core rhythm:
+  - `xs` (4-8px): micro spacing (labels/icons/row metadata).
+  - `sm` (8-12px): control groups, table cell breathing room.
+  - `md` (16px): card padding, section spacing.
+  - `lg` (24px): major page section separation.
+- Keep vertical rhythm uniform across all pages: header -> summary chips -> filters/workspace -> detail panes.
+
+## Key Component Patterns
+
+### Shell and Navigation
+- Fixed left nav with durable dark treatment and subtle active rail.
+- Keep nav item hit area and icon/text alignment consistent.
+- Main content is centered in a bounded workspace with stable horizontal padding.
+- Footer helper text in nav for persistent context.
+
+### Page Header
+- Standardized `Control Plane` eyebrow + strong title + concise muted subtitle.
+- Right-side action group aligned at header baseline.
+
+### Summary Chips
+- Uniform stat cards across pages (same border, typography, spacing).
+- Uppercase micro labels + bold numeric emphasis.
+
+### Data Tables
+- Shared compact table treatment:
+  - sticky, tinted header
+  - low-contrast row separators
+  - consistent row density
+  - selected row highlight via olive-tinted neutral
+- Use two-pane workflows for dense operational pages:
+  - left: list/work area
+  - right: selected item details/actions
+
+### Status and Badges
+- Status palette mapping:
+  - healthy/synced/supported/stable -> olive
+  - warning/pending/community/beta -> orange
+  - critical/failed/offline -> red
+  - frozen/unknown/secondary -> gray
+- Avoid blue/violet drift for status unless functionally required by product semantics.
+
+### States (Loading/Empty/Error)
+- State containers use same surface language as normal cards.
+- Dashed/inset neutral boundaries for empty/loading.
+- Error state uses red-border neutral surface; keep text compact and actionable.
+
+### Controls
+- Default controls use consistent `sm` sizing and `md` radius.
+- Segmented controls use neutral track + bordered active segment.
+- Actions hierarchy:
+  - primary: one clear button per area
+  - secondary: light/default variants
+  - destructive: red light/filled only when needed

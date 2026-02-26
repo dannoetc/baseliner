@@ -114,9 +114,48 @@ export const theme = createTheme({
     Card: {
       defaultProps: {
         withBorder: true,
-        shadow: 'sm',
+        shadow: undefined,
+        radius: 'md',
+        padding: 'md',
+      },
+      styles: {
+        root: {
+          backgroundColor: 'var(--mantine-color-gray-0)',
+          borderColor: 'var(--mantine-color-gray-3)',
+        },
+      },
+    },
+    Paper: {
+      defaultProps: {
+        withBorder: true,
         radius: 'md',
       },
+      styles: {
+        root: {
+          backgroundColor: 'var(--mantine-color-gray-0)',
+          borderColor: 'var(--mantine-color-gray-3)',
+        },
+      },
+    },
+    Button: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        root: {
+          fontWeight: 600,
+          letterSpacing: rem(0.1),
+        },
+      },
+    },
+    TextInput: {
+      defaultProps: { size: 'sm' },
+    },
+    Select: {
+      defaultProps: { size: 'sm' },
+    },
+    Textarea: {
+      defaultProps: { size: 'sm' },
     },
     Badge: {
       defaultProps: {
@@ -150,15 +189,33 @@ export const theme = createTheme({
     },
     Table: {
       defaultProps: {
-        verticalSpacing: 'md',
+        verticalSpacing: 'sm',
       },
       styles: {
         th: {
           fontSize: rem(13),
           fontWeight: 700,
+          color: 'var(--mantine-color-gray-8)',
         },
         td: {
           fontSize: rem(14),
+          color: 'var(--mantine-color-gray-9)',
+        },
+      },
+    },
+    SegmentedControl: {
+      styles: {
+        root: {
+          backgroundColor: 'var(--mantine-color-gray-1)',
+        },
+        indicator: {
+          backgroundColor: 'var(--mantine-color-gray-0)',
+          border: '1px solid var(--mantine-color-gray-4)',
+          boxShadow: 'none',
+        },
+        label: {
+          fontWeight: 600,
+          fontSize: rem(12),
         },
       },
     },

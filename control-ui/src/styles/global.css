@@ -8,7 +8,9 @@ body,
 
 body {
   margin: 0;
-  background: var(--mantine-color-gray-2);
+  background:
+    radial-gradient(1600px 600px at 30% -40%, rgba(116, 129, 92, 0.12), transparent 70%),
+    var(--mantine-color-gray-2);
   color: var(--mantine-color-gray-9);
   font-variant-numeric: tabular-nums;
 }
@@ -18,4 +20,9 @@ pre,
 kbd,
 samp {
   font-family: var(--mantine-font-family-monospace);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mantine-color-gray-5) transparent;
 }

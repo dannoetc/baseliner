@@ -9,16 +9,16 @@ type PageHeaderProps = {
 
 export default function PageHeader({ title, description, rightSection }: PageHeaderProps) {
   return (
-    <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-      <Stack gap={2} style={{ minWidth: 0 }}>
-        <Text size="xs" fw={700} tt="uppercase" c="dimmed" style={{ letterSpacing: '0.45px' }}>
+    <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm" mb={2}>
+      <Stack gap={4} style={{ minWidth: 0 }}>
+        <Text size="xs" fw={700} tt="uppercase" c="gray.7" style={{ letterSpacing: '0.07em' }}>
           Control Plane
         </Text>
-        <Title order={2} size="h3">
+        <Title order={2} size="h2" c="gray.9" style={{ lineHeight: 1.1 }}>
           {title}
         </Title>
         {description ? (
-          <Text size="sm" c="dimmed">
+          <Text size="sm" c="gray.7">
             {description}
           </Text>
         ) : null}

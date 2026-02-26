@@ -5,7 +5,14 @@ import type { ReactNode } from 'react'
 
 function StateLayout({ title, message, icon }: { title: string; message: string; icon?: ReactNode }) {
   return (
-    <Center style={{ minHeight: 220, border: '1px dashed rgba(81,87,81,0.20)', borderRadius: rem(12) }}>
+    <Center
+      style={{
+        minHeight: 220,
+        border: '1px dashed rgba(81,87,81,0.24)',
+        borderRadius: rem(12),
+        backgroundColor: 'var(--mantine-color-gray-0)',
+      }}
+    >
       <Stack align="center" gap={8}>
         {icon}
         <Text fw={600} c="gray.9">
@@ -54,7 +61,13 @@ export function ErrorState({
 
   return (
     <Center
-      style={{ minHeight: 220, border: '1px solid rgba(217,77,64,0.24)', borderRadius: rem(12), padding: rem(24) }}
+      style={{
+        minHeight: 220,
+        border: '1px solid rgba(217,77,64,0.24)',
+        borderRadius: rem(12),
+        padding: rem(24),
+        backgroundColor: 'var(--mantine-color-gray-0)',
+      }}
     >
       <Stack align="center" gap="md" style={{ maxWidth: 480 }}>
         <ThemeIcon radius="xl" size={40} variant="light" color="red">
@@ -137,7 +150,14 @@ export function EmptyState({ title, message, icon, action, isFiltered = false }:
   const defaultIcon = isFiltered ? <IconInbox size={20} /> : <IconInbox size={20} />
 
   return (
-    <Center style={{ minHeight: 220, border: '1px dashed rgba(81,87,81,0.20)', borderRadius: rem(12) }}>
+    <Center
+      style={{
+        minHeight: 220,
+        border: '1px dashed rgba(81,87,81,0.24)',
+        borderRadius: rem(12),
+        backgroundColor: 'var(--mantine-color-gray-0)',
+      }}
+    >
       <Stack align="center" gap="md">
         <ThemeIcon radius="xl" size={40} variant="light" color="gray">
           {icon ?? defaultIcon}

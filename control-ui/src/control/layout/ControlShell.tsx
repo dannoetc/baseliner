@@ -77,12 +77,13 @@ function NavEntry({
         width: '100%',
         display: 'block',
         overflow: 'hidden',
-        padding: compact ? rem(12) : `${rem(10)} ${rem(12)}`,
+        padding: compact ? rem(12) : `${rem(11)} ${rem(12)}`,
         borderRadius: rem(10),
         textDecoration: 'none',
-        background: active ? 'rgba(255,255,255,0.10)' : 'transparent',
-        color: active ? 'var(--mantine-color-gray-0)' : 'rgba(255,255,255,0.78)',
-        border: `1px solid ${active ? 'rgba(255,255,255,0.14)' : 'transparent'}`,
+        background: active ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.02)',
+        color: active ? 'var(--mantine-color-gray-0)' : 'rgba(255,255,255,0.80)',
+        border: `1px solid ${active ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)'}`,
+        boxShadow: active ? 'inset 2px 0 0 rgba(166,181,122,0.95)' : 'none',
       }}
     >
       <Group
@@ -148,7 +149,7 @@ export default function ControlShell() {
           borderRight: '1px solid rgba(255,255,255,0.06)',
         },
         main: {
-          background: 'var(--mantine-color-gray-2)',
+          background: 'transparent',
         },
       }}
     >
@@ -194,7 +195,12 @@ export default function ControlShell() {
       </AppShell.Header>
 
       <AppShell.Navbar p="md">
-        <Stack h="100%" gap={6}>
+        <Stack h="100%" gap="sm">
+          {!navCompact || isMobile ? (
+            <Text size="xs" c="rgba(255,255,255,0.58)" fw={700} tt="uppercase" style={{ letterSpacing: '0.07em' }}>
+              Baseliner Ops
+            </Text>
+          ) : null}
           <ScrollArea type="never" offsetScrollbars>
             <Stack gap={6}>
               {navItems.map((item) => (
@@ -210,11 +216,21 @@ export default function ControlShell() {
               ))}
             </Stack>
           </ScrollArea>
+          {!navCompact || isMobile ? (
+            <Text
+              size="xs"
+              c="rgba(255,255,255,0.56)"
+              mt="auto"
+              style={{ lineHeight: 1.45, maxWidth: rem(190) }}
+            >
+              Fleet operations and tenant lifecycle orchestration.
+            </Text>
+          ) : null}
         </Stack>
       </AppShell.Navbar>
 
       <AppShell.Main>
-        <Box mx="auto" maw={1440}>
+        <Box mx="auto" maw={1560} px={{ base: 'xs', sm: 'sm', md: 'md' }} pt="md" pb="lg">
           <Outlet />
         </Box>
       </AppShell.Main>

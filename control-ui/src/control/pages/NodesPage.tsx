@@ -52,21 +52,21 @@ import {
 type WorkspaceMode = 'nodes' | 'jobs'
 
 function nodeStatusColor(status: string) {
-  if (status === 'active') return 'green'
+  if (status === 'active') return 'olive'
   if (status === 'draining') return 'orange'
   if (status === 'decommissioned') return 'gray'
   return 'red'
 }
 
 function jobStatusColor(status: ProvisioningJob['status']) {
-  if (status === 'succeeded') return 'green'
+  if (status === 'succeeded') return 'olive'
   if (status === 'failed') return 'red'
   if (status === 'running') return 'olive'
   return 'blue'
 }
 
 function readinessStatusColor(status: ProvisioningJob['readinessStatus'] | ProvisioningJob['dnsStatus']) {
-  if (status === 'ok') return 'green'
+  if (status === 'ok') return 'olive'
   if (status === 'skipped') return 'gray'
   if (status === 'error') return 'red'
   return 'blue'
@@ -78,7 +78,7 @@ function stepColor(name: string, status: 'running' | 'ok' | 'error') {
   if (normalized.includes('cleanup') || normalized.includes('destroy')) {
     return status === 'error' ? 'red' : 'olive'
   }
-  if (status === 'ok') return 'green'
+  if (status === 'ok') return 'olive'
   if (status === 'error') return 'red'
   return 'blue'
 }
@@ -97,8 +97,8 @@ function ratioPercent(used: number, total: number) {
 
 function HealthMetric({ label, value }: { label: string; value: string | number }) {
   return (
-    <Card padding="sm">
-      <Text size="xs" tt="uppercase" fw={700} c="dimmed" style={{ letterSpacing: 0.45 }}>
+    <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
+      <Text size="xs" tt="uppercase" fw={700} c="gray.7" style={{ letterSpacing: '0.06em' }}>
         {label}
       </Text>
       <Text fw={700} size="lg">

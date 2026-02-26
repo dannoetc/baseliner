@@ -44,7 +44,7 @@ export default function ControlHeader() {
         <Button component={Link} to="/feed" size="xs" leftSection={<IconPlus size={14} />} variant="default">
           Publish
         </Button>
-        <Badge color="orange" variant="light">
+        <Badge color="orange" variant="filled">
           Production
         </Badge>
         <Menu width={180} shadow="md" position="bottom-end">

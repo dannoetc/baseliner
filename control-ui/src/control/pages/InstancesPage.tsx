@@ -482,7 +482,7 @@ export default function InstancesPage() {
                                   }}
                                   style={{
                                     cursor: 'pointer',
-                                    background: active ? 'var(--mantine-color-olive-0)' : 'transparent',
+                                    background: active ? 'var(--mantine-color-olive-1)' : 'transparent',
                                   }}
                                 >
                                   <Table.Td>
@@ -562,7 +562,7 @@ export default function InstancesPage() {
                       </Group>
 
                       <SimpleGrid cols={2} spacing="sm">
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Environment
                           </Text>
@@ -570,7 +570,7 @@ export default function InstancesPage() {
                             {selectedInstance.environment}
                           </Text>
                         </Card>
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Region
                           </Text>
@@ -578,7 +578,7 @@ export default function InstancesPage() {
                             {selectedInstance.region}
                           </Text>
                         </Card>
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Last revision
                           </Text>
@@ -586,7 +586,7 @@ export default function InstancesPage() {
                             {selectedInstance.lastRevision}
                           </Text>
                         </Card>
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Last heartbeat
                           </Text>
@@ -594,7 +594,7 @@ export default function InstancesPage() {
                             {new Date(selectedInstance.lastHeartbeat).toLocaleTimeString()}
                           </Text>
                         </Card>
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Last sync
                           </Text>
@@ -604,7 +604,7 @@ export default function InstancesPage() {
                               : 'Unknown'}
                           </Text>
                         </Card>
-                        <Card padding="sm">
+                        <Card padding="sm" style={{ background: 'var(--mantine-color-gray-1)' }}>
                           <Text size="xs" c="dimmed">
                             Auth / DB
                           </Text>

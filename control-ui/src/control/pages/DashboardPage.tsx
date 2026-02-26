@@ -260,7 +260,7 @@ export default function DashboardPage() {
             <Stack gap="sm">
               <Group justify="space-between">
                 <Text fw={600}>Feed adoption</Text>
-                <Badge variant="light" color="blue">
+                <Badge variant="light" color="olive">
                   {latestStable}
                 </Badge>
               </Group>
@@ -310,7 +310,7 @@ export default function DashboardPage() {
                   <Badge
                     color={
                       item.status === 'healthy'
-                        ? 'green'
+                        ? 'olive'
                         : item.status === 'degraded'
                           ? 'yellow'
                           : item.status === 'offline'
