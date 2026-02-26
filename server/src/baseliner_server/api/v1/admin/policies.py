@@ -38,6 +38,7 @@ from baseliner_server.db.models import (
     Device,
     DeviceGroup,
     DeviceStatus,
+    OnboardingPlan,
     Policy,
     PolicyAssignment,
     RemediationPlaybook,
@@ -65,6 +66,9 @@ from baseliner_server.schemas.policy_admin import (
     PolicyOperationsRuleSummary,
     PolicyOperationsRuleUpsertRequest,
     PolicyOperationsSummaryResponse,
+    PolicyAssignmentPlanMatch,
+    PolicyAssignmentSummaryItem,
+    PolicyAssignmentsSummaryResponse,
     PolicySummary,
     UpsertPolicyRequest,
     UpsertPolicyResponse,
@@ -1130,6 +1134,170 @@ def remove_device_group_policy_assignment(
         db.commit()
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/policy-assignments/summary",
+    response_model=PolicyAssignmentsSummaryResponse,
+)
+def list_policy_assignments_summary(
+    tenant_id: uuid.UUID,
+    db: TenantScopedSession = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+    q: str | None = Query(
+        None,
+        description="Substring search on policy name, target name, or target key.",
+    ),
+    policy_id: str | None = Query(
+        None,
+        description="Filter to a specific policy UUID.",
+    ),
+    target_type: str = Query(
+        "all",
+        pattern="^(all|device|group)$",
+        description="Filter by assignment target type.",
+    ),
+    include_inactive: bool = Query(
+        False,
+        description="If true, include inactive assignments.",
+    ),
+) -> PolicyAssignmentsSummaryResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    requested_policy_id: uuid.UUID | None = None
+    if policy_id:
+        try:
+            requested_policy_id = uuid.UUID(policy_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail="Invalid policy_id") from exc
+
+    stmt = (
+        select(
+            PolicyAssignment.id.label("assignment_id"),
+            PolicyAssignment.policy_id.label("policy_id"),
+            PolicyAssignment.device_id.label("device_id"),
+            PolicyAssignment.group_id.label("group_id"),
+            PolicyAssignment.mode.label("mode"),
+            PolicyAssignment.priority.label("priority"),
+            PolicyAssignment.active.label("active"),
+            PolicyAssignment.created_at.label("created_at"),
+            PolicyAssignment.updated_at.label("updated_at"),
+            Policy.name.label("policy_name"),
+            Policy.is_active.label("policy_active"),
+            Policy.document.label("policy_document"),
+            Device.hostname.label("device_hostname"),
+            Device.device_key.label("device_key"),
+            DeviceGroup.name.label("group_name"),
+        )
+        .join(Policy, Policy.id == PolicyAssignment.policy_id)
+        .outerjoin(Device, Device.id == PolicyAssignment.device_id)
+        .outerjoin(DeviceGroup, DeviceGroup.id == PolicyAssignment.group_id)
+        .where(PolicyAssignment.tenant_id == tenant.id, Policy.tenant_id == tenant.id)
+        .order_by(
+            desc(PolicyAssignment.updated_at),
+            desc(PolicyAssignment.created_at),
+            desc(PolicyAssignment.id),
+        )
+    )
+    if not include_inactive:
+        stmt = stmt.where(PolicyAssignment.active.is_(True))
+    if requested_policy_id is not None:
+        stmt = stmt.where(PolicyAssignment.policy_id == requested_policy_id)
+    if target_type == "device":
+        stmt = stmt.where(PolicyAssignment.device_id.is_not(None))
+    elif target_type == "group":
+        stmt = stmt.where(PolicyAssignment.group_id.is_not(None))
+
+    qv = (q or "").strip()
+    if qv:
+        like = f"%{qv}%"
+        stmt = stmt.where(
+            or_(
+                Policy.name.ilike(like),
+                Device.hostname.ilike(like),
+                Device.device_key.ilike(like),
+                DeviceGroup.name.ilike(like),
+            )
+        )
+
+    rows = list(db.execute(stmt).mappings().all())
+    total = len(rows)
+    page_rows = rows[offset : offset + limit]
+
+    onboarding_rows = list(
+        db.scalars(select(OnboardingPlan).where(OnboardingPlan.tenant_id == tenant.id))
+    )
+    plan_map: dict[tuple[str, str], list[PolicyAssignmentPlanMatch]] = {}
+    for row in onboarding_rows:
+        for plan_policy_id in row.policy_ids or []:
+            if not plan_policy_id:
+                continue
+            for plan_group_id in row.target_group_ids or []:
+                if not plan_group_id:
+                    continue
+                key = (str(plan_policy_id), str(plan_group_id))
+                plan_map.setdefault(key, []).append(
+                    PolicyAssignmentPlanMatch(id=str(row.id), name=row.name)
+                )
+
+    total_assignments = 0
+    device_assignments = 0
+    group_assignments = 0
+    baseline_pack_assignments = 0
+    for row in rows:
+        total_assignments += 1
+        if row["device_id"] is not None:
+            device_assignments += 1
+        if row["group_id"] is not None:
+            group_assignments += 1
+        is_baseline_pack, _ = _baseline_pack_metadata(row["policy_document"])
+        if is_baseline_pack:
+            baseline_pack_assignments += 1
+
+    items: list[PolicyAssignmentSummaryItem] = []
+    for row in page_rows:
+        policy_id_str = str(row["policy_id"])
+        is_baseline_pack, _ = _baseline_pack_metadata(row["policy_document"])
+        if row["device_id"] is not None:
+            current_target_type = "device"
+            target_id = str(row["device_id"])
+            target_name = row["device_hostname"] or row["device_key"]
+            matched_plans: list[PolicyAssignmentPlanMatch] = []
+        else:
+            current_target_type = "group"
+            target_id = str(row["group_id"]) if row["group_id"] else ""
+            target_name = row["group_name"]
+            matched_plans = plan_map.get((policy_id_str, target_id), [])
+        items.append(
+            PolicyAssignmentSummaryItem(
+                assignment_id=str(row["assignment_id"]),
+                policy_id=policy_id_str,
+                policy_name=str(row["policy_name"]),
+                policy_active=bool(row["policy_active"]),
+                policy_is_baseline_pack=is_baseline_pack,
+                target_type=current_target_type,
+                target_id=target_id,
+                target_name=target_name,
+                mode=_status(row["mode"]) or "enforce",
+                priority=int(row["priority"]),
+                active=bool(row["active"]),
+                created_at=row["created_at"],
+                updated_at=row["updated_at"],
+                matched_onboarding_plans=matched_plans,
+            )
+        )
+
+    return PolicyAssignmentsSummaryResponse(
+        items=items,
+        limit=int(limit),
+        offset=int(offset),
+        total=int(total),
+        total_assignments=total_assignments,
+        device_assignments=device_assignments,
+        group_assignments=group_assignments,
+        baseline_pack_assignments=baseline_pack_assignments,
+    )
 
 
 @router.get(

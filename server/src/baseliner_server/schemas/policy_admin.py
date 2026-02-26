@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -122,3 +122,36 @@ class PolicyOperationsSummaryResponse(BaseModel):
     automation_suppressed: bool = False
     suppression_reason: str | None = None
     resources: list[PolicyOperationsResourceSummary] = Field(default_factory=list)
+
+
+class PolicyAssignmentPlanMatch(BaseModel):
+    id: str
+    name: str
+
+
+class PolicyAssignmentSummaryItem(BaseModel):
+    assignment_id: str
+    policy_id: str
+    policy_name: str
+    policy_active: bool
+    policy_is_baseline_pack: bool
+    target_type: Literal["device", "group"]
+    target_id: str
+    target_name: str | None = None
+    mode: str
+    priority: int
+    active: bool
+    created_at: datetime
+    updated_at: datetime
+    matched_onboarding_plans: list[PolicyAssignmentPlanMatch] = Field(default_factory=list)
+
+
+class PolicyAssignmentsSummaryResponse(BaseModel):
+    items: list[PolicyAssignmentSummaryItem]
+    limit: int
+    offset: int
+    total: int
+    total_assignments: int
+    device_assignments: int
+    group_assignments: int
+    baseline_pack_assignments: int

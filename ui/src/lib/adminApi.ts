@@ -517,6 +517,39 @@ export interface OnboardingPlanAssignmentResult {
   targets: Record<string, string[]>
 }
 
+export interface PolicyAssignmentPlanMatch {
+  id: string
+  name: string
+}
+
+export interface PolicyAssignmentSummaryItem {
+  assignment_id: string
+  policy_id: string
+  policy_name: string
+  policy_active: boolean
+  policy_is_baseline_pack: boolean
+  target_type: "device" | "group"
+  target_id: string
+  target_name?: string | null
+  mode: string
+  priority: number
+  active: boolean
+  created_at: string
+  updated_at: string
+  matched_onboarding_plans: PolicyAssignmentPlanMatch[]
+}
+
+export interface PolicyAssignmentsSummaryResponse {
+  items: PolicyAssignmentSummaryItem[]
+  limit: number
+  offset: number
+  total: number
+  total_assignments: number
+  device_assignments: number
+  group_assignments: number
+  baseline_pack_assignments: number
+}
+
 function buildQueryString(params: Record<string, unknown> = {}): string {
   const qs = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
@@ -1060,6 +1093,24 @@ export async function applyOnboardingPlanAssignments(
       tenantId
     )
   )
+}
+
+export async function listPolicyAssignmentsSummary(
+  tenantId: string,
+  params: {
+    limit?: number
+    offset?: number
+    q?: string
+    policy_id?: string
+    target_type?: "all" | "device" | "group"
+    include_inactive?: boolean
+  } = {}
+): Promise<PolicyAssignmentsSummaryResponse> {
+  if (!tenantId) throw new Error("tenantId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/policy-assignments/summary${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
 }
 
 export async function listIntegrationConnections(

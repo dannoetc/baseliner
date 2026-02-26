@@ -7,7 +7,6 @@ const TITLES: Record<string, { title: string; description: string }> = {
   '/ops/tenants': { title: 'Tenants', description: 'Tenant lifecycle and context management.' },
   '/ops/integrations': { title: 'Integrations', description: 'Provider configuration, sync telemetry, and findings.' },
   '/ops/access': { title: 'Access', description: 'Keys, tenant membership, and tenant-level identity controls.' },
-  '/ops/onboarding': { title: 'Onboarding', description: 'Customer rollout plans from enrollment through policy assignment.' },
   '/ops/enrollment': { title: 'Enrollment', description: 'Enroll token issuance and lifecycle controls.' },
   '/ops/audit': { title: 'Audit', description: 'Tenant audit stream and cross-tenant search.' },
   '/ops/maintenance': { title: 'Maintenance', description: 'Cleanup, pruning, and operational maintenance actions.' },
