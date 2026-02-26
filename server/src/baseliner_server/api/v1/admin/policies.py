@@ -59,6 +59,9 @@ from baseliner_server.schemas.admin import (
 )
 from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
+    PolicyAssignmentPlanMatch,
+    PolicyAssignmentsSummaryResponse,
+    PolicyAssignmentSummaryItem,
     PolicyComplianceValidationResponse,
     PolicyDetailResponse,
     PolicyOperationsPlaybookSummary,
@@ -66,9 +69,6 @@ from baseliner_server.schemas.policy_admin import (
     PolicyOperationsRuleSummary,
     PolicyOperationsRuleUpsertRequest,
     PolicyOperationsSummaryResponse,
-    PolicyAssignmentPlanMatch,
-    PolicyAssignmentSummaryItem,
-    PolicyAssignmentsSummaryResponse,
     PolicySummary,
     UpsertPolicyRequest,
     UpsertPolicyResponse,

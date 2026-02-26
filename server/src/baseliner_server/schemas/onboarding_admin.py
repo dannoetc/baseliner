@@ -70,4 +70,3 @@ class OnboardingPlanAssignmentResult(BaseModel):
     updated: int
     skipped_existing: int
     targets: dict[str, list[str]] = Field(default_factory=dict)
-

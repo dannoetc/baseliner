@@ -354,6 +354,20 @@ def create_app() -> FastAPI:
             scope["path"] = "/"
         return await call_next(Request(scope, request.receive))
 
+    # Tests build isolated app instances via create_app(); register queue route
+    # here so those instances expose the same endpoint contract.
+    @app.get(
+        "/library/software/validation/queue",
+        dependencies=[Depends(require_admin_key)],
+        response_model=list[SoftwareValidationQueueItem],
+    )
+    def _software_validation_queue_route(
+        status: str | None = None,
+        search: str | None = None,
+        state: ControlPlaneState = Depends(_state_dep),
+    ) -> list[SoftwareValidationQueueItem]:
+        return get_software_validation_queue(status=status, search=search, state=state)
+
     return app
 
 
@@ -1463,11 +1477,6 @@ def delete_library_item(
     return {"status": "deleted"}
 
 
-@app.get(
-    "/library/software/validation/queue",
-    dependencies=[Depends(require_admin_key)],
-    response_model=list[SoftwareValidationQueueItem],
-)
 def get_software_validation_queue(
     status: str | None = None,
     search: str | None = None,

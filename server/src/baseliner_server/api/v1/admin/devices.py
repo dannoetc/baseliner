@@ -812,9 +812,7 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
     lease_latencies = sorted(
         max(
             0.0,
-            (
-                _as_utc_naive(row.leased_at) - _as_utc_naive(row.created_at)
-            ).total_seconds(),
+            (_as_utc_naive(row.leased_at) - _as_utc_naive(row.created_at)).total_seconds(),
         )
         for row in lease_samples
         if row.leased_at and row.created_at
@@ -2285,7 +2283,9 @@ def debug_device_bundle(
                 run_at=last_any_run_at,
                 run_status=last_any_run_status,
                 run_kind=last_any_run_kind,
-                run_summary=last_run_summary.summary if isinstance(last_run_summary.summary, dict) else {},
+                run_summary=last_run_summary.summary
+                if isinstance(last_run_summary.summary, dict)
+                else {},
                 stale_after_seconds=1800,
             ):
                 stale = False
@@ -2732,7 +2732,11 @@ def list_devices(
                 any_run_at = any_run_row.get("ended_at") or any_run_row.get("started_at")
                 any_run_status = _status(any_run_row.get("status"))
                 any_run_kind = _status(any_run_row.get("kind"))
-                any_summary = any_run_row.get("summary") if isinstance(any_run_row.get("summary"), dict) else {}
+                any_summary = (
+                    any_run_row.get("summary")
+                    if isinstance(any_run_row.get("summary"), dict)
+                    else {}
+                )
                 if _heartbeat_confirms_fresh_policy(
                     run_at=any_run_at,
                     run_status=any_run_status,

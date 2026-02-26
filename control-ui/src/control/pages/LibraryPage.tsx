@@ -146,7 +146,7 @@ export default function LibraryPage() {
     enabled: workspace === 'validation',
   })
 
-  const queueItems = queueQuery.data ?? []
+  const queueItems = Array.isArray(queueQuery.data) ? queueQuery.data : []
 
   const selectedQueueItem: SoftwareValidationQueueItem | null = useMemo(() => {
     if (!selectedQueueVersionId) return queueItems[0] ?? null
@@ -159,7 +159,8 @@ export default function LibraryPage() {
     enabled: workspace === 'validation' && Boolean(selectedQueueItem),
   })
 
-  const items = listQuery.data ?? []
+  const items = Array.isArray(listQuery.data) ? listQuery.data : []
+  const releaseRevisions = Array.isArray(revisionsQuery.data) ? revisionsQuery.data : []
   const filteredItems = useMemo(() => {
     return items
       .filter((item) => item.type === itemType)
@@ -196,14 +197,14 @@ export default function LibraryPage() {
   }, [queueItems, selectedQueueVersionId])
 
   useEffect(() => {
-    if (!revisionsQuery.data || revisionsQuery.data.length === 0) {
+    if (!releaseRevisions.length) {
       setReleaseRevision(null)
       return
     }
-    if (!releaseRevision || !revisionsQuery.data.some((entry) => entry.revision === releaseRevision)) {
-      setReleaseRevision(revisionsQuery.data[0].revision)
+    if (!releaseRevision || !releaseRevisions.some((entry) => entry.revision === releaseRevision)) {
+      setReleaseRevision(releaseRevisions[0].revision)
     }
-  }, [revisionsQuery.data, releaseRevision])
+  }, [releaseRevisions, releaseRevision])
 
   useEffect(() => {
     if (!validationQuery.data) return

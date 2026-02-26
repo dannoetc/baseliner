@@ -105,9 +105,9 @@ def list_onboarding_plans(
 ) -> OnboardingPlanListResponse:
     total = int(
         db.scalar(
-            select(func.count()).select_from(OnboardingPlan).where(
-                OnboardingPlan.tenant_id == tenant_ctx.id
-            )
+            select(func.count())
+            .select_from(OnboardingPlan)
+            .where(OnboardingPlan.tenant_id == tenant_ctx.id)
         )
         or 0
     )
@@ -264,7 +264,9 @@ def apply_onboarding_plan_assignments(
     policy_ids = _parse_uuid_list(list(row.policy_ids or []), "policy_id")
     group_ids = _parse_uuid_list(list(row.target_group_ids or []), "target_group_id")
     if not policy_ids or not group_ids:
-        raise HTTPException(status_code=400, detail="Plan must include policy_ids and target_group_ids")
+        raise HTTPException(
+            status_code=400, detail="Plan must include policy_ids and target_group_ids"
+        )
 
     assignment_mode = payload.mode or row.mode
     mode = AssignmentMode.audit if assignment_mode == "audit" else AssignmentMode.enforce

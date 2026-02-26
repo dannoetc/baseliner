@@ -29,7 +29,10 @@ def upgrade() -> None:
         sa.Column("description", sa.Text(), nullable=True),
         sa.Column("mode", sa.String(length=16), nullable=False, server_default=sa.text("'audit'")),
         sa.Column(
-            "rollout_strategy", sa.String(length=32), nullable=False, server_default=sa.text("'canary'")
+            "rollout_strategy",
+            sa.String(length=32),
+            nullable=False,
+            server_default=sa.text("'canary'"),
         ),
         sa.Column("policy_ids", _json_col(), nullable=False),
         sa.Column("target_group_ids", _json_col(), nullable=False),
@@ -42,7 +45,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("tenant_id", "name", name="uq_onboarding_plans_tenant_name"),
     )
-    op.create_index("ix_onboarding_plans_tenant_id", "onboarding_plans", ["tenant_id"], unique=False)
+    op.create_index(
+        "ix_onboarding_plans_tenant_id", "onboarding_plans", ["tenant_id"], unique=False
+    )
     op.create_index(
         "ix_onboarding_plans_tenant_created",
         "onboarding_plans",
