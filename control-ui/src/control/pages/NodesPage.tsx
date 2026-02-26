@@ -492,7 +492,7 @@ export default function NodesPage() {
               Auto-reaper and timeout controls for stuck jobs.
             </Text>
           </Stack>
-          <Badge color={reaperStatusQuery.data?.enabled ? 'green' : 'gray'}>
+          <Badge variant="light" color={reaperStatusQuery.data?.enabled ? 'olive' : 'gray'}>
             {reaperStatusQuery.data?.enabled ? 'enabled' : 'disabled'}
           </Badge>
         </Group>
@@ -595,7 +595,9 @@ export default function NodesPage() {
                                       </Text>
                                     </Table.Td>
                                     <Table.Td>
-                                      <Badge color={nodeStatusColor(node.status)}>{node.status}</Badge>
+                                      <Badge variant="light" color={nodeStatusColor(node.status)}>
+                                        {node.status}
+                                      </Badge>
                                     </Table.Td>
                                     <Table.Td>{node.region}</Table.Td>
                                     <Table.Td>
@@ -667,7 +669,9 @@ export default function NodesPage() {
                                     </Text>
                                   </Table.Td>
                                   <Table.Td>
-                                    <Badge color={jobStatusColor(job.status)}>{job.status}</Badge>
+                                    <Badge variant="light" color={jobStatusColor(job.status)}>
+                                      {job.status}
+                                    </Badge>
                                     {job.cancelRequested ? (
                                       <Text size="xs" c="orange" mt={4}>
                                         cancel requested
@@ -682,10 +686,14 @@ export default function NodesPage() {
                                   </Table.Td>
                                   <Table.Td>
                                     <Group gap={6}>
-                                      <Badge size="xs" color={readinessStatusColor(job.dnsStatus)}>
+                                      <Badge size="xs" variant="light" color={readinessStatusColor(job.dnsStatus)}>
                                         DNS {job.dnsStatus ?? '-'}
                                       </Badge>
-                                      <Badge size="xs" color={readinessStatusColor(job.readinessStatus)}>
+                                      <Badge
+                                        size="xs"
+                                        variant="light"
+                                        color={readinessStatusColor(job.readinessStatus)}
+                                      >
                                         Ready {job.readinessStatus ?? '-'}
                                       </Badge>
                                     </Group>
@@ -694,7 +702,7 @@ export default function NodesPage() {
                                     <Text size="sm">{new Date(job.createdAt).toLocaleString()}</Text>
                                   </Table.Td>
                                   <Table.Td>
-                                    <Badge color={job.dryRun ? 'gray' : 'orange'}>
+                                    <Badge variant="light" color={job.dryRun ? 'gray' : 'orange'}>
                                       {job.dryRun ? 'dry run' : 'live'}
                                     </Badge>
                                   </Table.Td>
@@ -731,7 +739,7 @@ export default function NodesPage() {
                             {selectedNodeQuery.data.id}
                           </Text>
                         </Stack>
-                        <Badge color={nodeStatusColor(selectedNodeQuery.data.status)}>
+                        <Badge variant="light" color={nodeStatusColor(selectedNodeQuery.data.status)}>
                           {selectedNodeQuery.data.status}
                         </Badge>
                       </Group>
@@ -780,7 +788,7 @@ export default function NodesPage() {
                                     %)
                                   </Text>
                                 </Group>
-                                <Progress value={cpuPct} color={cpuPct >= 90 ? 'red' : cpuPct >= 75 ? 'orange' : 'green'} />
+                                <Progress value={cpuPct} color={cpuPct >= 90 ? 'red' : cpuPct >= 75 ? 'orange' : 'olive'} />
                                 <Group justify="space-between" gap="xs">
                                   <Text size="sm" fw={600}>
                                     Memory
@@ -791,7 +799,7 @@ export default function NodesPage() {
                                 </Group>
                                 <Progress
                                   value={memoryPct}
-                                  color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'green'}
+                                  color={memoryPct >= 90 ? 'red' : memoryPct >= 75 ? 'orange' : 'olive'}
                                 />
                                 <Group justify="space-between" gap="xs">
                                   <Text size="sm" fw={600}>
@@ -801,7 +809,7 @@ export default function NodesPage() {
                                     {latestCapacity.diskUsedGb}/{latestCapacity.diskAllocatableGb} GB ({diskPct}%)
                                   </Text>
                                 </Group>
-                                <Progress value={diskPct} color={diskPct >= 90 ? 'red' : diskPct >= 75 ? 'orange' : 'green'} />
+                                <Progress value={diskPct} color={diskPct >= 90 ? 'red' : diskPct >= 75 ? 'orange' : 'olive'} />
                                 <Text size="xs" c="dimmed" mt={4}>
                                   Snapshot {new Date(latestCapacity.timestamp).toLocaleString()}
                                 </Text>
@@ -878,7 +886,9 @@ export default function NodesPage() {
                           {selectedJob.id}
                         </Text>
                       </Stack>
-                      <Badge color={jobStatusColor(selectedJob.status)}>{selectedJob.status}</Badge>
+                      <Badge variant="light" color={jobStatusColor(selectedJob.status)}>
+                        {selectedJob.status}
+                      </Badge>
                     </Group>
 
                     <SimpleGrid cols={2} spacing="sm">
@@ -1139,9 +1149,10 @@ export default function NodesPage() {
                         <Table.Td>
                           <Badge
                             size="xs"
+                            variant="light"
                             color={
                               token.status === 'active'
-                                ? 'green'
+                                ? 'olive'
                                 : token.status === 'expired'
                                   ? 'red'
                                   : token.status === 'revoked'

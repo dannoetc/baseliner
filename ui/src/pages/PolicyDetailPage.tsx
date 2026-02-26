@@ -2289,7 +2289,8 @@ export default function PolicyDetailPage() {
                                 }}
                                 style={{
                                   cursor: 'pointer',
-                                  borderColor: isSelected ? 'var(--mantine-color-blue-5)' : undefined
+                                  borderColor: isSelected ? 'var(--mantine-color-olive-5)' : undefined,
+                                  background: isSelected ? 'var(--mantine-color-olive-0)' : undefined,
                                 }}
                               >
                                 <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -2416,11 +2417,11 @@ export default function PolicyDetailPage() {
                       {policyOperationsQuery.data?.heuristic_threshold_count ?? 3} failures / {policyOperationsQuery.data?.heuristic_window_hours ?? 24}h
                     </Badge>
                     {policyOperationsQuery.data?.automation_suppressed ? (
-                      <Badge color="yellow" variant="light">
+                      <Badge color="orange" variant="light">
                         Remediation suppressed
                       </Badge>
                     ) : (
-                      <Badge color="green" variant="light">
+                      <Badge color="olive" variant="light">
                         Automation active
                       </Badge>
                     )}
@@ -2472,7 +2473,8 @@ export default function PolicyDetailPage() {
                                 onClick={() => setSelectedOpsResourceKey(resource.resource_key)}
                                 style={{
                                   cursor: 'pointer',
-                                  borderColor: selected ? 'var(--mantine-color-blue-5)' : undefined,
+                                  borderColor: selected ? 'var(--mantine-color-olive-5)' : undefined,
+                                  background: selected ? 'var(--mantine-color-olive-0)' : undefined,
                                 }}
                               >
                                 <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -2482,11 +2484,11 @@ export default function PolicyDetailPage() {
                                       {resource.resource_type}:{resource.resource_id}
                                     </Text>
                                     <Group gap={6}>
-                                      <Badge size="xs" variant="light" color={resource.rule ? 'green' : 'gray'}>
+                                      <Badge size="xs" variant="light" color={resource.rule ? 'olive' : 'gray'}>
                                         {resource.rule ? 'Rule configured' : 'No rule'}
                                       </Badge>
                                       {resource.open_runs > 0 ? (
-                                        <Badge size="xs" variant="light" color="yellow">
+                                        <Badge size="xs" variant="light" color="orange">
                                           {resource.open_runs} active
                                         </Badge>
                                       ) : null}
@@ -2590,7 +2592,7 @@ export default function PolicyDetailPage() {
                                 No runs yet for this resource.
                               </Text>
                             ) : (
-                              <Table withTableBorder mt="xs" verticalSpacing="xs">
+                              <Table withTableBorder highlightOnHover mt="xs" verticalSpacing="sm" horizontalSpacing="sm">
                                 <Table.Thead>
                                   <Table.Tr>
                                     <Table.Th>Status</Table.Th>
@@ -2612,8 +2614,8 @@ export default function PolicyDetailPage() {
                                             run.status === 'failed'
                                               ? 'red'
                                               : run.status === 'succeeded'
-                                              ? 'green'
-                                              : 'yellow'
+                                              ? 'olive'
+                                              : 'orange'
                                           }
                                         >
                                           {run.status}

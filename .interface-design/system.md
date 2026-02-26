@@ -28,7 +28,7 @@
 - Fixed left nav with durable dark treatment and subtle active rail.
 - Keep nav item hit area and icon/text alignment consistent.
 - Main content is centered in a bounded workspace with stable horizontal padding.
-- Footer helper text in nav for persistent context.
+- Navbar copy stays utilitarian only: no marketing labels/taglines (for example, no extra "Ops" or lifecycle slogans in nav chrome).
 
 ### Page Header
 - Standardized `Control Plane` eyebrow + strong title + concise muted subtitle.
@@ -43,10 +43,14 @@
   - sticky, tinted header
   - low-contrast row separators
   - consistent row density
-  - selected row highlight via olive-tinted neutral
+  - selected row highlight via `olive.0` tint for all interactive list panes
 - Use two-pane workflows for dense operational pages:
   - left: list/work area
   - right: selected item details/actions
+- Interactive list rows on control-plane pages (Dashboard/Instances/Databases/Nodes) must use one consistent treatment:
+  - row status badges: `variant="light"`
+  - semantic colors only (`olive`, `orange`, `red`, `gray`)
+  - avoid mixed filled/dark badge styles inside comparable list tables
 
 ### Status and Badges
 - Status palette mapping:

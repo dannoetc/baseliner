@@ -17,19 +17,8 @@ import {
   Tabs,
   Text,
   TextInput,
-  ThemeIcon,
   Title,
 } from '@mantine/core'
-import {
-  IconChecklist,
-  IconClipboardList,
-  IconDeviceDesktopAnalytics,
-  IconFileCheck,
-  IconLayoutKanban,
-  IconPackages,
-  IconRoute,
-  IconShieldCheck,
-} from '@tabler/icons-react'
 import { notifications } from '@mantine/notifications'
 import { api } from '../lib/api'
 import { loadSession } from '../lib/auth'
@@ -55,12 +44,7 @@ function WorkstreamHeader() {
       <Stack gap="md">
         <Group justify="space-between" align="flex-start" wrap="wrap">
           <Stack gap={2}>
-            <Group gap="xs">
-              <ThemeIcon variant="light" color="olive" size="md">
-                <IconLayoutKanban size={16} />
-              </ThemeIcon>
-              <Title order={2}>Policies</Title>
-            </Group>
+            <Title order={2}>Policies</Title>
             <Text c="dimmed" size="sm">
               Build endpoint policy outcomes from one workspace: policy authoring, baseline packs,
               rollout plans, and assignment visibility.
@@ -73,39 +57,31 @@ function WorkstreamHeader() {
 
         <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
           <Paper withBorder radius="md" p="sm">
-            <Group gap="xs" mb={4}>
-              <ThemeIcon size="sm" variant="light" color="green">
-                <IconClipboardList size={14} />
-              </ThemeIcon>
-              <Text fw={600} size="sm">1. Compose policies</Text>
-            </Group>
+            <Badge size="xs" variant="light" color="olive" mb={6}>
+              Step 1
+            </Badge>
+            <Text fw={600} size="sm">Compose policies</Text>
             <Text size="xs" c="dimmed">Define resources and targets in the builder.</Text>
           </Paper>
           <Paper withBorder radius="md" p="sm">
-            <Group gap="xs" mb={4}>
-              <ThemeIcon size="sm" variant="light" color="indigo">
-                <IconFileCheck size={14} />
-              </ThemeIcon>
-              <Text fw={600} size="sm">2. Validate baseline packs</Text>
-            </Group>
+            <Badge size="xs" variant="light" color="olive" mb={6}>
+              Step 2
+            </Badge>
+            <Text fw={600} size="sm">Validate baseline packs</Text>
             <Text size="xs" c="dimmed">Track framework mapping and export readiness.</Text>
           </Paper>
           <Paper withBorder radius="md" p="sm">
-            <Group gap="xs" mb={4}>
-              <ThemeIcon size="sm" variant="light" color="teal">
-                <IconRoute size={14} />
-              </ThemeIcon>
-              <Text fw={600} size="sm">3. Stage onboarding plans</Text>
-            </Group>
+            <Badge size="xs" variant="light" color="olive" mb={6}>
+              Step 3
+            </Badge>
+            <Text fw={600} size="sm">Stage onboarding plans</Text>
             <Text size="xs" c="dimmed">Roll out safely with canary and audit-first flows.</Text>
           </Paper>
           <Paper withBorder radius="md" p="sm">
-            <Group gap="xs" mb={4}>
-              <ThemeIcon size="sm" variant="light" color="orange">
-                <IconDeviceDesktopAnalytics size={14} />
-              </ThemeIcon>
-              <Text fw={600} size="sm">4. Verify assignment coverage</Text>
-            </Group>
+            <Badge size="xs" variant="light" color="olive" mb={6}>
+              Step 4
+            </Badge>
+            <Text fw={600} size="sm">Verify assignment coverage</Text>
             <Text size="xs" c="dimmed">Confirm each target has the expected policy posture.</Text>
           </Paper>
         </SimpleGrid>
@@ -206,12 +182,7 @@ function BaselinePacksPanel() {
       <Card withBorder radius="md" p="md">
         <Group justify="space-between" align="end" wrap="wrap">
           <Stack gap={2}>
-            <Group gap="xs">
-              <ThemeIcon size="md" color="indigo" variant="light">
-                <IconShieldCheck size={16} />
-              </ThemeIcon>
-              <Title order={4}>Baseline packs</Title>
-            </Group>
+            <Title order={4}>Baseline packs</Title>
             <Text size="sm" c="dimmed">
               Curated policy packs mapped to framework controls and evidence workflows.
             </Text>
@@ -282,7 +253,7 @@ function BaselinePacksPanel() {
           ) : (
             <Card withBorder radius="md" p={0}>
               <ScrollArea h={440}>
-                <Table withTableBorder striped highlightOnHover stickyHeader stickyHeaderOffset={0}>
+                <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>Pack</Table.Th>
@@ -327,7 +298,7 @@ function BaselinePacksPanel() {
                                 ))}
                               </Stack>
                             ) : (
-                              <Badge color="green" variant="light">Ready</Badge>
+                              <Badge color="olive" variant="light">Ready</Badge>
                             )}
                           </Table.Td>
                           <Table.Td>
@@ -413,12 +384,7 @@ function AssignmentsPanel() {
     <Stack gap="md">
       <Card withBorder radius="md" p="md">
         <Group justify="space-between" align="center" mb="sm">
-          <Group gap="xs">
-            <ThemeIcon size="md" color="orange" variant="light">
-              <IconChecklist size={16} />
-            </ThemeIcon>
-            <Title order={4}>Assignments</Title>
-          </Group>
+          <Title order={4}>Assignments</Title>
           <Text size="sm" c="dimmed">Policy to target linkage with onboarding-plan matches.</Text>
         </Group>
 
@@ -505,7 +471,7 @@ function AssignmentsPanel() {
       ) : (
         <Card withBorder radius="md" p={0}>
           <ScrollArea h={440}>
-            <Table withTableBorder striped highlightOnHover stickyHeader stickyHeaderOffset={0}>
+            <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
               <Table.Thead>
                 <Table.Tr>
                   <Table.Th>Policy</Table.Th>
@@ -537,7 +503,7 @@ function AssignmentsPanel() {
                       <Text size="xs" c="dimmed">priority {row.priority}</Text>
                     </Table.Td>
                     <Table.Td>
-                      <Badge color={row.active ? 'green' : 'gray'} variant="light">
+                      <Badge color={row.active ? 'olive' : 'gray'} variant="light">
                         {row.active ? 'Active' : 'Inactive'}
                       </Badge>
                     </Table.Td>
@@ -619,10 +585,10 @@ export default function PolicyCenterPage() {
 
       <Tabs value={activeTab} onChange={(value) => setTab(getActiveTab(value))}>
         <Tabs.List>
-          <Tabs.Tab value="policies" leftSection={<IconClipboardList size={14} />}>Policies</Tabs.Tab>
-          <Tabs.Tab value="baseline-packs" leftSection={<IconPackages size={14} />}>Baseline Packs</Tabs.Tab>
-          <Tabs.Tab value="onboarding" leftSection={<IconRoute size={14} />}>Onboarding Plans</Tabs.Tab>
-          <Tabs.Tab value="assignments" leftSection={<IconChecklist size={14} />}>Assignments</Tabs.Tab>
+          <Tabs.Tab value="policies">Policies</Tabs.Tab>
+          <Tabs.Tab value="baseline-packs">Baseline Packs</Tabs.Tab>
+          <Tabs.Tab value="onboarding">Onboarding Plans</Tabs.Tab>
+          <Tabs.Tab value="assignments">Assignments</Tabs.Tab>
         </Tabs.List>
 
         <Tabs.Panel value="policies" pt="md">

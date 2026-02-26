@@ -196,11 +196,6 @@ export default function ControlShell() {
 
       <AppShell.Navbar p="md">
         <Stack h="100%" gap="sm">
-          {!navCompact || isMobile ? (
-            <Text size="xs" c="rgba(255,255,255,0.58)" fw={700} tt="uppercase" style={{ letterSpacing: '0.07em' }}>
-              Baseliner Ops
-            </Text>
-          ) : null}
           <ScrollArea type="never" offsetScrollbars>
             <Stack gap={6}>
               {navItems.map((item) => (
@@ -216,16 +211,6 @@ export default function ControlShell() {
               ))}
             </Stack>
           </ScrollArea>
-          {!navCompact || isMobile ? (
-            <Text
-              size="xs"
-              c="rgba(255,255,255,0.56)"
-              mt="auto"
-              style={{ lineHeight: 1.45, maxWidth: rem(190) }}
-            >
-              Fleet operations and tenant lifecycle orchestration.
-            </Text>
-          ) : null}
         </Stack>
       </AppShell.Navbar>
 

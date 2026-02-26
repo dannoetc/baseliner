@@ -482,7 +482,7 @@ export default function InstancesPage() {
                                   }}
                                   style={{
                                     cursor: 'pointer',
-                                    background: active ? 'var(--mantine-color-olive-1)' : 'transparent',
+                                    background: active ? 'var(--mantine-color-olive-0)' : 'transparent',
                                   }}
                                 >
                                   <Table.Td>
@@ -612,7 +612,7 @@ export default function InstancesPage() {
                             <Badge size="xs" variant="light" color={selectedInstance.keycloakEnabled ? 'blue' : 'gray'}>
                               {selectedInstance.keycloakEnabled ? 'SSO On' : 'SSO Off'}
                             </Badge>
-                            <Badge size="xs" variant="light" color={selectedInstance.databaseStatus === 'healthy' ? 'green' : selectedInstance.databaseStatus === 'degraded' ? 'orange' : selectedInstance.databaseStatus === 'offline' ? 'red' : 'gray'}>
+                            <Badge size="xs" variant="light" color={selectedInstance.databaseStatus === 'healthy' ? 'olive' : selectedInstance.databaseStatus === 'degraded' ? 'orange' : selectedInstance.databaseStatus === 'offline' ? 'red' : 'gray'}>
                               DB {selectedInstance.databaseStatus ?? 'unknown'}
                             </Badge>
                           </Group>

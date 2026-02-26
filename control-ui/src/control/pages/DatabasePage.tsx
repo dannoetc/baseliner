@@ -29,8 +29,8 @@ type SortField = 'slug' | 'status' | 'size' | 'connections' | 'cache'
 type SortDirection = 'asc' | 'desc'
 
 function statusColor(status: InstanceDatabaseStats['status']) {
-  if (status === 'healthy') return 'green'
-  if (status === 'degraded') return 'yellow'
+  if (status === 'healthy') return 'olive'
+  if (status === 'degraded') return 'orange'
   if (status === 'offline') return 'red'
   return 'gray'
 }

@@ -312,7 +312,7 @@ export default function DashboardPage() {
                       item.status === 'healthy'
                         ? 'olive'
                         : item.status === 'degraded'
-                          ? 'yellow'
+                          ? 'orange'
                           : item.status === 'offline'
                             ? 'red'
                             : 'gray'

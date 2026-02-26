@@ -6,8 +6,9 @@ import {
   Button,
   Card,
   Group,
-  Menu,
+  ScrollArea,
   Select,
+  Skeleton,
   Switch,
   Table,
   Text,
@@ -19,29 +20,10 @@ import QueryStateCard from '../components/states/QueryStateCard'
 
 type SortValue = 'updated_desc' | 'updated_asc' | 'name_asc' | 'name_desc'
 
-const getAssignmentCount = (policy: Record<string, any>) => {
-  const directCount = policy.assignment_count ?? policy.assignments_count ?? policy.total_assignments
-  if (typeof directCount === 'number') return directCount
-
-  const deviceCount = policy.device_assignment_count ?? policy.assigned_device_count ?? policy.devices_assigned
-  const groupCount = policy.group_assignment_count ?? policy.assigned_group_count ?? policy.groups_assigned
-
-  const totalDevices = typeof deviceCount === 'number' ? deviceCount : 0
-  const totalGroups = typeof groupCount === 'number' ? groupCount : 0
-
-  if (totalDevices > 0 || totalGroups > 0) return totalDevices + totalGroups
-
-  return null
-}
-
-const hasAssignmentData = (items: Record<string, any>[]) =>
-  items.some((policy) => getAssignmentCount(policy) !== null)
-
 export default function PoliciesPage() {
   const nav = useNavigate()
   const [search, setSearch] = useState('')
   const [activeOnly, setActiveOnly] = useState(false)
-  const [assignedOnly, setAssignedOnly] = useState(false)
   const [sortBy, setSortBy] = useState<SortValue>('updated_desc')
 
   const q = useQuery({
@@ -50,19 +32,14 @@ export default function PoliciesPage() {
   })
 
   const items: Record<string, any>[] = q.data?.items || []
-  const supportsAssignedFilter = hasAssignmentData(items)
 
   const filteredItems = useMemo(() => {
     const term = search.trim().toLowerCase()
 
     return [...items]
       .filter((policy) => {
+        if (policy.is_baseline_pack) return false
         if (activeOnly && !policy.is_active) return false
-
-        if (supportsAssignedFilter && assignedOnly) {
-          const assignmentCount = getAssignmentCount(policy)
-          if (!assignmentCount || assignmentCount < 1) return false
-        }
 
         if (!term) return true
 
@@ -84,9 +61,22 @@ export default function PoliciesPage() {
             return (new Date(b.updated_at || 0).getTime() || 0) - (new Date(a.updated_at || 0).getTime() || 0)
         }
       })
-  }, [items, search, activeOnly, assignedOnly, sortBy, supportsAssignedFilter])
+  }, [items, search, activeOnly, sortBy])
 
-  if (q.isLoading) return <Text>Loading…</Text>
+  if (q.isLoading) {
+    return (
+      <Card withBorder radius="lg" padding="md">
+        <Group justify="space-between" mb="sm">
+          <Title order={2} m={0} fz={18} c="gray.9">
+            Policies
+          </Title>
+          <Skeleton h={34} w={110} radius="md" />
+        </Group>
+        <Skeleton h={70} mb="md" />
+        <Skeleton h={380} />
+      </Card>
+    )
+  }
   if (q.isError) {
     return (
       <QueryStateCard
@@ -106,7 +96,7 @@ export default function PoliciesPage() {
             Policies
           </Title>
           <Text fz={12} c="dimmed">
-            Review policy coverage, assignments, and operations readiness across your fleet.
+            Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
           </Text>
         </div>
         <Button color="olive" onClick={() => nav('/policies/new')}>
@@ -127,13 +117,6 @@ export default function PoliciesPage() {
           checked={activeOnly}
           onChange={(event) => setActiveOnly(event.currentTarget.checked)}
         />
-        {supportsAssignedFilter ? (
-          <Switch
-            label="Only assigned"
-            checked={assignedOnly}
-            onChange={(event) => setAssignedOnly(event.currentTarget.checked)}
-          />
-        ) : null}
         <Select
           label="Sort"
           value={sortBy}
@@ -148,86 +131,60 @@ export default function PoliciesPage() {
         />
       </Group>
 
-      <Table highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
-        <Table.Thead>
-          <Table.Tr>
-            <Table.Th>Name</Table.Th>
-            <Table.Th>Active</Table.Th>
-            <Table.Th>Assignments</Table.Th>
-            <Table.Th>Last run</Table.Th>
-            <Table.Th>Updated by</Table.Th>
-            <Table.Th>Updated at</Table.Th>
-            <Table.Th></Table.Th>
-          </Table.Tr>
-        </Table.Thead>
-        <Table.Tbody>
-          {!filteredItems.length ? (
-            <Table.Tr>
-              <Table.Td colSpan={7}>
-                <Text c="dimmed" ta="center">
-                  No items match current filters.
-                </Text>
-              </Table.Td>
-            </Table.Tr>
-          ) : null}
-          {filteredItems.map((p) => {
-            const assignmentCount = getAssignmentCount(p)
-            const lastRunStatus = p.last_run_status ?? p.last_status ?? p.latest_run_status ?? 'Unknown'
-            const updatedBy = p.updated_by ?? p.updated_by_name ?? p.updated_by_email ?? '—'
-
-            return (
-              <Table.Tr key={p.id}>
-                <Table.Td>
-                  <Text component={Link} to={`/policies/${p.id}`} fw={600} c="olive" style={{ textDecoration: 'none' }}>
-                    {p.name || p.id}
-                  </Text>
-                  <Text c="dimmed" fz={12}>
-                    {p.id}
-                  </Text>
-                </Table.Td>
-                <Table.Td>
-                  <Badge variant="light" color={p.is_active ? 'green' : 'gray'}>
-                    {p.is_active ? 'Active' : 'Inactive'}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>{assignmentCount ?? '—'}</Table.Td>
-                <Table.Td>
-                  <Badge
-                    variant="light"
-                    color={
-                      String(lastRunStatus).toLowerCase().includes('fail')
-                        ? 'red'
-                        : String(lastRunStatus).toLowerCase().includes('success')
-                          ? 'green'
-                          : 'gray'
-                    }
-                  >
-                    {lastRunStatus}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>{updatedBy}</Table.Td>
-                <Table.Td>{p.updated_at ? new Date(p.updated_at).toLocaleString() : '—'}</Table.Td>
-                <Table.Td>
-                  <Menu withinPortal position="bottom-end">
-                    <Menu.Target>
-                      <Button variant="subtle" size="compact-sm">
-                        Actions
-                      </Button>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item component={Link} to={`/policies/${p.id}`}>
-                        Open
-                      </Menu.Item>
-                      <Menu.Item>Duplicate</Menu.Item>
-                      <Menu.Item color="red">Archive</Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
-                </Table.Td>
+      <Card withBorder radius="md" p={0}>
+        <ScrollArea h={480}>
+          <Table withTableBorder stickyHeader stickyHeaderOffset={0} highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
+            <Table.Thead>
+              <Table.Tr>
+                <Table.Th>Name</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th>Schema</Table.Th>
+                <Table.Th>Updated at</Table.Th>
+                <Table.Th></Table.Th>
               </Table.Tr>
-            )
-          })}
-        </Table.Tbody>
-      </Table>
+            </Table.Thead>
+            <Table.Tbody>
+              {!filteredItems.length ? (
+                <Table.Tr>
+                  <Table.Td colSpan={5}>
+                    <Text c="dimmed" ta="center">
+                      {items.some((policy) => policy.is_baseline_pack)
+                        ? 'No standard policies match current filters. Baseline packs are available in the Baseline Packs tab.'
+                        : 'No policies match current filters.'}
+                    </Text>
+                  </Table.Td>
+                </Table.Tr>
+              ) : null}
+              {filteredItems.map((p) => (
+                <Table.Tr key={p.id}>
+                  <Table.Td>
+                    <Text component={Link} to={`/policies/${p.id}`} fw={600} c="olive" style={{ textDecoration: 'none' }}>
+                      {p.name || p.id}
+                    </Text>
+                    <Text c="dimmed" fz={12}>
+                      {p.id}
+                    </Text>
+                  </Table.Td>
+                  <Table.Td>
+                    <Badge variant="light" color={p.is_active ? 'olive' : 'gray'}>
+                      {p.is_active ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </Table.Td>
+                  <Table.Td>
+                    <Text size="sm">{p.schema_version || '1.0'}</Text>
+                  </Table.Td>
+                  <Table.Td>{p.updated_at ? new Date(p.updated_at).toLocaleString() : '—'}</Table.Td>
+                  <Table.Td>
+                    <Button variant="light" size="xs" onClick={() => nav(`/policies/${p.id}`)}>
+                      Open
+                    </Button>
+                  </Table.Td>
+                </Table.Tr>
+              ))}
+            </Table.Tbody>
+          </Table>
+        </ScrollArea>
+      </Card>
     </Card>
   )
 }
