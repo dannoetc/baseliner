@@ -1,62 +1,128 @@
 import {
+  Alert,
   Badge,
   Box,
   Button,
   Card,
   Checkbox,
   Group,
-  Menu,
   Modal,
   NumberInput,
+  ScrollArea,
   Select,
+  SegmentedControl,
   SimpleGrid,
   Stack,
   Table,
+  Tabs,
   Text,
   TextInput,
-  rem,
+  Title,
 } from '@mantine/core'
-import { IconChevronDown, IconPlus, IconSearch } from '@tabler/icons-react'
+import { IconPlus, IconSearch, IconX } from '@tabler/icons-react'
 import { useDebouncedValue } from '@mantine/hooks'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
+import QueryStateCard from '../components/states/QueryStateCard'
+
+type DeviceRow = {
+  id: string
+  hostname?: string | null
+  device_key?: string | null
+  status?: string | null
+  os?: string | null
+  os_version?: string | null
+  arch?: string | null
+  last_seen_at?: string | null
+  device_group_names?: string[]
+  device_group_name?: string | null
+  health?: any
+  last_run?: {
+    status?: string | null
+    ended_at?: string | null
+    kind?: string | null
+    summary?: Record<string, any> | null
+  } | null
+}
+
+type ConfirmAction = 'revoke' | 'delete' | null
+type QuickView = 'all' | 'needs-attention' | 'offline' | 'unassigned'
+
+function shortValue(value: string | null | undefined, max = 20): string {
+  if (!value) return '—'
+  if (value.length <= max) return value
+  return `${value.slice(0, max - 1)}…`
+}
+
+function healthMeta(value: any) {
+  const raw = String(value?.status ?? value ?? 'unknown').toLowerCase()
+  if (raw === 'ok') return { label: 'Ok', color: 'olive' as const }
+  if (raw === 'warn') return { label: 'Warn', color: 'yellow' as const }
+  if (raw === 'offline') return { label: 'Offline', color: 'gray' as const }
+  return { label: 'Unknown', color: 'gray' as const }
+}
+
+function runMeta(status?: string | null) {
+  const normalized = String(status ?? '').toLowerCase()
+  if (normalized === 'succeeded') return { label: 'Succeeded', color: 'olive' as const }
+  if (normalized === 'failed') return { label: 'Failed', color: 'red' as const }
+  if (normalized === 'running') return { label: 'Running', color: 'blue' as const }
+  if (normalized === 'pending') return { label: 'Pending', color: 'gray' as const }
+  return { label: 'Unknown', color: 'gray' as const }
+}
+
+function statusMeta(status?: string | null) {
+  if (status === 'active') return { label: 'Active', color: 'olive' as const }
+  if (status === 'deleted') return { label: 'Deleted', color: 'gray' as const }
+  return { label: status || 'Unknown', color: 'gray' as const }
+}
+
 export default function DevicesPage() {
+  const navigate = useNavigate()
   const [q, setQ] = useState('')
   const [debouncedQ] = useDebouncedValue(q, 300)
   const [offset, setOffset] = useState(0)
   const limit = 50
+
   const [deviceGroupId, setDeviceGroupId] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<string>('all')
+  const [activeOnly, setActiveOnly] = useState(false)
   const [sortKey, setSortKey] = useState<string>('last_seen_desc')
+  const [quickView, setQuickView] = useState<QuickView>('all')
+
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false)
   const [moveGroupOpen, setMoveGroupOpen] = useState(false)
   const [addDeviceOpen, setAddDeviceOpen] = useState(false)
   const [runScriptOpen, setRunScriptOpen] = useState(false)
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
+  const [confirmText, setConfirmText] = useState('')
+
   const [policyId, setPolicyId] = useState<string | null>(null)
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null)
+
   const [bundleTokenKind, setBundleTokenKind] = useState<'single' | 'bulk'>('single')
   const [bundleMaxUses, setBundleMaxUses] = useState<number | ''>('')
   const [bundleDeviceKey, setBundleDeviceKey] = useState('')
+
   const [tokenKind, setTokenKind] = useState<'single' | 'bulk'>('single')
   const [tokenMaxUses, setTokenMaxUses] = useState<number | ''>('')
   const [tokenNote, setTokenNote] = useState('')
   const [tokenGroupId, setTokenGroupId] = useState<string | null>(null)
-  const [createdToken, setCreatedToken] = useState<adminApi.CreateEnrollTokenResponse | null>(
-    null
-  )
+  const [createdToken, setCreatedToken] = useState<adminApi.CreateEnrollTokenResponse | null>(null)
+
   const qc = useQueryClient()
+  const tenantId = loadSession()?.tenantId ?? ''
 
-  // Holds the Ids of checked rows
-  const [selectedIds, setSelectedIds] = useState<string[]>([])
-
-  const thCenter: React.CSSProperties = { textAlign: 'center' }
-  const tdCenter: React.CSSProperties = { textAlign: 'center', verticalAlign: 'middle' }
+  const effectiveStatus = activeOnly ? 'active' : statusFilter === 'all' ? undefined : statusFilter
 
   const devicesQuery = useQuery({
     queryKey: [
@@ -67,7 +133,7 @@ export default function DevicesPage() {
         include_health: true,
         q: debouncedQ,
         device_group_id: deviceGroupId,
-        status: statusFilter,
+        status: effectiveStatus,
         sort: sortKey,
       },
     ],
@@ -78,16 +144,39 @@ export default function DevicesPage() {
         include_health: true,
         q: debouncedQ,
         device_group_id: deviceGroupId === 'all' ? undefined : deviceGroupId,
-        status: statusFilter === 'all' ? undefined : statusFilter,
+        status: effectiveStatus,
         sort: sortKey,
       }),
-    staleTime: 1000 * 60 * 5, // 5 minutes
+    staleTime: 1000 * 60 * 5,
     refetchOnWindowFocus: false,
   })
 
-  const items = (devicesQuery.data?.items ?? []) as any[]
+  const items = (devicesQuery.data?.items ?? []) as DeviceRow[]
   const total = typeof devicesQuery.data?.total === 'number' ? devicesQuery.data.total : items.length
-  const tenantId = loadSession()?.tenantId ?? ''
+  const visibleItems = useMemo(() => {
+    if (quickView === 'all') return items
+    if (quickView === 'needs-attention') {
+      return items.filter((device) => {
+        const health = String(device.health?.status ?? device.health ?? '').toLowerCase()
+        const run = String(device.last_run?.status ?? '').toLowerCase()
+        return health === 'warn' || health === 'offline' || run === 'failed' || device.status !== 'active'
+      })
+    }
+    if (quickView === 'offline') {
+      return items.filter((device) => {
+        const health = String(device.health?.status ?? device.health ?? '').toLowerCase()
+        return health === 'offline' || device.status === 'deleted'
+      })
+    }
+    return items.filter((device) => {
+      const groups = Array.isArray(device.device_group_names)
+        ? device.device_group_names.filter(Boolean)
+        : device.device_group_name
+          ? [device.device_group_name]
+          : []
+      return groups.length === 0
+    })
+  }, [items, quickView])
 
   const deviceGroupsQuery = useQuery({
     queryKey: ['device-groups', tenantId],
@@ -103,46 +192,41 @@ export default function DevicesPage() {
 
   useEffect(() => {
     setOffset(0)
-  }, [q, deviceGroupId, statusFilter, sortKey])
+  }, [debouncedQ, deviceGroupId, statusFilter, sortKey, activeOnly])
 
   useEffect(() => {
-    const visibleIds = new Set(items.map((item) => item.id))
+    const visibleIds = new Set(visibleItems.map((item) => item.id))
     setSelectedIds((prev) => prev.filter((id) => visibleIds.has(id)))
-  }, [items])
+  }, [visibleItems])
 
   useEffect(() => {
-    if (!addDeviceOpen) {
-      setCreatedToken(null)
+    if (!visibleItems.length) {
+      setSelectedDeviceId(null)
+      return
     }
+    if (!selectedDeviceId || !visibleItems.some((item) => item.id === selectedDeviceId)) {
+      setSelectedDeviceId(visibleItems[0].id)
+    }
+  }, [visibleItems, selectedDeviceId])
+
+  useEffect(() => {
+    if (!addDeviceOpen) setCreatedToken(null)
   }, [addDeviceOpen])
 
-  if (devicesQuery.isLoading) {
-    return <Text>Loading devices...</Text>
-  }
-
-  if (devicesQuery.isError) {
-    return <Text c="red">Failed to load devices</Text>
-  }
-
-  const healthLabel = (h: any) => {
-    if (!h) return 'Unknown'
-    if (typeof h === 'string') return h
-    if (typeof h === 'object') return String(h.status ?? 'Unknown')
-    return 'unknown'
-  }
-
-  const selectedInViewCount = items.reduce(
-    (acc, it) => acc + (selectedIds.includes(it.id) ? 1 : 0),
-    0
+  const selectedDevice = useMemo(
+    () => visibleItems.find((item) => item.id === selectedDeviceId) ?? null,
+    [visibleItems, selectedDeviceId]
   )
 
-  const allVisibleSelected = items.length > 0 && selectedInViewCount === items.length
+  const selectedInViewCount = visibleItems.reduce(
+    (acc, item) => acc + (selectedIds.includes(item.id) ? 1 : 0),
+    0
+  )
+  const allVisibleSelected = visibleItems.length > 0 && selectedInViewCount === visibleItems.length
   const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
-  // supports either { items: [...] } or { device_groups: [...] }
+
   const deviceGroups =
-    (deviceGroupsQuery.data as any)?.items ??
-    (deviceGroupsQuery.data as any)?.device_groups ??
-    []
+    (deviceGroupsQuery.data as any)?.items ?? (deviceGroupsQuery.data as any)?.device_groups ?? []
   const deviceGroupOptions = [
     { value: 'all', label: 'All groups' },
     ...deviceGroups.map((group: any) => ({
@@ -155,20 +239,22 @@ export default function DevicesPage() {
     label: String(policy.name ?? policy.id),
   }))
 
-  const healthStatus = (h: any) => {
-    const raw = healthLabel(h).toLowerCase()
-    if (raw === 'ok') return { label: 'Ok', color: 'olive' }
-    if (raw === 'warn') return { label: 'Warn', color: 'yellow' }
-    if (raw === 'offline') return { label: 'Offline', color: 'gray' }
-    return { label: 'Unknown', color: 'gray' }
-  }
-
   const runBulkAction = async (action: () => Promise<any>, successMessage: string) => {
     try {
       await action()
       setSelectedIds([])
       await qc.invalidateQueries({ queryKey: ['devices'] })
-      notifications.show({ title: 'Success', message: successMessage })
+      notifications.show({
+        title: 'Success',
+        message: (
+          <Group gap="xs" wrap="wrap">
+            <Text size="sm">{successMessage}</Text>
+            <Button size="compact-xs" variant="subtle" onClick={() => navigate('/logs?tab=runs')}>
+              Open Runs & Logs
+            </Button>
+          </Group>
+        ),
+      })
     } catch (err: any) {
       notifications.show({
         title: 'Action failed',
@@ -235,6 +321,7 @@ export default function DevicesPage() {
         return
       }
     }
+
     try {
       const blob = await api.generateAgentInstaller(tenantId, {
         enroll_token_kind: bundleTokenKind,
@@ -299,11 +386,50 @@ export default function DevicesPage() {
     setRunScriptOpen(false)
   }
 
+  const handleConfirmedAction = async () => {
+    if (confirmText.trim().toLowerCase() !== 'confirm') return
+    if (confirmAction === 'revoke') {
+      await runBulkAction(
+        () => Promise.all(selectedIds.map((id) => api.revokeDeviceToken(id))),
+        'Tokens revoked for selected devices.'
+      )
+    }
+    if (confirmAction === 'delete') {
+      await runBulkAction(
+        () => Promise.all(selectedIds.map((id) => api.deleteDevice(id))),
+        'Selected devices deleted.'
+      )
+    }
+    setConfirmAction(null)
+    setConfirmText('')
+  }
+
+  if (devicesQuery.isLoading) {
+    return (
+      <Card withBorder radius="lg" padding="md">
+        <Title order={2} m={0} fz={18} c="gray.9">Devices</Title>
+        <Text size="sm" c="dimmed" mt="xs">Loading device inventory...</Text>
+      </Card>
+    )
+  }
+
+  if (devicesQuery.isError) {
+    return (
+      <QueryStateCard
+        title="Unable to load devices"
+        message="We couldn't load device inventory. Retry to try again."
+        onRetry={() => devicesQuery.refetch()}
+        technicalDetails={devicesQuery.error}
+      />
+    )
+  }
+
   return (
-    <Stack gap="lg">
+    <Stack gap="md">
       <Modal opened={assignPolicyOpen} onClose={() => setAssignPolicyOpen(false)} title="Assign policy" centered>
         <Stack>
           <Select
+            label="Policy"
             placeholder="Select policy"
             data={policyOptions}
             value={policyId}
@@ -312,12 +438,8 @@ export default function DevicesPage() {
             nothingFoundMessage="No policies found"
           />
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setAssignPolicyOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleAssignPolicy} disabled={!policyId}>
-              Assign
-            </Button>
+            <Button variant="default" onClick={() => setAssignPolicyOpen(false)}>Cancel</Button>
+            <Button onClick={handleAssignPolicy} disabled={!policyId}>Assign</Button>
           </Group>
         </Stack>
       </Modal>
@@ -325,6 +447,7 @@ export default function DevicesPage() {
       <Modal opened={moveGroupOpen} onClose={() => setMoveGroupOpen(false)} title="Move to group" centered>
         <Stack>
           <Select
+            label="Device group"
             placeholder="Select group"
             data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
             value={targetGroupId}
@@ -333,108 +456,133 @@ export default function DevicesPage() {
             nothingFoundMessage="No groups found"
           />
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setMoveGroupOpen(false)}>
-              Cancel
-            </Button>
-            <Button onClick={handleMoveGroup} disabled={!targetGroupId}>
-              Move
-            </Button>
+            <Button variant="default" onClick={() => setMoveGroupOpen(false)}>Cancel</Button>
+            <Button onClick={handleMoveGroup} disabled={!targetGroupId}>Move</Button>
           </Group>
         </Stack>
       </Modal>
 
       <Modal opened={addDeviceOpen} onClose={() => setAddDeviceOpen(false)} title="Add device" size="lg" centered>
-        <Stack>
-          <Card withBorder radius="md">
-            <Stack>
-              <Text fw={600}>Generate installer bundle</Text>
-              <Select
-                label="Enroll token type"
-                data={[
-                  { value: 'single', label: 'Single use' },
-                  { value: 'bulk', label: 'Bulk (multi-use)' },
-                ]}
-                value={bundleTokenKind}
-                onChange={(value) => setBundleTokenKind((value as 'single' | 'bulk') ?? 'single')}
-              />
-              <TextInput
-                label="Device key"
-                placeholder="Optional for single tokens"
-                value={bundleDeviceKey}
-                onChange={(e) => setBundleDeviceKey(e.currentTarget.value)}
-              />
-              {bundleTokenKind === 'bulk' ? (
-                <NumberInput
-                  label="Max uses"
-                  min={1}
-                  value={bundleMaxUses}
-                  onChange={(value) =>
-                    setBundleMaxUses(typeof value === 'number' ? value : '')
-                  }
-                />
-              ) : null}
-              <Group justify="flex-end">
-                <Button onClick={handleDownloadBundle}>Download bundle</Button>
-              </Group>
-            </Stack>
-          </Card>
+        <Tabs defaultValue="bundle">
+          <Tabs.List>
+            <Tabs.Tab value="bundle">Installer bundle</Tabs.Tab>
+            <Tabs.Tab value="token">Enrollment token</Tabs.Tab>
+          </Tabs.List>
 
-          <Card withBorder radius="md">
-            <Stack>
-              <Text fw={600}>Create enrollment token</Text>
-              <Select
-                label="Token type"
-                data={[
-                  { value: 'single', label: 'Single use' },
-                  { value: 'bulk', label: 'Bulk (multi-use)' },
-                ]}
-                value={tokenKind}
-                onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
-              />
-              {tokenKind === 'bulk' ? (
-                <NumberInput
-                  label="Max uses"
-                  min={1}
-                  value={tokenMaxUses}
-                  onChange={(value) =>
-                    setTokenMaxUses(typeof value === 'number' ? value : '')
-                  }
+          <Tabs.Panel value="bundle" pt="md">
+            <Card withBorder radius="md">
+              <Stack>
+                <Text fw={600}>Generate installer bundle</Text>
+                <Select
+                  label="Enroll token type"
+                  data={[
+                    { value: 'single', label: 'Single use' },
+                    { value: 'bulk', label: 'Bulk (multi-use)' },
+                  ]}
+                  value={bundleTokenKind}
+                  onChange={(value) => setBundleTokenKind((value as 'single' | 'bulk') ?? 'single')}
                 />
-              ) : null}
-              <Select
-                label="Device group (optional)"
-                data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
-                value={tokenGroupId}
-                onChange={setTokenGroupId}
-                clearable
-              />
-              <TextInput
-                label="Note (optional)"
-                value={tokenNote}
-                onChange={(e) => setTokenNote(e.currentTarget.value)}
-              />
-              <Group justify="flex-end">
-                <Button onClick={handleCreateEnrollToken}>Create token</Button>
-              </Group>
-              {createdToken ? (
-                <Card withBorder radius="md" bg="gray.0">
-                  <Stack gap="xs">
-                    <Text fw={600}>New token (show once)</Text>
-                    <Text size="sm">Token: {createdToken.token}</Text>
-                    {createdToken.kind === 'bulk' && createdToken.token_id ? (
-                      <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
-                    ) : null}
-                    {createdToken.bulk_secret ? (
-                      <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text>
-                    ) : null}
-                    {createdToken.bulk_token_instructions ? (
-                      <Text size="sm">{createdToken.bulk_token_instructions}</Text>
-                    ) : null}
-                  </Stack>
-                </Card>
-              ) : null}
-            </Stack>
-          </Card>
+                <TextInput
+                  label="Device key"
+                  placeholder="Optional for single tokens"
+                  value={bundleDeviceKey}
+                  onChange={(e) => setBundleDeviceKey(e.currentTarget.value)}
+                />
+                {bundleTokenKind === 'bulk' ? (
+                  <NumberInput
+                    label="Max uses"
+                    min={1}
+                    value={bundleMaxUses}
+                    onChange={(value) => setBundleMaxUses(typeof value === 'number' ? value : '')}
+                  />
+                ) : null}
+                <Group justify="flex-end">
+                  <Button onClick={handleDownloadBundle}>Download bundle</Button>
+                </Group>
+              </Stack>
+            </Card>
+          </Tabs.Panel>
+
+          <Tabs.Panel value="token" pt="md">
+            <Card withBorder radius="md">
+              <Stack>
+                <Text fw={600}>Create enrollment token</Text>
+                <Select
+                  label="Token type"
+                  data={[
+                    { value: 'single', label: 'Single use' },
+                    { value: 'bulk', label: 'Bulk (multi-use)' },
+                  ]}
+                  value={tokenKind}
+                  onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
+                />
+                {tokenKind === 'bulk' ? (
+                  <NumberInput
+                    label="Max uses"
+                    min={1}
+                    value={tokenMaxUses}
+                    onChange={(value) => setTokenMaxUses(typeof value === 'number' ? value : '')}
+                  />
+                ) : null}
+                <Select
+                  label="Device group (optional)"
+                  data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
+                  value={tokenGroupId}
+                  onChange={setTokenGroupId}
+                  clearable
+                />
+                <TextInput
+                  label="Note (optional)"
+                  value={tokenNote}
+                  onChange={(e) => setTokenNote(e.currentTarget.value)}
+                />
+                <Group justify="flex-end">
+                  <Button onClick={handleCreateEnrollToken}>Create token</Button>
+                </Group>
+                {createdToken ? (
+                  <Alert color="olive" title="New token (shown once)">
+                    <Stack gap={4}>
+                      <Text size="sm">Token: {createdToken.token}</Text>
+                      {createdToken.kind === 'bulk' && createdToken.token_id ? (
+                        <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
+                      ) : null}
+                      {createdToken.bulk_secret ? <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text> : null}
+                      {createdToken.bulk_token_instructions ? (
+                        <Text size="sm">{createdToken.bulk_token_instructions}</Text>
+                      ) : null}
+                    </Stack>
+                  </Alert>
+                ) : null}
+              </Stack>
+            </Card>
+          </Tabs.Panel>
+        </Tabs>
+      </Modal>
+
+      <Modal
+        opened={confirmAction !== null}
+        onClose={() => {
+          setConfirmAction(null)
+          setConfirmText('')
+        }}
+        title={confirmAction === 'delete' ? 'Delete selected devices' : 'Revoke tokens for selected devices'}
+        centered
+      >
+        <Stack>
+          <Text size="sm" c="dimmed">
+            Type <Text span fw={700}>confirm</Text> to continue.
+          </Text>
+          <TextInput value={confirmText} onChange={(event) => setConfirmText(event.currentTarget.value)} />
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setConfirmAction(null)}>Cancel</Button>
+            <Button
+              color={confirmAction === 'delete' ? 'red' : 'orange'}
+              disabled={confirmText.trim().toLowerCase() !== 'confirm'}
+              onClick={() => void handleConfirmedAction()}
+            >
+              Continue
+            </Button>
+          </Group>
         </Stack>
       </Modal>
 
@@ -445,105 +593,38 @@ export default function DevicesPage() {
         deviceCount={selectedIds.length}
       />
 
-      {/* (A) PAGE HEADER */}
-      <Group justify="space-between" align="flex-end" wrap="nowrap">
-        <Box>
-          <Text fw={800} fz={28} lh={1.1}>
-            Devices
-          </Text>
-          <Text c="gray.7" fz={14} mt={4}>
-            View and manage enrolled endpoints
-          </Text>
-        </Box>
-
-        {/* OPENS ENROLL MODAL/PAGE & BULK ACTIONS */}
-        <Group gap="sm">
-          <Menu shadow="md" width={220} position="bottom-end">
-            <Menu.Target>
-              <Button
-                variant="default"
-                radius="md"
-                rightSection={<IconChevronDown size={16} />}
-                disabled={selectedIds.length === 0}
-              >
-                Actions
-              </Button>
-            </Menu.Target>
-
-            <Menu.Dropdown>
-              <Menu.Item
-                onClick={() => {
-                  setAssignPolicyOpen(true)
-                }}
-              >
-                Assign policy
-              </Menu.Item>
-
-              <Menu.Item onClick={() => setMoveGroupOpen(true)} disabled={!tenantId || deviceGroups.length === 0}>
-                Move to group
-              </Menu.Item>
-
-              <Menu.Item onClick={() => setRunScriptOpen(true)}>
-                Run library script
-              </Menu.Item>
-
-              <Menu.Item
-                onClick={() =>
-                  runBulkAction(
-                    () => Promise.all(selectedIds.map((id) => api.revokeDeviceToken(id))),
-                    'Tokens revoked for selected devices.'
-                  )
-                }
-              >
-                Revoke token
-              </Menu.Item>
-
-              <Menu.Divider />
-
-              <Menu.Item
-                color="red"
-                onClick={() => {
-                  if (!window.confirm(`Delete ${selectedIds.length} device(s)?`)) return
-                  runBulkAction(
-                    () => Promise.all(selectedIds.map((id) => api.deleteDevice(id))),
-                    'Selected devices deleted.'
-                  )
-                }}
-              >
-                Delete devices
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
-
-          <Button leftSection={<IconPlus size={16} />} radius="md" color="olive" onClick={() => setAddDeviceOpen(true)}>
-            Add device
-          </Button>
+      <Card withBorder radius="lg" padding="md">
+        <Group justify="space-between" align="flex-start" wrap="wrap" mb="sm">
+          <Box>
+            <Title order={2} m={0} fz={18} c="gray.9">Devices</Title>
+            <Text fz={12} c="dimmed">Review inventory, filter endpoints, and run scoped actions.</Text>
+          </Box>
+          <Group gap="sm">
+            <Button variant="light" onClick={() => void devicesQuery.refetch()}>Refresh</Button>
+            <Button leftSection={<IconPlus size={16} />} color="olive" onClick={() => setAddDeviceOpen(true)}>
+              Add device
+            </Button>
+          </Group>
         </Group>
-      </Group>
 
-      {/* (B) CONTROLS ROW */}
-      <Card withBorder radius="md" shadow="sm" bg="gray.0">
-        <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing="md" verticalSpacing="md">
+        <SimpleGrid cols={{ base: 1, sm: 2, md: 6 }} spacing="sm" verticalSpacing="sm" mb="md">
           <TextInput
+            label="Search"
             value={q}
             onChange={(e) => setQ(e.currentTarget.value)}
-            placeholder="Search by hostname, IP address, or serial number..."
+            placeholder="Hostname or device key"
             leftSection={<IconSearch size={16} />}
-            radius="md"
+            style={{ gridColumn: 'span 2' }}
           />
-
           <Select
-            placeholder="Device group"
-            radius="md"
+            label="Group"
             data={deviceGroupOptions}
             value={deviceGroupId}
             onChange={(value) => setDeviceGroupId(value ?? 'all')}
             clearable={false}
           />
-
           <Select
-            placeholder="Status"
-            radius="md"
+            label="Status"
             data={[
               { value: 'all', label: 'All' },
               { value: 'active', label: 'Active' },
@@ -553,170 +634,248 @@ export default function DevicesPage() {
             onChange={(value) => setStatusFilter(value ?? 'all')}
             clearable={false}
           />
-
           <Select
-            placeholder="Sort"
-            radius="md"
+            label="Sort"
             data={[
-              { value: 'last_seen_desc', label: 'Last seen (Newest)' },
-              { value: 'last_seen_asc', label: 'Last seen (Oldest)' },
-              { value: 'hostname_asc', label: 'Hostname (A-Z)' },
+              { value: 'last_seen_desc', label: 'Last seen (newest)' },
+              { value: 'last_seen_asc', label: 'Last seen (oldest)' },
+              { value: 'hostname_asc', label: 'Hostname (A–Z)' },
             ]}
             value={sortKey}
             onChange={(value) => setSortKey(value ?? 'last_seen_desc')}
           />
+          <Stack gap={4}>
+            <Checkbox
+              mt={22}
+              label="Active only"
+              checked={activeOnly}
+              onChange={(event) => setActiveOnly(event.currentTarget.checked)}
+            />
+          </Stack>
+        </SimpleGrid>
+        <SegmentedControl
+          value={quickView}
+          onChange={(value) => setQuickView(value as QuickView)}
+          data={[
+            { label: 'All devices', value: 'all' },
+            { label: 'Needs attention', value: 'needs-attention' },
+            { label: 'Offline', value: 'offline' },
+            { label: 'Unassigned', value: 'unassigned' },
+          ]}
+          size="xs"
+          mb="md"
+        />
+
+        {selectedIds.length > 0 ? (
+          <Card withBorder radius="md" p="xs" mb="md" style={{ position: 'sticky', top: 70, zIndex: 10 }}>
+            <Group justify="space-between" wrap="wrap">
+              <Group gap="xs">
+                <Badge color="olive" variant="light">{selectedIds.length} selected</Badge>
+                <Button variant="subtle" size="xs" leftSection={<IconX size={14} />} onClick={() => setSelectedIds([])}>
+                  Clear selection
+                </Button>
+              </Group>
+              <Group gap="xs" wrap="wrap">
+                <Button size="xs" variant="light" onClick={() => setAssignPolicyOpen(true)}>Assign policy</Button>
+                <Button size="xs" variant="light" onClick={() => setMoveGroupOpen(true)} disabled={!tenantId || deviceGroups.length === 0}>
+                  Move group
+                </Button>
+                <Button size="xs" variant="light" onClick={() => setRunScriptOpen(true)}>Run script</Button>
+                <Button size="xs" variant="light" color="orange" onClick={() => setConfirmAction('revoke')}>
+                  Revoke token
+                </Button>
+                <Button size="xs" color="red" variant="light" onClick={() => setConfirmAction('delete')}>
+                  Delete
+                </Button>
+              </Group>
+            </Group>
+          </Card>
+        ) : null}
+
+        <SimpleGrid cols={{ base: 1, lg: 12 }} spacing="md">
+          <Box style={{ gridColumn: 'span 8' }}>
+            <Card withBorder radius="md" p={0}>
+              <ScrollArea h={540}>
+                <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0} verticalSpacing="sm" horizontalSpacing="sm">
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th style={{ width: 40 }}>
+                        <Checkbox
+                          aria-label="Select all devices"
+                          checked={allVisibleSelected}
+                          indeterminate={someVisibleSelected}
+                          onChange={(event) => {
+                            if (event.currentTarget.checked) {
+                              setSelectedIds(visibleItems.map((d) => d.id))
+                            } else {
+                              setSelectedIds([])
+                            }
+                          }}
+                        />
+                      </Table.Th>
+                      <Table.Th>Device</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Last seen</Table.Th>
+                      <Table.Th>Last run</Table.Th>
+                      <Table.Th>Health</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {visibleItems.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={6}>
+                          <Stack align="center" py="md" gap={4}>
+                            <Text fw={600}>No devices found</Text>
+                            <Text size="sm" c="dimmed">
+                              {debouncedQ || deviceGroupId !== 'all' || statusFilter !== 'all'
+                                ? 'No devices match current filters.'
+                                : 'No devices are enrolled yet.'}
+                            </Text>
+                          </Stack>
+                        </Table.Td>
+                      </Table.Tr>
+                    ) : null}
+                    {visibleItems.map((device) => {
+                      const checked = selectedIds.includes(device.id)
+                      const groups = Array.isArray(device.device_group_names)
+                        ? device.device_group_names
+                        : device.device_group_name
+                          ? [device.device_group_name]
+                          : []
+                      const stat = statusMeta(device.status)
+                      const run = runMeta(device.last_run?.status)
+                      const health = healthMeta(device.health)
+                      const active = selectedDeviceId === device.id
+
+                      return (
+                        <Table.Tr
+                          key={device.id}
+                          style={{
+                            background: active ? 'var(--mantine-color-olive-0)' : undefined,
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => setSelectedDeviceId(device.id)}
+                        >
+                          <Table.Td onClick={(event) => event.stopPropagation()}>
+                            <Checkbox
+                              aria-label={`Select device ${device.hostname ?? device.id}`}
+                              checked={checked}
+                              onChange={(event) => {
+                                const on = event.currentTarget.checked
+                                setSelectedIds((prev) =>
+                                  on ? [...prev, device.id] : prev.filter((id) => id !== device.id)
+                                )
+                              }}
+                            />
+                          </Table.Td>
+                          <Table.Td>
+                            <Text component={Link} to={`/devices/${device.id}`} fw={700} c="olive.9" style={{ textDecoration: 'none' }}>
+                              {device.hostname || device.device_key || device.id}
+                            </Text>
+                            <Text c="dimmed" fz={12}>key: {shortValue(device.device_key, 34)}</Text>
+                            <Group gap={4} mt={4}>
+                              {groups.length > 0 ? groups.slice(0, 3).map((group) => (
+                                <Badge key={`${device.id}-${group}`} variant="light" color="gray" size="xs">{group}</Badge>
+                              )) : <Text size="xs" c="dimmed">No groups</Text>}
+                            </Group>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge variant="light" color={stat.color}>{stat.label}</Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="sm">{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge variant="light" color={run.color}>{run.label}</Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge variant="light" color={health.color}>{health.label}</Badge>
+                          </Table.Td>
+                        </Table.Tr>
+                      )
+                    })}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Card>
+
+            <Group justify="space-between" mt="sm">
+              <Text c="dimmed" size="sm">Showing {visibleItems.length ? offset + 1 : 0}-{offset + visibleItems.length} of {total}</Text>
+              <Group gap="xs">
+                <Button variant="default" size="xs" onClick={() => setOffset(Math.max(0, offset - limit))} disabled={offset === 0}>
+                  Prev
+                </Button>
+                <Button variant="default" size="xs" onClick={() => setOffset(offset + limit)} disabled={visibleItems.length < limit}>
+                  Next
+                </Button>
+              </Group>
+            </Group>
+          </Box>
+
+          <Box style={{ gridColumn: 'span 4' }}>
+            <Card withBorder radius="md" p="md" h="100%">
+              {!selectedDevice ? (
+                <Stack align="center" justify="center" h="100%">
+                  <Text c="dimmed">Select a device to inspect details.</Text>
+                </Stack>
+              ) : (
+                <Stack gap="sm">
+                  <Group justify="space-between" align="flex-start">
+                    <Box>
+                      <Text fw={700} size="lg" c="olive.9">{selectedDevice.hostname || selectedDevice.device_key}</Text>
+                      <Text size="xs" c="dimmed">{selectedDevice.id}</Text>
+                    </Box>
+                    <Badge variant="light" color={statusMeta(selectedDevice.status).color}>{statusMeta(selectedDevice.status).label}</Badge>
+                  </Group>
+
+                  <SimpleGrid cols={2} spacing="xs">
+                    <Card withBorder radius="md" p="xs">
+                      <Text size="xs" c="dimmed">Health</Text>
+                      <Badge mt={4} variant="light" color={healthMeta(selectedDevice.health).color}>{healthMeta(selectedDevice.health).label}</Badge>
+                    </Card>
+                    <Card withBorder radius="md" p="xs">
+                      <Text size="xs" c="dimmed">Last run</Text>
+                      <Badge mt={4} variant="light" color={runMeta(selectedDevice.last_run?.status).color}>{runMeta(selectedDevice.last_run?.status).label}</Badge>
+                    </Card>
+                    <Card withBorder radius="md" p="xs" style={{ gridColumn: 'span 2' }}>
+                      <Text size="xs" c="dimmed">Last seen</Text>
+                      <Text size="sm" fw={600}>{selectedDevice.last_seen_at ? new Date(selectedDevice.last_seen_at).toLocaleString() : '—'}</Text>
+                    </Card>
+                    <Card withBorder radius="md" p="xs" style={{ gridColumn: 'span 2' }}>
+                      <Text size="xs" c="dimmed">Platform</Text>
+                      <Text size="sm" fw={600}>
+                        {[selectedDevice.os, selectedDevice.os_version, selectedDevice.arch].filter(Boolean).join(' • ') || 'Unknown'}
+                      </Text>
+                    </Card>
+                  </SimpleGrid>
+
+                  <Card withBorder radius="md" p="xs">
+                    <Text size="xs" c="dimmed" mb={4}>Group membership</Text>
+                    <Group gap={4}>
+                      {(Array.isArray(selectedDevice.device_group_names)
+                        ? selectedDevice.device_group_names
+                        : selectedDevice.device_group_name
+                          ? [selectedDevice.device_group_name]
+                          : []
+                      ).map((group) => (
+                        <Badge key={`${selectedDevice.id}-inspector-${group}`} size="xs" variant="light" color="gray">{group}</Badge>
+                      ))}
+                      {!selectedDevice.device_group_name && !selectedDevice.device_group_names?.length ? (
+                        <Text size="xs" c="dimmed">No groups</Text>
+                      ) : null}
+                    </Group>
+                  </Card>
+
+                  <Group wrap="wrap">
+                    <Button size="xs" variant="light" component={Link} to={`/devices/${selectedDevice.id}`}>Open detail</Button>
+                    <Button size="xs" variant="light" onClick={() => void devicesQuery.refetch()}>Refresh row</Button>
+                  </Group>
+                </Stack>
+              )}
+            </Card>
+          </Box>
         </SimpleGrid>
       </Card>
-
-      {/* (C) DEVICES TABLE */}
-      <Card withBorder radius="md" shadow="sm" bg="gray.0">
-        <Table verticalSpacing="md" highlightOnHover>
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th style={{ width: 44 }}>
-                <Checkbox aria-label="Select all devices"
-                  checked={allVisibleSelected}
-                  indeterminate={someVisibleSelected}
-                  onChange={(e) => {
-                    if (e.currentTarget.checked) {
-                      setSelectedIds(items.map((d) => d.id))
-                    } else {
-                      setSelectedIds([])
-                    }
-                  }}
-                />
-              </Table.Th>
-
-              <Table.Th>Devices</Table.Th>
-              <Table.Th style={thCenter}>Status</Table.Th>
-              <Table.Th style={thCenter}>Last Seen</Table.Th>
-              <Table.Th style={thCenter}>Last Run</Table.Th>
-              <Table.Th style={thCenter}>Health</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-
-          <Table.Tbody>
-            {items.map((d) => {
-              const checked = selectedIds.includes(d.id)
-
-              const groupNames = Array.isArray(d.device_group_names)
-                ? d.device_group_names
-                : d.device_group_name
-                  ? [d.device_group_name]
-                  : []
-              const groupText = groupNames.length > 0 ? groupNames.filter(Boolean).join(', ') : '-'
-
-              const thCenter: React.CSSProperties = { textAlign: 'center' }
-              const tdCenter: React.CSSProperties = { textAlign: 'center', verticalAlign: 'middle' }
-
-              const pillStyles = {
-                root: {
-                  paddingTop: rem(6),
-                  paddingBottom: rem(6),
-                  paddingLeft: rem(10),
-                  paddingRight: rem(10),
-                  borderRadius: rem(10),
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                },
-                label: { lineHeight: 1 },
-              } as const
-
-              return (
-                <Table.Tr key={d.id}>
-                  <Table.Td>
-                    <Checkbox
-                      aria-label={`Select device ${d.hostname}`}
-                      checked={checked}
-                      onChange={(e) => {
-                        const on = e.currentTarget.checked
-                        setSelectedIds((prev) =>
-                          on ? [...prev, d.id] : prev.filter((id) => id !== d.id)
-                        )
-                      }}
-                    />
-                  </Table.Td>
-
-                  <Table.Td>
-                    <Text
-                      component={Link}
-                      to={`/devices/${d.id}`}
-                      fw={700}
-                      style={{ textDecoration: 'none', color: 'inherit' }}
-                    >
-                      {d.hostname}
-                    </Text>
-                    <Text c="gray.6" fz={12}>
-                      device_key: {d.device_key}
-                    </Text>
-
-                    <Text c="gray.8" fz={12}>
-                      device_group: {groupText}
-                    </Text>
-                  </Table.Td>
-
-                  <Table.Td>
-                    <Badge styles={pillStyles} color={d.status === 'active' ? 'olive' : 'gray'} variant="filled">
-                      {d.status ?? 'Unknown'}
-                    </Badge>
-                  </Table.Td>
-
-                  <Table.Td style={tdCenter}>
-                    <Text c="gray.7" fz={13}>
-                      {d.last_seen_at ? new Date(d.last_seen_at).toLocaleString() : '-'}
-                    </Text>
-                  </Table.Td>
-
-                  <Table.Td style={tdCenter}>
-                    {d.last_run?.status ? (
-                      <Badge
-                        styles={pillStyles}
-                        color={d.last_run.status === 'succeeded' ? 'olive' : 'red'}
-                        variant="filled"
-                      >
-                        {d.last_run.status}
-                      </Badge>
-                    ) : (
-                      <Text c="gray.6" fz={13}>-</Text>
-                    )}
-                  </Table.Td>
-
-                  <Table.Td style={tdCenter}>
-                    <Badge styles={pillStyles} color={healthStatus(d.health).color} variant="filled">
-                      {healthStatus(d.health).label}
-                    </Badge>
-                  </Table.Td>
-                </Table.Tr>
-              )
-            })}
-          </Table.Tbody>
-        </Table>
-      </Card>
-
-      {/* (D) Footer / PAGINATION STUB */}
-      <Group justify="space-between">
-        <Text c="gray.7" fz={13}>
-          Showing {items.length ? offset + 1 : 0}-{offset + items.length} of {total}
-        </Text>
-        <Group gap="xs">
-          <Button
-            variant="default"
-            size="xs"
-            onClick={() => setOffset(Math.max(0, offset - limit))}
-            disabled={offset === 0}>
-            Prev
-          </Button>
-
-          <Button variant="default"
-            size="xs"
-            onClick={() => setOffset(offset + limit)}
-            disabled={items.length < limit}
-          >
-            Next
-          </Button>
-        </Group>
-      </Group>
     </Stack>
   )
 }
