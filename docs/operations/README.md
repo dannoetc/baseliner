@@ -11,6 +11,7 @@ Docs for deploying and operating Baseliner.
 - **Customer instance lifecycle + sync**: `instance-ops.md`
 - **Control-plane smoke validation**: `control-plane-smoke.md`
 - **Software validation contract (GLOBAL library)**: `software-validation-spec.md`
+- **Phase 1 software validation catalog (GLOBAL library)**: `software-validation-catalog-phase1.md`
 - **Workflow automation + self-healing playbooks**: `remediation-automation.md`
 
 ## Notes

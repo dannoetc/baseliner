@@ -17,6 +17,7 @@ This file is the “how we work” contract. As we discover sharp edges (CI fail
 - If you fix a bug that could regress, add a test.
 - If a bug is reported or discovered, track it in `BUGS.md` before or alongside the fix.
 - If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
+- For software library items in production validation/publish workflows, use real customer-facing software names; reserve placeholder names for explicit local test seeds only.
 
 ## UI Guidance
 

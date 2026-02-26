@@ -135,6 +135,38 @@ def test_stable_publish_blocks_unvalidated_software(cp_app, cp_state) -> None:
     assert "stable channel blocked" in str(exc.value.detail)
 
 
+def test_placeholder_software_name_cannot_be_validated(cp_app, cp_state) -> None:
+    created = create_library_item(
+        item_type="software",
+        payload=CreateLibraryItemPayload(
+            name="validation-seed-firefox",
+            supportTier="supported",
+            version="latest",
+            status="draft",
+        ),
+        settings=cp_app.state.settings,
+        request=None,
+        state=cp_state,
+    )
+
+    with pytest.raises(HTTPException) as exc:
+        put_software_validation(
+            item_id=created.id,
+            version="latest",
+            payload=UpdateSoftwareValidationPayload(
+                status="validated",
+                decisionSummary="attempt to validate placeholder",
+                reason="test",
+            ),
+            settings=cp_app.state.settings,
+            request=None,
+            state=cp_state,
+        )
+
+    assert exc.value.status_code == 400
+    assert "placeholder library item names cannot be marked validated" in str(exc.value.detail)
+
+
 def test_software_validation_queue_route_does_not_collide_with_library_detail(
     cp_app, cp_state
 ) -> None:

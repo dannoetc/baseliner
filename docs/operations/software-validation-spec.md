@@ -12,6 +12,12 @@ Confirm a software version is installable, detectable, and operationally safe en
 - Validation target: control-plane software version (`item_id` + `version`)
 - Decision scope: version-specific (not item-wide)
 
+## Library Naming Contract
+
+- Production validation items must use real, customer-facing software names.
+- Placeholder naming (`validation-seed-*`, `test-*`, `placeholder-*`) is allowed only for local experiments.
+- `validated` transition must not be used for placeholder-named items.
+
 ## Validation statuses
 
 - `pending`: not yet started or missing required evidence
@@ -138,3 +144,88 @@ Every decision transition and evidence submission must be auditable with:
 4. Post required evidence signals.
 5. Set final status (`validated` or `rejected`) with summary/rationale.
 6. If future regression found, move to `revoked` and capture evidence.
+
+---
+
+## Local Validator CLI Workflow (v1)
+
+Tool path:
+
+- `tools/software-validator`
+
+Commands:
+
+1) Validate one explicit winget software item/version:
+
+```bash
+baseliner-software-validator validate-winget \
+  --cp-base-url https://<control-plane-host>/api \
+  --cp-admin-key <CONTROL_ADMIN_KEY> \
+  --item-id <software_item_uuid> \
+  --version <version_string>
+```
+
+Notes:
+
+- Uses control-plane validation endpoints (`/validation`, `/validation/evidence`).
+- Writes status to `in_testing` at start.
+- Posts required evidence signals plus summary.
+- Does **not** auto-set final validation status.
+- Defaults are workstation-safe: preclean uninstall is skipped, and package remains installed.
+- Use `--preclean` and/or `--cleanup` to opt into uninstall steps.
+
+4) Seed software items from formal catalog:
+
+```bash
+baseliner-software-validator seed-catalog \
+  --cp-base-url https://<control-plane-host>/api \
+  --cp-admin-key <CONTROL_ADMIN_KEY> \
+  --catalog-path tools/software-validator/catalogs/phase1-smb-msp-v1.yaml \
+  --dry-run
+```
+
+5) Validate a catalog subset:
+
+```bash
+baseliner-software-validator validate-catalog \
+  --cp-base-url https://<control-plane-host>/api \
+  --cp-admin-key <CONTROL_ADMIN_KEY> \
+  --catalog-path tools/software-validator/catalogs/phase1-smb-msp-v1.yaml \
+  --only-priority P0
+```
+
+6) Report catalog validation status:
+
+```bash
+baseliner-software-validator catalog-status \
+  --cp-base-url https://<control-plane-host>/api \
+  --cp-admin-key <CONTROL_ADMIN_KEY> \
+  --catalog-path tools/software-validator/catalogs/phase1-smb-msp-v1.yaml
+```
+
+2) Verify receiver readiness on tenant APIs:
+
+```bash
+baseliner-software-validator verify-receivers \
+  --item-id <software_item_uuid> \
+  --version <version_string> \
+  --tenant-base-url https://<tenant-a-host> \
+  --tenant-admin-key <TENANT_A_ADMIN_KEY>
+```
+
+Checks:
+
+- `GET /api/v1/admin/feed/status`
+- `POST /api/v1/admin/feed/sync-now`
+- `GET /api/v1/admin/software-library/{item_id}`
+
+3) Check revision publish guardrails:
+
+```bash
+baseliner-software-validator recommend-publish \
+  --cp-base-url https://<control-plane-host>/api \
+  --cp-admin-key <CONTROL_ADMIN_KEY> \
+  --revision <feed_revision>
+```
+
+This surfaces `blocked` and `blockedUnvalidatedCount` from publish preflight.

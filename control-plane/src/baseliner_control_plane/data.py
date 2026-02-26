@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import ssl
 from collections import deque
 from dataclasses import dataclass, field
@@ -3967,6 +3968,10 @@ class ControlPlaneState:
         }
         return nxt in allowed.get(current, set())
 
+    @staticmethod
+    def _is_placeholder_library_name(name: str) -> bool:
+        return bool(re.match(r"^\s*(validation-seed-|test-|placeholder-)", name, flags=re.I))
+
     def _validation_evidence(self, session, validation_id: str) -> list[SoftwareValidationEvidence]:
         rows = session.scalars(
             select(CPLibrarySoftwareValidationEvidence)
@@ -4064,6 +4069,11 @@ class ControlPlaneState:
                 current_status = str(validation.status).strip().lower()
                 if not self._validation_transition_allowed(current_status, next_status):
                     raise ValueError(f"invalid transition: {current_status} -> {next_status}")
+                if next_status == "validated" and self._is_placeholder_library_name(item.name):
+                    raise ValueError(
+                        "placeholder library item names cannot be marked validated; "
+                        "rename to real customer-facing software name first"
+                    )
                 now = _now()
                 validation.status = next_status
                 validation.validation_profile = (
