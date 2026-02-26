@@ -16,6 +16,9 @@ This folder contains the living documentation for the Baseliner monorepo.
 - `docs/architecture/` — how Baseliner is put together (data model, policy resolution)
 - `docs/development/` — local dev, testing, contributing conventions
 - `docs/operations/` — deployment, control-plane operations, release/sync workflows
+- `docs/product/` — customer workflow, onboarding model, terminology contracts
+- `docs/policy/` — policy/task-template strategy and authoring references
+- `docs/compliance/` — compliance closure and evidence model notes
 - `docs/reference/` — API, configuration, schemas
  - `docs/agent/` — Windows agent packaging + usage
  - `docs/server/` — server-specific notes (migrations, tenancy)

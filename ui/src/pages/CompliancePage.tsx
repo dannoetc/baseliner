@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import {
   ActionIcon,
   Anchor,
@@ -72,13 +73,8 @@ export default function CompliancePage() {
   const [exceptionOpen, setExceptionOpen] = useState(false)
   const [scopeDeviceId, setScopeDeviceId] = useState('')
   const [reason, setReason] = useState('')
-  const [exportOpen, setExportOpen] = useState(false)
-  const [exportMonth, setExportMonth] = useState(() => new Date().toISOString().slice(0, 7))
-  const [exportJobId, setExportJobId] = useState<string | null>(null)
-  const [exportComplianceJobId, setExportComplianceJobId] = useState<string | null>(null)
-  const [lastSnapshotJobId, setLastSnapshotJobId] = useState<string | null>(null)
   const [resolvingEvidenceId, setResolvingEvidenceId] = useState<string | null>(null)
-  const [workspaceTab, setWorkspaceTab] = useState<string>('operations')
+  const [workspaceTab, setWorkspaceTab] = useState<string>('remediations')
   const [remediationAuditByControl, setRemediationAuditByControl] = useState<
     Record<
       string,
@@ -125,13 +121,6 @@ export default function CompliancePage() {
         severity: severity || undefined,
         per_page: 200,
       }),
-  })
-
-  const jobsQ = useQuery({
-    queryKey: ['compliance', 'jobs', tenantId],
-    enabled: !!tenantId,
-    queryFn: () => api.listComplianceJobs(tenantId, { limit: 20, offset: 0 }),
-    refetchInterval: 5000,
   })
 
   const remediationsQ = useQuery({
@@ -196,22 +185,6 @@ export default function CompliancePage() {
     queryKey: ['compliance', 'exceptions', tenantId, selectedPack],
     enabled: !!tenantId && !!selectedPack,
     queryFn: () => api.listComplianceExceptions(tenantId, selectedPack, { limit: 200, offset: 0 }),
-  })
-
-  const exportJobQ = useQuery({
-    queryKey: ['compliance', 'job', tenantId, exportComplianceJobId],
-    enabled: !!tenantId && !!exportComplianceJobId,
-    refetchInterval: (q) =>
-      q.state.data?.status === 'completed' || q.state.data?.status === 'failed' ? false : 2000,
-    queryFn: () => api.getComplianceJob(tenantId, exportComplianceJobId!),
-  })
-
-  const snapshotJobQ = useQuery({
-    queryKey: ['compliance', 'job', tenantId, lastSnapshotJobId],
-    enabled: !!tenantId && !!lastSnapshotJobId,
-    refetchInterval: (q) =>
-      q.state.data?.status === 'completed' || q.state.data?.status === 'failed' ? false : 1500,
-    queryFn: () => api.getComplianceJob(tenantId, lastSnapshotJobId!),
   })
 
   const devicesQ = useQuery({
@@ -560,68 +533,6 @@ export default function CompliancePage() {
     },
   })
 
-  const createExportM = useMutation({
-    mutationFn: () =>
-      api.createComplianceMonthlyExportJob(tenantId, {
-        baseline_pack_id: selectedPack,
-        month: `${exportMonth}-01T00:00:00Z`,
-        include_exceptions: true,
-      }),
-    onSuccess: (data) => {
-      setExportComplianceJobId(data.job_id)
-      qc.invalidateQueries({ queryKey: ['compliance', 'jobs'] })
-      notifications.show({
-        title: 'Export queued',
-        message: 'Monthly export job queued. Download will be available after completion.',
-      })
-    },
-  })
-
-  const createSnapshotJobM = useMutation({
-    mutationFn: () =>
-      api.createComplianceSnapshotJob(tenantId, {
-        baseline_pack_id: selectedPack,
-        framework: framework || undefined,
-        severity: severity || undefined,
-        include_exceptions: true,
-        level: 'both',
-        per_page: 200,
-      }),
-    onSuccess: (data) => {
-      setLastSnapshotJobId(data.job_id)
-      qc.invalidateQueries({ queryKey: ['compliance', 'jobs'] })
-      qc.invalidateQueries({ queryKey: ['compliance', 'snapshot'] })
-      notifications.show({
-        title: 'Snapshot queued',
-        message: 'Compliance snapshot job queued.',
-      })
-    },
-    onError: (err: any) =>
-      notifications.show({
-        color: 'red',
-        message: err?.detail?.message || err?.message || 'Failed to run snapshot job',
-      }),
-  })
-
-  const retryJobM = useMutation({
-    mutationFn: (jobId: string) => api.retryComplianceJob(tenantId, jobId),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['compliance', 'jobs'] })
-      qc.invalidateQueries({ queryKey: ['compliance', 'snapshot'] })
-    },
-  })
-
-  const downloadExport = async () => {
-    if (!exportJobId) return
-    const blob = await api.downloadComplianceExport(exportJobId)
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `monthly-audit-pack-${exportJobId}.zip`
-    link.click()
-    URL.revokeObjectURL(url)
-  }
-
   const openEvidenceRun = async (evidenceId: string) => {
     const normalized = String(evidenceId || '').trim()
     if (!normalized) return
@@ -658,31 +569,6 @@ export default function CompliancePage() {
     }
   }
 
-  useEffect(() => {
-    if (snapshotJobQ.data?.status !== 'completed') return
-    const maybeSnapshot = snapshotJobQ.data.result_payload?.snapshot
-    if (!maybeSnapshot) return
-    qc.setQueryData(
-      ['compliance', 'snapshot', tenantId, selectedPack, framework, severity],
-      maybeSnapshot
-    )
-  }, [
-    framework,
-    qc,
-    selectedPack,
-    snapshotJobQ.data?.result_payload,
-    snapshotJobQ.data?.status,
-    tenantId,
-    severity,
-  ])
-
-  useEffect(() => {
-    if (exportJobQ.data?.status !== 'completed') return
-    const exportId = exportJobQ.data.result_payload?.export_id
-    if (!exportId) return
-    setExportJobId(String(exportId))
-  }, [exportJobQ.data?.result_payload, exportJobQ.data?.status])
-
   return (
     <Stack gap="md">
       <Card withBorder radius="lg" padding="md">
@@ -693,21 +579,8 @@ export default function CompliancePage() {
               Framework-oriented control posture by baseline pack.
             </Text>
           </div>
-          <Button onClick={() => setExportOpen(true)} disabled={!selectedPack}>
-            Export Monthly Audit Pack
-          </Button>
-        </Group>
-
-        <Group justify="space-between" mb="sm">
-          <Text size="sm" c="dimmed">
-            Latest snapshot job: {lastSnapshotJobId || jobsQ.data?.items?.find((j) => j.job_type === 'snapshot')?.job_id || 'none'}
-          </Text>
-          <Button
-            variant="light"
-            onClick={() => createSnapshotJobM.mutate()}
-            disabled={!selectedPack || createSnapshotJobM.isPending}
-          >
-            Refresh Snapshot
+          <Button component={Link} to="/policies?tab=baseline-packs" variant="light">
+            Open baseline packs
           </Button>
         </Group>
 
@@ -816,77 +689,11 @@ export default function CompliancePage() {
         </Card>
 
         <Card withBorder radius="lg" padding="md">
-          <Tabs value={workspaceTab} onChange={(value) => setWorkspaceTab(value || 'operations')}>
+          <Tabs value={workspaceTab} onChange={(value) => setWorkspaceTab(value || 'remediations')}>
             <Tabs.List grow>
-              <Tabs.Tab value="operations">Operations</Tabs.Tab>
               <Tabs.Tab value="remediations">Remediations</Tabs.Tab>
               <Tabs.Tab value="exceptions">Exceptions</Tabs.Tab>
             </Tabs.List>
-
-            <Tabs.Panel value="operations" pt="sm">
-              <Stack gap="xs">
-                <Group justify="space-between" mb={2}>
-                  <Title order={5}>Compliance Jobs</Title>
-                  <Text size="xs" c="dimmed">Snapshot/export worker status</Text>
-                </Group>
-                <ScrollArea h={560}>
-                  <Table>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Job</Table.Th>
-                        <Table.Th>Type</Table.Th>
-                        <Table.Th>Status</Table.Th>
-                        <Table.Th>Started</Table.Th>
-                        <Table.Th>Result</Table.Th>
-                        <Table.Th />
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {(jobsQ.data?.items || []).map((job) => {
-                        const snapshotTotals = (job.result_payload?.snapshot?.totals || {}) as Record<string, unknown>
-                        const exportId = String(job.result_payload?.export_id || '').trim()
-                        return (
-                          <Table.Tr key={job.job_id}>
-                            <Table.Td>
-                              <Text size="xs" style={{ wordBreak: 'break-all' }}>
-                                {job.job_id}
-                              </Text>
-                            </Table.Td>
-                            <Table.Td>{job.job_type}</Table.Td>
-                            <Table.Td>
-                              <Badge color={job.status === 'completed' ? 'green' : job.status === 'failed' ? 'red' : 'yellow'}>
-                                {job.status}
-                              </Badge>
-                            </Table.Td>
-                            <Table.Td>{job.started_at ? new Date(job.started_at).toLocaleString() : '—'}</Table.Td>
-                            <Table.Td>
-                              {job.job_type === 'snapshot' && Number(snapshotTotals.devices_scanned || 0) > 0 ? (
-                                <Text size="xs" c="dimmed">
-                                  Devices: {String(snapshotTotals.devices_scanned || 0)} · Controls: {String(snapshotTotals.controls_scanned || 0)}
-                                </Text>
-                              ) : job.job_type === 'monthly_export' && exportId ? (
-                                <Text size="xs" c="dimmed">
-                                  Export: {exportId}
-                                </Text>
-                              ) : (
-                                <Text size="xs" c="dimmed">—</Text>
-                              )}
-                            </Table.Td>
-                            <Table.Td>
-                              {job.status === 'failed' ? (
-                                <Button size="xs" variant="light" onClick={() => retryJobM.mutate(job.job_id)}>
-                                  Retry
-                                </Button>
-                              ) : null}
-                            </Table.Td>
-                          </Table.Tr>
-                        )
-                      })}
-                    </Table.Tbody>
-                  </Table>
-                </ScrollArea>
-              </Stack>
-            </Tabs.Panel>
 
             <Tabs.Panel value="remediations" pt="sm">
               <Stack gap="xs">
@@ -1236,27 +1043,6 @@ export default function CompliancePage() {
             <Button variant="default" onClick={() => setExceptionOpen(false)}>Cancel</Button>
             <Button onClick={() => createExceptionM.mutate()} disabled={!reason.trim()}>Submit</Button>
           </Group>
-        </Stack>
-      </Modal>
-
-      <Modal opened={exportOpen} onClose={() => setExportOpen(false)} title="Monthly Audit Pack" centered>
-        <Stack>
-          <TextInput
-            label="Month (YYYY-MM)"
-            value={exportMonth}
-            onChange={(e) => setExportMonth(e.currentTarget.value)}
-          />
-          <Group justify="space-between">
-            <Text size="sm">Status: {exportJobQ.data?.status || 'idle'}</Text>
-            {exportJobQ.data?.status === 'completed' ? (
-              <Button onClick={downloadExport}>Download</Button>
-            ) : (
-              <Button onClick={() => createExportM.mutate()} disabled={createExportM.isPending}>
-                Create Export
-              </Button>
-            )}
-          </Group>
-          {exportJobQ.data?.error ? <Text c="red">{exportJobQ.data.error}</Text> : null}
         </Stack>
       </Modal>
     </Stack>

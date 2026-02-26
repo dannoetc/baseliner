@@ -58,6 +58,13 @@ export default function OpsOverviewPage() {
               </Stack>
               <Button component={Link} to="/ops/audit" variant="light">Open</Button>
             </Group>
+            <Group justify="space-between">
+              <Stack gap={2}>
+                <Text fw={600}>Policy orchestration</Text>
+                <Text size="sm" c="dimmed">Open Policy Center for baseline packs, onboarding plans, and assignments.</Text>
+              </Stack>
+              <Button component={Link} to="/policies?tab=onboarding" variant="light">Open</Button>
+            </Group>
           </Stack>
         </Card>
 

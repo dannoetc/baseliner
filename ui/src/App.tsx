@@ -3,7 +3,7 @@ import { loadSession } from './lib/auth'
 import LoginPage from './pages/LoginPage'
 import DevicesPage from './pages/DevicesPage'
 import DeviceDetailPage from './pages/DeviceDetailPage'
-import PoliciesPage from './pages/PoliciesPage'
+import PolicyCenterPage from './pages/PolicyCenterPage'
 import PolicyDetailPage from './pages/PolicyDetailPage'
 import DashboardPage from './pages/DashboardPage'
 import RunsPage from './pages/RunsPage'
@@ -44,7 +44,7 @@ export default function App() {
         <Route path="dashboard" element={<DashboardPage />} />
         <Route path="devices" element={<DevicesPage />} />
         <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
-        <Route path="policies" element={<PoliciesPage />} />
+        <Route path="policies" element={<PolicyCenterPage />} />
         <Route path="policy-center" element={<Navigate to="/policies" replace />} />
         <Route path="policies/:policyId" element={<PolicyDetailPage />} />
         <Route path="runs" element={<RunsPage />} />
@@ -60,6 +60,7 @@ export default function App() {
           <Route path="tenants" element={<OpsTenantsPage />} />
           <Route path="integrations" element={<OpsIntegrationsPage />} />
           <Route path="access" element={<OpsAccessPage />} />
+          <Route path="onboarding" element={<Navigate to="/policies?tab=onboarding" replace />} />
           <Route path="enrollment" element={<OpsEnrollmentPage />} />
           <Route path="audit" element={<OpsAuditPage />} />
           <Route path="maintenance" element={<OpsMaintenancePage />} />

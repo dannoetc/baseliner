@@ -132,3 +132,20 @@ Backlog for deferred engineering follow-ups.
     - Ingest device inventory and link to Baseliner device identities.
   - Acceptance:
     - Device linking telemetry shows parity with Syncro path and conflict handling is explicit.
+
+## Workflow Model Follow-ups
+
+- [ ] Add Policy Template Catalog APIs and materialization endpoint
+  - Scope:
+    - `GET /api/v1/policy-templates`
+    - `POST /api/v1/policies/{id}/template-items:materialize`
+    - deterministic generated resource IDs with control mapping metadata
+  - Acceptance:
+    - task-template authored policies can be recreated deterministically from template inputs.
+
+- [ ] Add staged onboarding-plan execution controls (canary -> staged -> full promote)
+  - Scope:
+    - promotion state machine + pause window enforcement
+    - rollout telemetry per cohort
+  - Acceptance:
+    - operators can progress and pause rollout cohorts with explicit status transitions.
