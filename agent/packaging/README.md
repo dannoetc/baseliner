@@ -106,13 +106,13 @@ Use the same scripts.
 Install command (example):
 
 ```text
-powershell.exe -ExecutionPolicy Bypass -File Install-BaselinerAgent.ps1 -ServerUrl https://server.example -EnrollToken <token> -DeviceKey %COMPUTERNAME% -Tags "env=prod,site=nyc"
+%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File Install-BaselinerAgent.ps1 -ServerUrl https://server.example -EnrollToken <token> -DeviceKey %COMPUTERNAME% -Tags "env=prod,site=nyc"
 ```
 
 Uninstall command:
 
 ```text
-powershell.exe -ExecutionPolicy Bypass -File Uninstall-BaselinerAgent.ps1
+%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File Uninstall-BaselinerAgent.ps1
 ```
 
 Detection rule suggestion:

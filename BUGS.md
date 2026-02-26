@@ -51,6 +51,138 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260226-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-02-26 10:20 UTC`
+- Last updated: `2026-02-26 18:32 UTC`
+- Reported by: `operator report (new device test)`
+- Owner: `codex`
+- Area: `agent packaging/intune deploy`
+- Environment: `prod-ish intune rollout` (`new endpoint via Win32 app`)
+
+#### Symptoms
+- Enrollment succeeds on a new endpoint, but `BaselinerAgent` Windows service is not created.
+- Installer can still return success to Intune, leaving agent binary/config present without managed service.
+
+#### Reproduction
+1. Deploy Baseliner Win32 app to a fresh endpoint.
+2. Observe device token/enrollment artifacts are present.
+3. Check services and find `BaselinerAgent` missing.
+
+#### Evidence
+- Operator report: enrollment completed, no service created.
+- Local Windows PowerShell 5.1 repro:
+  - `Install-BaselinerAgent.ps1` fails with `sc.exe create failed (exit_code=1639)` and service remains missing.
+  - Failure command emitted by installer: `sc.exe create BaselinerAgent binPath= "C:\Program Files\Baseliner\baseliner-agent.exe" --service start= auto DisplayName= Baseliner Agent`.
+- Manual direct `sc.exe create ...` succeeds when called through `cmd.exe /c` quoting model.
+- IME policy checkin at `2026-02-26 11:21:46` returned only `Company Portal` app payload (no Baseliner app), so device-side Intune policy at that point could not reinstall agent.
+
+#### Impact
+- Agent is not started/persisted as a service on affected devices.
+- Intune may report install success while endpoint is not actually managed.
+
+#### Root Cause
+- Two combined issues:
+  - `Install-BaselinerAgent.ps1` did not enforce success for `sc.exe` service management commands and did not verify service existence post-create/update.
+  - Under Windows PowerShell 5.1 (IME execution host), native argument passing to `sc.exe` can mis-handle quoted `binPath` values with arguments (`--service`), producing `exit_code=1639`.
+
+#### Resolution
+- Code changes:
+  - `agent/packaging/Install-BaselinerAgent.ps1`
+    - Added `Invoke-ScOrThrow` helper that captures `sc.exe` output and throws on non-zero exit.
+    - Changed `Invoke-ScOrThrow` to execute `sc.exe` via `cmd.exe /d /s /c` with escaped arguments for PS5.1-safe quoting.
+    - Wrapped `sc.exe config/create/description/failure` with strict error checks.
+    - Added explicit post-action verification: `Get-Service BaselinerAgent` must resolve or installer throws.
+- References: working tree changes (commit pending).
+
+#### Verification
+- Automated:
+  - N/A (installer script behavior validated via rollout/PowerShell execution).
+- Manual:
+  - Reproduced failure in Windows PowerShell 5.1 before fix: service missing and installer exits with `sc.exe create ... exit_code=1639`.
+  - Re-ran installer after fix in Windows PowerShell 5.1 with same enroll args:
+    - Installer exit code `0`
+    - `BaselinerAgent` service present and running
+    - `C:\Program Files\Baseliner\baseliner-agent.exe` present
+  - Generated updated Intune package:
+    - `agent/out/intunewin/Install-BaselinerAgent.intunewin`
+    - SHA256: `CE9114C0EEAFC7DB31EC37612179B9D96D1F2D7ECD2A3E41F918E32E17CBEDA7`
+  - Fresh Intune assignment verification still pending (latest local IME checkin did not include Baseliner app policy payload).
+- Result: `fixed_pending_verify`
+
+#### Follow-ups
+- Consider writing installer transcript to a deterministic file under `C:\ProgramData\Baseliner\logs\` for easier Intune troubleshooting.
+
+### BUG-20260226-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-02-26 09:33 UTC`
+- Last updated: `2026-02-26 09:45 UTC`
+- Reported by: `operator + local Intune install test`
+- Owner: `codex`
+- Area: `agent packaging/intune deploy`
+- Environment: `local` (`IntuneManagementExtension`, app `fd25e392-8db7-4936-9537-13bc9b31d859`)
+
+#### Symptoms
+- Intune Win32 app install reports success (`lpExitCode 0`) but app state becomes failed with detection error.
+- Detection rule checks `C:\Program Files\Baseliner\baseliner-agent.exe` and reports file missing.
+- Agent files end up under `C:\Program Files (x86)\Baseliner\` instead.
+
+#### Reproduction
+1. Upload Baseliner `.intunewin` and configure install command with `Install-BaselinerAgent.ps1`.
+2. Assign app and trigger install via Intune IME.
+3. Observe install command exits `0` but detection remains `NotDetected`.
+
+#### Evidence
+- `C:\ProgramData\Microsoft\IntuneManagementExtension\Logs\AppWorkload.log`:
+  - Install command executed at `2026-02-26 09:32:26` and `09:33:35`.
+  - Installer exit code `0` at `09:32:45` and `09:33:41`.
+  - Detection checks `C:\Program Files\Baseliner\baseliner-agent.exe` and logs `applicationDetected: False`.
+  - Final enforcement error `-2016345060` (post-install detection failed).
+- Local filesystem:
+  - `C:\Program Files\Baseliner\baseliner-agent.exe` missing.
+  - `C:\Program Files (x86)\Baseliner\baseliner-agent.exe` present.
+- Environment probe:
+  - `%WINDIR%\SysWOW64\WindowsPowerShell\v1.0\powershell.exe` resolves:
+    - `$env:ProgramFiles = C:\Program Files (x86)`
+    - `$env:ProgramW6432 = C:\Program Files`
+
+#### Impact
+- Intune deployment loops fail despite successful installer execution.
+- Device compliance/reporting in Intune is incorrect for Baseliner agent rollout.
+
+#### Root Cause
+- Installer used `$env:ProgramFiles` to choose install root.
+- When executed in 32-bit PowerShell host (IME scenario), this resolves to `C:\Program Files (x86)`.
+- Intune detection rule targeted `C:\Program Files\Baseliner\...`, causing deterministic mismatch.
+
+#### Resolution
+- Code changes:
+  - `agent/packaging/Install-BaselinerAgent.ps1`
+    - prefer `$env:ProgramW6432` and fallback to `$env:ProgramFiles`, then `C:\Program Files`.
+  - `agent/packaging/README.md`
+    - update Intune install/uninstall examples to use `%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe`.
+  - Agent version bump for deploy behavior hardening:
+    - `agent/pyproject.toml`: `0.4.0` -> `0.5.0`
+    - `agent/src/baseliner_agent/__init__.py`: `0.4.0` -> `0.5.0`
+    - `agent/src/baseliner_agent/state.py`: default `agent_version` `0.4.0` -> `0.5.0`
+- References: working tree changes (commit pending).
+
+#### Verification
+- Automated:
+  - N/A (PowerShell installer path behavior not covered by current automated tests).
+- Manual:
+  - Confirmed pre-fix mismatch from IME logs and local path state.
+  - Confirmed script now selects 64-bit program files path in code.
+  - Full elevated Intune replay with new package pending.
+- Result: `fixed_pending_verify`
+
+#### Follow-ups
+- Add installer regression test coverage (if feasible) for 32-bit host path resolution.
+
 ### BUG-20260225-002
 
 - Status: `fixed_pending_verify`
