@@ -163,11 +163,28 @@ def set_device_command_queue_depth(*, pending: int, leased: int) -> None:
 
 
 def set_device_command_oldest_pending_age_seconds(*, age_seconds: int) -> None:
-    device_command_oldest_pending_age_seconds.set(max(0, int(age_seconds)))
+    value = max(0, int(age_seconds))
+    metric = device_command_oldest_pending_age_seconds
+    try:
+        # Normal prometheus Gauge API
+        metric.set(value)  # type: ignore[attr-defined]
+    except Exception:
+        try:
+            # Defensive fallback for alternate wrappers/collectors.
+            metric.labels().set(value)  # type: ignore[attr-defined]
+        except Exception:
+            # Metrics must never break command execution paths.
+            return
 
 
 def record_device_command_lease_latency(*, latency_seconds: float) -> None:
-    device_command_lease_latency_seconds.observe(max(0.0, float(latency_seconds)))
+    value = max(0.0, float(latency_seconds))
+    metric = device_command_lease_latency_seconds
+    try:
+        metric.observe(value)  # type: ignore[attr-defined]
+    except Exception:
+        # Metrics must never break command lease processing.
+        return
 
 
 def record_device_command_completion(*, status: str) -> None:
