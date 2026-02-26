@@ -15,6 +15,7 @@ import {
   Table,
   Text,
   TextInput,
+  Tooltip,
 } from '@mantine/core'
 import { useQuery } from '@tanstack/react-query'
 import { useOpsContext } from '../../features/ops/context'
@@ -28,6 +29,31 @@ function applyPresetRange(hours: number) {
   const end = new Date()
   const start = new Date(end.getTime() - hours * 60 * 60 * 1000)
   return { from: start.toISOString(), to: end.toISOString() }
+}
+
+function compact(value: string | null | undefined, head = 10, tail = 6): string {
+  const raw = String(value ?? '').trim()
+  if (!raw) return '—'
+  if (raw.length <= head + tail + 3) return raw
+  return `${raw.slice(0, head)}…${raw.slice(-tail)}`
+}
+
+function actorLabel(actor: string): string {
+  const value = String(actor || '')
+  const idx = value.indexOf(':')
+  if (idx <= 0) return compact(value, 8, 6)
+  const prefix = value.slice(0, idx)
+  const suffix = value.slice(idx + 1)
+  return `${prefix}:${compact(suffix, 8, 6)}`
+}
+
+function subjectLabel(event: adminApi.AuditEvent): string {
+  const context = event.context ?? {}
+  const targetType = String((context.target_type as string) || '').trim()
+  const targetId = String((context.target_id as string) || event.subject || '').trim()
+  if (!targetId) return '—'
+  if (targetType) return `${targetType}:${compact(targetId, 8, 6)}`
+  return compact(targetId, 8, 6)
 }
 
 export default function OpsAuditPage() {
@@ -134,13 +160,13 @@ export default function OpsAuditPage() {
 
           <Card withBorder p={0}>
             <ScrollArea h={620} type="auto">
-              <Table striped highlightOnHover withTableBorder stickyHeader>
+              <Table striped highlightOnHover withTableBorder stickyHeader style={{ tableLayout: 'fixed' }}>
                 <Table.Thead>
                   <Table.Tr>
-                    <Table.Th style={{ width: '22%' }}>Time</Table.Th>
-                    <Table.Th style={{ width: '28%' }}>Actor</Table.Th>
-                    <Table.Th style={{ width: '25%' }}>Action</Table.Th>
-                    <Table.Th style={{ width: '25%' }}>Subject</Table.Th>
+                    <Table.Th style={{ width: '21%' }}>Time</Table.Th>
+                    <Table.Th style={{ width: '26%' }}>Actor</Table.Th>
+                    <Table.Th style={{ width: '24%' }}>Action</Table.Th>
+                    <Table.Th style={{ width: '29%' }}>Subject</Table.Th>
                   </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
@@ -161,13 +187,27 @@ export default function OpsAuditPage() {
                       >
                         <Table.Td>{new Date(event.created_at).toLocaleString()}</Table.Td>
                         <Table.Td>
-                          <Text size="sm" truncate>{event.actor}</Text>
+                          <Tooltip label={event.actor} withArrow openDelay={350}>
+                            <Text size="sm" truncate>{actorLabel(event.actor)}</Text>
+                          </Tooltip>
                         </Table.Td>
                         <Table.Td>
                           <Badge variant="light">{event.action}</Badge>
                         </Table.Td>
                         <Table.Td>
-                          <Text size="sm" truncate>{event.subject ?? '—'}</Text>
+                          <Tooltip
+                            label={
+                              String(
+                                (event.context?.target_type as string) || event.subject || '—'
+                              ) +
+                              ':' +
+                              String((event.context?.target_id as string) || event.subject || '—')
+                            }
+                            withArrow
+                            openDelay={350}
+                          >
+                            <Text size="sm" truncate>{subjectLabel(event)}</Text>
+                          </Tooltip>
                         </Table.Td>
                       </Table.Tr>
                     ))

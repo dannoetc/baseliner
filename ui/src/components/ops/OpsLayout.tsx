@@ -1,5 +1,5 @@
 import { Alert, Box, Button, Card, Group, ScrollArea, Stack, Text } from '@mantine/core'
-import { IconAdjustmentsHorizontal, IconBuilding, IconDatabaseCog, IconKey, IconLink, IconListSearch, IconShieldLock, IconTools } from '@tabler/icons-react'
+import { IconAdjustmentsHorizontal, IconBuilding, IconChecklist, IconDatabaseCog, IconKey, IconLink, IconListSearch, IconShieldLock, IconTools } from '@tabler/icons-react'
 import { NavLink as RouterNavLink, Outlet, useLocation, Navigate } from 'react-router-dom'
 import OpsHeader from './OpsHeader'
 import { OpsProvider, useOpsContext } from '../../features/ops/context'
@@ -16,6 +16,7 @@ const NAV_ITEMS: OpsNavItem[] = [
   { to: '/ops/tenants', label: 'Tenants', icon: IconBuilding, superadminOnly: true },
   { to: '/ops/integrations', label: 'Integrations', icon: IconLink },
   { to: '/ops/access', label: 'Access', icon: IconKey },
+  { to: '/ops/onboarding', label: 'Onboarding', icon: IconChecklist },
   { to: '/ops/enrollment', label: 'Enrollment', icon: IconShieldLock },
   { to: '/ops/audit', label: 'Audit', icon: IconListSearch },
   { to: '/ops/maintenance', label: 'Maintenance', icon: IconTools },

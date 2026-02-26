@@ -58,6 +58,13 @@ export default function OpsOverviewPage() {
               </Stack>
               <Button component={Link} to="/ops/audit" variant="light">Open</Button>
             </Group>
+            <Group justify="space-between">
+              <Stack gap={2}>
+                <Text fw={600}>Build onboarding plans</Text>
+                <Text size="sm" c="dimmed">Stage policy rollout by target groups with audit-first guardrails.</Text>
+              </Stack>
+              <Button component={Link} to="/ops/onboarding" variant="light">Open</Button>
+            </Group>
           </Stack>
         </Card>
 

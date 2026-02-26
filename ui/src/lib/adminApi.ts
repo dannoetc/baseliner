@@ -321,6 +321,17 @@ export interface DeviceCommandListResponse {
   total: number;
 }
 
+export interface DeviceGroupSummary {
+  id: string
+  tenant_id: string
+  name: string
+  description?: string | null
+  membership_mode: "static" | "dynamic" | string
+  priority: number
+  created_at: string
+  updated_at: string
+}
+
 export interface IntegrationProviderField {
   key: string;
   label: string;
@@ -470,6 +481,40 @@ export interface IntegrationWorkerStatusSummary {
   schedule_interval_seconds: number;
   retry_schedule_seconds: number[];
   max_attempts: number;
+}
+
+export interface OnboardingPlanSummary {
+  id: string
+  tenant_id: string
+  name: string
+  description?: string | null
+  mode: "audit" | "enforce" | string
+  rollout_strategy: "canary" | "staged" | "immediate" | string
+  policy_ids: string[]
+  target_group_ids: string[]
+  canary_group_ids: string[]
+  paused: boolean
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface OnboardingPlanListResponse {
+  items: OnboardingPlanSummary[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface OnboardingPlanAssignmentResult {
+  plan_id: string
+  tenant_id: string
+  assignment_mode: "audit" | "enforce" | string
+  priority: number
+  assigned: number
+  updated: number
+  skipped_existing: number
+  targets: Record<string, string[]>
 }
 
 function buildQueryString(params: Record<string, unknown> = {}): string {
@@ -845,6 +890,14 @@ export async function listDeviceCommands(
   );
 }
 
+export async function listDeviceGroups(tenantId: string): Promise<DeviceGroupSummary[]> {
+  const res = await apiFetch(
+    `/api/v1/admin/tenants/${encodeURIComponent(tenantId)}/device-groups`,
+    withTenant(undefined, tenantId)
+  ) as { items?: DeviceGroupSummary[] }
+  return res.items ?? []
+}
+
 export async function getDeviceCommand(
   tenantId: string,
   commandId: string
@@ -928,6 +981,85 @@ export async function listIntegrationProviders(): Promise<IntegrationProviderSum
     items?: IntegrationProviderSummary[];
   };
   return res.items ?? [];
+}
+
+export async function listOnboardingPlans(
+  tenantId: string,
+  params: { limit?: number; offset?: number } = {}
+): Promise<OnboardingPlanListResponse> {
+  return apiFetch(
+    `/api/v1/admin/onboarding/plans${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  )
+}
+
+export async function createOnboardingPlan(
+  tenantId: string,
+  payload: {
+    name: string
+    description?: string | null
+    mode?: "audit" | "enforce"
+    rollout_strategy?: "canary" | "staged" | "immediate"
+    policy_ids?: string[]
+    target_group_ids?: string[]
+    canary_group_ids?: string[]
+  }
+): Promise<OnboardingPlanSummary> {
+  const res = await apiFetch(
+    `/api/v1/admin/onboarding/plans`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  ) as { plan: OnboardingPlanSummary }
+  return res.plan
+}
+
+export async function updateOnboardingPlan(
+  tenantId: string,
+  planId: string,
+  payload: {
+    name?: string
+    description?: string | null
+    mode?: "audit" | "enforce"
+    rollout_strategy?: "canary" | "staged" | "immediate"
+    policy_ids?: string[]
+    target_group_ids?: string[]
+    canary_group_ids?: string[]
+    paused?: boolean
+  }
+): Promise<OnboardingPlanSummary> {
+  const res = await apiFetch(
+    `/api/v1/admin/onboarding/plans/${encodeURIComponent(planId)}`,
+    withTenant(
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  ) as { plan: OnboardingPlanSummary }
+  return res.plan
+}
+
+export async function applyOnboardingPlanAssignments(
+  tenantId: string,
+  planId: string,
+  payload: { mode?: "audit" | "enforce"; priority?: number; reason?: string }
+): Promise<OnboardingPlanAssignmentResult> {
+  return apiFetch(
+    `/api/v1/admin/onboarding/plans/${encodeURIComponent(planId)}/assignments`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  )
 }
 
 export async function listIntegrationConnections(

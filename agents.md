@@ -30,6 +30,19 @@ Required for UI-affecting PRs:
 - Keep interactions consistent with existing patterns (work area on the left, details on the right where applicable, optional helper content collapsed by default).
 - Capture before/after screenshots for changed states and keep them in `.artifacts/ui-audit/` during review.
 
+## Workflow Language Contract
+
+Use this language model consistently across UI, API docs, and operator-facing copy:
+
+- **Policy** = desired state.
+- **Task template** = guided policy composition path.
+- **Onboarding plan** = staged rollout object for new endpoints/groups.
+- **Assignment** = policy-to-target binding.
+- **Remediation timeline** = automation attempts + outcomes.
+- **Evidence** = audit-quality proof for compliance closure.
+
+Do not introduce alternate primary rollout nouns (for example, `deployment`) in customer-facing surfaces without explicit product approval.
+
 ## Control Plane Host Operating Mode
 
 This VM is a **control-plane host**, not a standalone tenant runtime.

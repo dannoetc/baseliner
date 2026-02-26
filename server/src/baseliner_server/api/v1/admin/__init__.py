@@ -4,6 +4,7 @@ from . import (
     devices,
     integrations,
     misc,
+    onboarding,
     oidc,
     policies,
     remediation,
@@ -26,5 +27,6 @@ router.include_router(runs.router)
 router.include_router(misc.router)
 router.include_router(integrations.router)
 router.include_router(remediation.router)
+router.include_router(onboarding.router)
 
 __all__ = ["router"]

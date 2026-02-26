@@ -22,6 +22,7 @@ import OpsEnrollmentPage from './pages/ops/OpsEnrollmentPage'
 import OpsAuditPage from './pages/ops/OpsAuditPage'
 import OpsMaintenancePage from './pages/ops/OpsMaintenancePage'
 import OpsSettingsPage from './pages/ops/OpsSettingsPage'
+import OpsOnboardingPage from './pages/ops/OpsOnboardingPage'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const session = loadSession()
@@ -60,6 +61,7 @@ export default function App() {
           <Route path="tenants" element={<OpsTenantsPage />} />
           <Route path="integrations" element={<OpsIntegrationsPage />} />
           <Route path="access" element={<OpsAccessPage />} />
+          <Route path="onboarding" element={<OpsOnboardingPage />} />
           <Route path="enrollment" element={<OpsEnrollmentPage />} />
           <Route path="audit" element={<OpsAuditPage />} />
           <Route path="maintenance" element={<OpsMaintenancePage />} />

@@ -277,6 +277,7 @@ class Tenant(Base):
     integration_findings: Mapped[list["TenantIntegrationFinding"]] = relationship(
         back_populates="tenant"
     )
+    onboarding_plans: Mapped[list["OnboardingPlan"]] = relationship(back_populates="tenant")
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -1711,6 +1712,40 @@ class PolicyAssignment(Base):
         Index("ix_policy_assignments_device_id", "device_id"),
         Index("ix_policy_assignments_group_id", "group_id"),
         Index("ix_policy_assignments_policy_id", "policy_id"),
+    )
+
+
+class OnboardingPlan(Base):
+    __tablename__ = "onboarding_plans"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    mode: Mapped[str] = mapped_column(String(16), nullable=False, default="audit")
+    rollout_strategy: Mapped[str] = mapped_column(String(32), nullable=False, default="canary")
+    policy_ids: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    target_group_ids: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    canary_group_ids: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="onboarding_plans")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_onboarding_plans_tenant_name"),
+        Index("ix_onboarding_plans_tenant_created", "tenant_id", "created_at"),
     )
 
 
