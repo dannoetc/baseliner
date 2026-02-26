@@ -754,6 +754,11 @@ def _command_to_record(
 
 
 def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueueTelemetry:
+    def _as_utc_naive(dt: datetime) -> datetime:
+        if dt.tzinfo is None:
+            return dt
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+
     now = utcnow()
     pending_count = int(
         db.scalar(
@@ -788,7 +793,9 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
     )
     oldest_pending_age_seconds = 0
     if oldest_pending_created:
-        oldest_pending_age_seconds = max(0, int((now - oldest_pending_created).total_seconds()))
+        oldest_pending_age_seconds = max(
+            0, int((now - _as_utc_naive(oldest_pending_created)).total_seconds())
+        )
 
     lease_samples = list(
         db.scalars(
@@ -803,7 +810,12 @@ def _queue_telemetry(db: Session, *, tenant_id: uuid.UUID) -> DeviceCommandQueue
         )
     )
     lease_latencies = sorted(
-        max(0.0, (row.leased_at - row.created_at).total_seconds())
+        max(
+            0.0,
+            (
+                _as_utc_naive(row.leased_at) - _as_utc_naive(row.created_at)
+            ).total_seconds(),
+        )
         for row in lease_samples
         if row.leased_at and row.created_at
     )
@@ -2215,6 +2227,28 @@ def debug_device_bundle(
             t = t.astimezone(timezone.utc)
         return int((now - t).total_seconds())
 
+    def _heartbeat_confirms_fresh_policy(
+        *,
+        run_at: datetime | None,
+        run_status: str | None,
+        run_kind: str | None,
+        run_summary: dict[str, Any] | None,
+        stale_after_seconds: int,
+    ) -> bool:
+        if not run_at:
+            return False
+        if (run_status or "").lower() != "succeeded":
+            return False
+        if (run_kind or "").lower() != "heartbeat":
+            return False
+        age_s = _age_seconds(run_at)
+        if age_s is None or age_s > int(stale_after_seconds):
+            return False
+        summary = run_summary or {}
+        reason = str(summary.get("reason") or "").strip().lower()
+        cache = str(summary.get("policy_cache") or "").strip().lower()
+        return reason == "policy_not_modified" or cache == "not_modified"
+
     last_apply_run = db.scalar(
         select(Run)
         .where(
@@ -2239,6 +2273,22 @@ def debug_device_bundle(
 
         offline = (seen_age_s is None) or (seen_age_s > 3600)
         stale = (run_age_s is None) or (run_age_s > 1800)
+        if stale and last_run_summary is not None:
+            last_any_run_at = last_run_summary.ended_at or last_run_summary.started_at
+            last_any_run_status = last_run_summary.status
+            last_any_run_kind = (
+                str(last_run_summary.summary.get("run_kind") or "").strip().lower()
+                if isinstance(last_run_summary.summary, dict)
+                else None
+            )
+            if _heartbeat_confirms_fresh_policy(
+                run_at=last_any_run_at,
+                run_status=last_any_run_status,
+                run_kind=last_any_run_kind,
+                run_summary=last_run_summary.summary if isinstance(last_run_summary.summary, dict) else {},
+                stale_after_seconds=1800,
+            ):
+                stale = False
         last_run_failed = bool(apply_run_status and apply_run_status.lower() != "succeeded")
 
         if offline:
@@ -2606,6 +2656,28 @@ def list_devices(
             t = t.astimezone(timezone.utc)
         return int((now - t).total_seconds())
 
+    def _heartbeat_confirms_fresh_policy(
+        *,
+        run_at: datetime | None,
+        run_status: str | None,
+        run_kind: str | None,
+        run_summary: dict[str, Any] | None,
+        stale_after_seconds: int,
+    ) -> bool:
+        if not run_at:
+            return False
+        if (run_status or "").lower() != "succeeded":
+            return False
+        if (run_kind or "").lower() != "heartbeat":
+            return False
+        age_s = _age_seconds(run_at)
+        if age_s is None or age_s > int(stale_after_seconds):
+            return False
+        summary = run_summary or {}
+        reason = str(summary.get("reason") or "").strip().lower()
+        cache = str(summary.get("policy_cache") or "").strip().lower()
+        return reason == "policy_not_modified" or cache == "not_modified"
+
     items_out: list[DeviceSummaryWithGroup] = []
     for d in devices:
         group_names = device_groups_by_device_id.get(d.id, [])
@@ -2656,6 +2728,19 @@ def list_devices(
 
             offline = (seen_age_s is None) or (seen_age_s > int(offline_after_seconds))
             stale = (run_age_s is None) or (run_age_s > int(stale_after_seconds))
+            if stale and any_run_row:
+                any_run_at = any_run_row.get("ended_at") or any_run_row.get("started_at")
+                any_run_status = _status(any_run_row.get("status"))
+                any_run_kind = _status(any_run_row.get("kind"))
+                any_summary = any_run_row.get("summary") if isinstance(any_run_row.get("summary"), dict) else {}
+                if _heartbeat_confirms_fresh_policy(
+                    run_at=any_run_at,
+                    run_status=any_run_status,
+                    run_kind=any_run_kind,
+                    run_summary=any_summary,
+                    stale_after_seconds=int(stale_after_seconds),
+                ):
+                    stale = False
             last_run_failed = bool(apply_run_status and apply_run_status.lower() != "succeeded")
 
             if offline:
