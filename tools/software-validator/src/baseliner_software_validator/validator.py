@@ -121,6 +121,21 @@ def _persist_run_artifact(correlation_id: str, payload: dict[str, Any]) -> str:
     return str(output_path)
 
 
+def _resolve_validation_version(item_detail: dict[str, Any], requested_version: str) -> str:
+    requested = str(requested_version or "").strip()
+    if requested.lower() != "latest":
+        return requested
+    latest = str(item_detail.get("latestVersion") or "").strip()
+    if latest:
+        return latest
+    versions = item_detail.get("versions") or []
+    if versions:
+        first = str((versions[0] or {}).get("version") or "").strip()
+        if first:
+            return first
+    return requested
+
+
 def _iso_to_dt(value: str | None) -> datetime | None:
     if not value or not isinstance(value, str):
         return None
@@ -180,18 +195,40 @@ def validate_winget(
     cp = ControlPlaneClient(base_url=cp_base_url, admin_key=cp_admin_key)
     correlation_id = correlation_id or str(uuid.uuid4())
     now = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-
-    cp.update_validation(
-        item_id=item_id,
-        version=version,
-        status="in_testing",
-        validation_profile=validation_profile,
-        decision_summary="validation run started",
-        reason="local validator execution",
-        correlation_id=correlation_id,
-    )
-
     item_detail = cp.get_software_item(item_id)
+    version = _resolve_validation_version(item_detail, version)
+
+    start_status = "in_testing"
+    try:
+        cp.update_validation(
+            item_id=item_id,
+            version=version,
+            status=start_status,
+            validation_profile=validation_profile,
+            decision_summary="validation run started",
+            reason="local validator execution",
+            correlation_id=correlation_id,
+        )
+    except ApiError as exc:
+        # Some versions may already be in terminal states (for example `validated`)
+        # and disallow transitions back to in_testing. Treat this as a retest flow.
+        if "invalid transition" not in str(exc).lower():
+            raise
+        existing_validation = cp.get_software_validation(item_id=item_id, version=version)
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="validation.state.transition_skipped",
+            signal_value={
+                "requested_status": start_status,
+                "current_status": existing_validation.get("status"),
+                "reason": str(exc),
+            },
+            signal_level="warn",
+            source="ci",
+        )
+
     target = _extract_winget_target(
         item_detail,
         version=version,
