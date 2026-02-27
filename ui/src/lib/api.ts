@@ -295,6 +295,20 @@ export type IncidentCenterQueueDecisionResponse = {
   message: string
 }
 
+export type PolicyBulkActionRequest = {
+  action: 'activate' | 'deactivate' | 'delete'
+  policy_ids: string[]
+}
+
+export type PolicyBulkActionResponse = {
+  action: 'activate' | 'deactivate' | 'delete'
+  requested: number
+  matched: number
+  updated: number
+  deleted: number
+  not_found_ids: string[]
+}
+
 export type RemediationCatalogItem = {
   remediation_id: string
   resource_type: string
@@ -1697,6 +1711,13 @@ export const api = {
   downloadComplianceReportExport: (tenantId: string, exportId: string) =>
     apiFetchBlob(`/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`),
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
+  deletePolicy: (policyId: string) =>
+    apiFetch<void>(`/api/v1/admin/policies/${policyId}`, { method: 'DELETE' }),
+  bulkPolicyAction: (payload: PolicyBulkActionRequest) =>
+    apiFetch<PolicyBulkActionResponse>('/api/v1/admin/policies/bulk-action', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   upsertPolicy: (payload: any) =>
     apiFetch<any>('/api/v1/admin/policies', { method: 'POST', body: JSON.stringify(payload) }),
   getPolicyOperations: (policyId: string) =>

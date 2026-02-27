@@ -49,6 +49,8 @@ from .models import (
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
     FeedChannel,
+    FeedReleaseStatus,
+    FeedRevisionVerifyResult,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
@@ -81,6 +83,7 @@ from .models import (
     ProvisionPreflightResult,
     PublishRevisionPayload,
     PublishRevisionPreflight,
+    ReleaseRevisionPayload,
     RegisterNodeOnboardingPayload,
     RegisterNodePayload,
     RevisionCreated,
@@ -1666,6 +1669,67 @@ def publish_revision(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@app.get(
+    "/feed/revisions/{revision}/verify",
+    dependencies=[Depends(require_admin_key)],
+    response_model=FeedRevisionVerifyResult,
+)
+def verify_revision(
+    revision: str, state: ControlPlaneState = Depends(_state_dep)
+) -> FeedRevisionVerifyResult:
+    try:
+        return state.verify_revision_publisher(revision)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/feed/releases/{revision}/status",
+    dependencies=[Depends(require_admin_key)],
+    response_model=FeedReleaseStatus,
+)
+def get_release_status(
+    revision: str,
+    environment: str = "prod",
+    includeFrozen: bool = False,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> FeedReleaseStatus:
+    try:
+        normalized_environment = "dev" if environment == "dev" else "prod"
+        return state.feed_release_status(
+            revision,
+            environment=normalized_environment,  # type: ignore[arg-type]
+            include_frozen=includeFrozen,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/feed/revisions/{revision}/release",
+    dependencies=[Depends(require_admin_key)],
+    response_model=FeedReleaseStatus,
+)
+def release_revision(
+    revision: str,
+    request: Request,
+    payload: ReleaseRevisionPayload | None = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> FeedReleaseStatus:
+    try:
+        return state.release_revision(
+            revision,
+            actor=_request_actor(request, settings),
+            force=bool(payload and payload.force),
+            reason=(payload.reason if payload else None),
+            environment=((payload.environment if payload else "prod") or "prod"),
+            include_frozen=bool(payload and payload.includeFrozen),
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @app.get("/audit", dependencies=[Depends(require_admin_key)], response_model=PaginatedAudit)

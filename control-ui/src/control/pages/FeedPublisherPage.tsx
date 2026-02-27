@@ -1,5 +1,6 @@
 import {
   Alert,
+  Badge,
   Button,
   Card,
   Checkbox,
@@ -17,15 +18,23 @@ import {
 import { notifications } from '@mantine/notifications'
 import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ChannelBadge } from '../components/Badges'
 import CompactTable from '../components/CompactTable'
 import PageHeader from '../components/PageHeader'
 import SummaryChips from '../components/SummaryChips'
 import { EmptyState, ErrorState, LoadingState } from '../components/States'
-import { controlApi } from '../lib/api'
+import { controlApi, type FeedReleaseStage, type FeedReleaseStatus } from '../lib/api'
 import { useRevisionDraft } from '../lib/draft'
+
+function stageColor(stage: FeedReleaseStage['status']): string {
+  if (stage === 'passed') return 'green'
+  if (stage === 'warning') return 'yellow'
+  if (stage === 'failed') return 'red'
+  if (stage === 'running') return 'blue'
+  return 'gray'
+}
 
 export default function FeedPublisherPage() {
   const revisionsQuery = useQuery({
@@ -38,23 +47,47 @@ export default function FeedPublisherPage() {
   const [publishOpen, publishModal] = useDisclosure(false)
   const [overrideBlockedPublish, setOverrideBlockedPublish] = useState(false)
   const [overrideReason, setOverrideReason] = useState('')
+  const [rolloutEnvironment, setRolloutEnvironment] = useState<'dev' | 'prod'>('prod')
+  const [rolloutIncludeFrozen, setRolloutIncludeFrozen] = useState(false)
+  const [releaseResult, setReleaseResult] = useState<FeedReleaseStatus | null>(null)
   const { draft, reset } = useRevisionDraft()
+
   const preflightQuery = useQuery({
     queryKey: ['control', 'feed', 'publish-preflight', publishTarget],
     queryFn: () => controlApi.getRevisionPublishPreflight(publishTarget ?? ''),
     enabled: Boolean(publishOpen && publishTarget),
   })
 
+  const releaseStatusQuery = useQuery({
+    queryKey: ['control', 'feed', 'release-status', publishTarget, rolloutEnvironment, rolloutIncludeFrozen],
+    queryFn: () =>
+      controlApi.getFeedReleaseStatus(publishTarget ?? '', {
+        environment: rolloutEnvironment,
+        includeFrozen: rolloutIncludeFrozen,
+      }),
+    enabled: Boolean(publishOpen && publishTarget),
+    refetchInterval: publishOpen ? 5000 : false,
+  })
+
   useEffect(() => {
     if (!publishOpen) {
       setOverrideBlockedPublish(false)
       setOverrideReason('')
+      setRolloutEnvironment('prod')
+      setRolloutIncludeFrozen(false)
+      setReleaseResult(null)
     }
   }, [publishOpen])
 
+  const effectiveRelease = useMemo(
+    () => releaseResult ?? releaseStatusQuery.data ?? null,
+    [releaseResult, releaseStatusQuery.data]
+  )
+
   if (revisionsQuery.isLoading) return <LoadingState message="Loading feed revisions..." />
-  if (revisionsQuery.isError || !revisionsQuery.data)
+  if (revisionsQuery.isError || !revisionsQuery.data) {
     return <ErrorState message="Unable to load revisions." />
+  }
 
   const handleCreateDraft = async () => {
     const response = await controlApi.createRevision({
@@ -69,16 +102,17 @@ export default function FeedPublisherPage() {
     })
     reset()
     setNotes('')
+    await revisionsQuery.refetch()
   }
 
-  const handlePublish = async () => {
+  const handleRelease = async () => {
     if (!publishTarget) return
     const blocked = Boolean(preflightQuery.data?.blocked)
     if (blocked && !overrideBlockedPublish) {
       notifications.show({
         color: 'red',
-        title: 'Publish blocked',
-        message: 'This revision has blocked items. Enable override to continue.',
+        title: 'Release blocked',
+        message: 'This revision has blocked guardrails. Enable override to continue.',
       })
       return
     }
@@ -86,24 +120,31 @@ export default function FeedPublisherPage() {
       notifications.show({
         color: 'red',
         title: 'Override reason required',
-        message: 'Enter a reason before forcing publish.',
+        message: 'Enter a reason before forcing release.',
       })
       return
     }
-    await controlApi.publishRevision(publishTarget, {
+    const status = await controlApi.releaseRevision(publishTarget, {
       force: blocked && overrideBlockedPublish,
       reason: blocked && overrideBlockedPublish ? overrideReason.trim() : undefined,
+      environment: rolloutEnvironment,
+      includeFrozen: rolloutIncludeFrozen,
     })
-    notifications.show({ title: 'Revision published', message: publishTarget })
-    publishModal.close()
+    setReleaseResult(status)
+    notifications.show({
+      color: status.status === 'released' ? 'green' : status.status === 'failed' ? 'red' : 'yellow',
+      title: status.status === 'released' ? 'Release complete' : 'Release requires attention',
+      message: status.message ?? publishTarget,
+    })
     await revisionsQuery.refetch()
+    await releaseStatusQuery.refetch()
   }
 
   return (
     <Stack gap="md">
       <PageHeader
         title="Feed publisher"
-        description="Draft and publish global feed revisions."
+        description="Draft, release, and verify global feed revisions with rollout visibility."
         rightSection={
           <Button variant="light" onClick={() => void revisionsQuery.refetch()}>
             Refresh
@@ -114,18 +155,9 @@ export default function FeedPublisherPage() {
       <SummaryChips
         items={[
           { label: 'Revisions', value: revisionsQuery.data.length },
-          {
-            label: 'Stable',
-            value: revisionsQuery.data.filter((item) => item.channel === 'stable').length,
-          },
-          {
-            label: 'Beta',
-            value: revisionsQuery.data.filter((item) => item.channel === 'beta').length,
-          },
-          {
-            label: 'Draft',
-            value: revisionsQuery.data.filter((item) => item.status === 'draft').length,
-          },
+          { label: 'Stable', value: revisionsQuery.data.filter((item) => item.channel === 'stable').length },
+          { label: 'Beta', value: revisionsQuery.data.filter((item) => item.channel === 'beta').length },
+          { label: 'Draft', value: revisionsQuery.data.filter((item) => item.status === 'draft').length },
           { label: 'Draft Software', value: draft.software.length },
           { label: 'Draft Scripts', value: draft.scripts.length },
         ]}
@@ -141,7 +173,7 @@ export default function FeedPublisherPage() {
               label="Channel"
               data={['stable', 'beta']}
               value={channel}
-              onChange={(value) => setChannel(value as 'stable' | 'beta')}
+              onChange={(value) => setChannel((value as 'stable' | 'beta' | null) ?? 'stable')}
             />
             <Textarea
               label="Notes"
@@ -165,7 +197,7 @@ export default function FeedPublisherPage() {
 
         <Card padding="md">
           <Text fw={600} mb="sm">
-            Published revisions
+            Revisions
           </Text>
           {revisionsQuery.data.length === 0 ? (
             <EmptyState message="No revisions available." />
@@ -175,7 +207,7 @@ export default function FeedPublisherPage() {
                 <Table.Tr>
                   <Table.Th>Revision</Table.Th>
                   <Table.Th>Channel</Table.Th>
-                  <Table.Th>Published</Table.Th>
+                  <Table.Th>Status</Table.Th>
                   <Table.Th>Actions</Table.Th>
                 </Table.Tr>
               </Table.Thead>
@@ -191,7 +223,9 @@ export default function FeedPublisherPage() {
                       <ChannelBadge channel={revision.channel} />
                     </Table.Td>
                     <Table.Td>
-                      <Text size="sm">{new Date(revision.publishedAt).toLocaleDateString()}</Text>
+                      <Badge variant="light" color={revision.status === 'published' ? 'green' : 'gray'}>
+                        {revision.status}
+                      </Badge>
                     </Table.Td>
                     <Table.Td>
                       <Button
@@ -202,7 +236,7 @@ export default function FeedPublisherPage() {
                           publishModal.open()
                         }}
                       >
-                        Publish
+                        Release pipeline
                       </Button>
                     </Table.Td>
                   </Table.Tr>
@@ -213,23 +247,41 @@ export default function FeedPublisherPage() {
         </Card>
       </SimpleGrid>
 
-      <Modal opened={publishOpen} onClose={publishModal.close} title="Publish revision">
+      <Modal opened={publishOpen} onClose={publishModal.close} title="Release pipeline" size="xl">
         <Stack>
           <Text size="sm" c="dimmed">
-            Publish revision {publishTarget}? This will make the bundle available to all tenants.
+            Revision {publishTarget}. Run guardrails, publish, verify feed pointer, and inspect rollout snapshot.
           </Text>
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+            <Select
+              label="Rollout environment"
+              data={[
+                { value: 'prod', label: 'prod' },
+                { value: 'dev', label: 'dev' },
+              ]}
+              value={rolloutEnvironment}
+              onChange={(value) => setRolloutEnvironment((value as 'dev' | 'prod' | null) ?? 'prod')}
+            />
+            <Checkbox
+              mt={26}
+              label="Include frozen instances in rollout snapshot"
+              checked={rolloutIncludeFrozen}
+              onChange={(event) => setRolloutIncludeFrozen(event.currentTarget.checked)}
+            />
+          </SimpleGrid>
+
           {preflightQuery.isLoading ? (
             <Text size="sm" c="dimmed">
-              Running preflight checks...
+              Running guardrails preflight...
             </Text>
           ) : preflightQuery.isError ? (
             <Alert color="red" variant="light">
-              Unable to run preflight checks. Retry before publishing.
+              Unable to run preflight checks. Retry before releasing.
             </Alert>
           ) : preflightQuery.data?.blocked ? (
             <>
               <Alert color="orange" variant="light">
-                Publish is blocked by guardrails. Override is required.
+                Guardrails are blocked. Override is required to continue.
               </Alert>
               <List size="sm" spacing={4}>
                 {preflightQuery.data.issues.map((issue) => (
@@ -239,7 +291,7 @@ export default function FeedPublisherPage() {
                 ))}
               </List>
               <Checkbox
-                label="Force publish this revision"
+                label="Force release this revision"
                 checked={overrideBlockedPublish}
                 onChange={(event) => setOverrideBlockedPublish(event.currentTarget.checked)}
               />
@@ -250,28 +302,86 @@ export default function FeedPublisherPage() {
                 disabled={!overrideBlockedPublish}
               />
             </>
-          ) : preflightQuery.data && preflightQuery.data.issues.length > 0 ? (
-            <Alert color="yellow" variant="light">
-              {preflightQuery.data.issues.length} warning(s) detected. Publish can proceed.
-            </Alert>
+          ) : null}
+
+          <Divider />
+          <Text fw={600}>Pipeline status</Text>
+          {releaseStatusQuery.isLoading && !effectiveRelease ? (
+            <Text size="sm" c="dimmed">
+              Loading release status...
+            </Text>
+          ) : effectiveRelease ? (
+            <Stack gap="sm">
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                {effectiveRelease.stages.map((stage) => (
+                  <Card key={stage.key} withBorder padding="sm">
+                    <Group justify="space-between">
+                      <Text fw={600}>{stage.label}</Text>
+                      <Badge variant="light" color={stageColor(stage.status)}>
+                        {stage.status.replace('_', ' ')}
+                      </Badge>
+                    </Group>
+                    {stage.message ? (
+                      <Text size="sm" c="dimmed" mt={4}>
+                        {stage.message}
+                      </Text>
+                    ) : null}
+                  </Card>
+                ))}
+              </SimpleGrid>
+              <Card withBorder padding="sm">
+                <Group justify="space-between">
+                  <Text fw={600}>Rollout snapshot ({effectiveRelease.rollout.environment})</Text>
+                  <Text size="xs" c="dimmed">
+                    {new Date(effectiveRelease.rollout.sampledAt).toLocaleString()}
+                  </Text>
+                </Group>
+                <SimpleGrid cols={{ base: 2, md: 6 }} mt={8}>
+                  <Text size="sm">Total: {effectiveRelease.rollout.total}</Text>
+                  <Text size="sm">On revision: {effectiveRelease.rollout.onRevision}</Text>
+                  <Text size="sm">Out of date: {effectiveRelease.rollout.outOfDate}</Text>
+                  <Text size="sm">Failed: {effectiveRelease.rollout.failed}</Text>
+                  <Text size="sm">Pending: {effectiveRelease.rollout.pending}</Text>
+                  <Text size="sm">Frozen: {effectiveRelease.rollout.frozen}</Text>
+                </SimpleGrid>
+                {effectiveRelease.rollout.failureBuckets.length > 0 ? (
+                  <List size="sm" spacing={2} mt={8}>
+                    {effectiveRelease.rollout.failureBuckets.map((bucket) => (
+                      <List.Item key={`${bucket.reason}:${bucket.count}`}>
+                        {bucket.reason}: {bucket.count}
+                      </List.Item>
+                    ))}
+                  </List>
+                ) : null}
+                <Group justify="space-between" mt={8}>
+                  <Text size="xs" c="dimmed">
+                    {effectiveRelease.message}
+                  </Text>
+                  <Button component={Link} to="/instances?syncStatus=failed" size="xs" variant="light">
+                    Open failed instances
+                  </Button>
+                </Group>
+              </Card>
+            </Stack>
           ) : (
-            <Alert color="green" variant="light">
-              Guardrails passed.
-            </Alert>
+            <Text size="sm" c="dimmed">
+              Release status not available yet.
+            </Text>
           )}
+
           <Group justify="flex-end">
             <Button variant="light" onClick={publishModal.close}>
-              Cancel
+              Close
             </Button>
             <Button
-              onClick={handlePublish}
+              onClick={handleRelease}
               disabled={
                 preflightQuery.isLoading ||
                 (Boolean(preflightQuery.data?.blocked) &&
                   (!overrideBlockedPublish || !overrideReason.trim()))
               }
             >
-              Publish
+              Run release pipeline
             </Button>
           </Group>
         </Stack>

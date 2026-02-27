@@ -1,11 +1,13 @@
-import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Badge,
   Button,
   Card,
+  Checkbox,
   Group,
+  Modal,
   ScrollArea,
   Select,
   Skeleton,
@@ -15,6 +17,7 @@ import {
   TextInput,
   Title
 } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { api } from '../lib/api'
 import QueryStateCard from '../components/states/QueryStateCard'
 
@@ -22,9 +25,12 @@ type SortValue = 'updated_desc' | 'updated_asc' | 'name_asc' | 'name_desc'
 
 export default function PoliciesPage() {
   const nav = useNavigate()
+  const qc = useQueryClient()
   const [search, setSearch] = useState('')
   const [activeOnly, setActiveOnly] = useState(false)
   const [sortBy, setSortBy] = useState<SortValue>('updated_desc')
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
   const q = useQuery({
     queryKey: ['policies'],
@@ -63,6 +69,66 @@ export default function PoliciesPage() {
       })
   }, [items, search, activeOnly, sortBy])
 
+  useEffect(() => {
+    const visibleIds = new Set(filteredItems.map((policy) => String(policy.id)))
+    setSelectedIds((prev) => prev.filter((id) => visibleIds.has(id)))
+  }, [filteredItems])
+
+  const selectedInViewCount = filteredItems.reduce(
+    (count, item) => count + (selectedIds.includes(String(item.id)) ? 1 : 0),
+    0
+  )
+  const allVisibleSelected = filteredItems.length > 0 && selectedInViewCount === filteredItems.length
+  const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    if (!checked) {
+      const visibleIds = new Set(filteredItems.map((item) => String(item.id)))
+      setSelectedIds((prev) => prev.filter((id) => !visibleIds.has(id)))
+      return
+    }
+    const merged = new Set(selectedIds)
+    for (const item of filteredItems) merged.add(String(item.id))
+    setSelectedIds(Array.from(merged))
+  }
+
+  const togglePolicySelection = (policyId: string, checked: boolean) => {
+    setSelectedIds((prev) => {
+      if (checked) return prev.includes(policyId) ? prev : [...prev, policyId]
+      return prev.filter((id) => id !== policyId)
+    })
+  }
+
+  const runBulkAction = async (action: 'activate' | 'deactivate' | 'delete') => {
+    if (!selectedIds.length) return
+    try {
+      const result = await api.bulkPolicyAction({ action, policy_ids: selectedIds })
+      setSelectedIds([])
+      await qc.invalidateQueries({ queryKey: ['policies'] })
+      notifications.show({
+        title: 'Policies updated',
+        message:
+          action === 'delete'
+            ? `Deleted ${result.deleted} policy${result.deleted === 1 ? '' : 'ies'}.`
+            : `Updated ${result.updated} policy state${result.updated === 1 ? '' : 's'}.`,
+        color: 'olive',
+      })
+      if (result.not_found_ids.length) {
+        notifications.show({
+          title: 'Some items were not found',
+          message: `${result.not_found_ids.length} selected policy IDs were already missing.`,
+          color: 'yellow',
+        })
+      }
+    } catch (err: any) {
+      notifications.show({
+        title: 'Bulk action failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    }
+  }
+
   if (q.isLoading) {
     return (
       <Card withBorder radius="lg" padding="md">
@@ -90,6 +156,31 @@ export default function PoliciesPage() {
 
   return (
     <Card withBorder radius="lg" padding="md">
+      <Modal
+        opened={deleteConfirmOpen}
+        onClose={() => setDeleteConfirmOpen(false)}
+        title="Delete selected policies"
+        centered
+      >
+        <Text size="sm" mb="md">
+          This will permanently delete {selectedIds.length} selected {selectedIds.length === 1 ? 'policy' : 'policies'}.
+        </Text>
+        <Group justify="flex-end">
+          <Button variant="default" onClick={() => setDeleteConfirmOpen(false)}>
+            Cancel
+          </Button>
+          <Button
+            color="red"
+            onClick={async () => {
+              setDeleteConfirmOpen(false)
+              await runBulkAction('delete')
+            }}
+          >
+            Delete policies
+          </Button>
+        </Group>
+      </Modal>
+
       <Group justify="space-between" mb="sm">
         <div>
           <Title order={2} m={0} fz={18} c="gray.9">
@@ -131,11 +222,43 @@ export default function PoliciesPage() {
         />
       </Group>
 
+      {selectedIds.length ? (
+        <Card withBorder radius="md" p="sm" mb="md">
+          <Group justify="space-between" align="center" wrap="wrap">
+            <Text size="sm" fw={600}>
+              {selectedIds.length} selected
+            </Text>
+            <Group gap="xs">
+              <Button size="xs" variant="light" onClick={() => runBulkAction('activate')}>
+                Activate
+              </Button>
+              <Button size="xs" variant="light" color="gray" onClick={() => runBulkAction('deactivate')}>
+                Deactivate
+              </Button>
+              <Button size="xs" color="red" variant="light" onClick={() => setDeleteConfirmOpen(true)}>
+                Delete
+              </Button>
+              <Button size="xs" variant="subtle" color="gray" onClick={() => setSelectedIds([])}>
+                Clear
+              </Button>
+            </Group>
+          </Group>
+        </Card>
+      ) : null}
+
       <Card withBorder radius="md" p={0}>
         <ScrollArea h={480}>
           <Table withTableBorder stickyHeader stickyHeaderOffset={0} highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
             <Table.Thead>
               <Table.Tr>
+                <Table.Th w={42}>
+                  <Checkbox
+                    checked={allVisibleSelected}
+                    indeterminate={someVisibleSelected}
+                    onChange={(event) => toggleSelectAllVisible(event.currentTarget.checked)}
+                    aria-label="Select all visible policies"
+                  />
+                </Table.Th>
                 <Table.Th>Name</Table.Th>
                 <Table.Th>Status</Table.Th>
                 <Table.Th>Schema</Table.Th>
@@ -146,7 +269,7 @@ export default function PoliciesPage() {
             <Table.Tbody>
               {!filteredItems.length ? (
                 <Table.Tr>
-                  <Table.Td colSpan={5}>
+                  <Table.Td colSpan={6}>
                     <Text c="dimmed" ta="center">
                       {items.some((policy) => policy.is_baseline_pack)
                         ? 'No standard policies match current filters. Baseline packs are available in the Baseline Packs tab.'
@@ -157,6 +280,13 @@ export default function PoliciesPage() {
               ) : null}
               {filteredItems.map((p) => (
                 <Table.Tr key={p.id}>
+                  <Table.Td>
+                    <Checkbox
+                      checked={selectedIds.includes(String(p.id))}
+                      onChange={(event) => togglePolicySelection(String(p.id), event.currentTarget.checked)}
+                      aria-label={`Select ${p.name || p.id}`}
+                    />
+                  </Table.Td>
                   <Table.Td>
                     <Text component={Link} to={`/policies/${p.id}`} fw={600} c="olive" style={{ textDecoration: 'none' }}>
                       {p.name || p.id}

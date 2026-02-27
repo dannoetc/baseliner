@@ -311,6 +311,45 @@ export type PublishRevisionPreflight = {
   blockedUnvalidatedCount?: number
 }
 
+export type FeedRevisionVerifyResult = {
+  revision: string
+  channel: FeedChannel
+  verified: boolean
+  latestRevision?: string | null
+  latestPublishedAt?: string | null
+  sha256?: string | null
+  reason?: string | null
+}
+
+export type FeedReleaseStage = {
+  key: 'preflight' | 'publish' | 'pointer_verify' | 'rollout'
+  label: string
+  status: 'pending' | 'running' | 'passed' | 'warning' | 'failed'
+  message?: string | null
+}
+
+export type FeedReleaseRolloutSummary = {
+  environment: ControlEnvironment
+  total: number
+  onRevision: number
+  outOfDate: number
+  failed: number
+  pending: number
+  frozen: number
+  sampledAt: string
+  failureBuckets: Array<{ reason: string; count: number }>
+}
+
+export type FeedReleaseStatus = {
+  revision: string
+  channel: FeedChannel
+  status: 'not_released' | 'failed' | 'released'
+  message?: string | null
+  stages: FeedReleaseStage[]
+  verify: FeedRevisionVerifyResult
+  rollout: FeedReleaseRolloutSummary
+}
+
 export type AuditEntry = {
   id: string
   actor: string
@@ -2340,6 +2379,84 @@ export const controlApi = {
       body: JSON.stringify({
         force: Boolean(payload?.force),
         reason: payload?.reason,
+      }),
+    })
+  },
+
+  async verifyRevision(revision: string): Promise<FeedRevisionVerifyResult> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        revision,
+        channel: 'stable',
+        verified: true,
+        latestRevision: revision,
+        latestPublishedAt: new Date().toISOString(),
+      }
+    }
+    return requestJson(`/feed/revisions/${revision}/verify`)
+  },
+
+  async getFeedReleaseStatus(
+    revision: string,
+    payload?: { environment?: ControlEnvironment; includeFrozen?: boolean }
+  ): Promise<FeedReleaseStatus> {
+    if (!CONTROL_API_ENABLED) {
+      return {
+        revision,
+        channel: 'stable',
+        status: 'released',
+        message: 'Mock release status',
+        stages: [
+          { key: 'preflight', label: 'Preflight', status: 'passed' },
+          { key: 'publish', label: 'Publish', status: 'passed' },
+          { key: 'pointer_verify', label: 'Pointer Verify', status: 'passed' },
+          { key: 'rollout', label: 'Rollout Snapshot', status: 'warning' },
+        ],
+        verify: {
+          revision,
+          channel: 'stable',
+          verified: true,
+          latestRevision: revision,
+          latestPublishedAt: new Date().toISOString(),
+        },
+        rollout: {
+          environment: payload?.environment ?? 'prod',
+          total: 10,
+          onRevision: 8,
+          outOfDate: 2,
+          failed: 1,
+          pending: 1,
+          frozen: 0,
+          sampledAt: new Date().toISOString(),
+          failureBuckets: [{ reason: 'feed sync failed', count: 1 }],
+        },
+      }
+    }
+    const params = new URLSearchParams()
+    params.set('environment', payload?.environment ?? 'prod')
+    params.set('includeFrozen', String(Boolean(payload?.includeFrozen)))
+    return requestJson(`/feed/releases/${revision}/status?${params.toString()}`)
+  },
+
+  async releaseRevision(
+    revision: string,
+    payload?: {
+      force?: boolean
+      reason?: string
+      environment?: ControlEnvironment
+      includeFrozen?: boolean
+    }
+  ): Promise<FeedReleaseStatus> {
+    if (!CONTROL_API_ENABLED) {
+      return this.getFeedReleaseStatus(revision, payload)
+    }
+    return requestJson(`/feed/revisions/${revision}/release`, {
+      method: 'POST',
+      body: JSON.stringify({
+        force: Boolean(payload?.force),
+        reason: payload?.reason,
+        environment: payload?.environment ?? 'prod',
+        includeFrozen: Boolean(payload?.includeFrozen),
       }),
     })
   },
