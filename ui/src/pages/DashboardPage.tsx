@@ -5,8 +5,8 @@ import {
   Box,
   Button,
   Card,
-  Drawer,
   Group,
+  Modal,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -1319,160 +1319,203 @@ export default function DashboardPage() {
         deviceNameById={deviceNameByIdObject}
       />
 
-      <Drawer
+      <Modal
         opened={triageDrawerOpened}
         onClose={() => setTriageDrawerOpened(false)}
-        position="right"
-        size="calc(100vw - 180px)"
-        title="Triage Cockpit"
+        aria-label="Triage Cockpit"
+        centered
+        size="min(1240px, 95vw)"
+        withCloseButton={false}
+        padding={0}
+        radius="xl"
+        classNames={{
+          content: classes.cockpitModalContent,
+          body: classes.cockpitModalBody,
+        }}
+        overlayProps={{ blur: 4, backgroundOpacity: 0.5 }}
       >
-        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Incident Stream</Text>
-            <ScrollArea h={560}>
-              <Stack gap="xs">
-                {triageItems.map((item) => (
-                  <Card
-                    key={item.incident_id}
-                    withBorder
-                    radius="md"
-                    p="xs"
-                    bg={item.incident_id === selectedIncident?.incident_id ? 'olive.0' : 'gray.0'}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setSelectedIncidentId(item.incident_id)}
-                  >
-                    <Group justify="space-between" align="flex-start" wrap="nowrap">
-                      <Stack gap={2}>
-                        <Group gap="xs">
-                          <SeverityBadge severity={item.severity} />
-                          <Text fw={600}>{item.title}</Text>
+        <Stack gap={0} className={classes.cockpitShell}>
+          <Group justify="space-between" align="flex-start" className={classes.cockpitHeader} wrap="nowrap">
+            <Stack gap={4}>
+              <Text className={classes.cockpitEyebrow}>Triage Cockpit</Text>
+              <Text className={classes.cockpitTitle}>Incident Command Console</Text>
+              <Text size="xs" c="gray.6">
+                Unified stream for device risk and failure bursts with persistent workflow actions.
+              </Text>
+            </Stack>
+            <Group gap="xs" wrap="wrap" justify="flex-end">
+              <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
+              <Badge variant="light" color="orange">{triageSummary.warning || 0} warning</Badge>
+              <Button size="xs" variant="light" onClick={() => loadData(false)} loading={refreshing}>
+                Refresh
+              </Button>
+              <Button size="xs" variant="default" onClick={() => setTriageDrawerOpened(false)}>
+                Close
+              </Button>
+            </Group>
+          </Group>
+
+          <Box className={classes.cockpitBody}>
+            <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
+              <Card withBorder radius="md" className={classes.cockpitPanel}>
+                <Text fw={700} mb="xs">Incident Stream</Text>
+                <ScrollArea h="calc(min(780px, 88vh) - 250px)">
+                  <Stack gap="xs">
+                    {triageItems.map((item) => (
+                      <Card
+                        key={item.incident_id}
+                        withBorder
+                        radius="md"
+                        p="xs"
+                        className={
+                          item.incident_id === selectedIncident?.incident_id
+                            ? `${classes.cockpitStreamCard} ${classes.cockpitStreamCardActive}`
+                            : classes.cockpitStreamCard
+                        }
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setSelectedIncidentId(item.incident_id)}
+                      >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={2}>
+                            <Group gap="xs">
+                              <SeverityBadge severity={item.severity} />
+                              <Text fw={600}>{item.title}</Text>
+                            </Group>
+                            <Text size="xs" c="gray.7">{item.detail}</Text>
+                          </Stack>
+                          <Badge variant="outline">#{item.priority_score}</Badge>
                         </Group>
-                        <Text size="xs" c="gray.7">{item.detail}</Text>
-                      </Stack>
-                      <Badge variant="outline">#{item.priority_score}</Badge>
+                      </Card>
+                    ))}
+                  </Stack>
+                </ScrollArea>
+              </Card>
+
+              <Card withBorder radius="md" className={classes.cockpitPanel}>
+                <Text fw={700} mb="xs">Incident Detail</Text>
+                {selectedIncident ? (
+                  <Stack gap="xs">
+                    <Group gap="xs">
+                      <SeverityBadge severity={selectedIncident.severity} />
+                      <Text fw={700}>{selectedIncident.title}</Text>
                     </Group>
-                  </Card>
-                ))}
-              </Stack>
-            </ScrollArea>
-          </Card>
+                    <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
+                    <Text size="xs" c="gray.6">
+                      Last event: {formatRelativeTime(selectedIncident.evidence.event_ts || null)}
+                    </Text>
+                    <Text size="xs" c="gray.6">
+                      Failed runs (24h): {selectedIncident.evidence.failed_runs_24h || 0}
+                    </Text>
+                    <Text size="xs" c="gray.6">
+                      Stale minutes: {selectedIncident.evidence.stale_minutes ?? '—'}
+                    </Text>
+                    <Group gap="xs" mt="xs">
+                      {selectedIncident.entity.device_id ? (
+                        <Button
+                          component={Link}
+                          to={`/devices/${selectedIncident.entity.device_id}`}
+                          size="compact-xs"
+                          variant="light"
+                        >
+                          Open device
+                        </Button>
+                      ) : null}
+                      {selectedIncident.entity.run_id ? (
+                        <Button
+                          component={Link}
+                          to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
+                          size="compact-xs"
+                          variant="light"
+                        >
+                          Open run
+                        </Button>
+                      ) : null}
+                    </Group>
+                  </Stack>
+                ) : (
+                  <Text size="sm" c="dimmed">Select an incident.</Text>
+                )}
+              </Card>
 
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Incident Detail</Text>
-            {selectedIncident ? (
-              <Stack gap="xs">
-                <Group gap="xs">
-                  <SeverityBadge severity={selectedIncident.severity} />
-                  <Text fw={700}>{selectedIncident.title}</Text>
-                </Group>
-                <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
-                <Text size="xs" c="gray.6">
-                  Last event: {formatRelativeTime(selectedIncident.evidence.event_ts || null)}
-                </Text>
-                <Text size="xs" c="gray.6">
-                  Failed runs (24h): {selectedIncident.evidence.failed_runs_24h || 0}
-                </Text>
-                <Text size="xs" c="gray.6">
-                  Stale minutes: {selectedIncident.evidence.stale_minutes ?? '—'}
-                </Text>
-                <Group gap="xs" mt="xs">
-                  {selectedIncident.entity.device_id ? (
-                    <Button
-                      component={Link}
-                      to={`/devices/${selectedIncident.entity.device_id}`}
-                      size="compact-xs"
-                      variant="light"
-                    >
-                      Open device
-                    </Button>
-                  ) : null}
-                  {selectedIncident.entity.run_id ? (
-                    <Button
-                      component={Link}
-                      to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
-                      size="compact-xs"
-                      variant="light"
-                    >
-                      Open run
-                    </Button>
-                  ) : null}
-                </Group>
-              </Stack>
-            ) : (
-              <Text size="sm" c="dimmed">Select an incident.</Text>
-            )}
-          </Card>
+              <Card withBorder radius="md" className={classes.cockpitPanel}>
+                <Text fw={700} mb="xs">Workflow Console</Text>
+                {selectedIncident ? (
+                  <Stack gap="xs">
+                    <Text size="xs" c="gray.6">Current status: {selectedIncident.workflow.status}</Text>
+                    <TextInput
+                      label="Assignee"
+                      placeholder="operator@company"
+                      value={assigneeInput}
+                      onChange={(event) => setAssigneeInput(event.currentTarget.value)}
+                    />
+                    <TextInput
+                      label="Note"
+                      placeholder="Add operator context"
+                      value={workflowNote}
+                      onChange={(event) => setWorkflowNote(event.currentTarget.value)}
+                    />
+                    <Select
+                      label="Snooze"
+                      value={snoozeHours}
+                      onChange={(value) => setSnoozeHours(value || '4')}
+                      data={[
+                        { value: '1', label: '1 hour' },
+                        { value: '4', label: '4 hours' },
+                        { value: '12', label: '12 hours' },
+                        { value: '24', label: '24 hours' },
+                      ]}
+                    />
+                    <SimpleGrid cols={2} spacing="xs" mt="xs">
+                      <Button size="xs" variant="default" onClick={() => applyWorkflowAction('acknowledge', { note: workflowNote })}>
+                        Acknowledge
+                      </Button>
+                      <Button size="xs" variant="default" onClick={() => applyWorkflowAction('reopen', { note: workflowNote })}>
+                        Reopen
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        onClick={() => applyWorkflowAction('assign', { assignee: assigneeInput, note: workflowNote })}
+                      >
+                        Assign
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="default"
+                        onClick={() =>
+                          applyWorkflowAction('snooze', {
+                            snoozed_until: new Date(Date.now() + Number(snoozeHours) * 60 * 60 * 1000).toISOString(),
+                            note: workflowNote,
+                          })
+                        }
+                      >
+                        Snooze
+                      </Button>
+                      <Button
+                        size="xs"
+                        color="red"
+                        onClick={() => applyWorkflowAction('resolve', { note: workflowNote })}
+                        style={{ gridColumn: 'span 2' }}
+                      >
+                        Resolve Incident
+                      </Button>
+                    </SimpleGrid>
+                  </Stack>
+                ) : (
+                  <Text size="sm" c="dimmed">No incident selected.</Text>
+                )}
+              </Card>
+            </SimpleGrid>
+          </Box>
 
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Workflow Console</Text>
-            {selectedIncident ? (
-              <Stack gap="xs">
-                <Text size="xs" c="gray.6">Current status: {selectedIncident.workflow.status}</Text>
-                <TextInput
-                  label="Assignee"
-                  placeholder="operator@company"
-                  value={assigneeInput}
-                  onChange={(event) => setAssigneeInput(event.currentTarget.value)}
-                />
-                <TextInput
-                  label="Note"
-                  placeholder="Add operator context"
-                  value={workflowNote}
-                  onChange={(event) => setWorkflowNote(event.currentTarget.value)}
-                />
-                <Select
-                  label="Snooze"
-                  value={snoozeHours}
-                  onChange={(value) => setSnoozeHours(value || '4')}
-                  data={[
-                    { value: '1', label: '1 hour' },
-                    { value: '4', label: '4 hours' },
-                    { value: '12', label: '12 hours' },
-                    { value: '24', label: '24 hours' },
-                  ]}
-                />
-                <SimpleGrid cols={2} spacing="xs" mt="xs">
-                  <Button size="xs" variant="default" onClick={() => applyWorkflowAction('acknowledge', { note: workflowNote })}>
-                    Acknowledge
-                  </Button>
-                  <Button size="xs" variant="default" onClick={() => applyWorkflowAction('reopen', { note: workflowNote })}>
-                    Reopen
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() => applyWorkflowAction('assign', { assignee: assigneeInput, note: workflowNote })}
-                  >
-                    Assign
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() =>
-                      applyWorkflowAction('snooze', {
-                        snoozed_until: new Date(Date.now() + Number(snoozeHours) * 60 * 60 * 1000).toISOString(),
-                        note: workflowNote,
-                      })
-                    }
-                  >
-                    Snooze
-                  </Button>
-                  <Button
-                    size="xs"
-                    color="red"
-                    onClick={() => applyWorkflowAction('resolve', { note: workflowNote })}
-                    style={{ gridColumn: 'span 2' }}
-                  >
-                    Resolve Incident
-                  </Button>
-                </SimpleGrid>
-              </Stack>
-            ) : (
-              <Text size="sm" c="dimmed">No incident selected.</Text>
-            )}
-          </Card>
-        </SimpleGrid>
-      </Drawer>
+          <Group justify="space-between" className={classes.cockpitFooter} wrap="nowrap">
+            <Text size="sm" c="gray.6">Triage workflow is persistent and synced across sessions.</Text>
+            <Button size="xs" variant="default" onClick={() => setTriageDrawerOpened(false)}>
+              Close cockpit
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   )
 }
