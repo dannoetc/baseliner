@@ -12,3 +12,14 @@
         /* 16px */
     }
 }
+
+.pulseStrip {
+    border: 1px solid var(--mantine-color-gray-3);
+    border-radius: 0.75rem;
+    background: linear-gradient(140deg, rgba(234, 249, 245, 0.95), rgba(236, 249, 252, 0.9));
+    padding: 0.65rem 0.72rem;
+}
+
+.pulseMiniCard {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(245, 250, 252, 0.95));
+}

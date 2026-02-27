@@ -7,7 +7,6 @@ import {
   Card,
   Drawer,
   Group,
-  Modal,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -47,6 +46,9 @@ import {
 } from '../lib/api'
 import { semanticColors } from '../theme'
 import RunDetailModal from './logs/RunDetailModal'
+import OperationalPulseModal, {
+  buildOperationalPulseViewModel,
+} from '../components/dashboard/OperationalPulseModal'
 
 ChartJS.register(
   CategoryScale,
@@ -616,11 +618,13 @@ export default function DashboardPage() {
   const [deviceLoadError, setDeviceLoadError] = useState('')
   const [runLoadError, setRunLoadError] = useState('')
   const [triageLoadError, setTriageLoadError] = useState('')
+  const [pulseLoadError, setPulseLoadError] = useState('')
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [pulseWindow, setPulseWindow] = useState<'24h' | '7d'>('24h')
   const [triageItems, setTriageItems] = useState<DashboardTriageIncident[]>([])
   const [triageSummary, setTriageSummary] = useState<Record<string, number>>({})
   const [pulseData, setPulseData] = useState<DashboardPulseResponse | null>(null)
+  const [pulseModalOpened, setPulseModalOpened] = useState(false)
   const [triageDrawerOpened, setTriageDrawerOpened] = useState(false)
   const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null)
   const [attentionFilter] = useState<AttentionFilter>('all')
@@ -639,6 +643,7 @@ export default function DashboardPage() {
     setDeviceLoadError('')
     setRunLoadError('')
     setTriageLoadError('')
+    setPulseLoadError('')
 
     const [devicesResult, runsResult, triageResult, pulseResult] = await Promise.allSettled([
       fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
@@ -676,9 +681,11 @@ export default function DashboardPage() {
 
     if (pulseResult.status === 'fulfilled') {
       setPulseData(pulseResult.value)
+      setPulseLoadError('')
     } else {
       console.error('Failed to load dashboard pulse', pulseResult.reason)
       setPulseData(null)
+      setPulseLoadError('Unable to load pulse telemetry.')
     }
 
     setLastUpdatedAt(new Date())
@@ -984,6 +991,8 @@ export default function DashboardPage() {
       .slice(0, 6)
   }, [attentionRowsAll, deviceNameById, devices, runs])
 
+  const pulseViewModel = useMemo(() => buildOperationalPulseViewModel(pulseData), [pulseData])
+
   const selectedIncident = useMemo(
     () => triageItems.find((item) => item.incident_id === selectedIncidentId) || triageItems[0] || null,
     [selectedIncidentId, triageItems]
@@ -1155,11 +1164,18 @@ export default function DashboardPage() {
           <Card bg="gray.0" radius="md" shadow="sm" withBorder>
             <Group justify="space-between" mb="sm" wrap="nowrap">
               <Text fw={700} size="lg">Operational Pulse</Text>
-              <ViewAllButton to="/reports">View all ›</ViewAllButton>
+              <Group gap="xs">
+                <ViewAllButton to="/reports">View all ›</ViewAllButton>
+                <Button size="xs" onClick={() => setPulseModalOpened(true)}>
+                  Open pulse console
+                </Button>
+              </Group>
             </Group>
 
             <Group justify="space-between" mb="sm">
-              <Text size="sm" c="gray.7">Windowed posture bands with previous-window deltas.</Text>
+              <Text size="sm" c="gray.7">
+                Summary signal only. Use the pulse console for drilldown, hotspots, and action guidance.
+              </Text>
               <Select
                 size="xs"
                 w={120}
@@ -1172,27 +1188,38 @@ export default function DashboardPage() {
               />
             </Group>
 
-            {pulseData?.bands?.length ? (
+            {pulseLoadError ? <Text size="sm" c="red.6" mb="xs">{pulseLoadError}</Text> : null}
+
+            {pulseData ? (
               <Stack gap="xs">
-                {pulseData.bands.map((band) => (
-                  <Card key={band.key} withBorder radius="md" p="sm">
-                    <Group justify="space-between" wrap="nowrap">
-                      <Stack gap={2}>
-                        <Text size="xs" c="gray.6">{band.label}</Text>
-                        <Text fw={800} size="xl">{band.current.toFixed(1)}{band.unit}</Text>
-                        <Text
-                          size="xs"
-                          c={band.delta > 0 ? 'red.7' : band.delta < 0 ? 'olive.7' : 'gray.7'}
-                        >
-                          {band.delta >= 0 ? '+' : ''}{band.delta.toFixed(1)} vs prev
-                        </Text>
-                      </Stack>
-                      <Button component={Link} to={band.route} size="compact-xs" variant="subtle">
-                        Open
-                      </Button>
-                    </Group>
-                  </Card>
-                ))}
+                <Group justify="space-between" align="center" className={classes.pulseStrip}>
+                  <Stack gap={0}>
+                    <Text size="xs" c="gray.6">Overall posture</Text>
+                    <Text fw={800} size="xl">{pulseViewModel.healthLabel}</Text>
+                    <Text size="xs" c="gray.7">{pulseViewModel.healthDetail}</Text>
+                  </Stack>
+                  <Badge
+                    variant="light"
+                    color={
+                      pulseViewModel.healthState === 'critical'
+                        ? 'red'
+                        : pulseViewModel.healthState === 'elevated'
+                          ? 'orange'
+                          : 'teal'
+                    }
+                  >
+                    {pulseViewModel.healthGauge}% confidence
+                  </Badge>
+                </Group>
+                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+                  {pulseViewModel.snapshot.map((item) => (
+                    <Card key={item.label} withBorder radius="md" p="sm" className={classes.pulseMiniCard}>
+                      <Text size="xs" c="gray.6">{item.label}</Text>
+                      <Text fw={700} size="lg">{item.value}</Text>
+                      <Text size="xs" c="gray.7">{item.caption}</Text>
+                    </Card>
+                  ))}
+                </SimpleGrid>
               </Stack>
             ) : (
               <Text size="sm" c="dimmed">Pulse data unavailable.</Text>
@@ -1268,6 +1295,22 @@ export default function DashboardPage() {
           </Card>
         </Stack>
       </SimpleGrid>
+
+      <OperationalPulseModal
+        opened={pulseModalOpened}
+        onClose={() => setPulseModalOpened(false)}
+        pulseWindow={pulseWindow}
+        onWindowChange={(window) => setPulseWindow(window)}
+        pulseData={pulseData}
+        loading={loading && !pulseData}
+        refreshing={refreshing}
+        error={pulseLoadError}
+        onRefresh={() => loadData(false)}
+        onOpenTriage={() => {
+          setPulseModalOpened(false)
+          setTriageDrawerOpened(true)
+        }}
+      />
 
       <RunDetailModal
         runId={selectedRunId}
