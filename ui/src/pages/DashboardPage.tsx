@@ -1163,7 +1163,7 @@ export default function DashboardPage() {
                         {item.workflow.assignee ? ` • ${item.workflow.assignee}` : ''}
                       </Text>
                       <Button
-                        size="sm"
+                        size="xs"
                         radius="md"
                         color="olive"
                         className={classes.triageActionButton}

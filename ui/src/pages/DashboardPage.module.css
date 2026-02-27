@@ -35,9 +35,9 @@
 }
 
 .triageActionButton {
-    font-weight: 700;
-    min-width: 88px;
-    box-shadow: 0 1px 0 rgba(53, 58, 54, 0.24), 0 4px 10px rgba(116, 129, 92, 0.24);
+    font-weight: 650;
+    min-width: 74px;
+    box-shadow: 0 1px 0 rgba(53, 58, 54, 0.2), 0 3px 8px rgba(116, 129, 92, 0.2);
 }
 
 .cockpitModalContent {
