@@ -203,6 +203,16 @@ def _extract_path_candidate(value: str) -> str | None:
     return first.strip('"') or None
 
 
+def _is_command_token_path(path: str) -> bool:
+    token = (path or "").strip().strip('"').lower()
+    if not token:
+        return False
+    # Treat bare command tokens as non-path probes; they are often uninstall launchers.
+    if "\\" in token or "/" in token or ":" in token:
+        return False
+    return token in {"msiexec.exe", "msiexec", "rundll32.exe", "cmd.exe", "powershell.exe"}
+
+
 def _path_exists(path: str) -> bool:
     try:
         return Path(path).exists()
@@ -255,11 +265,11 @@ def collect_local_install_evidence(
         display_icon_path = _extract_path_candidate(str(entry.get("display_icon") or ""))
 
         probes: list[dict[str, Any]] = []
-        if uninstall_path:
+        if uninstall_path and not _is_command_token_path(uninstall_path):
             probes.append({"source": "uninstall_string", "path": uninstall_path})
-        if quiet_uninstall_path:
+        if quiet_uninstall_path and not _is_command_token_path(quiet_uninstall_path):
             probes.append({"source": "quiet_uninstall_string", "path": quiet_uninstall_path})
-        if display_icon_path:
+        if display_icon_path and not _is_command_token_path(display_icon_path):
             probes.append({"source": "display_icon", "path": display_icon_path})
         for probe in probes:
             probe["exists"] = _path_exists(str(probe["path"]))

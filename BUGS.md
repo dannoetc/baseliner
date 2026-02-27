@@ -51,6 +51,158 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260227-006
+
+- Status: `reported`
+- Severity: `S3`
+- First seen: `2026-02-27 18:50 UTC`
+- Last updated: `2026-02-27 18:51 UTC`
+- Reported by: `agent-driven validator run`
+- Owner: `codex`
+- Area: `agent winget.package remediation`
+- Environment: `dbcheck1771548489` tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` on `DESKTOP-FTVVO4A`
+
+#### Symptoms
+- `software-nodejs-lts` fails remediation in apply run.
+- `winget` installer fails with Windows Installer `1603`, surfaced as `exit_code=2316632137`.
+
+#### Reproduction
+1. Execute agent-driven validator for `software-nodejs-lts` (`OpenJS.NodeJS.LTS`) with `--clear-assignments`.
+2. Observe trigger command succeeds.
+3. Inspect matched apply run item and observe:
+   - `status_remediate=fail`
+   - remediation output includes `Installer failed with exit code: 1603`
+   - installer log path in output (`C:\\WINDOWS\\TEMP\\WinGet\\defaultState\\OpenJS.NodeJS.LTS...log`).
+
+#### Evidence
+- Correlation: `1eac0698-5e39-42fb-a29a-46df4ab487cd`
+- Command: `4604e0e7-26eb-4319-938b-9770cda65b3f` (`status=succeeded`)
+- Run: `6be63f83-9e80-485b-a25d-338f01b46ce3` (`status=failed`)
+- Run item: `bfcaeb97-c459-4dd2-85da-9eb09d6425f4`
+  - `resource_id=openjs.nodejs.lts`
+  - `error.exit_code=2316632137`
+  - remediation stdout includes log path:
+    - `C:\\WINDOWS\\TEMP\\WinGet\\defaultState\\OpenJS.NodeJS.LTS.24.14.0-26-02-27-11-49-52.log`
+
+#### Impact
+- Blocks Node.js LTS from validated-ready state in automated validation workflow.
+
+#### Root Cause
+- Under investigation.
+- Installer-level failure (`1603`) likely environment/package-state dependent; requires review of WinGet installer log on host.
+
+#### Resolution
+- Pending.
+- Planned: collect and parse referenced winget installer log to classify actionable root cause and implement preflight/remediation handling.
+
+#### Verification
+- Manual:
+  - Reproduced in latest agent-driven run with stable command/run evidence.
+- Result: `fail` (bug reproducible).
+
+### BUG-20260227-005
+
+- Status: `reported`
+- Severity: `S3`
+- First seen: `2026-02-27 18:42 UTC`
+- Last updated: `2026-02-27 18:47 UTC`
+- Reported by: `agent-driven validator run`
+- Owner: `codex`
+- Area: `agent winget.package remediation`
+- Environment: `dbcheck1771548489` tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` on `DESKTOP-FTVVO4A`
+
+#### Symptoms
+- Agent apply run fails for `Postman.Postman` and `Insecure.Nmap` with `winget install` failure:
+  - `stdout`: `No applicable installer found; see logs for more details.`
+  - `exit_code`: `2316632080`.
+- Validator marks not ready due failed run/remediation.
+
+#### Reproduction
+1. Execute agent-driven validator for:
+   - `software-postman` (`Postman.Postman`)
+   - `software-nmap` (`Insecure.Nmap`)
+2. Trigger run completes, but matched apply run fails (`items_failed=1`).
+3. Inspect run item remediation evidence and observe `exit_code=2316632080`.
+
+#### Evidence
+- Postman:
+  - correlation: `52030086-8771-4f14-9877-7dd77f4a79cb`
+  - command: `46387605-200e-47e9-a946-5cfa25737511` (`succeeded`)
+  - run: `6aa27fc7-1e5f-4179-baba-e35647c47727` (`failed`)
+  - run item: `bc9279dd-78de-40ab-a688-f5787519439d` (`status_remediate=fail`, `exit_code=2316632080`)
+- Nmap:
+  - correlation: `def518f0-382d-443f-a0b4-ca77a12dd3a3`
+  - command: `3ab9422a-71f5-4126-8c25-d2052dcda6cf` (`succeeded`)
+  - run: `8f4dabbb-196a-482e-b845-12ae66d504b9` (`failed`)
+  - run item: `a79625fc-6d89-42af-b918-e2135b2d60ff` (`status_remediate=fail`, `exit_code=2316632080`)
+
+#### Impact
+- Validation throughput is blocked for affected packages.
+- Produces false appearance of remediation inability without clear package/installability diagnostic in decision summary.
+
+#### Root Cause
+- Under investigation.
+- Hypothesis: package manifest/installability constraints under the agent execution context (SYSTEM) or current package metadata in winget source.
+
+#### Resolution
+- Pending.
+- Planned: add richer agent-side remediation diagnostics for `2316632080` and verify package behavior under SYSTEM vs user scope.
+
+#### Verification
+- Manual:
+  - Reproduced twice on independent package IDs with same failure signature.
+- Result: `fail` (bug reproducible).
+
+### BUG-20260227-004
+
+- Status: `reported`
+- Severity: `S3`
+- First seen: `2026-02-27 18:22 UTC`
+- Last updated: `2026-02-27 18:31 UTC`
+- Reported by: `operator + agent-driven validator run`
+- Owner: `codex`
+- Area: `tools/software-validator local evidence heuristics`
+- Environment: `dbcheck1771548489` tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` on `DESKTOP-FTVVO4A`
+
+#### Symptoms
+- `software-cloudflare-warp` agent-driven validation run succeeds (`command` and `apply` run both succeeded), but validator blocks with `local.install.evidence`.
+- Local evidence marks stale registration despite `winget` detect/validate showing installed package version.
+
+#### Reproduction
+1. Run `baseliner-software-validator validate-winget` for `software-cloudflare-warp` in agent-driven mode with `--clear-assignments`.
+2. Observe returned run payload:
+   - `run.status=succeeded`, `run_item.compliant_after=true`, `detect.detected=true`.
+3. Observe validator decision:
+   - `ready_for_validation_decision=false`
+   - `blocking_reasons=["local.install.evidence"]`.
+
+#### Evidence
+- Correlation: `6c7ee349-2b76-4475-a1fb-27de8ccdea07`
+- Command: `3391a41a-ef22-4af4-9c7f-a1f0363e5cae` (`status=succeeded`)
+- Apply run: `98ab8ae1-49bc-4c4d-b77d-6a2432c36dfa` (`status=succeeded`, `items_failed=0`)
+- Run item (`cloudflare.warp`) evidence:
+  - detect/validate: `installed=true`, `version=26.1.150.0`, `stale_registration_detected=false`
+- Validator local evidence signal:
+  - `stale_registration_detected=true`
+  - orphan trigger tied to `uninstall_string` probe path `MsiExec.exe` (relative executable token evaluated as missing path).
+
+#### Impact
+- Creates false-negative readiness decisions for valid installs.
+- Slows validation throughput and forces manual adjudication for MSI-backed entries.
+
+#### Root Cause
+- Under investigation.
+- Current hypothesis: local footprint probing treats command-token uninstall strings (for example `MsiExec.exe ...`) as filesystem paths and incorrectly classifies them as stale registration indicators.
+
+#### Resolution
+- Pending.
+- Planned fix: normalize uninstall-command parsing in local evidence probe (resolve executable tokens safely, ignore command-only tokens as missing-file evidence, and keep strict checks for concrete file paths).
+
+#### Verification
+- Manual:
+  - Reproduced on Cloudflare WARP with successful agent run but blocked validator decision.
+- Result: `fail` (bug reproducible).
+
 ### BUG-20260227-003
 
 - Status: `fixed_pending_verify`

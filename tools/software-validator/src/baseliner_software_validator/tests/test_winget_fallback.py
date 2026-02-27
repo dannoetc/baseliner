@@ -127,3 +127,37 @@ def test_collect_local_install_evidence_detects_orphaned_registration(monkeypatc
     assert evidence["detected"] is True
     assert evidence["local_install_footprint"]["status"] == "warn"
     assert evidence["stale_registration_detected"] is True
+
+
+def test_collect_local_install_evidence_ignores_command_token_probe(monkeypatch) -> None:
+    def fake_entries() -> list[dict[str, str]]:
+        return [
+            {
+                "display_name": "Cloudflare WARP",
+                "uninstall_string": "MsiExec.exe /I{11111111-2222-3333-4444-555555555555}",
+                "quiet_uninstall_string": "",
+                "install_location": "",
+                "display_version": "26.1.150.0",
+                "publisher": "Cloudflare, Inc.",
+                "display_icon": "",
+            }
+        ]
+
+    detect_out = CommandResult(
+        command=["winget", "list", "--id", "Cloudflare.Warp"],
+        exit_code=0,
+        duration_ms=10,
+        stdout=("Name            Id              Version\nCloudflare WARP Cloudflare.Warp 26.1.150.0"),
+        stderr="",
+    )
+
+    monkeypatch.setattr("baseliner_software_validator.winget._iter_uninstall_entries", fake_entries)
+    evidence = collect_local_install_evidence(
+        package_id="Cloudflare.Warp",
+        source="winget",
+        detect_result=detect_out,
+    )
+    match = evidence["local_install_footprint"]["matches"][0]
+    assert match["has_probe"] is False
+    assert evidence["local_install_footprint"]["status"] == "ok"
+    assert evidence["stale_registration_detected"] is False
