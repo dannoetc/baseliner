@@ -135,6 +135,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Workflow Model Follow-ups
 
+- [ ] Add software library script parity fields (GLOBAL + tenant) for pre-install/post-install/uninstall
+  - Scope:
+    - Extend software library models/schemas/APIs to support script references for `pre_install`, `post_install`, and `uninstall`.
+    - Support script resolution in control-plane/global feed and tenant-local overlays with deterministic precedence.
+    - Ensure policy compilation and agent payload contracts include these script bindings for software resources.
+    - Include execution evidence fields for each script stage in run details and remediation timelines.
+  - Acceptance:
+    - Operators can assign script library items to software pre/post/uninstall stages in UI/API.
+    - Agent executes configured stages with bounded timeout/retry semantics and auditable evidence.
+    - `ensure=absent` works with uninstall script parity for non-winget and winget-backed software entries.
+
 - [ ] Add Policy Template Catalog APIs and materialization endpoint
   - Scope:
     - `GET /api/v1/policy-templates`

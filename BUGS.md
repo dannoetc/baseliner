@@ -51,6 +51,61 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260227-001
+
+- Status: `reported`
+- Severity: `S3`
+- First seen: `2026-02-27 02:05 UTC`
+- Last updated: `2026-02-27 02:12 UTC`
+- Reported by: `operator request + codex validation workflow`
+- Owner: `codex`
+- Area: `control-plane software library/validation queue`
+- Environment: `control-plane API (baseliner.online)`
+
+#### Symptoms
+- Software items can have `latestVersion` pinned to concrete versions (for example `25.01`), but validation queue still reports `version: latest` and `versionId: <item>:latest`.
+- Creating semantic versions via `POST /library/software/{item_id}/versions` does not consistently produce durable additional entries in `versions[]` for these seeded winget items.
+
+#### Reproduction
+1. Seed software items with initial `version=latest`.
+2. Run validations and detect concrete installed versions.
+3. Set pinned latest with `POST /library/software/{item_id}/set-latest` to concrete version (for example `2.52.0`).
+4. Query:
+   - `GET /library/software/{item_id}`
+   - `GET /library/software/validation/queue`
+5. Observe:
+   - `latestVersion` reflects concrete version.
+   - queue row still shows `version=latest`.
+
+#### Evidence
+- Queue snapshot (`2026-02-27 02:04 UTC`): multiple rows show `version=latest` despite pinned latestVersion values.
+- Example item (`software-git`):
+  - `latestVersion: "2.52.0"`
+  - `versions[]`: only `version: "latest"` entry returned
+  - queue row: `version: "latest"`, `versionId: "software-git:latest"`
+- Similar behavior observed across 28 validated-ready items.
+
+#### Impact
+- Validation queue does not reflect operator-pinned semantic version in row version field.
+- Operational UX confusion for promotion/review workflows.
+
+#### Root Cause
+- Suspected model/queue mismatch:
+  - queue version display appears tied to stored `versions[]` entry keys (still `latest`) rather than `latestVersion`.
+  - version creation/persistence behavior for `latest`-seeded items may not materialize multiple semantic versions as expected.
+
+#### Resolution
+- In progress.
+- Interim mitigation applied:
+  - 28 ready items finalized as `validated`.
+  - `latestVersion` pinned to detected concrete version for each.
+- Proposed fix:
+  - Make queue display use effective pinned version when canonical item latest is semantic version.
+  - Normalize version materialization semantics for items seeded at `latest`.
+
+#### Verification
+- Pending fix deployment.
+
 ### BUG-20260226-002
 
 - Status: `fixed_pending_verify`

@@ -12,6 +12,7 @@ Docs for deploying and operating Baseliner.
 - **Control-plane smoke validation**: `control-plane-smoke.md`
 - **Software validation contract (GLOBAL library)**: `software-validation-spec.md`
 - **Phase 1 software validation catalog (GLOBAL library)**: `software-validation-catalog-phase1.md`
+- **TeamViewer uninstall script (PS 5.1)**: `teamviewer-uninstall-script.md`
 - **Workflow automation + self-healing playbooks**: `remediation-automation.md`
 
 ## Notes
