@@ -4,6 +4,16 @@ Backlog for deferred engineering follow-ups.
 
 ## Security Program
 
+- [ ] Replace hardcoded OIDC test private key fixture with ephemeral runtime key generation
+  - Scope:
+    - Update `server/tests/test_auth_oidc.py` to generate an in-memory RSA keypair at test runtime instead of storing PEM material in source.
+    - Keep test behavior deterministic for JWT signing/verification while avoiding static private-key literals in repo.
+    - Adjust security-harness secret scanning baseline so this fixture no longer appears as an S1 secret finding.
+  - Acceptance:
+    - OIDC auth tests still pass locally and in CI.
+    - No `secret.private_key` finding is emitted for `server/tests/test_auth_oidc.py`.
+    - Security run summary reflects removal of this false-positive class without suppressing real private key detection.
+
 - [ ] Expand security harness from phase 1 to phase 2 coverage
   - Scope:
     - Add DAST API scanning and container/image vulnerability scanning modules to `tools/security-harness`.
