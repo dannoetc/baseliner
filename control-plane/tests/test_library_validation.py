@@ -11,6 +11,7 @@ from baseliner_control_plane.main import (
     publish_revision_preflight,
     put_software_validation,
 )
+from baseliner_control_plane.db import CPLibraryItem
 from baseliner_control_plane.models import (
     AddSoftwareValidationEvidencePayload,
     CreateLibraryItemPayload,
@@ -192,3 +193,32 @@ def test_software_validation_queue_route_does_not_collide_with_library_detail(
         body = response.json()
         assert isinstance(body, list)
         assert any(item.get("itemName") == "RouteCollisionGuard" for item in body)
+
+
+def test_software_validation_queue_uses_pinned_latest_for_legacy_latest_seed(
+    cp_app, cp_state
+) -> None:
+    created = create_library_item(
+        item_type="software",
+        payload=CreateLibraryItemPayload(
+            name="PinnedLatestQueue",
+            supportTier="supported",
+            version="latest",
+            status="published",
+            wingetId="Notepad++.Notepad++",
+        ),
+        settings=cp_app.state.settings,
+        request=None,
+        state=cp_state,
+    )
+
+    with cp_state.db.session() as session:
+        row = session.get(CPLibraryItem, created.id)
+        assert row is not None
+        row.latest_version = "2.52.0"
+
+    queue = get_software_validation_queue(status=None, search=created.id, state=cp_state)
+    rows = [item for item in queue if item.itemId == created.id]
+    assert rows, "expected queue row for created item"
+    assert any(item.version == "2.52.0" for item in rows)
+    assert all(item.version != "latest" for item in rows)

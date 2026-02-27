@@ -4569,12 +4569,40 @@ class ControlPlaneState:
             ).all()
             for row in rows:
                 validations = self._software_validation_by_version_id(session, row.id)
+                emitted_versions: set[str] = set()
+                pinned_latest = str(row.latest_version or "").strip()
                 for version_entry in row.versions_json or []:
-                    version = str(version_entry.get("version", "")).strip()
-                    if not version:
+                    raw_version = str(version_entry.get("version", "")).strip()
+                    if not raw_version:
                         continue
-                    version_id = self._library_version_id(row.id, version)
-                    validation = validations.get(version_id)
+
+                    # Legacy software entries are often seeded at version="latest".
+                    # If latest_version has since been pinned to a concrete semantic version,
+                    # render queue rows against the pinned version while retaining fallback to
+                    # the original legacy validation record if needed.
+                    display_version = raw_version
+                    validation_candidates: list[str] = [raw_version]
+                    if (
+                        raw_version == "latest"
+                        and pinned_latest
+                        and pinned_latest.lower() != "latest"
+                    ):
+                        display_version = pinned_latest
+                        validation_candidates = [display_version, raw_version]
+
+                    if display_version in emitted_versions:
+                        continue
+                    emitted_versions.add(display_version)
+
+                    validation = None
+                    version_id = self._library_version_id(row.id, display_version)
+                    for candidate in validation_candidates:
+                        candidate_version_id = self._library_version_id(row.id, candidate)
+                        validation = validations.get(candidate_version_id)
+                        if validation is not None:
+                            version_id = candidate_version_id
+                            break
+
                     effective_status = (
                         str(validation.status).strip().lower()
                         if validation is not None
@@ -4586,7 +4614,7 @@ class ControlPlaneState:
                         q
                         and q not in row.name.lower()
                         and q not in row.id.lower()
-                        and q not in version.lower()
+                        and q not in display_version.lower()
                     ):
                         continue
                     latest_evidence = None
@@ -4619,7 +4647,7 @@ class ControlPlaneState:
                         SoftwareValidationQueueItem(
                             itemId=row.id,
                             itemName=row.name,
-                            version=version,
+                            version=display_version,
                             versionId=version_id,
                             sourceType=str(version_entry.get("sourceType") or "winget"),
                             supportTier=row.support_tier,  # type: ignore[arg-type]
