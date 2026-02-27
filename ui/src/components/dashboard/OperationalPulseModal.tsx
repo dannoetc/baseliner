@@ -26,12 +26,14 @@ import classes from './OperationalPulseModal.module.css'
 
 type PulseWindow = '24h' | '7d'
 type HealthState = 'stable' | 'elevated' | 'critical'
+type PulseTone = 'stable' | 'elevated' | 'critical'
 
 type OperationalPulseSnapshot = {
   label: string
   value: string
   caption: string
   gauge: number
+  tone: PulseTone
   trend?: number
 }
 
@@ -47,11 +49,15 @@ type OperationalPulseDriver = {
 
 type OperationalPulseHotspot = {
   bucket: string
+  bucketLabel: string
+  bucketRangeLabel: string
   runsTotal: number
   runsFailed: number
   failureRate: number
   devicesSeen: number
   score: number
+  runsRoute: string
+  devicesRoute: string
 }
 
 type OperationalPulseAction = {
@@ -71,7 +77,8 @@ export type OperationalPulseViewModel = {
   drivers: OperationalPulseDriver[]
   hotspots: OperationalPulseHotspot[]
   actions: OperationalPulseAction[]
-  generatedLabel: string
+  generatedRelativeLabel: string
+  generatedAtLabel: string
 }
 
 export type OperationalPulseModalProps = {
@@ -89,6 +96,12 @@ export type OperationalPulseModalProps = {
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
+const toneColor = (tone: PulseTone) => {
+  if (tone === 'critical') return 'red.6'
+  if (tone === 'elevated') return 'orange.6'
+  return 'olive.6'
+}
+
 const formatRelativeTime = (value?: string | null) => {
   if (!value) return 'n/a'
   const date = new Date(value)
@@ -100,6 +113,41 @@ const formatRelativeTime = (value?: string | null) => {
   if (diffHours < 24) return `${diffHours}h ago`
   const diffDays = Math.round(diffHours / 24)
   return `${diffDays}d ago`
+}
+
+const formatAbsoluteTime = (value?: string | null) => {
+  if (!value) return 'n/a'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: '2-digit',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date)
+}
+
+const formatBucketLabel = (bucket: string, window: PulseWindow) => {
+  const start = new Date(bucket)
+  if (Number.isNaN(start.getTime())) {
+    return { label: bucket, rangeLabel: bucket }
+  }
+  const stepHours = window === '24h' ? 4 : 24
+  const end = new Date(start.getTime() + stepHours * 60 * 60 * 1000)
+  const startLabel = new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: '2-digit',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(start)
+  const endLabel = new Intl.DateTimeFormat(undefined, {
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(end)
+  return {
+    label: startLabel,
+    rangeLabel: `${startLabel} - ${endLabel}`,
+  }
 }
 
 const formatNumber = (value: number) => {
@@ -166,24 +214,28 @@ export function buildOperationalPulseViewModel(
       value: `${failRate.toFixed(1)}%`,
       caption: `${formatNumber(failedRuns)} failed of ${formatNumber(totalRuns)} runs`,
       gauge: clamp(Math.round(100 - failRate), 0, 100),
+      tone: failRate >= 15 ? 'critical' : failRate >= 8 ? 'elevated' : 'stable',
     },
     {
       label: 'Run throughput',
       value: formatNumber(totalRuns),
       caption: `in the ${pulseData?.window ?? '24h'} window`,
       gauge: clamp(Math.round(totalRuns / 4), 0, 100),
+      tone: totalRuns === 0 ? 'elevated' : 'stable',
     },
     {
       label: 'Device coverage',
       value: formatNumber(avgDevices),
       caption: 'average active devices per bucket',
       gauge: clamp(avgDevices, 0, 100),
+      tone: avgDevices < 35 ? 'critical' : avgDevices < 60 ? 'elevated' : 'stable',
     },
     {
       label: 'Regressing bands',
       value: formatNumber(regressingBands.length),
       caption: `${improvingBands.length} improving`,
       gauge: clamp(100 - regressingBands.length * 25, 0, 100),
+      tone: regressingBands.length >= 2 ? 'critical' : regressingBands.length === 1 ? 'elevated' : 'stable',
     },
   ]
 
@@ -197,18 +249,25 @@ export function buildOperationalPulseViewModel(
     route: band.route,
   }))
 
+  const timeRange = pulseData?.window === '7d' ? '7d' : '24h'
+
   const hotspots = points
     .map((point) => {
       const failureRateForPoint = point.runs_total
         ? (point.runs_failed / Math.max(point.runs_total, 1)) * 100
         : 0
+      const bucketFmt = formatBucketLabel(point.bucket, pulseData?.window === '7d' ? '7d' : '24h')
       return {
         bucket: point.bucket,
+        bucketLabel: bucketFmt.label,
+        bucketRangeLabel: bucketFmt.rangeLabel,
         runsTotal: point.runs_total || 0,
         runsFailed: point.runs_failed || 0,
         failureRate: failureRateForPoint,
         devicesSeen: point.devices_seen || 0,
         score: failureRateForPoint * 2 + (point.runs_failed || 0) * 5 + (point.devices_seen || 0) * 0.3,
+        runsRoute: `/logs?tab=runs&run_status=failed&run_time_range=${timeRange}`,
+        devicesRoute: '/devices?quick=needs-attention',
       }
     })
     .sort((a, b) => b.score - a.score)
@@ -256,7 +315,8 @@ export function buildOperationalPulseViewModel(
     drivers,
     hotspots,
     actions,
-    generatedLabel: formatRelativeTime(pulseData?.generated_at),
+    generatedRelativeLabel: formatRelativeTime(pulseData?.generated_at),
+    generatedAtLabel: formatAbsoluteTime(pulseData?.generated_at),
   }
 }
 
@@ -296,8 +356,8 @@ export default function OperationalPulseModal({
           <Stack gap={4}>
             <Text className={classes.eyebrow}>Operational Pulse</Text>
             <Text className={classes.title}>Command Center</Text>
-            <Text size="xs" c="gray.4">
-              Window: {pulseWindow} • Refreshed {model.generatedLabel}
+            <Text size="xs" c="gray.6">
+              Window: {pulseWindow} • Updated {model.generatedAtLabel} ({model.generatedRelativeLabel})
             </Text>
           </Stack>
           <Group gap="xs" wrap="wrap" justify="flex-end">
@@ -369,7 +429,7 @@ export default function OperationalPulseModal({
                   </Group>
                   <Text size="sm" c="gray.6">{model.healthDetail}</Text>
                 </Group>
-                <Progress value={model.healthGauge} size={10} radius="xl" color="teal.5" />
+                <Progress value={model.healthGauge} size={10} radius="xl" color={toneColor(model.healthState)} />
               </Box>
 
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
@@ -379,12 +439,12 @@ export default function OperationalPulseModal({
                     <Group justify="space-between" align="flex-end" wrap="nowrap">
                       <Text className={classes.metricValue}>{item.value}</Text>
                       {typeof item.trend === 'number' ? (
-                        <Text size="xs" c={item.trend > 0 ? 'red.7' : 'teal.7'}>
+                        <Text size="xs" c={item.trend > 0 ? 'red.7' : 'olive.7'}>
                           {formatDelta(item.trend, '%')}
                         </Text>
                       ) : null}
                     </Group>
-                    <Progress value={item.gauge} size={6} radius="xl" color="teal.4" mt={8} />
+                    <Progress value={item.gauge} size={6} radius="xl" color={toneColor(item.tone)} mt={8} />
                     <Text size="xs" c="gray.6" mt={8}>{item.caption}</Text>
                   </Box>
                 ))}
@@ -409,7 +469,7 @@ export default function OperationalPulseModal({
                           </Stack>
                           <Group gap="xs" wrap="nowrap">
                             <Badge
-                              color={driver.delta > 0 ? 'red' : driver.delta < 0 ? 'teal' : 'gray'}
+                              color={driver.delta > 0 ? 'red' : driver.delta < 0 ? 'olive' : 'gray'}
                               variant="light"
                               leftSection={
                                 driver.delta > 0 ? (
@@ -440,7 +500,10 @@ export default function OperationalPulseModal({
                       model.hotspots.map((hotspot) => (
                         <Box key={hotspot.bucket} className={classes.hotspotRow}>
                           <Group justify="space-between" wrap="nowrap">
-                            <Text fw={600}>{hotspot.bucket}</Text>
+                            <Stack gap={0}>
+                              <Text fw={600}>{hotspot.bucketLabel}</Text>
+                              <Text size="xs" c="gray.6">{hotspot.bucketRangeLabel}</Text>
+                            </Stack>
                             <Text size="xs" c="gray.6">
                               {hotspot.runsFailed}/{hotspot.runsTotal} failed • {hotspot.devicesSeen} devices
                             </Text>
@@ -448,10 +511,18 @@ export default function OperationalPulseModal({
                           <Progress
                             mt={8}
                             value={clamp(Math.round(hotspot.failureRate), 0, 100)}
-                            color={hotspot.failureRate >= 20 ? 'red.6' : hotspot.failureRate >= 10 ? 'orange.6' : 'teal.6'}
+                            color={hotspot.failureRate >= 20 ? 'red.6' : hotspot.failureRate >= 10 ? 'orange.6' : 'olive.6'}
                             size={7}
                             radius="xl"
                           />
+                          <Group mt={8} gap="xs">
+                            <Button component={Link} to={hotspot.runsRoute} size="compact-xs" variant="subtle">
+                              Failed runs
+                            </Button>
+                            <Button component={Link} to={hotspot.devicesRoute} size="compact-xs" variant="subtle">
+                              Needs attention devices
+                            </Button>
+                          </Group>
                         </Box>
                       ))
                     )}
@@ -481,7 +552,7 @@ export default function OperationalPulseModal({
                   <Accordion.Control>Raw Detail</Accordion.Control>
                   <Accordion.Panel>
                     <Text size="xs" c="gray.6" mb="xs">
-                      Generated: {pulseData?.generated_at || 'n/a'}
+                      Generated: {model.generatedAtLabel} ({model.generatedRelativeLabel})
                     </Text>
                     <Text component="pre" className={classes.rawDump}>
                       {JSON.stringify(

@@ -1205,7 +1205,7 @@ export default function DashboardPage() {
                         ? 'red'
                         : pulseViewModel.healthState === 'elevated'
                           ? 'orange'
-                          : 'teal'
+                          : 'olive'
                     }
                   >
                     {pulseViewModel.healthGauge}% confidence
