@@ -24,6 +24,60 @@
     background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(244, 245, 241, 0.92));
 }
 
+.priorityGlyph {
+    border: 1px solid var(--mantine-color-gray-3);
+    border-radius: 0.66rem;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(248, 247, 247, 0.92));
+    padding: 0.38rem 0.48rem;
+    min-width: 128px;
+}
+
+.priorityGlyphCompact {
+    min-width: 110px;
+    max-width: 122px;
+}
+
+.priorityGlyphLabel {
+    font-size: 0.67rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--mantine-color-gray-7);
+}
+
+.priorityGlyphValue {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: var(--mantine-color-gray-9);
+    line-height: 1;
+}
+
+.priorityGlyphTrack {
+    margin-top: 0.32rem;
+    height: 0.36rem;
+    border-radius: 999px;
+    background: var(--mantine-color-gray-2);
+    overflow: hidden;
+}
+
+.priorityGlyphFill {
+    height: 100%;
+    border-radius: 999px;
+    transition: width 180ms ease;
+}
+
+.priorityGlyphFillCritical {
+    background: linear-gradient(90deg, var(--mantine-color-red-5), var(--mantine-color-red-7));
+}
+
+.priorityGlyphFillWarning {
+    background: linear-gradient(90deg, var(--mantine-color-orange-4), var(--mantine-color-orange-6));
+}
+
+.priorityGlyphFillInfo {
+    background: linear-gradient(90deg, var(--mantine-color-olive-4), var(--mantine-color-olive-6));
+}
+
 .cockpitModalContent {
     background:
         radial-gradient(120% 170% at 0% 0%, rgba(116, 129, 92, 0.2) 0%, rgba(116, 129, 92, 0) 52%),
@@ -154,4 +208,21 @@
 :global([data-mantine-color-scheme='dark']) .cockpitFooter {
     border-top-color: rgba(148, 163, 184, 0.24);
     background: rgba(6, 23, 31, 0.92);
+}
+
+:global([data-mantine-color-scheme='dark']) .priorityGlyph {
+    border-color: rgba(125, 211, 252, 0.24);
+    background: rgba(10, 34, 46, 0.84);
+}
+
+:global([data-mantine-color-scheme='dark']) .priorityGlyphLabel {
+    color: rgba(188, 229, 245, 0.76);
+}
+
+:global([data-mantine-color-scheme='dark']) .priorityGlyphValue {
+    color: #f4fbff;
+}
+
+:global([data-mantine-color-scheme='dark']) .priorityGlyphTrack {
+    background: rgba(148, 163, 184, 0.24);
 }

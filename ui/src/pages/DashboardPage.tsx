@@ -408,6 +408,29 @@ function DevicePill({ n }: { n: number }) {
   )
 }
 
+function PriorityScoreGlyph({ score, compact = false }: { score: number; compact?: boolean }) {
+  const bounded = Math.max(0, Math.min(score, 180))
+  const percent = Math.round((bounded / 180) * 100)
+  const toneClass =
+    percent >= 70
+      ? classes.priorityGlyphFillCritical
+      : percent >= 45
+        ? classes.priorityGlyphFillWarning
+        : classes.priorityGlyphFillInfo
+
+  return (
+    <Box className={`${classes.priorityGlyph} ${compact ? classes.priorityGlyphCompact : ''}`}>
+      <Group justify="space-between" gap={6} wrap="nowrap">
+        <Text className={classes.priorityGlyphLabel}>Priority</Text>
+        <Text className={classes.priorityGlyphValue}>{score}</Text>
+      </Group>
+      <Box className={classes.priorityGlyphTrack}>
+        <Box className={`${classes.priorityGlyphFill} ${toneClass}`} style={{ width: `${percent}%` }} />
+      </Box>
+    </Box>
+  )
+}
+
 function OverviewChart({
   bars,
   line,
@@ -1132,12 +1155,12 @@ export default function DashboardPage() {
                 <Card key={item.incident_id} withBorder radius="md" p="sm">
                   <Group justify="space-between" align="flex-start" wrap="nowrap">
                     <Stack gap={4} style={{ minWidth: 0 }}>
-                      <Group gap="xs">
+                      <Group gap="xs" align="flex-start" wrap="nowrap">
                         <SeverityBadge severity={item.severity} />
                         <Text fw={700} style={{ overflowWrap: 'anywhere' }}>{item.title}</Text>
-                        <Badge variant="outline">Score {item.priority_score}</Badge>
                       </Group>
                       <Text size="sm" c="gray.7">{item.detail}</Text>
+                      <PriorityScoreGlyph score={item.priority_score} />
                       <Text size="xs" c="gray.6">
                         Status: {item.workflow.status}
                         {item.workflow.assignee ? ` • ${item.workflow.assignee}` : ''}
@@ -1383,7 +1406,7 @@ export default function DashboardPage() {
                             </Group>
                             <Text size="xs" c="gray.7">{item.detail}</Text>
                           </Stack>
-                          <Badge variant="outline">#{item.priority_score}</Badge>
+                          <PriorityScoreGlyph score={item.priority_score} compact />
                         </Group>
                       </Card>
                     ))}
