@@ -5,16 +5,13 @@ import {
   Box,
   Button,
   Card,
-  Drawer,
   Group,
-  Modal,
   ScrollArea,
   Select,
   SimpleGrid,
   Stack,
   Table,
   Text,
-  TextInput,
   rem,
 } from '@mantine/core'
 import classes from './DashboardPage.module.css'
@@ -36,7 +33,7 @@ import {
   type ChartOptions,
 } from 'chart.js'
 import { IconAlertTriangle } from '@tabler/icons-react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   api,
   DEFAULT_DEVICE_LIMIT,
@@ -47,6 +44,9 @@ import {
 } from '../lib/api'
 import { semanticColors } from '../theme'
 import RunDetailModal from './logs/RunDetailModal'
+import OperationalPulseModal, {
+  buildOperationalPulseViewModel,
+} from '../components/dashboard/OperationalPulseModal'
 
 ChartJS.register(
   CategoryScale,
@@ -64,8 +64,6 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
-type AttentionFilter = 'all' | 'critical' | 'warning' | 'info'
-
 type AttentionRow = {
   pill: number
   deviceId: string
@@ -406,6 +404,24 @@ function DevicePill({ n }: { n: number }) {
   )
 }
 
+const scoreTone = (score: number): 'red' | 'orange' | 'olive' => {
+  if (score >= 125) return 'red'
+  if (score >= 80) return 'orange'
+  return 'olive'
+}
+
+function PriorityScorePill({ score, compact = false }: { score: number; compact?: boolean }) {
+  return (
+    <Badge
+      variant="light"
+      color={scoreTone(score)}
+      className={`${classes.priorityScorePill} ${compact ? classes.priorityScorePillCompact : ''}`}
+    >
+      Score {score}
+    </Badge>
+  )
+}
+
 function OverviewChart({
   bars,
   line,
@@ -609,6 +625,7 @@ const ACTION_QUEUE_WEIGHTS = {
 }
 
 export default function DashboardPage() {
+  const navigate = useNavigate()
   const [devices, setDevices] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
@@ -616,17 +633,13 @@ export default function DashboardPage() {
   const [deviceLoadError, setDeviceLoadError] = useState('')
   const [runLoadError, setRunLoadError] = useState('')
   const [triageLoadError, setTriageLoadError] = useState('')
+  const [pulseLoadError, setPulseLoadError] = useState('')
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [pulseWindow, setPulseWindow] = useState<'24h' | '7d'>('24h')
   const [triageItems, setTriageItems] = useState<DashboardTriageIncident[]>([])
   const [triageSummary, setTriageSummary] = useState<Record<string, number>>({})
   const [pulseData, setPulseData] = useState<DashboardPulseResponse | null>(null)
-  const [triageDrawerOpened, setTriageDrawerOpened] = useState(false)
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null)
-  const [attentionFilter] = useState<AttentionFilter>('all')
-  const [assigneeInput, setAssigneeInput] = useState('')
-  const [workflowNote, setWorkflowNote] = useState('')
-  const [snoozeHours, setSnoozeHours] = useState('4')
+  const [pulseModalOpened, setPulseModalOpened] = useState(false)
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
 
   const loadData = useCallback(async (isBackground = false) => {
@@ -639,6 +652,7 @@ export default function DashboardPage() {
     setDeviceLoadError('')
     setRunLoadError('')
     setTriageLoadError('')
+    setPulseLoadError('')
 
     const [devicesResult, runsResult, triageResult, pulseResult] = await Promise.allSettled([
       fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
@@ -676,9 +690,11 @@ export default function DashboardPage() {
 
     if (pulseResult.status === 'fulfilled') {
       setPulseData(pulseResult.value)
+      setPulseLoadError('')
     } else {
       console.error('Failed to load dashboard pulse', pulseResult.reason)
       setPulseData(null)
+      setPulseLoadError('Unable to load pulse telemetry.')
     }
 
     setLastUpdatedAt(new Date())
@@ -767,14 +783,6 @@ export default function DashboardPage() {
 
     return rows.sort((a, b) => severityWeight(b.severity) - severityWeight(a.severity))
   }, [devices, hasHealthData])
-
-  const attentionRows = useMemo(() => attentionRowsAll.slice(0, 6), [attentionRowsAll])
-
-  const filteredAttentionRows = useMemo(() => {
-    if (attentionFilter === 'all') return attentionRows
-    const label = attentionFilter.charAt(0).toUpperCase() + attentionFilter.slice(1)
-    return attentionRows.filter((row) => row.severity === label)
-  }, [attentionFilter, attentionRows])
 
   const runRows = useMemo<RunRow[]>(() => {
     const filteredRuns = runs.filter((run: any) => {
@@ -984,36 +992,7 @@ export default function DashboardPage() {
       .slice(0, 6)
   }, [attentionRowsAll, deviceNameById, devices, runs])
 
-  const selectedIncident = useMemo(
-    () => triageItems.find((item) => item.incident_id === selectedIncidentId) || triageItems[0] || null,
-    [selectedIncidentId, triageItems]
-  )
-
-  useEffect(() => {
-    if (!selectedIncident) {
-      setAssigneeInput('')
-      setWorkflowNote('')
-      return
-    }
-    setAssigneeInput(selectedIncident.workflow.assignee || '')
-    setWorkflowNote(selectedIncident.workflow.note || '')
-  }, [selectedIncident?.incident_id])
-
-  const applyWorkflowAction = useCallback(
-    async (
-      action: 'acknowledge' | 'snooze' | 'assign' | 'resolve' | 'reopen',
-      extra: { assignee?: string; note?: string; snoozed_until?: string } = {}
-    ) => {
-      if (!selectedIncident) return
-      await api.updateDashboardTriageIncident(selectedIncident.incident_id, {
-        action,
-        ...extra,
-      })
-      await loadData(true)
-      setSelectedIncidentId(selectedIncident.incident_id)
-    },
-    [loadData, selectedIncident]
-  )
+  const pulseViewModel = useMemo(() => buildOperationalPulseViewModel(pulseData), [pulseData])
 
   return (
     <Stack gap="lg">
@@ -1108,7 +1087,10 @@ export default function DashboardPage() {
             <Text className={classes.needsAttentionTitle}>Triage Cockpit</Text>
             <Group gap="xs">
               <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
-              <Button size="xs" onClick={() => setTriageDrawerOpened(true)}>Open cockpit</Button>
+              <Button component={Link} to="/incident-center" size="xs" variant="subtle">
+                Incidents
+              </Button>
+              <Button component={Link} to="/incident-center" size="xs">Open incident center</Button>
             </Group>
           </Group>
           <Text size="sm" c="gray.7" mb="xs">
@@ -1121,30 +1103,32 @@ export default function DashboardPage() {
             ) : (
               triageItems.slice(0, 3).map((item) => (
                 <Card key={item.incident_id} withBorder radius="md" p="sm">
-                  <Group justify="space-between" align="flex-start" wrap="nowrap">
-                    <Stack gap={4} style={{ minWidth: 0 }}>
-                      <Group gap="xs">
+                  <Stack gap={6}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Group gap="xs" align="flex-start" wrap="nowrap" style={{ minWidth: 0 }}>
                         <SeverityBadge severity={item.severity} />
                         <Text fw={700} style={{ overflowWrap: 'anywhere' }}>{item.title}</Text>
-                        <Badge variant="outline">Score {item.priority_score}</Badge>
                       </Group>
-                      <Text size="sm" c="gray.7">{item.detail}</Text>
+                      <PriorityScorePill score={item.priority_score} />
+                    </Group>
+                    <Text size="sm" c="gray.7">{item.detail}</Text>
+                    <Group justify="space-between" align="center" wrap="nowrap">
                       <Text size="xs" c="gray.6">
                         Status: {item.workflow.status}
                         {item.workflow.assignee ? ` • ${item.workflow.assignee}` : ''}
                       </Text>
-                    </Stack>
-                    <Button
-                      size="compact-xs"
-                      variant="light"
-                      onClick={() => {
-                        setSelectedIncidentId(item.incident_id)
-                        setTriageDrawerOpened(true)
-                      }}
-                    >
-                      Triage
-                    </Button>
-                  </Group>
+                      <Button
+                        component={Link}
+                        to="/incident-center"
+                        size="xs"
+                        radius="md"
+                        color="olive"
+                        className={classes.triageActionButton}
+                      >
+                        Triage
+                      </Button>
+                    </Group>
+                  </Stack>
                 </Card>
               ))
             )}
@@ -1155,11 +1139,18 @@ export default function DashboardPage() {
           <Card bg="gray.0" radius="md" shadow="sm" withBorder>
             <Group justify="space-between" mb="sm" wrap="nowrap">
               <Text fw={700} size="lg">Operational Pulse</Text>
-              <ViewAllButton to="/reports">View all ›</ViewAllButton>
+              <Group gap="xs">
+                <ViewAllButton to="/reports">View all ›</ViewAllButton>
+                <Button size="xs" onClick={() => setPulseModalOpened(true)}>
+                  Open pulse console
+                </Button>
+              </Group>
             </Group>
 
             <Group justify="space-between" mb="sm">
-              <Text size="sm" c="gray.7">Windowed posture bands with previous-window deltas.</Text>
+              <Text size="sm" c="gray.7">
+                Summary signal only. Use the pulse console for drilldown, hotspots, and action guidance.
+              </Text>
               <Select
                 size="xs"
                 w={120}
@@ -1172,27 +1163,38 @@ export default function DashboardPage() {
               />
             </Group>
 
-            {pulseData?.bands?.length ? (
+            {pulseLoadError ? <Text size="sm" c="red.6" mb="xs">{pulseLoadError}</Text> : null}
+
+            {pulseData ? (
               <Stack gap="xs">
-                {pulseData.bands.map((band) => (
-                  <Card key={band.key} withBorder radius="md" p="sm">
-                    <Group justify="space-between" wrap="nowrap">
-                      <Stack gap={2}>
-                        <Text size="xs" c="gray.6">{band.label}</Text>
-                        <Text fw={800} size="xl">{band.current.toFixed(1)}{band.unit}</Text>
-                        <Text
-                          size="xs"
-                          c={band.delta > 0 ? 'red.7' : band.delta < 0 ? 'olive.7' : 'gray.7'}
-                        >
-                          {band.delta >= 0 ? '+' : ''}{band.delta.toFixed(1)} vs prev
-                        </Text>
-                      </Stack>
-                      <Button component={Link} to={band.route} size="compact-xs" variant="subtle">
-                        Open
-                      </Button>
-                    </Group>
-                  </Card>
-                ))}
+                <Group justify="space-between" align="center" className={classes.pulseStrip}>
+                  <Stack gap={0}>
+                    <Text size="xs" c="gray.6">Overall posture</Text>
+                    <Text fw={800} size="xl">{pulseViewModel.healthLabel}</Text>
+                    <Text size="xs" c="gray.7">{pulseViewModel.healthDetail}</Text>
+                  </Stack>
+                  <Badge
+                    variant="light"
+                    color={
+                      pulseViewModel.healthState === 'critical'
+                        ? 'red'
+                        : pulseViewModel.healthState === 'elevated'
+                          ? 'orange'
+                          : 'olive'
+                    }
+                  >
+                    {pulseViewModel.healthGauge}% confidence
+                  </Badge>
+                </Group>
+                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
+                  {pulseViewModel.snapshot.map((item) => (
+                    <Card key={item.label} withBorder radius="md" p="sm" className={classes.pulseMiniCard}>
+                      <Text size="xs" c="gray.6">{item.label}</Text>
+                      <Text fw={700} size="lg">{item.value}</Text>
+                      <Text size="xs" c="gray.7">{item.caption}</Text>
+                    </Card>
+                  ))}
+                </SimpleGrid>
               </Stack>
             ) : (
               <Text size="sm" c="dimmed">Pulse data unavailable.</Text>
@@ -1269,167 +1271,28 @@ export default function DashboardPage() {
         </Stack>
       </SimpleGrid>
 
+      <OperationalPulseModal
+        opened={pulseModalOpened}
+        onClose={() => setPulseModalOpened(false)}
+        pulseWindow={pulseWindow}
+        onWindowChange={(window) => setPulseWindow(window)}
+        pulseData={pulseData}
+        loading={loading && !pulseData}
+        refreshing={refreshing}
+        error={pulseLoadError}
+        onRefresh={() => loadData(false)}
+        onOpenTriage={() => {
+          setPulseModalOpened(false)
+          navigate('/incident-center')
+        }}
+      />
+
       <RunDetailModal
         runId={selectedRunId}
         opened={!!selectedRunId}
         onClose={() => setSelectedRunId(null)}
         deviceNameById={deviceNameByIdObject}
       />
-
-      <Drawer
-        opened={triageDrawerOpened}
-        onClose={() => setTriageDrawerOpened(false)}
-        position="right"
-        size="calc(100vw - 180px)"
-        title="Triage Cockpit"
-      >
-        <SimpleGrid cols={{ base: 1, md: 3 }} spacing="md">
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Incident Stream</Text>
-            <ScrollArea h={560}>
-              <Stack gap="xs">
-                {triageItems.map((item) => (
-                  <Card
-                    key={item.incident_id}
-                    withBorder
-                    radius="md"
-                    p="xs"
-                    bg={item.incident_id === selectedIncident?.incident_id ? 'olive.0' : 'gray.0'}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => setSelectedIncidentId(item.incident_id)}
-                  >
-                    <Group justify="space-between" align="flex-start" wrap="nowrap">
-                      <Stack gap={2}>
-                        <Group gap="xs">
-                          <SeverityBadge severity={item.severity} />
-                          <Text fw={600}>{item.title}</Text>
-                        </Group>
-                        <Text size="xs" c="gray.7">{item.detail}</Text>
-                      </Stack>
-                      <Badge variant="outline">#{item.priority_score}</Badge>
-                    </Group>
-                  </Card>
-                ))}
-              </Stack>
-            </ScrollArea>
-          </Card>
-
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Incident Detail</Text>
-            {selectedIncident ? (
-              <Stack gap="xs">
-                <Group gap="xs">
-                  <SeverityBadge severity={selectedIncident.severity} />
-                  <Text fw={700}>{selectedIncident.title}</Text>
-                </Group>
-                <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
-                <Text size="xs" c="gray.6">
-                  Last event: {formatRelativeTime(selectedIncident.evidence.event_ts || null)}
-                </Text>
-                <Text size="xs" c="gray.6">
-                  Failed runs (24h): {selectedIncident.evidence.failed_runs_24h || 0}
-                </Text>
-                <Text size="xs" c="gray.6">
-                  Stale minutes: {selectedIncident.evidence.stale_minutes ?? '—'}
-                </Text>
-                <Group gap="xs" mt="xs">
-                  {selectedIncident.entity.device_id ? (
-                    <Button
-                      component={Link}
-                      to={`/devices/${selectedIncident.entity.device_id}`}
-                      size="compact-xs"
-                      variant="light"
-                    >
-                      Open device
-                    </Button>
-                  ) : null}
-                  {selectedIncident.entity.run_id ? (
-                    <Button
-                      component={Link}
-                      to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
-                      size="compact-xs"
-                      variant="light"
-                    >
-                      Open run
-                    </Button>
-                  ) : null}
-                </Group>
-              </Stack>
-            ) : (
-              <Text size="sm" c="dimmed">Select an incident.</Text>
-            )}
-          </Card>
-
-          <Card withBorder radius="md">
-            <Text fw={700} mb="xs">Workflow Console</Text>
-            {selectedIncident ? (
-              <Stack gap="xs">
-                <Text size="xs" c="gray.6">Current status: {selectedIncident.workflow.status}</Text>
-                <TextInput
-                  label="Assignee"
-                  placeholder="operator@company"
-                  value={assigneeInput}
-                  onChange={(event) => setAssigneeInput(event.currentTarget.value)}
-                />
-                <TextInput
-                  label="Note"
-                  placeholder="Add operator context"
-                  value={workflowNote}
-                  onChange={(event) => setWorkflowNote(event.currentTarget.value)}
-                />
-                <Select
-                  label="Snooze"
-                  value={snoozeHours}
-                  onChange={(value) => setSnoozeHours(value || '4')}
-                  data={[
-                    { value: '1', label: '1 hour' },
-                    { value: '4', label: '4 hours' },
-                    { value: '12', label: '12 hours' },
-                    { value: '24', label: '24 hours' },
-                  ]}
-                />
-                <SimpleGrid cols={2} spacing="xs" mt="xs">
-                  <Button size="xs" variant="default" onClick={() => applyWorkflowAction('acknowledge', { note: workflowNote })}>
-                    Acknowledge
-                  </Button>
-                  <Button size="xs" variant="default" onClick={() => applyWorkflowAction('reopen', { note: workflowNote })}>
-                    Reopen
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() => applyWorkflowAction('assign', { assignee: assigneeInput, note: workflowNote })}
-                  >
-                    Assign
-                  </Button>
-                  <Button
-                    size="xs"
-                    variant="default"
-                    onClick={() =>
-                      applyWorkflowAction('snooze', {
-                        snoozed_until: new Date(Date.now() + Number(snoozeHours) * 60 * 60 * 1000).toISOString(),
-                        note: workflowNote,
-                      })
-                    }
-                  >
-                    Snooze
-                  </Button>
-                  <Button
-                    size="xs"
-                    color="red"
-                    onClick={() => applyWorkflowAction('resolve', { note: workflowNote })}
-                    style={{ gridColumn: 'span 2' }}
-                  >
-                    Resolve Incident
-                  </Button>
-                </SimpleGrid>
-              </Stack>
-            ) : (
-              <Text size="sm" c="dimmed">No incident selected.</Text>
-            )}
-          </Card>
-        </SimpleGrid>
-      </Drawer>
     </Stack>
   )
 }

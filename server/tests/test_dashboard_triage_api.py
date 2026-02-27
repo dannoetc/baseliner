@@ -86,7 +86,9 @@ def test_dashboard_triage_list_and_workflow_patch(client, db, admin_headers):
     )
     assert resolved.status_code == 200, resolved.text
 
-    relisted = client.get("/api/v1/admin/dashboard/triage?window=24h&limit=50", headers=admin_headers)
+    relisted = client.get(
+        "/api/v1/admin/dashboard/triage?window=24h&limit=50", headers=admin_headers
+    )
     assert relisted.status_code == 200, relisted.text
     updated = next((i for i in relisted.json()["items"] if i["incident_id"] == incident_id), None)
     assert updated is not None

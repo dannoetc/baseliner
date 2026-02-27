@@ -62,6 +62,8 @@ from baseliner_server.schemas.policy_admin import (
     PolicyAssignmentPlanMatch,
     PolicyAssignmentsSummaryResponse,
     PolicyAssignmentSummaryItem,
+    PolicyBulkActionRequest,
+    PolicyBulkActionResponse,
     PolicyComplianceValidationResponse,
     PolicyDetailResponse,
     PolicyOperationsPlaybookSummary,
@@ -1376,6 +1378,105 @@ def list_policies(
     )
 
 
+@router.post(
+    "/admin/policies/bulk-action",
+    response_model=PolicyBulkActionResponse,
+)
+def bulk_policy_action(
+    request: Request,
+    payload: PolicyBulkActionRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> PolicyBulkActionResponse:
+    parsed_ids: list[uuid.UUID] = []
+    seen_ids: set[uuid.UUID] = set()
+    invalid_ids: list[str] = []
+    for raw_id in payload.policy_ids:
+        try:
+            policy_id = uuid.UUID(str(raw_id))
+        except Exception:
+            invalid_ids.append(str(raw_id))
+            continue
+        if policy_id in seen_ids:
+            continue
+        seen_ids.add(policy_id)
+        parsed_ids.append(policy_id)
+
+    if invalid_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "message": "One or more policy_ids are not valid UUIDs",
+                "invalid_ids": invalid_ids,
+            },
+        )
+    if not parsed_ids:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="policy_ids must not be empty"
+        )
+
+    policies = list(
+        db.scalars(
+            select(Policy).where(Policy.tenant_id == tenant.id, Policy.id.in_(parsed_ids))
+        ).all()
+    )
+    policies_by_id = {policy.id: policy for policy in policies}
+    matched_policy_ids = [policy.id for policy in policies]
+    not_found_ids = [str(policy_id) for policy_id in parsed_ids if policy_id not in policies_by_id]
+
+    affected_device_ids = _device_ids_for_policies(
+        db, tenant_id=tenant.id, policy_ids=matched_policy_ids
+    )
+    now = utcnow()
+    updated = 0
+    deleted = 0
+
+    if payload.action == "delete":
+        deleted = len(policies)
+        for policy in policies:
+            db.delete(policy)
+    else:
+        target_active = payload.action == "activate"
+        for policy in policies:
+            if bool(policy.is_active) != target_active:
+                policy.is_active = target_active
+                policy.updated_at = now
+                db.add(policy)
+                updated += 1
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="policy.bulk_action",
+        target_type="policy",
+        target_id=str(tenant.id),
+        data={
+            "operation": payload.action,
+            "requested": len(parsed_ids),
+            "matched": len(matched_policy_ids),
+            "updated": updated,
+            "deleted": deleted,
+            "not_found_ids": not_found_ids,
+            "policy_ids": [str(policy_id) for policy_id in parsed_ids],
+        },
+    )
+
+    db.commit()
+    _invalidate_device_policies(db, affected_device_ids)
+    return PolicyBulkActionResponse(
+        action=payload.action,
+        requested=len(parsed_ids),
+        matched=len(matched_policy_ids),
+        updated=updated,
+        deleted=deleted,
+        not_found_ids=not_found_ids,
+    )
+
+
 @router.get(
     "/admin/policies/{policy_id}",
     response_model=PolicyDetailResponse,
@@ -1406,6 +1507,43 @@ def get_policy(
         updated_at=policy.updated_at,
         document=policy.document or {},
     )
+
+
+@router.delete(
+    "/admin/policies/{policy_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_policy(
+    request: Request,
+    policy_id: uuid.UUID = Path(..., description="Policy UUID"),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> Response:
+    policy = db.scalar(select(Policy).where(Policy.id == policy_id, Policy.tenant_id == tenant.id))
+    if not policy:
+        raise HTTPException(status_code=404, detail="Policy not found")
+
+    affected_device_ids = _device_ids_for_policies(db, tenant_id=tenant.id, policy_ids=[policy.id])
+    policy_name = policy.name
+    db.delete(policy)
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="policy.delete",
+        target_type="policy",
+        target_id=str(policy_id),
+        data={
+            "name": policy_name,
+            "affected_devices": len(affected_device_ids),
+        },
+    )
+    db.commit()
+    _invalidate_device_policies(db, affected_device_ids)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(

@@ -281,6 +281,12 @@ class Tenant(Base):
     dashboard_triage_states: Mapped[list["DashboardTriageState"]] = relationship(
         back_populates="tenant"
     )
+    incident_records: Mapped[list["IncidentRecord"]] = relationship(back_populates="tenant")
+    incident_actions: Mapped[list["IncidentAction"]] = relationship(back_populates="tenant")
+    incident_action_queue_items: Mapped[list["IncidentActionQueue"]] = relationship(
+        back_populates="tenant"
+    )
+    remediation_bindings: Mapped[list["RemediationBinding"]] = relationship(back_populates="tenant")
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -1792,6 +1798,163 @@ class DashboardTriageState(Base):
     )
 
 
+class IncidentRecord(Base):
+    __tablename__ = "incident_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    incident_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    incident_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_class: Mapped[str] = mapped_column(String(64), nullable=False, default="unknown")
+    state: Mapped[str] = mapped_column(String(32), nullable=False, default="new")
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="Info")
+    priority_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    confidence_score: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    detail: Mapped[str | None] = mapped_column(Text, nullable=True)
+    entity_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    evidence_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    first_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="incident_records")
+    actions: Mapped[list["IncidentAction"]] = relationship(
+        back_populates="incident", cascade="all, delete-orphan"
+    )
+    queue_items: Mapped[list["IncidentActionQueue"]] = relationship(
+        back_populates="incident", cascade="all, delete-orphan"
+    )
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "incident_key", name="uq_incident_records_tenant_key"),
+        Index("ix_incident_records_tenant_state", "tenant_id", "state"),
+        Index("ix_incident_records_tenant_severity", "tenant_id", "severity"),
+        Index(
+            "ix_incident_records_tenant_priority_last_seen",
+            "tenant_id",
+            "priority_score",
+            "last_seen_at",
+        ),
+        Index(
+            "ix_incident_records_tenant_class_last_seen",
+            "tenant_id",
+            "incident_class",
+            "last_seen_at",
+        ),
+    )
+
+
+class IncidentAction(Base):
+    __tablename__ = "incident_actions"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    incident_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("incident_records.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    action_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="admin")
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    payload_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    result_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    playbook_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(), ForeignKey("remediation_playbook_runs.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="incident_actions")
+    incident: Mapped["IncidentRecord"] = relationship(back_populates="actions")
+
+    __table_args__ = (
+        Index(
+            "ix_incident_actions_tenant_incident_created", "tenant_id", "incident_id", "created_at"
+        ),
+        Index(
+            "ix_incident_actions_tenant_action_created", "tenant_id", "action_type", "created_at"
+        ),
+    )
+
+
+class IncidentActionQueue(Base):
+    __tablename__ = "incident_action_queue"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    incident_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("incident_records.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    playbook_run_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("remediation_playbook_runs.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+    queue_type: Mapped[str] = mapped_column(String(32), nullable=False, default="human_action")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    risk_level: Mapped[str] = mapped_column(String(32), nullable=False, default="medium")
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assignee: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    requested_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decided_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="incident_action_queue_items")
+    incident: Mapped["IncidentRecord | None"] = relationship(back_populates="queue_items")
+
+    __table_args__ = (
+        Index("ix_incident_action_queue_tenant_status", "tenant_id", "status"),
+        Index("ix_incident_action_queue_tenant_type_status", "tenant_id", "queue_type", "status"),
+        Index(
+            "ix_incident_action_queue_tenant_updated",
+            "tenant_id",
+            "updated_at",
+        ),
+    )
+
+
 class AutomationWindow(Base):
     __tablename__ = "automation_windows"
 
@@ -1902,6 +2065,55 @@ class RemediationPlaybook(Base):
             name="uq_remediation_playbooks_tenant_resource",
         ),
         Index("ix_remediation_playbooks_tenant_enabled", "tenant_id", "enabled"),
+    )
+
+
+class RemediationBinding(Base):
+    __tablename__ = "remediation_bindings"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    trigger_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    trigger_value: Mapped[str] = mapped_column(String(255), nullable=False)
+    remediation_playbook_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("remediation_playbooks.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    conditions_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="remediation_bindings")
+    playbook: Mapped["RemediationPlaybook"] = relationship()
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "trigger_type",
+            "trigger_value",
+            "remediation_playbook_id",
+            name="uq_remediation_bindings_tenant_trigger_playbook",
+        ),
+        Index(
+            "ix_remediation_bindings_tenant_trigger",
+            "tenant_id",
+            "trigger_type",
+            "trigger_value",
+        ),
+        Index("ix_remediation_bindings_tenant_enabled", "tenant_id", "enabled"),
     )
 
 

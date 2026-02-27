@@ -1,0 +1,288 @@
+.modalContent {
+  --pulse-bg:
+    radial-gradient(120% 180% at 0% 0%, rgba(116, 129, 92, 0.2) 0%, rgba(116, 129, 92, 0) 54%),
+    radial-gradient(120% 140% at 100% 0%, rgba(148, 163, 184, 0.2) 0%, rgba(148, 163, 184, 0) 52%),
+    linear-gradient(155deg, #f8f7f7 0%, #f1eff0 40%, #ebe7e8 100%);
+  --pulse-border: rgba(164, 163, 160, 0.45);
+  --pulse-text: var(--mantine-color-gray-9);
+  --pulse-header-bg: linear-gradient(180deg, rgba(244, 245, 241, 0.95) 0%, rgba(241, 239, 240, 0.9) 100%);
+  --pulse-header-border: rgba(164, 163, 160, 0.35);
+  --pulse-eyebrow: var(--mantine-color-gray-7);
+  --pulse-title: var(--mantine-color-gray-9);
+  --pulse-stable-fg: var(--mantine-color-olive-8);
+  --pulse-stable-border: rgba(140, 145, 119, 0.45);
+  --pulse-stable-bg: rgba(212, 216, 183, 0.42);
+  --pulse-elevated-fg: var(--mantine-color-orange-8);
+  --pulse-elevated-border: rgba(201, 111, 44, 0.55);
+  --pulse-elevated-bg: rgba(255, 210, 166, 0.45);
+  --pulse-critical-fg: var(--mantine-color-red-8);
+  --pulse-critical-border: rgba(198, 63, 52, 0.56);
+  --pulse-critical-bg: rgba(246, 176, 170, 0.44);
+  --pulse-error-border: rgba(198, 63, 52, 0.4);
+  --pulse-error-bg: rgba(255, 240, 239, 0.85);
+  --pulse-error-text: var(--mantine-color-red-8);
+  --pulse-state-border: rgba(148, 163, 184, 0.36);
+  --pulse-state-bg: rgba(255, 255, 255, 0.74);
+  --pulse-health-border: rgba(116, 129, 92, 0.36);
+  --pulse-health-bg: linear-gradient(120deg, rgba(244, 245, 241, 0.92) 0%, rgba(231, 233, 220, 0.9) 100%);
+  --pulse-metric-border: rgba(164, 163, 160, 0.32);
+  --pulse-metric-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 247, 247, 0.95) 100%);
+  --pulse-metric-label: var(--mantine-color-gray-6);
+  --pulse-section-border: rgba(164, 163, 160, 0.3);
+  --pulse-section-bg: rgba(255, 255, 255, 0.86);
+  --pulse-driver-border: rgba(164, 163, 160, 0.24);
+  --pulse-driver-bg: rgba(248, 247, 247, 0.9);
+  --pulse-hotspot-border: rgba(164, 163, 160, 0.25);
+  --pulse-hotspot-bg: rgba(248, 247, 247, 0.92);
+  --pulse-action-border: rgba(116, 129, 92, 0.34);
+  --pulse-action-bg: linear-gradient(155deg, rgba(244, 245, 241, 0.95) 0%, rgba(231, 233, 220, 0.92) 100%);
+  --pulse-raw-border: rgba(164, 163, 160, 0.3);
+  --pulse-raw-bg: rgba(255, 255, 255, 0.8);
+  --pulse-raw-control: var(--mantine-color-gray-8);
+  --pulse-raw-dump-border: rgba(164, 163, 160, 0.32);
+  --pulse-raw-dump-bg: rgba(241, 239, 240, 0.86);
+  --pulse-raw-dump-text: var(--mantine-color-gray-8);
+  --pulse-footer-border: rgba(164, 163, 160, 0.34);
+  --pulse-footer-bg: rgba(248, 247, 247, 0.95);
+
+  background: var(--pulse-bg);
+  border: 1px solid var(--pulse-border);
+  color: var(--pulse-text);
+  overflow: hidden;
+}
+
+.modalBody {
+  padding: 0;
+}
+
+.shell {
+  min-height: min(780px, 88vh);
+}
+
+.header {
+  padding: 1rem 1.2rem 0.95rem;
+  border-bottom: 1px solid var(--pulse-header-border);
+  background: var(--pulse-header-bg);
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 0.68rem;
+  color: var(--pulse-eyebrow);
+}
+
+.title {
+  font-weight: 800;
+  font-size: 1.52rem;
+  line-height: 1.2;
+  color: var(--pulse-title);
+}
+
+.healthStable,
+.healthElevated,
+.healthCritical {
+  border-width: 1px;
+  border-style: solid;
+  text-transform: uppercase;
+  letter-spacing: 0.045em;
+}
+
+.healthStable {
+  color: var(--pulse-stable-fg);
+  border-color: var(--pulse-stable-border);
+  background: var(--pulse-stable-bg);
+}
+
+.healthElevated {
+  color: var(--pulse-elevated-fg);
+  border-color: var(--pulse-elevated-border);
+  background: var(--pulse-elevated-bg);
+}
+
+.healthCritical {
+  color: var(--pulse-critical-fg);
+  border-color: var(--pulse-critical-border);
+  background: var(--pulse-critical-bg);
+}
+
+.body {
+  flex: 1;
+  overflow: auto;
+  padding: 1rem 1.2rem 1.25rem;
+}
+
+.errorBanner {
+  border: 1px solid var(--pulse-error-border);
+  border-radius: 0.7rem;
+  background: var(--pulse-error-bg);
+  color: var(--pulse-error-text);
+  padding: 0.55rem 0.65rem;
+  margin-bottom: 0.95rem;
+}
+
+.statePanel {
+  border: 1px dashed var(--pulse-state-border);
+  border-radius: 0.9rem;
+  background: var(--pulse-state-bg);
+  padding: 1.35rem;
+}
+
+.healthPanel {
+  border: 1px solid var(--pulse-health-border);
+  border-radius: 0.95rem;
+  padding: 0.85rem 0.95rem;
+  background: var(--pulse-health-bg);
+}
+
+.metricCard {
+  border: 1px solid var(--pulse-metric-border);
+  border-radius: 0.9rem;
+  background: var(--pulse-metric-bg);
+  padding: 0.75rem 0.8rem;
+}
+
+.metricLabel {
+  color: var(--pulse-metric-label);
+  letter-spacing: 0.03em;
+}
+
+.metricValue {
+  font-size: 1.32rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.sectionCard {
+  border: 1px solid var(--pulse-section-border);
+  border-radius: 0.95rem;
+  background: var(--pulse-section-bg);
+  padding: 0.88rem;
+}
+
+.driverRow {
+  border: 1px solid var(--pulse-driver-border);
+  border-radius: 0.72rem;
+  background: var(--pulse-driver-bg);
+  padding: 0.58rem 0.62rem;
+}
+
+.hotspotRow {
+  border: 1px solid var(--pulse-hotspot-border);
+  border-radius: 0.72rem;
+  background: var(--pulse-hotspot-bg);
+  padding: 0.58rem 0.62rem;
+}
+
+.actionCard {
+  border: 1px solid var(--pulse-action-border);
+  border-radius: 0.82rem;
+  background: var(--pulse-action-bg);
+  padding: 0.75rem 0.8rem;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.8rem;
+  align-items: flex-end;
+}
+
+.rawPanel {
+  border: 1px solid var(--pulse-raw-border);
+  border-radius: 0.86rem;
+  background: var(--pulse-raw-bg);
+}
+
+.rawPanel :global(.mantine-Accordion-control) {
+  color: var(--pulse-raw-control);
+}
+
+.rawDump {
+  margin: 0;
+  border-radius: 0.7rem;
+  border: 1px solid var(--pulse-raw-dump-border);
+  background: var(--pulse-raw-dump-bg);
+  color: var(--pulse-raw-dump-text);
+  font-size: 0.74rem;
+  line-height: 1.45;
+  padding: 0.66rem 0.7rem;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.footer {
+  border-top: 1px solid var(--pulse-footer-border);
+  padding: 0.88rem 1.2rem;
+  background: var(--pulse-footer-bg);
+}
+
+@media (max-width: 64em) {
+  .actionCard {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 48em) {
+  .header,
+  .body,
+  .footer {
+    padding-left: 0.78rem;
+    padding-right: 0.78rem;
+  }
+
+  .title {
+    font-size: 1.28rem;
+  }
+
+  .footer {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+}
+
+:global([data-mantine-color-scheme='dark']) .modalContent {
+  --pulse-bg:
+    radial-gradient(120% 180% at 0% 0%, rgba(22, 163, 145, 0.24) 0%, rgba(22, 163, 145, 0) 55%),
+    radial-gradient(120% 140% at 100% 0%, rgba(56, 189, 248, 0.2) 0%, rgba(56, 189, 248, 0) 50%),
+    linear-gradient(155deg, #0b2029 0%, #0e2430 38%, #102733 100%);
+  --pulse-border: rgba(148, 163, 184, 0.28);
+  --pulse-text: #edf6fb;
+  --pulse-header-bg: linear-gradient(180deg, rgba(15, 46, 61, 0.95) 0%, rgba(13, 43, 57, 0.88) 100%);
+  --pulse-header-border: rgba(148, 163, 184, 0.2);
+  --pulse-eyebrow: rgba(226, 242, 247, 0.74);
+  --pulse-title: #f4fbff;
+  --pulse-stable-fg: #b4f8e2;
+  --pulse-stable-border: rgba(20, 184, 166, 0.65);
+  --pulse-stable-bg: rgba(17, 94, 89, 0.35);
+  --pulse-elevated-fg: #fce7b2;
+  --pulse-elevated-border: rgba(245, 158, 11, 0.6);
+  --pulse-elevated-bg: rgba(146, 64, 14, 0.35);
+  --pulse-critical-fg: #ffd7cf;
+  --pulse-critical-border: rgba(248, 113, 113, 0.75);
+  --pulse-critical-bg: rgba(127, 29, 29, 0.42);
+  --pulse-error-border: rgba(248, 113, 113, 0.5);
+  --pulse-error-bg: rgba(127, 29, 29, 0.35);
+  --pulse-error-text: #ffd8d8;
+  --pulse-state-border: rgba(148, 163, 184, 0.42);
+  --pulse-state-bg: rgba(15, 35, 46, 0.65);
+  --pulse-health-border: rgba(125, 211, 252, 0.25);
+  --pulse-health-bg: linear-gradient(120deg, rgba(17, 66, 82, 0.72) 0%, rgba(9, 40, 58, 0.68) 100%);
+  --pulse-metric-border: rgba(125, 211, 252, 0.2);
+  --pulse-metric-bg: linear-gradient(180deg, rgba(7, 30, 41, 0.82) 0%, rgba(6, 26, 36, 0.92) 100%);
+  --pulse-metric-label: rgba(206, 228, 236, 0.78);
+  --pulse-section-border: rgba(125, 211, 252, 0.2);
+  --pulse-section-bg: rgba(8, 31, 41, 0.88);
+  --pulse-driver-border: rgba(125, 211, 252, 0.14);
+  --pulse-driver-bg: rgba(10, 36, 48, 0.88);
+  --pulse-hotspot-border: rgba(125, 211, 252, 0.13);
+  --pulse-hotspot-bg: rgba(10, 34, 46, 0.82);
+  --pulse-action-border: rgba(45, 212, 191, 0.32);
+  --pulse-action-bg: linear-gradient(155deg, rgba(6, 64, 78, 0.66) 0%, rgba(8, 39, 50, 0.86) 100%);
+  --pulse-raw-border: rgba(148, 163, 184, 0.2);
+  --pulse-raw-bg: rgba(10, 28, 38, 0.8);
+  --pulse-raw-control: #d6ecf5;
+  --pulse-raw-dump-border: rgba(148, 163, 184, 0.23);
+  --pulse-raw-dump-bg: rgba(5, 20, 27, 0.92);
+  --pulse-raw-dump-text: #bce5f5;
+  --pulse-footer-border: rgba(148, 163, 184, 0.24);
+  --pulse-footer-bg: rgba(6, 23, 31, 0.92);
+}

@@ -155,3 +155,20 @@ class PolicyAssignmentsSummaryResponse(BaseModel):
     device_assignments: int
     group_assignments: int
     baseline_pack_assignments: int
+
+
+PolicyBulkAction = Literal["activate", "deactivate", "delete"]
+
+
+class PolicyBulkActionRequest(BaseModel):
+    action: PolicyBulkAction
+    policy_ids: list[str] = Field(default_factory=list, min_length=1, max_length=500)
+
+
+class PolicyBulkActionResponse(BaseModel):
+    action: PolicyBulkAction
+    requested: int
+    matched: int
+    updated: int = 0
+    deleted: int = 0
+    not_found_ids: list[str] = Field(default_factory=list)

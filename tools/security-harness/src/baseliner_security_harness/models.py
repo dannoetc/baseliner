@@ -51,4 +51,3 @@ def compute_fingerprint(
 
 def severity_sort_key(finding: Finding) -> tuple[int, str]:
     return (SEVERITY_ORDER.get(finding.severity, 9), finding.fingerprint)
-

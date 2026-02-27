@@ -62,8 +62,12 @@ from .models import (
     DatabaseOverview,
     EnableInstanceKeycloakResult,
     EnvironmentSyncResult,
+    FeedReleaseRolloutSummary,
+    FeedReleaseStage,
+    FeedReleaseStatus,
     FeedRevision,
     FeedRevisionDetail,
+    FeedRevisionVerifyResult,
     InstanceDatabaseStats,
     InstanceDetail,
     InstanceEvent,
@@ -145,6 +149,13 @@ def _prom_sample(metric: str, value: float | int, labels: dict[str, str] | None 
         return f"{metric} {value}"
     label_text = ",".join(f'{key}="{_prom_escape(text)}"' for key, text in sorted(labels.items()))
     return f"{metric}{{{label_text}}} {value}"
+
+
+def _canonical_json_sha(payload: dict[str, object]) -> str:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode(
+        "utf-8"
+    )
+    return sha256(raw).hexdigest()
 
 
 def _hash_onboarding_token(token: str) -> str:
@@ -1506,9 +1517,7 @@ class ControlPlaneState:
         pinned_latest = self._extract_text(row.latest_version)
         if pinned_latest is None or pinned_latest.lower() == "latest":
             return
-        if any(
-            str(entry.get("version", "")).strip() == pinned_latest for entry in versions_json
-        ):
+        if any(str(entry.get("version", "")).strip() == pinned_latest for entry in versions_json):
             return
         legacy_index = next(
             (
@@ -3947,8 +3956,10 @@ class ControlPlaneState:
         signal_key: str, signal_value: dict[str, object] | str | int | float | bool | None
     ) -> str:
         if isinstance(signal_value, dict):
-            reason = signal_value.get("reason") or signal_value.get("error") or signal_value.get(
-                "message"
+            reason = (
+                signal_value.get("reason")
+                or signal_value.get("error")
+                or signal_value.get("message")
             )
             if isinstance(reason, str) and reason.strip():
                 return reason.strip()
@@ -4047,11 +4058,8 @@ class ControlPlaneState:
                         allow_upgrade=allow_upgrade,
                         definition_json=definition_json,
                     )
-                compat = (
-                    resolved_definition_json.get("compat", {})
-                    if isinstance(resolved_definition_json.get("compat"), dict)
-                    else {}
-                )
+                compat_raw = resolved_definition_json.get("compat")
+                compat: dict[str, object] = dict(compat_raw) if isinstance(compat_raw, dict) else {}
                 entry = {
                     "id": f"{item_id}:{version}",
                     "version": version,
@@ -4066,9 +4074,7 @@ class ControlPlaneState:
                     "wingetSource": self._extract_text(compat.get("winget_source")),
                     "wingetVersion": self._extract_text(compat.get("winget_version")),
                     "preInstallScriptId": self._extract_text(compat.get("pre_install_script_id")),
-                    "postInstallScriptId": self._extract_text(
-                        compat.get("post_install_script_id")
-                    ),
+                    "postInstallScriptId": self._extract_text(compat.get("post_install_script_id")),
                     "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
                     "detectScript": self._extract_text(compat.get("detect_script")),
                     "installScript": self._extract_text(compat.get("ps_script")),
@@ -4220,11 +4226,8 @@ class ControlPlaneState:
                         allow_upgrade=allow_upgrade,
                         definition_json=definition_json,
                     )
-                compat = (
-                    resolved_definition_json.get("compat", {})
-                    if isinstance(resolved_definition_json.get("compat"), dict)
-                    else {}
-                )
+                compat_raw = resolved_definition_json.get("compat")
+                compat: dict[str, object] = dict(compat_raw) if isinstance(compat_raw, dict) else {}
                 next_entry = {
                     "id": f"{item_id}:{version}",
                     "version": version,
@@ -4454,11 +4457,7 @@ class ControlPlaneState:
             )
             if version_entry is None:
                 pinned_latest = str(item.latest_version or "").strip()
-                if (
-                    pinned_latest
-                    and pinned_latest == version
-                    and pinned_latest.lower() != "latest"
-                ):
+                if pinned_latest and pinned_latest == version and pinned_latest.lower() != "latest":
                     legacy_entry = next(
                         (
                             entry
@@ -5019,6 +5018,294 @@ class ControlPlaneState:
                     )
                 )
                 return preflight
+
+    def _feed_base_url(self) -> str:
+        return (
+            os.getenv("CONTROL_FEED_BASE_URL", "https://feed.baseliner.online/feed/v1")
+            .strip()
+            .rstrip("/")
+        )
+
+    def _verify_published_revision(
+        self, *, channel: str, revision: str, published: bool
+    ) -> FeedRevisionVerifyResult:
+        if not published:
+            return FeedRevisionVerifyResult(
+                revision=revision,
+                channel=channel,  # type: ignore[arg-type]
+                verified=False,
+                reason="revision is not published",
+            )
+        base_url = self._feed_base_url()
+        headers = {"Accept": "application/json"}
+        meta_url = f"{base_url}/{channel}/latest.meta"
+        bundle_url = f"{base_url}/{channel}/latest.json"
+        try:
+            meta_request = Request(meta_url, headers=headers, method="GET")
+            with urlopen(meta_request, timeout=10) as response:
+                meta_payload = json.loads(response.read().decode("utf-8"))
+            bundle_request = Request(bundle_url, headers=headers, method="GET")
+            with urlopen(bundle_request, timeout=15) as response:
+                bundle_payload = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError, json.JSONDecodeError) as exc:
+            return FeedRevisionVerifyResult(
+                revision=revision,
+                channel=channel,  # type: ignore[arg-type]
+                verified=False,
+                reason=f"publisher check failed: {exc}",
+            )
+
+        latest_revision = str(meta_payload.get("feed_revision") or "").strip() or None
+        latest_published_at = str(meta_payload.get("published_at") or "").strip() or None
+        meta_channel = str(meta_payload.get("channel") or "").strip() or channel
+        if meta_channel != channel:
+            return FeedRevisionVerifyResult(
+                revision=revision,
+                channel=channel,  # type: ignore[arg-type]
+                verified=False,
+                latestRevision=latest_revision,
+                latestPublishedAt=latest_published_at,
+                reason=f"publisher channel mismatch ({meta_channel})",
+            )
+        bundle_revision = str(bundle_payload.get("feed_revision") or "").strip()
+        if latest_revision != revision or bundle_revision != revision:
+            return FeedRevisionVerifyResult(
+                revision=revision,
+                channel=channel,  # type: ignore[arg-type]
+                verified=False,
+                latestRevision=latest_revision,
+                latestPublishedAt=latest_published_at,
+                reason=(
+                    f"latest pointer mismatch (meta={latest_revision or 'none'}, "
+                    f"bundle={bundle_revision or 'none'})"
+                ),
+            )
+
+        digest = _canonical_json_sha(bundle_payload)
+        sha_from_meta = str(meta_payload.get("sha256") or "").strip() or None
+        if sha_from_meta and sha_from_meta != digest:
+            return FeedRevisionVerifyResult(
+                revision=revision,
+                channel=channel,  # type: ignore[arg-type]
+                verified=False,
+                latestRevision=latest_revision,
+                latestPublishedAt=latest_published_at,
+                sha256=digest,
+                reason="latest.meta checksum mismatch",
+            )
+        return FeedRevisionVerifyResult(
+            revision=revision,
+            channel=channel,  # type: ignore[arg-type]
+            verified=True,
+            latestRevision=latest_revision,
+            latestPublishedAt=latest_published_at,
+            sha256=digest,
+            reason=None,
+        )
+
+    def verify_revision_publisher(self, revision: str) -> FeedRevisionVerifyResult:
+        with self.db.session() as session:
+            row = session.get(CPFeedRevision, revision)
+            if row is None:
+                raise LookupError("revision not found")
+            return self._verify_published_revision(
+                channel=str(row.channel).strip().lower(),
+                revision=row.revision,
+                published=str(row.status).strip().lower() == "published",
+            )
+
+    def _release_rollout_summary(
+        self, session, *, revision: str, environment: Literal["dev", "prod"], include_frozen: bool
+    ) -> FeedReleaseRolloutSummary:
+        rows = session.scalars(select(CPInstance)).all()
+        target_rows: list[CPInstance] = []
+        for row in rows:
+            if self._normalize_environment(row.environment) != environment:
+                continue
+            if row.frozen and not include_frozen:
+                continue
+            target_rows.append(row)
+
+        failure_counts: dict[str, int] = {}
+        on_revision = 0
+        failed = 0
+        pending = 0
+        frozen = 0
+        for row in target_rows:
+            if row.frozen:
+                frozen += 1
+            if str(row.last_revision).strip() == revision:
+                on_revision += 1
+            sync_status = _normalize_sync_status(str(row.sync_status))
+            if sync_status == "failed":
+                failed += 1
+                reason = str((row.feed_status_json or {}).get("lastError") or "").strip()
+                bucket = reason.split(";", 1)[0].strip() if reason else "unknown"
+                failure_counts[bucket] = failure_counts.get(bucket, 0) + 1
+            elif sync_status == "pending":
+                pending += 1
+        total = len(target_rows)
+        out_of_date = max(0, total - on_revision)
+        failure_buckets = [
+            {"reason": reason, "count": count}
+            for reason, count in sorted(
+                failure_counts.items(), key=lambda item: item[1], reverse=True
+            )
+        ][:5]
+        return FeedReleaseRolloutSummary(
+            environment=environment,
+            total=total,
+            onRevision=on_revision,
+            outOfDate=out_of_date,
+            failed=failed,
+            pending=pending,
+            frozen=frozen,
+            sampledAt=_now(),
+            failureBuckets=failure_buckets,
+        )
+
+    def feed_release_status(
+        self,
+        revision: str,
+        *,
+        environment: Literal["dev", "prod"] = "prod",
+        include_frozen: bool = False,
+    ) -> FeedReleaseStatus:
+        with self.db.session() as session:
+            row = session.get(CPFeedRevision, revision)
+            if row is None:
+                raise LookupError("revision not found")
+            issues, blocked_unvalidated_count = self._publish_guardrail_issues(session, row)
+            preflight_blocked = any(item.severity == "error" for item in issues)
+            verify = self._verify_published_revision(
+                channel=str(row.channel).strip().lower(),
+                revision=row.revision,
+                published=str(row.status).strip().lower() == "published",
+            )
+            rollout = self._release_rollout_summary(
+                session,
+                revision=row.revision,
+                environment=environment,
+                include_frozen=include_frozen,
+            )
+
+        stages: list[FeedReleaseStage] = [
+            FeedReleaseStage(
+                key="preflight",
+                label="Preflight",
+                status="failed" if preflight_blocked else "passed",
+                message=(
+                    f"Blocked by {len(issues)} guardrail issue(s)."
+                    if preflight_blocked
+                    else "Guardrails passed."
+                ),
+            ),
+            FeedReleaseStage(
+                key="publish",
+                label="Publish",
+                status=(
+                    "passed"
+                    if str(row.status).strip().lower() == "published"
+                    else ("failed" if preflight_blocked else "pending")
+                ),
+                message=(
+                    f"Revision status is {row.status}."
+                    if str(row.status).strip().lower() == "published"
+                    else "Revision has not been published."
+                ),
+            ),
+            FeedReleaseStage(
+                key="pointer_verify",
+                label="Pointer Verify",
+                status="passed" if verify.verified else "failed",
+                message=verify.reason,
+            ),
+            FeedReleaseStage(
+                key="rollout",
+                label="Rollout Snapshot",
+                status="warning" if rollout.failed > 0 or rollout.outOfDate > 0 else "passed",
+                message=(
+                    f"{rollout.onRevision}/{rollout.total} instances on target revision; "
+                    f"{rollout.failed} failed sync."
+                ),
+            ),
+        ]
+        status: Literal["not_released", "failed", "released"]
+        message: str | None = None
+        if str(row.status).strip().lower() != "published":
+            status = "not_released"
+            message = "Revision is not published."
+        elif verify.verified:
+            status = "released"
+            message = "Published and pointer verified."
+        else:
+            status = "failed"
+            message = verify.reason or "Pointer verification failed."
+        if blocked_unvalidated_count > 0:
+            message = (
+                f"{message or ''} Unvalidated blockers: {blocked_unvalidated_count}."
+            ).strip()
+        return FeedReleaseStatus(
+            revision=row.revision,
+            channel=row.channel,  # type: ignore[arg-type]
+            status=status,
+            message=message,
+            stages=stages,
+            verify=verify,
+            rollout=rollout,
+        )
+
+    def release_revision(
+        self,
+        revision: str,
+        *,
+        actor: str = "publisher@local",
+        force: bool = False,
+        reason: str | None = None,
+        environment: Literal["dev", "prod"] = "prod",
+        include_frozen: bool = False,
+    ) -> FeedReleaseStatus:
+        with self.db.session() as session:
+            row = session.get(CPFeedRevision, revision)
+            if row is None:
+                raise LookupError("revision not found")
+            already_published = str(row.status).strip().lower() == "published"
+        if not already_published:
+            try:
+                self.publish_revision(revision, actor=actor, force=force, reason=reason)
+            except ValueError as exc:
+                status = self.feed_release_status(
+                    revision, environment=environment, include_frozen=include_frozen
+                )
+                status.status = "failed"
+                status.message = str(exc)
+                for stage in status.stages:
+                    if stage.key == "publish":
+                        stage.status = "failed"
+                        stage.message = str(exc)
+                return status
+        status = self.feed_release_status(
+            revision, environment=environment, include_frozen=include_frozen
+        )
+        if status.status == "released":
+            with self.lock:
+                with self.db.session() as session:
+                    session.add(
+                        CPAuditEvent(
+                            id=str(uuid4()),
+                            actor=actor,
+                            action="feed.release.completed",
+                            instance_id=None,
+                            instance_name=None,
+                            timestamp=_now(),
+                            metadata_json={
+                                "channel": status.channel,
+                                "revision": status.revision,
+                                "environment": environment,
+                            },
+                        )
+                    )
+        return status
 
     def audit(
         self,

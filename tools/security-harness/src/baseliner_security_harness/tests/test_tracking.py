@@ -80,4 +80,3 @@ def test_verify_close_requires_resolved_status_and_evidence(tmp_path: Path) -> N
     )
     ok, _ = verify_close(tracker, "SEC-20260227-001")
     assert ok is True
-

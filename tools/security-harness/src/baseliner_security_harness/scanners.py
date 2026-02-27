@@ -54,7 +54,9 @@ def _run_command(command: list[str], cwd: Path | None = None) -> CommandResult:
         capture_output=True,
         check=False,
     )
-    return CommandResult(exit_code=int(proc.returncode), stdout=proc.stdout or "", stderr=proc.stderr or "")
+    return CommandResult(
+        exit_code=int(proc.returncode), stdout=proc.stdout or "", stderr=proc.stderr or ""
+    )
 
 
 def _component_from_file(path: Path, repo_root: Path) -> str:
@@ -123,7 +125,16 @@ def scan_secrets(repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
 
     gitleaks = shutil.which("gitleaks")
     if gitleaks:
-        cmd = [gitleaks, "detect", "--no-banner", "--redact", "--source", str(repo_root), "--report-format", "json"]
+        cmd = [
+            gitleaks,
+            "detect",
+            "--no-banner",
+            "--redact",
+            "--source",
+            str(repo_root),
+            "--report-format",
+            "json",
+        ]
         res = _run_command(cmd, cwd=repo_root)
         if res.stdout.strip():
             try:
@@ -152,7 +163,9 @@ def scan_secrets(repo_root: Path) -> tuple[list[Finding], dict[str, Any]]:
                 module_meta["method"] = "gitleaks"
                 return findings, module_meta
             except json.JSONDecodeError:
-                module_meta["errors"].append("gitleaks output was not valid json; falling back to regex")
+                module_meta["errors"].append(
+                    "gitleaks output was not valid json; falling back to regex"
+                )
 
     pattern_assignment = re.compile(
         r"(?i)\b(api[_-]?key|secret|token|password|admin[_-]?key|client[_-]?secret)\b"
@@ -255,7 +268,10 @@ def scan_python_dependencies(repo_root: Path) -> tuple[list[Finding], dict[str, 
             dep_version = str(dep.get("version") or "")
             for vuln in dep.get("vulns") or []:
                 vuln_id = str(vuln.get("id") or "PY-UNKNOWN")
-                desc = str(vuln.get("description") or "").strip() or f"{dep_name} has known vulnerability"
+                desc = (
+                    str(vuln.get("description") or "").strip()
+                    or f"{dep_name} has known vulnerability"
+                )
                 findings.append(
                     _as_finding(
                         tool="pip-audit",
@@ -306,7 +322,9 @@ def scan_node_dependencies(repo_root: Path) -> tuple[list[Finding], dict[str, An
         if isinstance(vulnerabilities, dict):
             for pkg, detail in vulnerabilities.items():
                 sev = str(detail.get("severity") or "moderate").lower()
-                severity = {"critical": "S1", "high": "S2", "moderate": "S3", "low": "S4"}.get(sev, "S3")
+                severity = {"critical": "S1", "high": "S2", "moderate": "S3", "low": "S4"}.get(
+                    sev, "S3"
+                )
                 via = detail.get("via") or []
                 if via and isinstance(via[0], dict):
                     msg = str(via[0].get("title") or via[0].get("url") or "npm audit vulnerability")
@@ -335,7 +353,9 @@ def scan_node_dependencies(repo_root: Path) -> tuple[list[Finding], dict[str, An
         if isinstance(advisories, dict):
             for advisory_id, advisory in advisories.items():
                 sev = str(advisory.get("severity") or "moderate").lower()
-                severity = {"critical": "S1", "high": "S2", "moderate": "S3", "low": "S4"}.get(sev, "S3")
+                severity = {"critical": "S1", "high": "S2", "moderate": "S3", "low": "S4"}.get(
+                    sev, "S3"
+                )
                 module_name = str(advisory.get("module_name") or "unknown")
                 title = str(advisory.get("title") or "npm advisory")
                 findings.append(

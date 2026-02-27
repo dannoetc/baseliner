@@ -711,6 +711,70 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260227-007
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-02-27 21:58 UTC`
+- Last updated: `2026-02-27 22:18 UTC`
+- Reported by: `operator report + live repro`
+- Owner: `codex`
+- Area: `control-plane feed publish + feed delivery workflow`
+- Environment: `prod` (`baseliner.online`, `feed.baseliner.online`, instance `dbcheck1771548489`)
+
+#### Symptoms
+- Publishing feed revision `draft-20260227-210930` appeared successful in control-plane, but tenant feed stayed on older revision `2026-02-20T22:24:18Z`.
+- Dashboard publish flow crashed while loading preflight (`Cannot read properties of undefined (reading 'length')`).
+
+#### Reproduction
+1. Publish revision from control-plane feed UI.
+2. Check `feed.baseliner.online/feed/v1/stable/latest.meta` and tenant `/api/v1/admin/feed/status`.
+3. Observe tenant remains on old revision despite publish success.
+4. Request `/feed/revisions/{revision}/preflight` for draft revision.
+5. Observe endpoint mismatch behavior in UI flow.
+
+#### Evidence
+- Pre-fix feed state:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` returned `feed_revision=2026-02-20T22:24:18Z`.
+- Preflight route shape conflict:
+  - `GET /feed/revisions/{channel}/{revision}` shadowed `GET /feed/revisions/{revision}/preflight` for GET routing.
+
+#### Impact
+- Operators could not reliably publish/test new feed revisions.
+- Publish UI workflow could crash on preflight check.
+- Tenant feed rollout confidence degraded.
+
+#### Root Cause
+- Control-plane preflight endpoint shared a colliding path pattern with a broader GET route.
+- Feed delivery workflow did not consistently update `latest.meta` alongside `latest.json` in static publisher deployments, allowing pointer drift/staleness.
+
+#### Resolution
+- Code changes:
+  - `control-plane/src/baseliner_control_plane/main.py`
+    - moved `/feed/revisions/{revision}/preflight` before detail route.
+    - constrained detail route channel parameter to `FeedChannel`.
+  - `control-plane/tests/test_feed_publish_guardrails.py`
+    - added route-order regression test to prevent future preflight shadowing.
+  - `server/src/baseliner_server/feed/build_bundle.py`
+    - `_write_bundle_files` now writes `latest.meta` whenever bundle latest is updated.
+  - `server/tests/test_feed_build_bundle.py`
+    - added regression coverage for `latest.meta` write/update.
+- Ops actions:
+  - Generated and promoted signed stable bundle `draft-20260227-210930` in feed data.
+  - Verified live feed endpoints now return `draft-20260227-210930`.
+  - Restarted `baseliner-control-plane` service to apply API route fix.
+
+#### Verification
+- Automated:
+  - `cd control-plane && pytest -q tests/test_feed_publish_guardrails.py` passed.
+  - `cd server && pytest -q tests/test_feed_build_bundle.py` passed.
+- Manual:
+  - `GET https://feed.baseliner.online/feed/v1/stable/latest.meta` now reports `draft-20260227-210930`.
+  - `GET https://feed.baseliner.online/feed/v1/stable/latest.json` reports matching revision.
+  - `GET https://baseliner.online/api/feed/revisions/draft-20260227-210930/preflight` returns valid preflight payload.
+  - DB Check tenant feed status now reports `last_applied_revision=draft-20260227-210930`.
+- Result: `pass`
+
 ### BUG-20260225-003
 
 - Status: `resolved`

@@ -532,6 +532,52 @@ class PublishRevisionPayload(BaseModel):
     reason: str | None = Field(default=None, min_length=1, max_length=512)
 
 
+class ReleaseRevisionPayload(BaseModel):
+    force: bool = False
+    reason: str | None = Field(default=None, min_length=1, max_length=512)
+    environment: Literal["dev", "prod"] = "prod"
+    includeFrozen: bool = False
+
+
+class FeedRevisionVerifyResult(BaseModel):
+    revision: str
+    channel: FeedChannel
+    verified: bool
+    latestRevision: str | None = None
+    latestPublishedAt: str | None = None
+    sha256: str | None = None
+    reason: str | None = None
+
+
+class FeedReleaseStage(BaseModel):
+    key: Literal["preflight", "publish", "pointer_verify", "rollout"]
+    label: str
+    status: Literal["pending", "running", "passed", "warning", "failed"]
+    message: str | None = None
+
+
+class FeedReleaseRolloutSummary(BaseModel):
+    environment: Literal["dev", "prod"]
+    total: int
+    onRevision: int
+    outOfDate: int
+    failed: int
+    pending: int
+    frozen: int
+    sampledAt: str
+    failureBuckets: list[dict[str, str | int]] = Field(default_factory=list)
+
+
+class FeedReleaseStatus(BaseModel):
+    revision: str
+    channel: FeedChannel
+    status: Literal["not_released", "failed", "released"]
+    message: str | None = None
+    stages: list[FeedReleaseStage] = Field(default_factory=list)
+    verify: FeedRevisionVerifyResult
+    rollout: FeedReleaseRolloutSummary
+
+
 class InviteUserPayload(BaseModel):
     name: str = Field(min_length=1)
     email: str = Field(min_length=3)

@@ -261,7 +261,9 @@ def collect_local_install_evidence(
             continue
         install_location = str(entry.get("install_location") or "").strip()
         uninstall_path = _extract_path_candidate(str(entry.get("uninstall_string") or ""))
-        quiet_uninstall_path = _extract_path_candidate(str(entry.get("quiet_uninstall_string") or ""))
+        quiet_uninstall_path = _extract_path_candidate(
+            str(entry.get("quiet_uninstall_string") or "")
+        )
         display_icon_path = _extract_path_candidate(str(entry.get("display_icon") or ""))
 
         probes: list[dict[str, Any]] = []

@@ -48,8 +48,11 @@ from .models import (
     EntitlementsPayload,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
+    FeedChannel,
+    FeedReleaseStatus,
     FeedRevision,
     FeedRevisionDetail,
+    FeedRevisionVerifyResult,
     FreezeRequest,
     InstanceComplianceReportExportPayload,
     InstanceDatabaseStats,
@@ -82,6 +85,7 @@ from .models import (
     PublishRevisionPreflight,
     RegisterNodeOnboardingPayload,
     RegisterNodePayload,
+    ReleaseRevisionPayload,
     RevisionCreated,
     RolloutConfig,
     RolloutConfigUpdatePayload,
@@ -1605,12 +1609,26 @@ def get_revisions(
 
 
 @app.get(
+    "/feed/revisions/{revision}/preflight",
+    dependencies=[Depends(require_admin_key)],
+    response_model=PublishRevisionPreflight,
+)
+def publish_revision_preflight(
+    revision: str, state: ControlPlaneState = Depends(_state_dep)
+) -> PublishRevisionPreflight:
+    try:
+        return state.revision_publish_preflight(revision)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
     "/feed/revisions/{channel}/{revision}",
     dependencies=[Depends(require_admin_key)],
     response_model=FeedRevisionDetail,
 )
 def get_revision_detail(
-    channel: str, revision: str, state: ControlPlaneState = Depends(_state_dep)
+    channel: FeedChannel, revision: str, state: ControlPlaneState = Depends(_state_dep)
 ) -> FeedRevisionDetail:
     return state.revision_detail(channel=channel, revision=revision)
 
@@ -1654,15 +1672,62 @@ def publish_revision(
 
 
 @app.get(
-    "/feed/revisions/{revision}/preflight",
+    "/feed/revisions/{revision}/verify",
     dependencies=[Depends(require_admin_key)],
-    response_model=PublishRevisionPreflight,
+    response_model=FeedRevisionVerifyResult,
 )
-def publish_revision_preflight(
+def verify_revision(
     revision: str, state: ControlPlaneState = Depends(_state_dep)
-) -> PublishRevisionPreflight:
+) -> FeedRevisionVerifyResult:
     try:
-        return state.revision_publish_preflight(revision)
+        return state.verify_revision_publisher(revision)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
+    "/feed/releases/{revision}/status",
+    dependencies=[Depends(require_admin_key)],
+    response_model=FeedReleaseStatus,
+)
+def get_release_status(
+    revision: str,
+    environment: str = "prod",
+    includeFrozen: bool = False,
+    state: ControlPlaneState = Depends(_state_dep),
+) -> FeedReleaseStatus:
+    try:
+        normalized_environment = "dev" if environment == "dev" else "prod"
+        return state.feed_release_status(
+            revision,
+            environment=normalized_environment,  # type: ignore[arg-type]
+            include_frozen=includeFrozen,
+        )
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.post(
+    "/feed/revisions/{revision}/release",
+    dependencies=[Depends(require_admin_key)],
+    response_model=FeedReleaseStatus,
+)
+def release_revision(
+    revision: str,
+    request: Request,
+    payload: ReleaseRevisionPayload | None = None,
+    settings: Settings = Depends(_settings_dep),
+    state: ControlPlaneState = Depends(_state_dep),
+) -> FeedReleaseStatus:
+    try:
+        return state.release_revision(
+            revision,
+            actor=_request_actor(request, settings),
+            force=bool(payload and payload.force),
+            reason=(payload.reason if payload else None),
+            environment=((payload.environment if payload else "prod") or "prod"),
+            include_frozen=bool(payload and payload.includeFrozen),
+        )
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 

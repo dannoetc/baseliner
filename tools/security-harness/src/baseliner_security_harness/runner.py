@@ -47,7 +47,9 @@ def _default_run_id() -> str:
     return f"{ts}-{str(uuid.uuid4())[:8]}"
 
 
-def _apply_tracking_statuses(findings: list[Finding], tracker_map: dict[str, dict[str, str]]) -> None:
+def _apply_tracking_statuses(
+    findings: list[Finding], tracker_map: dict[str, dict[str, str]]
+) -> None:
     for finding in findings:
         prior = tracker_map.get(finding.fingerprint)
         if not prior:
@@ -194,7 +196,9 @@ def run_profile(
     (run_dir / "findings.json").write_text(json.dumps(findings_json, indent=2), encoding="utf-8")
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     (run_dir / "summary.md").write_text(summary_md, encoding="utf-8")
-    (run_dir / "evidence-index.json").write_text(json.dumps(evidence_index, indent=2), encoding="utf-8")
+    (run_dir / "evidence-index.json").write_text(
+        json.dumps(evidence_index, indent=2), encoding="utf-8"
+    )
 
     return {
         "run_id": run_id,
@@ -207,4 +211,3 @@ def run_profile(
             "evidence_index": str(run_dir / "evidence-index.json"),
         },
     }
-

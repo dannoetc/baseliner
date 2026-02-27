@@ -12,3 +12,167 @@
         /* 16px */
     }
 }
+
+.pulseStrip {
+    border: 1px solid var(--mantine-color-gray-3);
+    border-radius: 0.75rem;
+    background: linear-gradient(140deg, rgba(248, 247, 247, 0.97), rgba(241, 239, 240, 0.94));
+    padding: 0.65rem 0.72rem;
+}
+
+.pulseMiniCard {
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(244, 245, 241, 0.92));
+}
+
+.priorityScorePill {
+    border-width: 1px;
+    border-style: solid;
+}
+
+.priorityScorePillCompact {
+    min-width: 92px;
+    justify-content: center;
+}
+
+.triageActionButton {
+    font-weight: 650;
+    min-width: 74px;
+    box-shadow: 0 1px 0 rgba(53, 58, 54, 0.2), 0 3px 8px rgba(116, 129, 92, 0.2);
+}
+
+.cockpitModalContent {
+    background:
+        radial-gradient(120% 170% at 0% 0%, rgba(116, 129, 92, 0.2) 0%, rgba(116, 129, 92, 0) 52%),
+        radial-gradient(120% 140% at 100% 0%, rgba(148, 163, 184, 0.2) 0%, rgba(148, 163, 184, 0) 52%),
+        linear-gradient(155deg, #f8f7f7 0%, #f1eff0 40%, #ebe7e8 100%);
+    border: 1px solid rgba(164, 163, 160, 0.45);
+    color: var(--mantine-color-gray-9);
+    overflow: hidden;
+}
+
+.cockpitModalBody {
+    padding: 0;
+}
+
+.cockpitShell {
+    min-height: min(780px, 88vh);
+}
+
+.cockpitHeader {
+    padding: 1rem 1.2rem 0.95rem;
+    border-bottom: 1px solid rgba(164, 163, 160, 0.35);
+    background: linear-gradient(180deg, rgba(244, 245, 241, 0.95) 0%, rgba(241, 239, 240, 0.9) 100%);
+}
+
+.cockpitEyebrow {
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    font-size: 0.68rem;
+    color: var(--mantine-color-gray-7);
+}
+
+.cockpitTitle {
+    font-weight: 800;
+    font-size: 1.52rem;
+    line-height: 1.2;
+    color: var(--mantine-color-gray-9);
+}
+
+.cockpitBody {
+    flex: 1;
+    overflow: auto;
+    padding: 1rem 1.2rem 1.25rem;
+}
+
+.cockpitPanel {
+    border-color: var(--mantine-color-gray-4) !important;
+    background: linear-gradient(180deg, rgba(255, 255, 255, 0.97), rgba(248, 247, 247, 0.95));
+}
+
+.cockpitStreamCard {
+    border-color: var(--mantine-color-gray-3) !important;
+    background: rgba(255, 255, 255, 0.86) !important;
+    transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.cockpitStreamCard:hover {
+    border-color: var(--mantine-color-olive-4) !important;
+    box-shadow: 0 2px 8px rgba(116, 129, 92, 0.16);
+}
+
+.cockpitStreamCardActive {
+    border-color: var(--mantine-color-olive-4) !important;
+    background: linear-gradient(140deg, rgba(244, 245, 241, 0.94), rgba(231, 233, 220, 0.95)) !important;
+}
+
+.cockpitFooter {
+    border-top: 1px solid rgba(164, 163, 160, 0.34);
+    padding: 0.88rem 1.2rem;
+    background: rgba(248, 247, 247, 0.95);
+}
+
+@media (max-width:48em) {
+    .cockpitHeader,
+    .cockpitBody,
+    .cockpitFooter {
+        padding-left: 0.78rem;
+        padding-right: 0.78rem;
+    }
+
+    .cockpitTitle {
+        font-size: 1.28rem;
+    }
+
+    .cockpitFooter {
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitModalContent {
+    background:
+        radial-gradient(120% 180% at 0% 0%, rgba(22, 163, 145, 0.24) 0%, rgba(22, 163, 145, 0) 55%),
+        radial-gradient(120% 140% at 100% 0%, rgba(56, 189, 248, 0.2) 0%, rgba(56, 189, 248, 0) 50%),
+        linear-gradient(155deg, #0b2029 0%, #0e2430 38%, #102733 100%);
+    border-color: rgba(148, 163, 184, 0.28);
+    color: #edf6fb;
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitHeader {
+    border-bottom-color: rgba(148, 163, 184, 0.2);
+    background: linear-gradient(180deg, rgba(15, 46, 61, 0.95) 0%, rgba(13, 43, 57, 0.88) 100%);
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitEyebrow {
+    color: rgba(226, 242, 247, 0.74);
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitTitle {
+    color: #f4fbff;
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitPanel {
+    border-color: rgba(125, 211, 252, 0.2) !important;
+    background: rgba(8, 31, 41, 0.88);
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitStreamCard {
+    border-color: rgba(125, 211, 252, 0.14) !important;
+    background: rgba(10, 36, 48, 0.88) !important;
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitStreamCard:hover,
+:global([data-mantine-color-scheme='dark']) .cockpitStreamCardActive {
+    border-color: rgba(45, 212, 191, 0.5) !important;
+    background: rgba(6, 64, 78, 0.48) !important;
+    box-shadow: 0 2px 8px rgba(45, 212, 191, 0.18);
+}
+
+:global([data-mantine-color-scheme='dark']) .cockpitFooter {
+    border-top-color: rgba(148, 163, 184, 0.24);
+    background: rgba(6, 23, 31, 0.92);
+}
+
+:global([data-mantine-color-scheme='dark']) .triageActionButton {
+    box-shadow: 0 1px 0 rgba(6, 23, 31, 0.3), 0 4px 10px rgba(45, 212, 191, 0.2);
+}

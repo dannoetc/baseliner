@@ -332,10 +332,7 @@ class TenantClient:
         }
         return _request_json(
             base_url=self.base_url,
-            path=(
-                f"/api/v1/admin/tenants/{quote(tenant_id)}/devices/{quote(device_id)}"
-                "/commands"
-            ),
+            path=(f"/api/v1/admin/tenants/{quote(tenant_id)}/devices/{quote(device_id)}/commands"),
             method="POST",
             headers=self.headers,
             payload=payload,
@@ -349,8 +346,12 @@ class TenantClient:
             headers=self.headers,
         )
 
-    def list_device_runs(self, *, device_id: str, limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        path = f"/api/v1/admin/devices/{quote(device_id)}/runs?limit={int(limit)}&offset={int(offset)}"
+    def list_device_runs(
+        self, *, device_id: str, limit: int = 20, offset: int = 0
+    ) -> dict[str, Any]:
+        path = (
+            f"/api/v1/admin/devices/{quote(device_id)}/runs?limit={int(limit)}&offset={int(offset)}"
+        )
         return _request_json(
             base_url=self.base_url,
             path=path,

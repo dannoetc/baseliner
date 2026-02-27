@@ -6,8 +6,10 @@ import DeviceDetailPage from './pages/DeviceDetailPage'
 import PolicyCenterPage from './pages/PolicyCenterPage'
 import PolicyDetailPage from './pages/PolicyDetailPage'
 import DashboardPage from './pages/DashboardPage'
+import IncidentCenterPage from './pages/IncidentCenterPage'
 import RunsPage from './pages/RunsPage'
 import ReportsPage from './pages/ReportsPage'
+import IncidentsPage from './pages/IncidentsPage'
 import SettingsPage from './pages/SettingsPage'
 import Shell from './layout/Shell'
 import LibraryCenterPage from './pages/LibraryCenterPage'
@@ -42,6 +44,7 @@ export default function App() {
       >
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<DashboardPage />} />
+        <Route path="incident-center" element={<IncidentCenterPage />} />
         <Route path="devices" element={<DevicesPage />} />
         <Route path="devices/:deviceId" element={<DeviceDetailPage />} />
         <Route path="policies" element={<PolicyCenterPage />} />
@@ -52,6 +55,7 @@ export default function App() {
         <Route path="software-library" element={<Navigate to="/library?tab=software" replace />} />
         <Route path="script-library" element={<Navigate to="/library?tab=scripts" replace />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="incidents" element={<IncidentsPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="compliance" element={<CompliancePage />} />
         <Route path="settings" element={<SettingsPage />} />
