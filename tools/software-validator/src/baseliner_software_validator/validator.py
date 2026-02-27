@@ -18,6 +18,7 @@ from .winget import (
     parse_detected_version,
     truncate,
     uninstall,
+    uninstall_with_registry_fallback,
     utcnow_iso,
 )
 
@@ -156,22 +157,19 @@ def validate_winget(
     failed_signals: list[str] = []
 
     if not skip_preclean:
-        preclean = uninstall(
-            package_id=target.package_id, source=target.source, timeout_seconds=300
+        preclean = uninstall_with_registry_fallback(
+            package_id=target.package_id,
+            source=target.source,
+            timeout_seconds=300,
+            display_hint=str(item_detail.get("name") or "").strip() or None,
         )
         _signal(
             cp,
             item_id=item_id,
             version=version,
             signal_key="validation.preclean.uninstall",
-            signal_value={
-                "command": preclean.command,
-                "exit_code": preclean.exit_code,
-                "duration_ms": preclean.duration_ms,
-                "stdout_tail": truncate(preclean.stdout),
-                "stderr_tail": truncate(preclean.stderr),
-            },
-            signal_level="info" if preclean.exit_code == 0 else "warn",
+            signal_value=preclean,
+            signal_level="info" if preclean.get("success") else "warn",
         )
 
     install_res = install(

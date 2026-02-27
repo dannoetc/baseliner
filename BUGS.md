@@ -51,6 +51,63 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260227-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S3`
+- First seen: `2026-02-27 00:59 UTC`
+- Last updated: `2026-02-27 03:34 UTC`
+- Reported by: `operator + local validator run`
+- Owner: `codex`
+- Area: `tools/software-validator`
+- Environment: `local workstation + control-plane API (baseliner.online)`
+
+#### Symptoms
+- Validation with `--preclean` for `Adobe.Acrobat.Reader.64-bit` failed when software was already present from prior non-deterministic installer state.
+- `winget uninstall` could return non-zero and leave stale state; subsequent install returned non-zero (`0x8A15002B`) even when detect showed installed.
+
+#### Reproduction
+1. Run validator on existing workstation:
+   - `python -m baseliner_software_validator validate-winget ... --item-id software-adobe-acrobat-reader --version latest --preclean`
+2. Observe preclean/install non-zero with conflicting detect signals.
+3. In some runs, installer chain (`msiexec`/`AcroRdr...`) outlived validator process and produced `install_exit_code=4294967295`.
+
+#### Evidence
+- Control-plane validation record:
+  - `software-adobe-acrobat-reader@latest`
+  - historical failing correlation IDs:
+    - `0e8e1516-42e8-411f-86c2-7ae2051641b7`
+    - `c118e786-66c1-4896-8bc0-a71db0021f1d`
+- Successful verification correlation:
+  - `be4fe5b9-453e-43f1-ba2b-9ae03a63d160`
+  - `install exit_code=0`, detect `true`, version `25.001.20982`.
+
+#### Impact
+- Preclean-only winget uninstall path was not resilient for real workstation states where uninstall metadata/install chain can be inconsistent.
+- Validation decisions were blocked for otherwise installable software.
+
+#### Root Cause
+- Validator preclean flow only executed `winget uninstall` and did not provide fallback uninstall strategy.
+- Non-zero winget uninstall outcomes in mixed installer states were not recoverable in preclean flow.
+
+#### Resolution
+- Added resilient preclean path in validator:
+  - new `uninstall_with_registry_fallback(...)` in `winget.py`
+  - detects post-uninstall state and, when needed, attempts ARP/registry uninstall commands (including MSI product-code handling).
+  - emits structured preclean evidence (`primary`, `matched_entries`, `fallback_results`, `post_detect`, `success`).
+- Wired validator preclean to use fallback and report success based on post-detect result.
+- Added regression tests:
+  - `tools/software-validator/src/baseliner_software_validator/tests/test_winget_fallback.py`
+
+#### Verification
+- Local checks:
+  - `python -m ruff check tools/software-validator/src/baseliner_software_validator` passed.
+  - `python -m pytest -q tools/software-validator/src/baseliner_software_validator/tests` passed (`12 passed`).
+- End-to-end:
+  - Re-ran Acrobat validation with `--preclean`.
+  - Result ready for decision (`blocking_reasons=[]`) with installed version detected.
+  - Promoted control-plane validation status to `validated` using successful correlation ID above.
+
 ### BUG-20260227-001
 
 - Status: `fixed_pending_verify`
