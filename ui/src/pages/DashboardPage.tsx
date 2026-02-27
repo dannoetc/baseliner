@@ -593,6 +593,17 @@ const statusBadgeColor = (status: string) => {
   return 'gray.7'
 }
 
+const ACTION_QUEUE_WEIGHTS = {
+  deviceSeverity: 40,
+  runSeverity: 45,
+  staleHourStep: 1,
+  staleScoreCap: 20,
+  repeatDeviceFailMultiplier: 6,
+  repeatRunFailMultiplier: 8,
+  runRecencyBase: 30,
+  runRecencyStepMinutes: 20,
+}
+
 export default function DashboardPage() {
   const [devices, setDevices] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
@@ -874,10 +885,18 @@ export default function DashboardPage() {
 
     attentionRowsAll.slice(0, 4).forEach((row) => {
       const staleMinutes = minutesSince(lastSeenByDevice.get(row.deviceId))
-      const staleScore = staleMinutes === null ? 0 : Math.min(20, Math.floor(staleMinutes / 60))
+      const staleScore =
+        staleMinutes === null
+          ? 0
+          : Math.min(
+              ACTION_QUEUE_WEIGHTS.staleScoreCap,
+              Math.floor(staleMinutes / 60) * ACTION_QUEUE_WEIGHTS.staleHourStep,
+            )
       const repeatedFailures = failureCountByDevice.get(row.deviceId) || 0
-      const repeatFailureScore = repeatedFailures > 1 ? repeatedFailures * 6 : 0
-      const priorityScore = severityWeight(row.severity) * 40 + staleScore + repeatFailureScore
+      const repeatFailureScore =
+        repeatedFailures > 1 ? repeatedFailures * ACTION_QUEUE_WEIGHTS.repeatDeviceFailMultiplier : 0
+      const priorityScore =
+        severityWeight(row.severity) * ACTION_QUEUE_WEIGHTS.deviceSeverity + staleScore + repeatFailureScore
 
       items.push({
         id: `device-${row.deviceId}`,
@@ -900,10 +919,16 @@ export default function DashboardPage() {
         const deviceId = String(run?.device_id || '')
         const host = deviceId ? deviceNameById.get(deviceId) || deviceId : run.id
         const startedMinutesAgo = minutesSince(run?.started_at) || 60
-        const recencyScore = Math.max(0, 30 - Math.floor(startedMinutesAgo / 20))
+        const recencyScore = Math.max(
+          0,
+          ACTION_QUEUE_WEIGHTS.runRecencyBase -
+            Math.floor(startedMinutesAgo / ACTION_QUEUE_WEIGHTS.runRecencyStepMinutes),
+        )
         const repeatedFailures = deviceId ? failureCountByDevice.get(deviceId) || 0 : 0
-        const repeatFailureScore = repeatedFailures > 1 ? repeatedFailures * 8 : 0
-        const priorityScore = severityWeight('Critical') * 45 + recencyScore + repeatFailureScore
+        const repeatFailureScore =
+          repeatedFailures > 1 ? repeatedFailures * ACTION_QUEUE_WEIGHTS.repeatRunFailMultiplier : 0
+        const priorityScore =
+          severityWeight('Critical') * ACTION_QUEUE_WEIGHTS.runSeverity + recencyScore + repeatFailureScore
         items.push({
           id: `run-${run.id}`,
           title: `Failed run on ${host}`,
