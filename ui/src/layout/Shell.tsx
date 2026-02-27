@@ -100,8 +100,8 @@ function includesCI(haystack: string, needle: string) {
 
 const navItems: NavItem[] = [
   { label: 'Dashboard', icon: IconLayoutDashboard, to: '/dashboard' },
-  { label: 'Incidents', icon: IconAlertTriangle, to: '/incidents' },
   { label: 'Devices', icon: IconDeviceDesktop, to: '/devices' },
+  { label: 'Incidents', icon: IconAlertTriangle, to: '/incidents' },
   { label: 'Policies', icon: IconFileText, to: '/policies' },
   { label: 'Runs & Logs', icon: IconListDetails, to: '/logs' },
   { label: 'Compliance', icon: IconShieldCheck, to: '/compliance' },
