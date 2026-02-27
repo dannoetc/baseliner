@@ -35,6 +35,15 @@ Optional:
 - `--skip-preclean` (explicitly skip initial uninstall; same as default)
 - `--source winget` (override source)
 - `--package-id Vendor.Product` (override package id)
+- `--agent-driven --tenant-base-url <url> --tenant-admin-key <key> --tenant-id <uuid> --device-key <device_key>` (execute via Baseliner agent/API)
+- `--clear-assignments` (optional for agent-driven runs)
+- `--agent-timeout-seconds 900`
+
+Evidence captured for each validation run:
+- Winget install command + result details
+- Winget detect output + parsed version
+- Local install footprint (registry entry match, uninstall/display-icon probe path existence, install location executable signal)
+- Validation summary recommendation with blockers
 
 ### `seed-catalog`
 
@@ -72,6 +81,7 @@ Optional:
 - `--only-category browser`
 - `--dry-run`
 - `--preclean` / `--cleanup`
+- `--agent-driven` + tenant/device flags to run catalog entries through the agent
 
 ### `catalog-status`
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from .catalog import CatalogEntry, load_catalog
 from .http import ApiError, ControlPlaneClient, TenantClient
 from .models import ValidationDecision, WingetTarget
 from .winget import (
+    collect_local_install_evidence,
     detect,
     install,
     is_detected,
@@ -119,6 +121,42 @@ def _persist_run_artifact(correlation_id: str, payload: dict[str, Any]) -> str:
     return str(output_path)
 
 
+def _iso_to_dt(value: str | None) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    if raw.endswith("Z"):
+        raw = raw[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _find_run_item_for_package(run_detail: dict[str, Any], package_id: str) -> dict[str, Any] | None:
+    package_token = package_id.strip().lower()
+    for item in run_detail.get("items") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("resource_type") or "").strip().lower() != "winget.package":
+            continue
+        resource_id = str(item.get("resource_id") or "").strip().lower()
+        if resource_id == package_token:
+            return item
+        evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+        for stage in ("detect", "validate", "remediate"):
+            stage_data = evidence.get(stage) if isinstance(evidence.get(stage), dict) else {}
+            requested = str(stage_data.get("requested_package_id") or "").strip().lower()
+            if requested == package_token:
+                return item
+    return None
+
+
 def validate_winget(
     *,
     cp_base_url: str,
@@ -131,6 +169,13 @@ def validate_winget(
     skip_preclean: bool = True,
     package_id_override: str | None = None,
     source_override: str | None = None,
+    agent_driven: bool = False,
+    tenant_base_url: str | None = None,
+    tenant_admin_key: str | None = None,
+    tenant_id: str | None = None,
+    device_key: str | None = None,
+    clear_assignments: bool = False,
+    agent_timeout_seconds: int = 900,
 ) -> dict[str, Any]:
     cp = ControlPlaneClient(base_url=cp_base_url, admin_key=cp_admin_key)
     correlation_id = correlation_id or str(uuid.uuid4())
@@ -155,6 +200,313 @@ def validate_winget(
     )
 
     failed_signals: list[str] = []
+
+    if agent_driven:
+        required = {
+            "tenant_base_url": tenant_base_url,
+            "tenant_admin_key": tenant_admin_key,
+            "tenant_id": tenant_id,
+            "device_key": device_key,
+        }
+        missing = [k for k, v in required.items() if not (isinstance(v, str) and v.strip())]
+        if missing:
+            raise ValueError(f"missing required agent-driven arguments: {', '.join(missing)}")
+
+        tenant = TenantClient(
+            base_url=str(tenant_base_url),
+            admin_key=str(tenant_admin_key),
+            tenant_id=str(tenant_id),
+        )
+        devices = tenant.list_devices(limit=500, offset=0, include_health=True)
+        device = next(
+            (
+                d
+                for d in (devices.get("items") or [])
+                if str(d.get("device_key") or "").strip().lower()
+                == str(device_key).strip().lower()
+            ),
+            None,
+        )
+        if not isinstance(device, dict):
+            raise ValueError(f"device not found for device_key '{device_key}'")
+        device_id = str(device.get("id") or "").strip()
+        if not device_id:
+            raise ValueError("device id missing from tenant API response")
+
+        if clear_assignments:
+            cleared = tenant.clear_device_assignments(device_id=device_id)
+            _signal(
+                cp,
+                item_id=item_id,
+                version=version,
+                signal_key="agent.assignments.cleared",
+                signal_value=cleared,
+                signal_level="warn",
+                source="agent",
+            )
+
+        policy_name = (
+            f"validation-agent-{str(item_detail.get('name') or target.package_id)}-"
+            f"{datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')}"
+        )
+        policy_name = policy_name.replace(" ", "-").replace("/", "-").replace("\\", "-")[:120]
+        policy_upsert = tenant.upsert_policy(
+            name=policy_name,
+            description=(
+                "software-validator agent-driven winget validation policy "
+                f"for {target.package_id}"
+            ),
+            package_id=target.package_id,
+            source=target.source,
+            expected_version=target.expected_version,
+        )
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="agent.policy.upsert",
+            signal_value=policy_upsert,
+            signal_level="info",
+            source="agent",
+        )
+
+        assignment = tenant.assign_policy(
+            device_id=device_id, policy_name=policy_name, mode="enforce", priority=100
+        )
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="agent.policy.assignment",
+            signal_value=assignment,
+            signal_level="info" if assignment.get("ok") else "fail",
+            source="agent",
+        )
+        if not bool(assignment.get("ok")):
+            failed_signals.append("agent.policy.assignment")
+
+        trigger_created_at = datetime.now(timezone.utc)
+        command = tenant.enqueue_trigger_run(
+            tenant_id=str(tenant_id),
+            device_id=device_id,
+            reason=f"software-validator {correlation_id}",
+            priority=40,
+            ttl_seconds=max(120, int(agent_timeout_seconds)),
+        )
+        command_id = str(command.get("id") or "").strip()
+        if not command_id:
+            raise ValueError("tenant command enqueue did not return command id")
+
+        deadline = time.time() + max(120, int(agent_timeout_seconds))
+        terminal = {"succeeded", "failed", "canceled", "expired"}
+        command_state = command
+        while time.time() < deadline:
+            command_state = tenant.get_device_command(
+                tenant_id=str(tenant_id),
+                command_id=command_id,
+            )
+            if str(command_state.get("status") or "").strip().lower() in terminal:
+                break
+            time.sleep(5)
+
+        command_status = str(command_state.get("status") or "").strip().lower()
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="agent.command.result",
+            signal_value=command_state,
+            signal_level="info" if command_status == "succeeded" else "fail",
+            source="agent",
+        )
+        if command_status != "succeeded":
+            failed_signals.append("agent.command.result")
+
+        matched_apply: dict[str, Any] | None = None
+        matched_item: dict[str, Any] | None = None
+        runs = tenant.list_device_runs(device_id=device_id, limit=30, offset=0)
+        for run in runs.get("items") or []:
+            if not isinstance(run, dict):
+                continue
+            started = _iso_to_dt(run.get("started_at"))
+            if started and started < trigger_created_at:
+                continue
+            run_kind = str((run.get("summary") or {}).get("run_kind") or "").strip().lower()
+            if run_kind != "apply":
+                continue
+            run_id = str(run.get("id") or "").strip()
+            if not run_id:
+                continue
+            detail = tenant.get_run(run_id=run_id)
+            item = _find_run_item_for_package(detail, target.package_id)
+            if item:
+                matched_apply = detail
+                matched_item = item
+                break
+
+        if not matched_apply or not matched_item:
+            failed_signals.append("agent.run.item")
+            _signal(
+                cp,
+                item_id=item_id,
+                version=version,
+                signal_key="agent.run.item",
+                signal_value={
+                    "error": "no matching winget.package run item found after trigger",
+                    "package_id": target.package_id,
+                },
+                signal_level="fail",
+                source="agent",
+            )
+            detected = False
+            detected_version = None
+            local_evidence = collect_local_install_evidence(
+                package_id=target.package_id,
+                source=target.source,
+                display_hint=str(item_detail.get("name") or "").strip() or None,
+            )
+            if bool(local_evidence.get("stale_registration_detected")):
+                failed_signals.append("local.install.evidence")
+            _signal(
+                cp,
+                item_id=item_id,
+                version=version,
+                signal_key="local.install.evidence",
+                signal_value=local_evidence,
+                signal_level="fail" if local_evidence.get("stale_registration_detected") else "info",
+            )
+            decision = build_decision(
+                install_exit_code=1,
+                detected=detected,
+                detected_version=detected_version,
+                expected_version=target.expected_version,
+                failed_signals=failed_signals,
+            )
+            summary = {
+                "required_checks_passed": decision.ready_for_validation_decision,
+                "recommendation": "ready_for_validation_decision"
+                if decision.ready_for_validation_decision
+                else "not_ready",
+                "blocking_reasons": decision.blocking_reasons,
+                "notes": "agent-driven validation missing run item evidence",
+                "correlation_id": correlation_id,
+            }
+            _signal(
+                cp,
+                item_id=item_id,
+                version=version,
+                signal_key="validation.summary",
+                signal_value=summary,
+                signal_level="fail",
+            )
+            payload = {
+                "started_at": now,
+                "item_id": item_id,
+                "version": version,
+                "target": asdict(target),
+                "decision": asdict(decision),
+                "agent_driven": True,
+                "command": command_state,
+                "matched_run": matched_apply,
+                "matched_run_item": matched_item,
+                "local_evidence": local_evidence,
+                "correlation_id": correlation_id,
+            }
+            payload["artifact_path"] = _persist_run_artifact(correlation_id, payload)
+            return payload
+
+        item_evidence = matched_item.get("evidence") if isinstance(matched_item.get("evidence"), dict) else {}
+        detect_ev = item_evidence.get("detect") if isinstance(item_evidence.get("detect"), dict) else {}
+        validate_ev = (
+            item_evidence.get("validate") if isinstance(item_evidence.get("validate"), dict) else {}
+        )
+        installed_after = bool(validate_ev.get("installed", matched_item.get("compliant_after")))
+        installed_version = (
+            str(validate_ev.get("version") or detect_ev.get("version") or "").strip() or None
+        )
+        local_evidence = collect_local_install_evidence(
+            package_id=target.package_id,
+            source=target.source,
+            display_hint=str(item_detail.get("name") or "").strip() or None,
+        )
+        local_stale = bool(local_evidence.get("stale_registration_detected"))
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="agent.run.result",
+            signal_value={
+                "run_id": matched_apply.get("id"),
+                "run_status": matched_apply.get("status"),
+                "run_summary": matched_apply.get("summary"),
+                "run_item": matched_item,
+            },
+            signal_level="info"
+            if str(matched_apply.get("status") or "").strip().lower() == "succeeded"
+            else "fail",
+            source="agent",
+        )
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="local.install.evidence",
+            signal_value=local_evidence,
+            signal_level="fail" if local_stale else "info",
+        )
+        if str(matched_apply.get("status") or "").strip().lower() != "succeeded":
+            failed_signals.append("agent.run.result")
+        if not installed_after:
+            failed_signals.append("agent.run.item")
+        if local_stale:
+            failed_signals.append("local.install.evidence")
+
+        decision = build_decision(
+            install_exit_code=0
+            if str(matched_apply.get("status") or "").strip().lower() == "succeeded"
+            else 1,
+            detected=installed_after,
+            detected_version=installed_version,
+            expected_version=target.expected_version,
+            failed_signals=failed_signals,
+        )
+        summary = {
+            "required_checks_passed": decision.ready_for_validation_decision,
+            "recommendation": "ready_for_validation_decision"
+            if decision.ready_for_validation_decision
+            else "not_ready",
+            "blocking_reasons": decision.blocking_reasons,
+            "notes": "status not auto-updated by validator; operator should decide final validation status",
+            "correlation_id": correlation_id,
+        }
+        _signal(
+            cp,
+            item_id=item_id,
+            version=version,
+            signal_key="validation.summary",
+            signal_value=summary,
+            signal_level="info" if decision.ready_for_validation_decision else "fail",
+        )
+        payload = {
+            "started_at": now,
+            "item_id": item_id,
+            "version": version,
+            "target": asdict(target),
+            "decision": asdict(decision),
+            "agent_driven": True,
+            "command": command_state,
+            "run": {
+                "id": matched_apply.get("id"),
+                "status": matched_apply.get("status"),
+                "summary": matched_apply.get("summary"),
+            },
+            "run_item": matched_item,
+            "detect": {"detected": installed_after, "installed_version": installed_version},
+            "local_evidence": local_evidence,
+            "correlation_id": correlation_id,
+        }
+        payload["artifact_path"] = _persist_run_artifact(correlation_id, payload)
+        return payload
 
     if not skip_preclean:
         preclean = uninstall_with_registry_fallback(
@@ -227,6 +579,24 @@ def validate_winget(
     )
     if not detected:
         failed_signals.append("winget.detect.result")
+
+    local_evidence = collect_local_install_evidence(
+        package_id=target.package_id,
+        source=target.source,
+        display_hint=str(item_detail.get("name") or "").strip() or None,
+        detect_result=detect_res,
+    )
+    local_stale = bool(local_evidence.get("stale_registration_detected"))
+    _signal(
+        cp,
+        item_id=item_id,
+        version=version,
+        signal_key="local.install.evidence",
+        signal_value=local_evidence,
+        signal_level="fail" if local_stale else "info",
+    )
+    if local_stale:
+        failed_signals.append("local.install.evidence")
 
     reboot_required = install_res.exit_code in {3010, 1641}
     _signal(
@@ -304,6 +674,7 @@ def validate_winget(
             "duration_ms": install_res.duration_ms,
         },
         "detect": {"detected": detected, "installed_version": detected_version},
+        "local_evidence": local_evidence,
         "cleanup": cleanup_result,
         "correlation_id": correlation_id,
     }
@@ -455,6 +826,13 @@ def validate_catalog(
     only_category: str | None,
     keep_installed: bool,
     skip_preclean: bool,
+    agent_driven: bool = False,
+    tenant_base_url: str | None = None,
+    tenant_admin_key: str | None = None,
+    tenant_id: str | None = None,
+    device_key: str | None = None,
+    clear_assignments: bool = False,
+    agent_timeout_seconds: int = 900,
 ) -> dict[str, Any]:
     cp = ControlPlaneClient(base_url=cp_base_url, admin_key=cp_admin_key)
     entries = load_catalog(catalog_path)
@@ -494,6 +872,13 @@ def validate_catalog(
                 validation_profile=entry.validation_profile,
                 keep_installed=keep_installed,
                 skip_preclean=skip_preclean,
+                agent_driven=agent_driven,
+                tenant_base_url=tenant_base_url,
+                tenant_admin_key=tenant_admin_key,
+                tenant_id=tenant_id,
+                device_key=device_key,
+                clear_assignments=clear_assignments,
+                agent_timeout_seconds=agent_timeout_seconds,
             )
             run_payload["status"] = "completed"
             run_payload["result"] = run

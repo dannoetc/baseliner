@@ -4,6 +4,7 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 try:  # pragma: no cover - non-Windows environments
@@ -164,6 +165,10 @@ def _iter_uninstall_entries() -> list[dict[str, str]]:
                         continue
                     uninstall_cmd = _read_reg_value(sub, "UninstallString")
                     quiet_cmd = _read_reg_value(sub, "QuietUninstallString")
+                    install_location = _read_reg_value(sub, "InstallLocation")
+                    display_version = _read_reg_value(sub, "DisplayVersion")
+                    publisher = _read_reg_value(sub, "Publisher")
+                    display_icon = _read_reg_value(sub, "DisplayIcon")
                     if not uninstall_cmd and not quiet_cmd:
                         continue
                     entries.append(
@@ -171,9 +176,138 @@ def _iter_uninstall_entries() -> list[dict[str, str]]:
                             "display_name": display,
                             "uninstall_string": uninstall_cmd,
                             "quiet_uninstall_string": quiet_cmd,
+                            "install_location": install_location,
+                            "display_version": display_version,
+                            "publisher": publisher,
+                            "display_icon": display_icon,
                         }
                     )
     return entries
+
+
+def _extract_path_candidate(value: str) -> str | None:
+    raw = (value or "").strip()
+    if not raw:
+        return None
+    if raw.startswith('"'):
+        end_quote = raw.find('"', 1)
+        if end_quote > 1:
+            return raw[1:end_quote].strip()
+    before_comma = raw.split(",", 1)[0].strip()
+    lower = before_comma.lower()
+    for marker in (".exe", ".msi", ".bat", ".cmd", ".ps1"):
+        idx = lower.find(marker)
+        if idx != -1:
+            return before_comma[: idx + len(marker)].strip().strip('"') or None
+    first = before_comma.split(" ", 1)[0].strip()
+    return first.strip('"') or None
+
+
+def _path_exists(path: str) -> bool:
+    try:
+        return Path(path).exists()
+    except OSError:
+        return False
+
+
+def _count_executables(path: str, limit: int = 50) -> int:
+    root = Path(path)
+    if not root.exists() or not root.is_dir():
+        return 0
+    count = 0
+    try:
+        for child in root.iterdir():
+            if child.is_file() and child.suffix.lower() == ".exe":
+                count += 1
+                if count >= limit:
+                    break
+    except OSError:
+        return count
+    return count
+
+
+def collect_local_install_evidence(
+    *,
+    package_id: str,
+    source: str,
+    display_hint: str | None = None,
+    detect_result: CommandResult | None = None,
+) -> dict[str, Any]:
+    detect_res = detect_result or detect(package_id=package_id, source=source, timeout_seconds=120)
+    detected = detect_res.exit_code == 0 and is_detected(detect_res.stdout, package_id)
+    detected_version = parse_detected_version(detect_res.stdout, package_id)
+
+    tokens = _tokenize_hint(package_id)
+    if display_hint:
+        tokens.extend(_tokenize_hint(display_hint))
+    tokens = sorted(set(tokens))
+
+    matched: list[dict[str, Any]] = []
+    for entry in _iter_uninstall_entries():
+        display_name = str(entry.get("display_name") or "").strip()
+        if not display_name:
+            continue
+        if tokens and not _match_display_name(display_name, tokens):
+            continue
+        install_location = str(entry.get("install_location") or "").strip()
+        uninstall_path = _extract_path_candidate(str(entry.get("uninstall_string") or ""))
+        quiet_uninstall_path = _extract_path_candidate(str(entry.get("quiet_uninstall_string") or ""))
+        display_icon_path = _extract_path_candidate(str(entry.get("display_icon") or ""))
+
+        probes: list[dict[str, Any]] = []
+        if uninstall_path:
+            probes.append({"source": "uninstall_string", "path": uninstall_path})
+        if quiet_uninstall_path:
+            probes.append({"source": "quiet_uninstall_string", "path": quiet_uninstall_path})
+        if display_icon_path:
+            probes.append({"source": "display_icon", "path": display_icon_path})
+        for probe in probes:
+            probe["exists"] = _path_exists(str(probe["path"]))
+
+        install_location_exists = bool(install_location) and _path_exists(install_location)
+        exe_count = _count_executables(install_location) if install_location_exists else 0
+        all_probe_paths_missing = bool(probes) and not any(bool(p.get("exists")) for p in probes)
+        no_executable_signal = install_location_exists and exe_count == 0
+
+        matched.append(
+            {
+                "display_name": display_name,
+                "display_version": str(entry.get("display_version") or "").strip() or None,
+                "publisher": str(entry.get("publisher") or "").strip() or None,
+                "install_location": install_location or None,
+                "install_location_exists": install_location_exists,
+                "install_location_exe_count": exe_count,
+                "install_location_has_exe": exe_count > 0,
+                "probes": probes,
+                "has_probe": bool(probes),
+                "any_probe_exists": any(bool(p.get("exists")) for p in probes),
+                "all_probe_paths_missing": all_probe_paths_missing,
+                "no_executable_signal": no_executable_signal,
+            }
+        )
+
+    orphaned = bool(matched) and all(
+        bool(item.get("all_probe_paths_missing")) and not bool(item.get("install_location_has_exe"))
+        for item in matched
+    )
+    status = "warn" if orphaned else "ok"
+
+    return {
+        "detected": detected,
+        "detected_version": detected_version,
+        "package_id": package_id,
+        "source": source,
+        "detect_exit_code": detect_res.exit_code,
+        "detect_stdout_tail": truncate(detect_res.stdout, limit=1200),
+        "detect_stderr_tail": truncate(detect_res.stderr, limit=1200),
+        "local_install_footprint": {
+            "status": status,
+            "orphaned": orphaned,
+            "matched_count": len(matched),
+            "matches": matched,
+        },
+        "stale_registration_detected": orphaned and detected,
+    }
 
 
 def _build_registry_uninstall_command(entry: dict[str, str]) -> list[str] | None:

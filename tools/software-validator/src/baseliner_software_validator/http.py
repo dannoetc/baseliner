@@ -206,9 +206,11 @@ class ControlPlaneClient:
 
 
 class TenantClient:
-    def __init__(self, *, base_url: str, admin_key: str):
+    def __init__(self, *, base_url: str, admin_key: str, tenant_id: str | None = None):
         self.base_url = base_url
         self.headers = {"X-Admin-Key": admin_key}
+        if tenant_id:
+            self.headers["X-Tenant-ID"] = tenant_id
 
     def feed_status(self) -> dict[str, Any]:
         return _request_json(
@@ -232,6 +234,134 @@ class TenantClient:
         return _request_json(
             base_url=self.base_url,
             path=path,
+            method="GET",
+            headers=self.headers,
+        )
+
+    def list_devices(
+        self, *, limit: int = 200, offset: int = 0, include_health: bool = True
+    ) -> dict[str, Any]:
+        path = (
+            f"/api/v1/admin/devices?limit={int(limit)}&offset={int(offset)}"
+            f"&include_health={'true' if include_health else 'false'}"
+        )
+        return _request_json(
+            base_url=self.base_url,
+            path=path,
+            method="GET",
+            headers=self.headers,
+        )
+
+    def clear_device_assignments(self, *, device_id: str) -> dict[str, Any]:
+        return _request_json(
+            base_url=self.base_url,
+            path=f"/api/v1/admin/devices/{quote(device_id)}/assignments",
+            method="DELETE",
+            headers=self.headers,
+        )
+
+    def upsert_policy(
+        self,
+        *,
+        name: str,
+        description: str,
+        package_id: str,
+        source: str,
+        expected_version: str | None,
+    ) -> dict[str, Any]:
+        resource: dict[str, Any] = {
+            "type": "winget.package",
+            "package_id": package_id,
+            "ensure": "present",
+            "source": source,
+        }
+        if expected_version:
+            resource["min_version"] = expected_version
+
+        payload = {
+            "name": name,
+            "description": description,
+            "schema_version": "1.0",
+            "is_active": True,
+            "document": {"resources": [resource]},
+        }
+        return _request_json(
+            base_url=self.base_url,
+            path="/api/v1/admin/policies",
+            method="POST",
+            headers=self.headers,
+            payload=payload,
+        )
+
+    def assign_policy(
+        self,
+        *,
+        device_id: str,
+        policy_name: str,
+        mode: str = "enforce",
+        priority: int = 100,
+    ) -> dict[str, Any]:
+        payload = {
+            "device_id": device_id,
+            "policy_name": policy_name,
+            "mode": mode,
+            "priority": int(priority),
+        }
+        return _request_json(
+            base_url=self.base_url,
+            path="/api/v1/admin/assign-policy",
+            method="POST",
+            headers=self.headers,
+            payload=payload,
+        )
+
+    def enqueue_trigger_run(
+        self,
+        *,
+        tenant_id: str,
+        device_id: str,
+        reason: str,
+        priority: int = 50,
+        ttl_seconds: int = 900,
+    ) -> dict[str, Any]:
+        payload = {
+            "type": "trigger_run",
+            "payload": {"reason": reason},
+            "priority": int(priority),
+            "ttl_seconds": int(ttl_seconds),
+        }
+        return _request_json(
+            base_url=self.base_url,
+            path=(
+                f"/api/v1/admin/tenants/{quote(tenant_id)}/devices/{quote(device_id)}"
+                "/commands"
+            ),
+            method="POST",
+            headers=self.headers,
+            payload=payload,
+        )
+
+    def get_device_command(self, *, tenant_id: str, command_id: str) -> dict[str, Any]:
+        return _request_json(
+            base_url=self.base_url,
+            path=f"/api/v1/admin/tenants/{quote(tenant_id)}/device-commands/{quote(command_id)}",
+            method="GET",
+            headers=self.headers,
+        )
+
+    def list_device_runs(self, *, device_id: str, limit: int = 20, offset: int = 0) -> dict[str, Any]:
+        path = f"/api/v1/admin/devices/{quote(device_id)}/runs?limit={int(limit)}&offset={int(offset)}"
+        return _request_json(
+            base_url=self.base_url,
+            path=path,
+            method="GET",
+            headers=self.headers,
+        )
+
+    def get_run(self, *, run_id: str) -> dict[str, Any]:
+        return _request_json(
+            base_url=self.base_url,
+            path=f"/api/v1/admin/runs/{quote(run_id)}",
             method="GET",
             headers=self.headers,
         )

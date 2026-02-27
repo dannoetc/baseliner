@@ -19,6 +19,29 @@ def _add_cp_common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--cp-admin-key", required=True, help="Control-plane admin key")
 
 
+def _add_agent_mode_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--agent-driven",
+        action="store_true",
+        help="Execute validation through Baseliner tenant agent run flow (policy + trigger_run).",
+    )
+    parser.add_argument("--tenant-base-url", help="Tenant API base URL for agent-driven mode")
+    parser.add_argument("--tenant-admin-key", help="Tenant admin key for agent-driven mode")
+    parser.add_argument("--tenant-id", help="Tenant UUID for agent-driven mode")
+    parser.add_argument("--device-key", help="Target device_key for agent-driven mode")
+    parser.add_argument(
+        "--clear-assignments",
+        action="store_true",
+        help="Clear device assignments before agent-driven validation",
+    )
+    parser.add_argument(
+        "--agent-timeout-seconds",
+        type=int,
+        default=900,
+        help="Max wait for agent command/run completion in agent-driven mode",
+    )
+
+
 def _parse_tenants(args: argparse.Namespace) -> list[tuple[str, str]]:
     base_urls: list[str] = args.tenant_base_url or []
     admin_keys: list[str] = args.tenant_admin_key or []
@@ -49,6 +72,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     validate.add_argument("--correlation-id", help="Correlation identifier")
     validate.add_argument("--package-id", help="Override package id")
     validate.add_argument("--source", help="Override winget source")
+    _add_agent_mode_args(validate)
     validate.set_defaults(keep_installed=True)
     validate.add_argument(
         "--keep-installed",
@@ -111,6 +135,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     validate_catalog_cmd.add_argument("--dry-run", action="store_true", help="Preview runs only")
     validate_catalog_cmd.add_argument("--only-priority", help="Filter to one priority (e.g., P0)")
     validate_catalog_cmd.add_argument("--only-category", help="Filter to one category")
+    _add_agent_mode_args(validate_catalog_cmd)
     validate_catalog_cmd.set_defaults(keep_installed=True)
     validate_catalog_cmd.add_argument(
         "--keep-installed",
@@ -159,6 +184,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             skip_preclean=bool(args.skip_preclean),
             package_id_override=args.package_id,
             source_override=args.source,
+            agent_driven=bool(args.agent_driven),
+            tenant_base_url=args.tenant_base_url,
+            tenant_admin_key=args.tenant_admin_key,
+            tenant_id=args.tenant_id,
+            device_key=args.device_key,
+            clear_assignments=bool(args.clear_assignments),
+            agent_timeout_seconds=int(args.agent_timeout_seconds),
         )
         print(json.dumps(result, indent=2))
         return 0
@@ -197,6 +229,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             only_category=args.only_category,
             keep_installed=bool(args.keep_installed),
             skip_preclean=bool(args.skip_preclean),
+            agent_driven=bool(args.agent_driven),
+            tenant_base_url=args.tenant_base_url,
+            tenant_admin_key=args.tenant_admin_key,
+            tenant_id=args.tenant_id,
+            device_key=args.device_key,
+            clear_assignments=bool(args.clear_assignments),
+            agent_timeout_seconds=int(args.agent_timeout_seconds),
         )
         print(json.dumps(result, indent=2))
         failed = [item for item in result.get("results", []) if item.get("status") == "failed"]
