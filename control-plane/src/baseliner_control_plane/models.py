@@ -130,6 +130,16 @@ class LibraryVersion(BaseModel):
     language: str | None = None
     sourceType: str | None = None
     wingetId: str | None = None
+    wingetSource: str | None = None
+    wingetVersion: str | None = None
+    preInstallScriptId: str | None = None
+    postInstallScriptId: str | None = None
+    uninstallScriptId: str | None = None
+    detectScript: str | None = None
+    installScript: str | None = None
+    uninstallScript: str | None = None
+    installTimeoutSeconds: int | None = None
+    allowUpgrade: bool | None = None
     definitionJson: dict[str, object] | None = None
     validationStatus: SoftwareValidationStatus | None = None
     validationProfile: str | None = None
@@ -183,6 +193,8 @@ class SoftwareValidationRecord(BaseModel):
     decidedAt: str | None = None
     createdAt: str
     updatedAt: str
+    failureSummary: str | None = None
+    latestFailSignal: dict[str, object | str | int | float | bool | None] | None = None
     evidence: list[SoftwareValidationEvidence] = Field(default_factory=list)
     history: list[SoftwareValidationHistory] = Field(default_factory=list)
 
@@ -199,6 +211,8 @@ class SoftwareValidationQueueItem(BaseModel):
     decidedAt: str | None = None
     decidedBy: str | None = None
     summary: str | None = None
+    failureSummary: str | None = None
+    failSignalCount: int = 0
 
 
 class CreateLibraryItemPayload(BaseModel):
@@ -215,6 +229,16 @@ class CreateLibraryItemPayload(BaseModel):
     language: str | None = Field(default=None, max_length=64)
     sourceType: str | None = Field(default=None, max_length=64)
     wingetId: str | None = Field(default=None, max_length=255)
+    wingetSource: str | None = Field(default=None, max_length=128)
+    wingetVersion: str | None = Field(default=None, max_length=128)
+    preInstallScriptId: str | None = Field(default=None, max_length=128)
+    postInstallScriptId: str | None = Field(default=None, max_length=128)
+    uninstallScriptId: str | None = Field(default=None, max_length=128)
+    detectScript: str | None = Field(default=None, max_length=200000)
+    installScript: str | None = Field(default=None, max_length=200000)
+    uninstallScript: str | None = Field(default=None, max_length=200000)
+    installTimeoutSeconds: int | None = Field(default=None, ge=1, le=86400)
+    allowUpgrade: bool | None = None
     definitionJson: dict[str, object] | None = None
 
 
@@ -235,6 +259,16 @@ class CreateLibraryVersionPayload(BaseModel):
     language: str | None = Field(default=None, max_length=64)
     sourceType: str | None = Field(default=None, max_length=64)
     wingetId: str | None = Field(default=None, max_length=255)
+    wingetSource: str | None = Field(default=None, max_length=128)
+    wingetVersion: str | None = Field(default=None, max_length=128)
+    preInstallScriptId: str | None = Field(default=None, max_length=128)
+    postInstallScriptId: str | None = Field(default=None, max_length=128)
+    uninstallScriptId: str | None = Field(default=None, max_length=128)
+    detectScript: str | None = Field(default=None, max_length=200000)
+    installScript: str | None = Field(default=None, max_length=200000)
+    uninstallScript: str | None = Field(default=None, max_length=200000)
+    installTimeoutSeconds: int | None = Field(default=None, ge=1, le=86400)
+    allowUpgrade: bool | None = None
     definitionJson: dict[str, object] | None = None
 
 

@@ -3639,6 +3639,257 @@ class ControlPlaneState:
         return sha256(basis.encode("utf-8")).hexdigest()
 
     @staticmethod
+    def _coerce_bool(value: object, default: bool) -> bool:
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"true", "1", "yes", "on"}:
+                return True
+            if normalized in {"false", "0", "no", "off"}:
+                return False
+        return default
+
+    @staticmethod
+    def _coerce_int(value: object) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            normalized = value.strip()
+            if not normalized:
+                return None
+            try:
+                return int(normalized)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _extract_text(value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    def _resolve_script_ref(self, session, script_id: str | None, *, field_name: str) -> str | None:
+        normalized = self._extract_text(script_id)
+        if normalized is None:
+            return None
+        row = session.get(CPLibraryItem, normalized)
+        if row is None or row.type != "script":
+            raise ValueError(f"{field_name} references unknown script id: {normalized}")
+        if row.deprecated:
+            raise ValueError(f"{field_name} references deprecated script id: {normalized}")
+        return normalized
+
+    def _canonicalize_software_definition(
+        self,
+        session,
+        *,
+        source_type: str | None,
+        winget_id: str | None,
+        winget_source: str | None,
+        winget_version: str | None,
+        pre_install_script_id: str | None,
+        post_install_script_id: str | None,
+        uninstall_script_id: str | None,
+        detect_script: str | None,
+        install_script: str | None,
+        uninstall_script: str | None,
+        install_timeout_seconds: int | None,
+        allow_upgrade: bool | None,
+        definition_json: dict[str, object] | None,
+    ) -> tuple[str, str | None, dict[str, object]]:
+        base = dict(definition_json or {})
+        install_obj = base.get("install")
+        install_data = install_obj if isinstance(install_obj, dict) else {}
+        winget_obj = base.get("winget")
+        winget_data = winget_obj if isinstance(winget_obj, dict) else {}
+        powershell_obj = base.get("powershell")
+        powershell_data = powershell_obj if isinstance(powershell_obj, dict) else {}
+
+        resolved_source = (
+            self._extract_text(source_type)
+            or self._extract_text(base.get("source_type"))
+            or self._extract_text(base.get("sourceType"))
+            or "winget"
+        ).lower()
+        if resolved_source not in {"winget", "powershell"}:
+            raise ValueError("sourceType must be winget or powershell")
+
+        ensure_value = (
+            self._extract_text(install_data.get("ensure"))
+            or self._extract_text(base.get("ensure"))
+            or "present"
+        ).lower()
+        if ensure_value not in {"present", "absent"}:
+            raise ValueError("install.ensure must be present or absent")
+
+        resolved_allow_upgrade = (
+            allow_upgrade
+            if allow_upgrade is not None
+            else self._coerce_bool(install_data.get("allow_upgrade"), True)
+        )
+        resolved_timeout = (
+            install_timeout_seconds
+            if install_timeout_seconds is not None
+            else self._coerce_int(install_data.get("timeout_seconds"))
+            or self._coerce_int(base.get("install_timeout_seconds"))
+        )
+        if resolved_timeout is not None and resolved_timeout <= 0:
+            raise ValueError("installTimeoutSeconds must be > 0")
+
+        resolved_pre_install_script = self._resolve_script_ref(
+            session,
+            self._extract_text(pre_install_script_id)
+            or self._extract_text(install_data.get("pre_install_script_id"))
+            or self._extract_text(base.get("pre_install_script_id")),
+            field_name="preInstallScriptId",
+        )
+        resolved_post_install_script = self._resolve_script_ref(
+            session,
+            self._extract_text(post_install_script_id)
+            or self._extract_text(install_data.get("post_install_script_id"))
+            or self._extract_text(base.get("post_install_script_id")),
+            field_name="postInstallScriptId",
+        )
+        resolved_uninstall_script_id = self._resolve_script_ref(
+            session,
+            self._extract_text(uninstall_script_id)
+            or self._extract_text(install_data.get("uninstall_script_id"))
+            or self._extract_text(base.get("uninstall_script_id")),
+            field_name="uninstallScriptId",
+        )
+
+        resolved_winget_id = (
+            self._extract_text(winget_id)
+            or self._extract_text(winget_data.get("package_id"))
+            or self._extract_text(base.get("winget_id"))
+            or self._extract_text(base.get("wingetId"))
+        )
+        resolved_winget_source = (
+            self._extract_text(winget_source)
+            or self._extract_text(winget_data.get("source"))
+            or self._extract_text(base.get("winget_source"))
+        )
+        resolved_winget_version = (
+            self._extract_text(winget_version)
+            or self._extract_text(winget_data.get("desired_version"))
+            or self._extract_text(base.get("winget_version"))
+        )
+        desired_mode = "exact" if resolved_winget_version else "latest"
+
+        resolved_detect_script = (
+            self._extract_text(detect_script)
+            or self._extract_text(powershell_data.get("detect_script"))
+            or self._extract_text(base.get("detect_script"))
+        )
+        resolved_install_script = (
+            self._extract_text(install_script)
+            or self._extract_text(powershell_data.get("install_script"))
+            or self._extract_text(base.get("ps_script"))
+        )
+        resolved_uninstall_script = (
+            self._extract_text(uninstall_script)
+            or self._extract_text(powershell_data.get("uninstall_script"))
+            or self._extract_text(base.get("ps_uninstall_script"))
+        )
+
+        if resolved_source == "winget" and not resolved_winget_id:
+            explicit_winget_config = any(
+                value is not None
+                for value in (
+                    self._extract_text(source_type),
+                    self._extract_text(winget_id),
+                    self._extract_text(winget_source),
+                    self._extract_text(winget_version),
+                    self._extract_text(winget_data.get("package_id")),
+                    self._extract_text(winget_data.get("source")),
+                    self._extract_text(winget_data.get("desired_version")),
+                )
+            )
+            if explicit_winget_config:
+                raise ValueError("wingetId is required for winget software definitions")
+        if resolved_source == "powershell":
+            if not resolved_detect_script or not resolved_install_script:
+                raise ValueError(
+                    "detectScript and installScript are required for powershell software definitions"
+                )
+            if ensure_value == "absent" and not resolved_uninstall_script:
+                raise ValueError(
+                    "uninstallScript is required when ensure=absent for powershell software definitions"
+                )
+
+        canonical: dict[str, object] = {
+            "schema_version": 2,
+            "source_type": resolved_source,
+            "install": {
+                "ensure": ensure_value,
+                "allow_upgrade": resolved_allow_upgrade,
+                "timeout_seconds": resolved_timeout,
+                "pre_install_script_id": resolved_pre_install_script,
+                "post_install_script_id": resolved_post_install_script,
+                "uninstall_script_id": resolved_uninstall_script_id,
+            },
+            "winget": {
+                "package_id": resolved_winget_id,
+                "source": resolved_winget_source,
+                "desired_version_mode": desired_mode,
+                "desired_version": resolved_winget_version,
+            },
+            "powershell": {
+                "detect_script": resolved_detect_script,
+                "install_script": resolved_install_script,
+                "uninstall_script": resolved_uninstall_script,
+            },
+            "compat": {
+                "sourceType": resolved_source,
+                "winget_id": resolved_winget_id,
+                "winget_source": resolved_winget_source,
+                "winget_version": resolved_winget_version,
+                "pre_install_script_id": resolved_pre_install_script,
+                "post_install_script_id": resolved_post_install_script,
+                "uninstall_script_id": resolved_uninstall_script_id,
+                "detect_script": resolved_detect_script,
+                "ps_script": resolved_install_script,
+                "ps_uninstall_script": resolved_uninstall_script,
+                "install_timeout_seconds": resolved_timeout,
+                "allow_upgrade": resolved_allow_upgrade,
+            },
+        }
+        return resolved_source, resolved_winget_id, canonical
+
+    @staticmethod
+    def _failure_summary_from_signal(
+        signal_key: str, signal_value: dict[str, object] | str | int | float | bool | None
+    ) -> str:
+        if isinstance(signal_value, dict):
+            reason = signal_value.get("reason") or signal_value.get("error") or signal_value.get(
+                "message"
+            )
+            if isinstance(reason, str) and reason.strip():
+                return reason.strip()
+            exit_code = signal_value.get("exit_code")
+            stderr_tail = signal_value.get("stderr_tail")
+            if exit_code is not None:
+                if isinstance(stderr_tail, str) and stderr_tail.strip():
+                    snippet = stderr_tail.strip()
+                    return f"{signal_key} failed (exit_code={exit_code}): {snippet[:240]}"
+                return f"{signal_key} failed (exit_code={exit_code})"
+            return f"{signal_key} failed"
+        if isinstance(signal_value, str) and signal_value.strip():
+            return signal_value.strip()[:280]
+        if signal_value is not None:
+            return f"{signal_key}: {signal_value}"
+        return f"{signal_key} failed"
+
+    @staticmethod
     def _library_row_metadata(row: CPLibraryItem) -> tuple[str | None, list[str]]:
         versions_json = row.versions_json or []
         if not versions_json:
@@ -3670,6 +3921,16 @@ class ControlPlaneState:
         language: str | None,
         source_type: str | None = None,
         winget_id: str | None = None,
+        winget_source: str | None = None,
+        winget_version: str | None = None,
+        pre_install_script_id: str | None = None,
+        post_install_script_id: str | None = None,
+        uninstall_script_id: str | None = None,
+        detect_script: str | None = None,
+        install_script: str | None = None,
+        uninstall_script: str | None = None,
+        install_timeout_seconds: int | None = None,
+        allow_upgrade: bool | None = None,
         definition_json: dict[str, object] | None = None,
         actor: str = "operator@local",
     ) -> LibraryItem:
@@ -3685,6 +3946,35 @@ class ControlPlaneState:
                 if session.get(CPLibraryItem, item_id) is not None:
                     item_id = f"{normalized_type}-{slug}-{uuid4().hex[:6]}"
                 created_at = _now()
+                resolved_source_type: str | None = (source_type or "").strip() or None
+                resolved_winget_id: str | None = (winget_id or "").strip() or None
+                resolved_definition_json = dict(definition_json or {})
+                if normalized_type == "software":
+                    (
+                        resolved_source_type,
+                        resolved_winget_id,
+                        resolved_definition_json,
+                    ) = self._canonicalize_software_definition(
+                        session,
+                        source_type=source_type,
+                        winget_id=winget_id,
+                        winget_source=winget_source,
+                        winget_version=winget_version,
+                        pre_install_script_id=pre_install_script_id,
+                        post_install_script_id=post_install_script_id,
+                        uninstall_script_id=uninstall_script_id,
+                        detect_script=detect_script,
+                        install_script=install_script,
+                        uninstall_script=uninstall_script,
+                        install_timeout_seconds=install_timeout_seconds,
+                        allow_upgrade=allow_upgrade,
+                        definition_json=definition_json,
+                    )
+                compat = (
+                    resolved_definition_json.get("compat", {})
+                    if isinstance(resolved_definition_json.get("compat"), dict)
+                    else {}
+                )
                 entry = {
                     "id": f"{item_id}:{version}",
                     "version": version,
@@ -3694,9 +3984,23 @@ class ControlPlaneState:
                     "notes": notes,
                     "content": content,
                     "language": (language or self._library_default_language(normalized_type)),
-                    "sourceType": (source_type or "").strip() or None,
-                    "wingetId": (winget_id or "").strip() or None,
-                    "definitionJson": dict(definition_json or {}),
+                    "sourceType": resolved_source_type,
+                    "wingetId": resolved_winget_id,
+                    "wingetSource": self._extract_text(compat.get("winget_source")),
+                    "wingetVersion": self._extract_text(compat.get("winget_version")),
+                    "preInstallScriptId": self._extract_text(compat.get("pre_install_script_id")),
+                    "postInstallScriptId": self._extract_text(
+                        compat.get("post_install_script_id")
+                    ),
+                    "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
+                    "detectScript": self._extract_text(compat.get("detect_script")),
+                    "installScript": self._extract_text(compat.get("ps_script")),
+                    "uninstallScript": self._extract_text(compat.get("ps_uninstall_script")),
+                    "installTimeoutSeconds": self._coerce_int(
+                        compat.get("install_timeout_seconds")
+                    ),
+                    "allowUpgrade": self._coerce_bool(compat.get("allow_upgrade"), True),
+                    "definitionJson": resolved_definition_json,
                     "description": description,
                     "tags": normalized_tags,
                 }
@@ -3789,6 +4093,16 @@ class ControlPlaneState:
         language: str | None = None,
         source_type: str | None = None,
         winget_id: str | None = None,
+        winget_source: str | None = None,
+        winget_version: str | None = None,
+        pre_install_script_id: str | None = None,
+        post_install_script_id: str | None = None,
+        uninstall_script_id: str | None = None,
+        detect_script: str | None = None,
+        install_script: str | None = None,
+        uninstall_script: str | None = None,
+        install_timeout_seconds: int | None = None,
+        allow_upgrade: bool | None = None,
         definition_json: dict[str, object] | None = None,
         actor: str = "operator@local",
     ) -> LibraryItem:
@@ -3802,6 +4116,35 @@ class ControlPlaneState:
                     raise ValueError("version already exists")
                 description, tags = self._library_row_metadata(row)
                 created_at = _now()
+                resolved_source_type: str | None = (source_type or "").strip() or None
+                resolved_winget_id: str | None = (winget_id or "").strip() or None
+                resolved_definition_json = dict(definition_json or {})
+                if normalized_type == "software":
+                    (
+                        resolved_source_type,
+                        resolved_winget_id,
+                        resolved_definition_json,
+                    ) = self._canonicalize_software_definition(
+                        session,
+                        source_type=source_type,
+                        winget_id=winget_id,
+                        winget_source=winget_source,
+                        winget_version=winget_version,
+                        pre_install_script_id=pre_install_script_id,
+                        post_install_script_id=post_install_script_id,
+                        uninstall_script_id=uninstall_script_id,
+                        detect_script=detect_script,
+                        install_script=install_script,
+                        uninstall_script=uninstall_script,
+                        install_timeout_seconds=install_timeout_seconds,
+                        allow_upgrade=allow_upgrade,
+                        definition_json=definition_json,
+                    )
+                compat = (
+                    resolved_definition_json.get("compat", {})
+                    if isinstance(resolved_definition_json.get("compat"), dict)
+                    else {}
+                )
                 row.versions_json.append(
                     {
                         "id": f"{item_id}:{version}",
@@ -3814,9 +4157,25 @@ class ControlPlaneState:
                         "notes": notes,
                         "content": content,
                         "language": (language or self._library_default_language(normalized_type)),
-                        "sourceType": (source_type or "").strip() or None,
-                        "wingetId": (winget_id or "").strip() or None,
-                        "definitionJson": dict(definition_json or {}),
+                        "sourceType": resolved_source_type,
+                        "wingetId": resolved_winget_id,
+                        "wingetSource": self._extract_text(compat.get("winget_source")),
+                        "wingetVersion": self._extract_text(compat.get("winget_version")),
+                        "preInstallScriptId": self._extract_text(
+                            compat.get("pre_install_script_id")
+                        ),
+                        "postInstallScriptId": self._extract_text(
+                            compat.get("post_install_script_id")
+                        ),
+                        "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
+                        "detectScript": self._extract_text(compat.get("detect_script")),
+                        "installScript": self._extract_text(compat.get("ps_script")),
+                        "uninstallScript": self._extract_text(compat.get("ps_uninstall_script")),
+                        "installTimeoutSeconds": self._coerce_int(
+                            compat.get("install_timeout_seconds")
+                        ),
+                        "allowUpgrade": self._coerce_bool(compat.get("allow_upgrade"), True),
+                        "definitionJson": resolved_definition_json,
                         "description": description,
                         "tags": tags,
                     }
@@ -4025,6 +4384,16 @@ class ControlPlaneState:
                 item_id=item_id,
                 version=version,
             )
+            evidence = self._validation_evidence(session, validation.id)
+            latest_fail = next(
+                (entry for entry in evidence if str(entry.signalLevel).strip().lower() == "fail"),
+                None,
+            )
+            failure_summary = (
+                self._failure_summary_from_signal(latest_fail.signalKey, latest_fail.signalValue)
+                if latest_fail is not None
+                else None
+            )
             return SoftwareValidationRecord(
                 id=validation.id,
                 itemId=item.id,
@@ -4037,7 +4406,19 @@ class ControlPlaneState:
                 decidedAt=validation.decided_at,
                 createdAt=validation.created_at,
                 updatedAt=validation.updated_at,
-                evidence=self._validation_evidence(session, validation.id),
+                failureSummary=failure_summary,
+                latestFailSignal=(
+                    {
+                        "signalKey": latest_fail.signalKey,
+                        "signalValue": latest_fail.signalValue,
+                        "signalLevel": latest_fail.signalLevel,
+                        "source": latest_fail.source,
+                        "collectedAt": latest_fail.collectedAt,
+                    }
+                    if latest_fail is not None
+                    else None
+                ),
+                evidence=evidence,
                 history=self._validation_history(session, validation.id),
             )
 
@@ -4217,13 +4598,30 @@ class ControlPlaneState:
                             )
                             .order_by(CPLibrarySoftwareValidationEvidence.collected_at.desc())
                         ).first()
+                    fail_entries = []
+                    if validation is not None:
+                        fail_entries = session.scalars(
+                            select(CPLibrarySoftwareValidationEvidence)
+                            .where(
+                                CPLibrarySoftwareValidationEvidence.validation_id == validation.id,
+                                CPLibrarySoftwareValidationEvidence.signal_level == "fail",
+                            )
+                            .order_by(CPLibrarySoftwareValidationEvidence.collected_at.desc())
+                        ).all()
+                    failure_summary = None
+                    if fail_entries:
+                        latest_fail = fail_entries[0]
+                        failure_summary = self._failure_summary_from_signal(
+                            latest_fail.signal_key,
+                            latest_fail.signal_value_json,
+                        )
                     queue.append(
                         SoftwareValidationQueueItem(
                             itemId=row.id,
                             itemName=row.name,
                             version=version,
                             versionId=version_id,
-                            sourceType=str(version_entry.get("language") or "winget"),
+                            sourceType=str(version_entry.get("sourceType") or "winget"),
                             supportTier=row.support_tier,  # type: ignore[arg-type]
                             status=effective_status,  # type: ignore[arg-type]
                             latestEvidenceAt=latest_evidence,
@@ -4232,6 +4630,8 @@ class ControlPlaneState:
                             summary=(
                                 validation.decision_summary if validation is not None else None
                             ),
+                            failureSummary=failure_summary,
+                            failSignalCount=len(fail_entries),
                         )
                     )
         queue.sort(

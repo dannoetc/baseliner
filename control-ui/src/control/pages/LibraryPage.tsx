@@ -59,6 +59,47 @@ function validationColor(status: SoftwareValidationStatus): string {
   return 'red'
 }
 
+type SoftwareDraft = {
+  sourceType: 'winget' | 'powershell'
+  ensure: 'present' | 'absent'
+  allowUpgrade: boolean
+  wingetSource: string
+  wingetVersion: string
+  preInstallScriptId: string
+  postInstallScriptId: string
+  uninstallScriptId: string
+  detectScript: string
+  installScript: string
+  uninstallScript: string
+  installTimeoutSeconds: string
+}
+
+function softwareDraftFromVersion(version?: LibraryVersion): SoftwareDraft {
+  const definition = (version?.definitionJson ?? {}) as Record<string, unknown>
+  const install = (definition.install ?? {}) as Record<string, unknown>
+  const winget = (definition.winget ?? {}) as Record<string, unknown>
+  const powershell = (definition.powershell ?? {}) as Record<string, unknown>
+  return {
+    sourceType: (version?.sourceType as 'winget' | 'powershell' | undefined) ?? ((definition.source_type as 'winget' | 'powershell' | undefined) ?? 'winget'),
+    ensure: ((install.ensure as 'present' | 'absent' | undefined) ?? 'present'),
+    allowUpgrade: (install.allow_upgrade as boolean | undefined) ?? (version?.allowUpgrade ?? true),
+    wingetSource: (version?.wingetSource ?? (winget.source as string | undefined) ?? '').toString(),
+    wingetVersion: (version?.wingetVersion ?? (winget.desired_version as string | undefined) ?? '').toString(),
+    preInstallScriptId: (version?.preInstallScriptId ?? (install.pre_install_script_id as string | undefined) ?? '').toString(),
+    postInstallScriptId: (version?.postInstallScriptId ?? (install.post_install_script_id as string | undefined) ?? '').toString(),
+    uninstallScriptId: (version?.uninstallScriptId ?? (install.uninstall_script_id as string | undefined) ?? '').toString(),
+    detectScript: (version?.detectScript ?? (powershell.detect_script as string | undefined) ?? '').toString(),
+    installScript: (version?.installScript ?? (powershell.install_script as string | undefined) ?? '').toString(),
+    uninstallScript: (version?.uninstallScript ?? (powershell.uninstall_script as string | undefined) ?? '').toString(),
+    installTimeoutSeconds:
+      version?.installTimeoutSeconds != null
+        ? String(version.installTimeoutSeconds)
+        : install.timeout_seconds != null
+          ? String(install.timeout_seconds)
+          : '',
+  }
+}
+
 export default function LibraryPage() {
   const queryClient = useQueryClient()
   const { addItem } = useRevisionDraft()
@@ -90,16 +131,36 @@ export default function LibraryPage() {
   const [createNotes, setCreateNotes] = useState('')
   const [createContent, setCreateContent] = useState('')
   const [createWingetId, setCreateWingetId] = useState('')
+  const [createSourceType, setCreateSourceType] = useState<'winget' | 'powershell'>('winget')
   const [createEnsure, setCreateEnsure] = useState<'present' | 'absent'>('present')
+  const [createAllowUpgrade, setCreateAllowUpgrade] = useState(true)
+  const [createWingetSource, setCreateWingetSource] = useState('')
   const [createPinnedVersion, setCreatePinnedVersion] = useState('')
+  const [createPreInstallScriptId, setCreatePreInstallScriptId] = useState('')
+  const [createPostInstallScriptId, setCreatePostInstallScriptId] = useState('')
+  const [createUninstallScriptId, setCreateUninstallScriptId] = useState('')
+  const [createDetectScript, setCreateDetectScript] = useState('')
+  const [createInstallScript, setCreateInstallScript] = useState('')
+  const [createUninstallScript, setCreateUninstallScript] = useState('')
+  const [createInstallTimeoutSeconds, setCreateInstallTimeoutSeconds] = useState('')
 
   const [versionValue, setVersionValue] = useState('')
   const [versionStatus, setVersionStatus] = useState<'published' | 'draft' | 'deprecated'>('draft')
   const [versionNotes, setVersionNotes] = useState('')
   const [versionContent, setVersionContent] = useState('')
   const [versionWingetId, setVersionWingetId] = useState('')
+  const [versionSourceType, setVersionSourceType] = useState<'winget' | 'powershell'>('winget')
   const [versionEnsure, setVersionEnsure] = useState<'present' | 'absent'>('present')
+  const [versionAllowUpgrade, setVersionAllowUpgrade] = useState(true)
+  const [versionWingetSource, setVersionWingetSource] = useState('')
   const [versionPinnedVersion, setVersionPinnedVersion] = useState('')
+  const [versionPreInstallScriptId, setVersionPreInstallScriptId] = useState('')
+  const [versionPostInstallScriptId, setVersionPostInstallScriptId] = useState('')
+  const [versionUninstallScriptId, setVersionUninstallScriptId] = useState('')
+  const [versionDetectScript, setVersionDetectScript] = useState('')
+  const [versionInstallScript, setVersionInstallScript] = useState('')
+  const [versionUninstallScript, setVersionUninstallScript] = useState('')
+  const [versionInstallTimeoutSeconds, setVersionInstallTimeoutSeconds] = useState('')
   const [setLatestValue, setSetLatestValue] = useState('')
   const [deleteImpactAck, setDeleteImpactAck] = useState(false)
   const [createScriptValidation, setCreateScriptValidation] = useState<ScriptValidationResult | null>(null)
@@ -116,12 +177,19 @@ export default function LibraryPage() {
   const [evidenceLevel, setEvidenceLevel] = useState<'info' | 'warn' | 'fail'>('info')
   const [evidenceSource, setEvidenceSource] = useState<'manual' | 'agent' | 'ci'>('manual')
   const [evidenceValue, setEvidenceValue] = useState('{"exit_code":0,"duration_ms":0}')
+  const [evidenceInspectValue, setEvidenceInspectValue] = useState<string | null>(null)
 
   const [releaseRevision, setReleaseRevision] = useState<string | null>(null)
 
   const listQuery = useQuery({
     queryKey: ['control', 'library', itemType],
     queryFn: () => controlApi.getLibraryItems(itemType),
+  })
+
+  const scriptCatalogQuery = useQuery({
+    queryKey: ['control', 'library', 'script'],
+    queryFn: () => controlApi.getLibraryItems('script'),
+    enabled: itemType === 'software',
   })
 
   const revisionsQuery = useQuery({
@@ -217,6 +285,13 @@ export default function LibraryPage() {
     () => filteredItems.find((item) => item.id === selectedItemId) ?? null,
     [filteredItems, selectedItemId]
   )
+  const scriptOptions = useMemo(
+    () =>
+      (scriptCatalogQuery.data ?? [])
+        .filter((item) => item.type === 'script' && !item.deprecated)
+        .map((item) => ({ value: item.id, label: `${item.name} (${item.id})` })),
+    [scriptCatalogQuery.data]
+  )
 
   const impactQuery = useQuery({
     queryKey: ['control', 'library', 'impact', itemType, selectedItem?.id],
@@ -233,14 +308,20 @@ export default function LibraryPage() {
     setFormDeprecated(selectedItem.deprecated)
     setSetLatestValue(selectedItem.latestVersion)
     const latestVersion = selectedItem.versions.find((entry) => entry.version === selectedItem.latestVersion)
+    const softwareDefaults = softwareDraftFromVersion(latestVersion)
     setVersionWingetId((latestVersion?.wingetId ?? '').toString())
-    setVersionEnsure(
-      ((latestVersion?.definitionJson as { ensure?: 'present' | 'absent' } | undefined)?.ensure ??
-        'present') as 'present' | 'absent'
-    )
-    setVersionPinnedVersion(
-      ((latestVersion?.definitionJson as { version?: string | null } | undefined)?.version ?? '').toString()
-    )
+    setVersionSourceType(softwareDefaults.sourceType)
+    setVersionEnsure(softwareDefaults.ensure)
+    setVersionAllowUpgrade(softwareDefaults.allowUpgrade)
+    setVersionWingetSource(softwareDefaults.wingetSource)
+    setVersionPinnedVersion(softwareDefaults.wingetVersion)
+    setVersionPreInstallScriptId(softwareDefaults.preInstallScriptId)
+    setVersionPostInstallScriptId(softwareDefaults.postInstallScriptId)
+    setVersionUninstallScriptId(softwareDefaults.uninstallScriptId)
+    setVersionDetectScript(softwareDefaults.detectScript)
+    setVersionInstallScript(softwareDefaults.installScript)
+    setVersionUninstallScript(softwareDefaults.uninstallScript)
+    setVersionInstallTimeoutSeconds(softwareDefaults.installTimeoutSeconds)
     setDeleteImpactAck(false)
   }, [selectedItem?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -332,15 +413,50 @@ export default function LibraryPage() {
         notes: createNotes.trim() || undefined,
         content: itemType === 'script' ? createContent : undefined,
         language: itemType === 'script' ? 'powershell' : 'winget',
-        sourceType: itemType === 'software' ? 'winget' : undefined,
+        sourceType: itemType === 'software' ? createSourceType : undefined,
         wingetId: itemType === 'software' ? createWingetId.trim() : undefined,
+        wingetSource: itemType === 'software' ? createWingetSource.trim() || undefined : undefined,
+        wingetVersion: itemType === 'software' ? createPinnedVersion.trim() || undefined : undefined,
+        preInstallScriptId:
+          itemType === 'software' ? createPreInstallScriptId.trim() || undefined : undefined,
+        postInstallScriptId:
+          itemType === 'software' ? createPostInstallScriptId.trim() || undefined : undefined,
+        uninstallScriptId:
+          itemType === 'software' ? createUninstallScriptId.trim() || undefined : undefined,
+        detectScript: itemType === 'software' ? createDetectScript || undefined : undefined,
+        installScript: itemType === 'software' ? createInstallScript || undefined : undefined,
+        uninstallScript: itemType === 'software' ? createUninstallScript || undefined : undefined,
+        installTimeoutSeconds:
+          itemType === 'software' && createInstallTimeoutSeconds.trim()
+            ? Number(createInstallTimeoutSeconds)
+            : undefined,
+        allowUpgrade: itemType === 'software' ? createAllowUpgrade : undefined,
         definitionJson:
           itemType === 'software'
             ? {
-                type: 'winget.package',
-                package_id: createWingetId.trim(),
-                ensure: createEnsure,
-                version: createPinnedVersion.trim() || null,
+                schema_version: 2,
+                source_type: createSourceType,
+                install: {
+                  ensure: createEnsure,
+                  allow_upgrade: createAllowUpgrade,
+                  timeout_seconds: createInstallTimeoutSeconds.trim()
+                    ? Number(createInstallTimeoutSeconds)
+                    : null,
+                  pre_install_script_id: createPreInstallScriptId.trim() || null,
+                  post_install_script_id: createPostInstallScriptId.trim() || null,
+                  uninstall_script_id: createUninstallScriptId.trim() || null,
+                },
+                winget: {
+                  package_id: createWingetId.trim() || null,
+                  source: createWingetSource.trim() || null,
+                  desired_version_mode: createPinnedVersion.trim() ? 'exact' : 'latest',
+                  desired_version: createPinnedVersion.trim() || null,
+                },
+                powershell: {
+                  detect_script: createDetectScript || null,
+                  install_script: createInstallScript || null,
+                  uninstall_script: createUninstallScript || null,
+                },
               }
             : undefined,
       })
@@ -354,8 +470,18 @@ export default function LibraryPage() {
       setCreateNotes('')
       setCreateContent('')
       setCreateWingetId('')
+      setCreateSourceType('winget')
       setCreateEnsure('present')
+      setCreateAllowUpgrade(true)
+      setCreateWingetSource('')
       setCreatePinnedVersion('')
+      setCreatePreInstallScriptId('')
+      setCreatePostInstallScriptId('')
+      setCreateUninstallScriptId('')
+      setCreateDetectScript('')
+      setCreateInstallScript('')
+      setCreateUninstallScript('')
+      setCreateInstallTimeoutSeconds('')
       setCreateScriptValidation(null)
       notifications.show({ title: 'Library item created', message: created.id })
       await refresh()
@@ -389,15 +515,50 @@ export default function LibraryPage() {
         notes: versionNotes.trim() || undefined,
         content: itemType === 'script' ? versionContent : undefined,
         language: itemType === 'script' ? 'powershell' : 'winget',
-        sourceType: itemType === 'software' ? 'winget' : undefined,
+        sourceType: itemType === 'software' ? versionSourceType : undefined,
         wingetId: itemType === 'software' ? versionWingetId.trim() : undefined,
+        wingetSource: itemType === 'software' ? versionWingetSource.trim() || undefined : undefined,
+        wingetVersion: itemType === 'software' ? versionPinnedVersion.trim() || undefined : undefined,
+        preInstallScriptId:
+          itemType === 'software' ? versionPreInstallScriptId.trim() || undefined : undefined,
+        postInstallScriptId:
+          itemType === 'software' ? versionPostInstallScriptId.trim() || undefined : undefined,
+        uninstallScriptId:
+          itemType === 'software' ? versionUninstallScriptId.trim() || undefined : undefined,
+        detectScript: itemType === 'software' ? versionDetectScript || undefined : undefined,
+        installScript: itemType === 'software' ? versionInstallScript || undefined : undefined,
+        uninstallScript: itemType === 'software' ? versionUninstallScript || undefined : undefined,
+        installTimeoutSeconds:
+          itemType === 'software' && versionInstallTimeoutSeconds.trim()
+            ? Number(versionInstallTimeoutSeconds)
+            : undefined,
+        allowUpgrade: itemType === 'software' ? versionAllowUpgrade : undefined,
         definitionJson:
           itemType === 'software'
             ? {
-                type: 'winget.package',
-                package_id: versionWingetId.trim(),
-                ensure: versionEnsure,
-                version: versionPinnedVersion.trim() || null,
+                schema_version: 2,
+                source_type: versionSourceType,
+                install: {
+                  ensure: versionEnsure,
+                  allow_upgrade: versionAllowUpgrade,
+                  timeout_seconds: versionInstallTimeoutSeconds.trim()
+                    ? Number(versionInstallTimeoutSeconds)
+                    : null,
+                  pre_install_script_id: versionPreInstallScriptId.trim() || null,
+                  post_install_script_id: versionPostInstallScriptId.trim() || null,
+                  uninstall_script_id: versionUninstallScriptId.trim() || null,
+                },
+                winget: {
+                  package_id: versionWingetId.trim() || null,
+                  source: versionWingetSource.trim() || null,
+                  desired_version_mode: versionPinnedVersion.trim() ? 'exact' : 'latest',
+                  desired_version: versionPinnedVersion.trim() || null,
+                },
+                powershell: {
+                  detect_script: versionDetectScript || null,
+                  install_script: versionInstallScript || null,
+                  uninstall_script: versionUninstallScript || null,
+                },
               }
             : undefined,
       })
@@ -407,8 +568,18 @@ export default function LibraryPage() {
       setVersionNotes('')
       setVersionContent('')
       setVersionWingetId('')
+      setVersionSourceType('winget')
       setVersionEnsure('present')
+      setVersionAllowUpgrade(true)
+      setVersionWingetSource('')
       setVersionPinnedVersion('')
+      setVersionPreInstallScriptId('')
+      setVersionPostInstallScriptId('')
+      setVersionUninstallScriptId('')
+      setVersionDetectScript('')
+      setVersionInstallScript('')
+      setVersionUninstallScript('')
+      setVersionInstallTimeoutSeconds('')
       setVersionScriptValidation(null)
       notifications.show({ title: 'Version created', message: `${selectedItem.id}@${versionValue}` })
       await refresh()
@@ -840,6 +1011,7 @@ export default function LibraryPage() {
                           <Table.Th>Version</Table.Th>
                           <Table.Th>Status</Table.Th>
                           <Table.Th>Evidence</Table.Th>
+                          <Table.Th>Failure summary</Table.Th>
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
@@ -865,6 +1037,14 @@ export default function LibraryPage() {
                             </Table.Td>
                             <Table.Td>
                               <Text size="xs" c="dimmed">{entry.latestEvidenceAt ? new Date(entry.latestEvidenceAt).toLocaleString() : 'none'}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text size="xs" c={entry.failureSummary ? 'red' : 'dimmed'}>
+                                {entry.failureSummary ?? 'none'}
+                              </Text>
+                              {(entry.failSignalCount ?? 0) > 0 ? (
+                                <Text size="xs" c="dimmed">{entry.failSignalCount} fail signal(s)</Text>
+                              ) : null}
                             </Table.Td>
                           </Table.Tr>
                         ))}
@@ -892,6 +1072,16 @@ export default function LibraryPage() {
                       </Stack>
                       <Badge color={validationColor(validationQuery.data.status)}>{validationQuery.data.status}</Badge>
                     </Group>
+                    {validationQuery.data.failureSummary ? (
+                      <Alert color="red" variant="light">
+                        <Text size="sm" fw={600}>Latest failure signal</Text>
+                        <Text size="sm">{validationQuery.data.failureSummary}</Text>
+                      </Alert>
+                    ) : (
+                      <Alert color="green" variant="light">
+                        <Text size="sm">No fail-level validation evidence captured for this version.</Text>
+                      </Alert>
+                    )}
 
                     <Select
                       label="Decision status"
@@ -966,6 +1156,22 @@ export default function LibraryPage() {
                                 </Badge>
                               </Group>
                               <Text size="xs" c="dimmed">{new Date(entry.collectedAt).toLocaleString()} · {entry.source}</Text>
+                              <Group justify="space-between" mt={6}>
+                                <Text size="xs" c="dimmed" truncate="end" style={{ maxWidth: 360 }}>
+                                  {typeof entry.signalValue === 'string' ? entry.signalValue : JSON.stringify(entry.signalValue)}
+                                </Text>
+                                <Button
+                                  size="compact-xs"
+                                  variant="subtle"
+                                  onClick={() =>
+                                    setEvidenceInspectValue(
+                                      JSON.stringify(entry.signalValue ?? null, null, 2)
+                                    )
+                                  }
+                                >
+                                  Inspect
+                                </Button>
+                              </Group>
                             </Card>
                           ))
                         )}
@@ -1147,13 +1353,23 @@ export default function LibraryPage() {
           ) : (
             <>
               <Alert color="olive" variant="light">
-                Define the Winget package metadata here. This definition is what gets curated and distributed to tenant instances via the global feed.
+                Define a canonical software definition. Both WinGet and PowerShell-driven definitions
+                are supported and distributed to tenant instances through the global feed.
               </Alert>
+              <SegmentedControl
+                value={createSourceType}
+                onChange={(value) => setCreateSourceType(value as 'winget' | 'powershell')}
+                data={[
+                  { value: 'winget', label: 'WinGet' },
+                  { value: 'powershell', label: 'PowerShell' },
+                ]}
+              />
               <TextInput
                 label="Winget package ID"
                 placeholder="Notepad++.Notepad++"
                 value={createWingetId}
                 onChange={(event) => setCreateWingetId(event.currentTarget.value)}
+                disabled={createSourceType !== 'winget'}
               />
               <Group grow>
                 <Select
@@ -1163,12 +1379,90 @@ export default function LibraryPage() {
                   onChange={(value) => setCreateEnsure((value as 'present' | 'absent' | null) ?? 'present')}
                 />
                 <TextInput
+                  label="Install timeout seconds (optional)"
+                  placeholder="1800"
+                  value={createInstallTimeoutSeconds}
+                  onChange={(event) => setCreateInstallTimeoutSeconds(event.currentTarget.value)}
+                />
+              </Group>
+              <Group grow>
+                <Select
+                  label="Allow upgrade"
+                  data={[
+                    { value: 'true', label: 'true' },
+                    { value: 'false', label: 'false' },
+                  ]}
+                  value={createAllowUpgrade ? 'true' : 'false'}
+                  onChange={(value) => setCreateAllowUpgrade((value ?? 'true') === 'true')}
+                />
+                <TextInput
+                  label="WinGet source (optional)"
+                  placeholder="winget"
+                  value={createWingetSource}
+                  onChange={(event) => setCreateWingetSource(event.currentTarget.value)}
+                  disabled={createSourceType !== 'winget'}
+                />
+              </Group>
+              <Group grow>
+                <TextInput
                   label="Pinned version (optional)"
                   placeholder="8.7.1"
                   value={createPinnedVersion}
                   onChange={(event) => setCreatePinnedVersion(event.currentTarget.value)}
+                  disabled={createSourceType !== 'winget'}
+                />
+                <Select
+                  label="Pre-install script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={createPreInstallScriptId || null}
+                  onChange={(value) => setCreatePreInstallScriptId(value ?? '')}
                 />
               </Group>
+              <Group grow>
+                <Select
+                  label="Post-install script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={createPostInstallScriptId || null}
+                  onChange={(value) => setCreatePostInstallScriptId(value ?? '')}
+                />
+                <Select
+                  label="Uninstall script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={createUninstallScriptId || null}
+                  onChange={(value) => setCreateUninstallScriptId(value ?? '')}
+                />
+              </Group>
+              {createSourceType === 'powershell' ? (
+                <>
+                  <Textarea
+                    label="Detect script"
+                    minRows={3}
+                    value={createDetectScript}
+                    onChange={(event) => setCreateDetectScript(event.currentTarget.value)}
+                  />
+                  <Textarea
+                    label="Install script"
+                    minRows={4}
+                    value={createInstallScript}
+                    onChange={(event) => setCreateInstallScript(event.currentTarget.value)}
+                  />
+                  <Textarea
+                    label="Uninstall script"
+                    minRows={4}
+                    value={createUninstallScript}
+                    onChange={(event) => setCreateUninstallScript(event.currentTarget.value)}
+                  />
+                </>
+              ) : null}
             </>
           )}
           <Group justify="flex-end">
@@ -1180,7 +1474,12 @@ export default function LibraryPage() {
               disabled={
                 !createName.trim() ||
                 !createVersion.trim() ||
-                (itemType === 'software' && !createWingetId.trim())
+                (itemType === 'software' &&
+                  ((createSourceType === 'winget' && !createWingetId.trim()) ||
+                    (createSourceType === 'powershell' &&
+                      (!createDetectScript.trim() ||
+                        !createInstallScript.trim() ||
+                        (createEnsure === 'absent' && !createUninstallScript.trim())))))
               }
             >
               Create
@@ -1234,11 +1533,20 @@ export default function LibraryPage() {
             </>
           ) : (
             <>
+              <SegmentedControl
+                value={versionSourceType}
+                onChange={(value) => setVersionSourceType(value as 'winget' | 'powershell')}
+                data={[
+                  { value: 'winget', label: 'WinGet' },
+                  { value: 'powershell', label: 'PowerShell' },
+                ]}
+              />
               <TextInput
                 label="Winget package ID"
                 placeholder="Notepad++.Notepad++"
                 value={versionWingetId}
                 onChange={(event) => setVersionWingetId(event.currentTarget.value)}
+                disabled={versionSourceType !== 'winget'}
               />
               <Group grow>
                 <Select
@@ -1248,12 +1556,90 @@ export default function LibraryPage() {
                   onChange={(value) => setVersionEnsure((value as 'present' | 'absent' | null) ?? 'present')}
                 />
                 <TextInput
+                  label="Install timeout seconds (optional)"
+                  placeholder="1800"
+                  value={versionInstallTimeoutSeconds}
+                  onChange={(event) => setVersionInstallTimeoutSeconds(event.currentTarget.value)}
+                />
+              </Group>
+              <Group grow>
+                <Select
+                  label="Allow upgrade"
+                  data={[
+                    { value: 'true', label: 'true' },
+                    { value: 'false', label: 'false' },
+                  ]}
+                  value={versionAllowUpgrade ? 'true' : 'false'}
+                  onChange={(value) => setVersionAllowUpgrade((value ?? 'true') === 'true')}
+                />
+                <TextInput
+                  label="WinGet source (optional)"
+                  placeholder="winget"
+                  value={versionWingetSource}
+                  onChange={(event) => setVersionWingetSource(event.currentTarget.value)}
+                  disabled={versionSourceType !== 'winget'}
+                />
+              </Group>
+              <Group grow>
+                <TextInput
                   label="Pinned version (optional)"
                   placeholder="8.7.1"
                   value={versionPinnedVersion}
                   onChange={(event) => setVersionPinnedVersion(event.currentTarget.value)}
+                  disabled={versionSourceType !== 'winget'}
+                />
+                <Select
+                  label="Pre-install script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={versionPreInstallScriptId || null}
+                  onChange={(value) => setVersionPreInstallScriptId(value ?? '')}
                 />
               </Group>
+              <Group grow>
+                <Select
+                  label="Post-install script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={versionPostInstallScriptId || null}
+                  onChange={(value) => setVersionPostInstallScriptId(value ?? '')}
+                />
+                <Select
+                  label="Uninstall script (optional)"
+                  placeholder="Select global script"
+                  data={scriptOptions}
+                  searchable
+                  clearable
+                  value={versionUninstallScriptId || null}
+                  onChange={(value) => setVersionUninstallScriptId(value ?? '')}
+                />
+              </Group>
+              {versionSourceType === 'powershell' ? (
+                <>
+                  <Textarea
+                    label="Detect script"
+                    minRows={3}
+                    value={versionDetectScript}
+                    onChange={(event) => setVersionDetectScript(event.currentTarget.value)}
+                  />
+                  <Textarea
+                    label="Install script"
+                    minRows={4}
+                    value={versionInstallScript}
+                    onChange={(event) => setVersionInstallScript(event.currentTarget.value)}
+                  />
+                  <Textarea
+                    label="Uninstall script"
+                    minRows={4}
+                    value={versionUninstallScript}
+                    onChange={(event) => setVersionUninstallScript(event.currentTarget.value)}
+                  />
+                </>
+              ) : null}
             </>
           )}
           <Group justify="flex-end">
@@ -1264,7 +1650,12 @@ export default function LibraryPage() {
               onClick={handleCreateVersion}
               disabled={
                 !versionValue.trim() ||
-                (itemType === 'software' && !versionWingetId.trim())
+                (itemType === 'software' &&
+                  ((versionSourceType === 'winget' && !versionWingetId.trim()) ||
+                    (versionSourceType === 'powershell' &&
+                      (!versionDetectScript.trim() ||
+                        !versionInstallScript.trim() ||
+                        (versionEnsure === 'absent' && !versionUninstallScript.trim())))))
               }
             >
               Create version
@@ -1304,6 +1695,15 @@ export default function LibraryPage() {
             </Button>
           </Group>
         </Stack>
+      </Modal>
+
+      <Modal
+        opened={Boolean(evidenceInspectValue)}
+        onClose={() => setEvidenceInspectValue(null)}
+        title="Validation evidence payload"
+        size="xl"
+      >
+        <Textarea value={evidenceInspectValue ?? ''} minRows={18} readOnly autosize={false} />
       </Modal>
     </Stack>
   )

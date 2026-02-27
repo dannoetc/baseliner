@@ -116,6 +116,16 @@ export type LibraryVersion = {
   language?: string | null
   sourceType?: string | null
   wingetId?: string | null
+  wingetSource?: string | null
+  wingetVersion?: string | null
+  preInstallScriptId?: string | null
+  postInstallScriptId?: string | null
+  uninstallScriptId?: string | null
+  detectScript?: string | null
+  installScript?: string | null
+  uninstallScript?: string | null
+  installTimeoutSeconds?: number | null
+  allowUpgrade?: boolean | null
   definitionJson?: Record<string, unknown> | null
   validationStatus?: SoftwareValidationStatus | null
   validationProfile?: string | null
@@ -152,6 +162,16 @@ export type CreateLibraryItemPayload = {
   language?: string
   sourceType?: string
   wingetId?: string
+  wingetSource?: string
+  wingetVersion?: string
+  preInstallScriptId?: string
+  postInstallScriptId?: string
+  uninstallScriptId?: string
+  detectScript?: string
+  installScript?: string
+  uninstallScript?: string
+  installTimeoutSeconds?: number
+  allowUpgrade?: boolean
   definitionJson?: Record<string, unknown>
 }
 
@@ -172,6 +192,16 @@ export type CreateLibraryVersionPayload = {
   language?: string
   sourceType?: string
   wingetId?: string
+  wingetSource?: string
+  wingetVersion?: string
+  preInstallScriptId?: string
+  postInstallScriptId?: string
+  uninstallScriptId?: string
+  detectScript?: string
+  installScript?: string
+  uninstallScript?: string
+  installTimeoutSeconds?: number
+  allowUpgrade?: boolean
   definitionJson?: Record<string, unknown>
 }
 
@@ -220,6 +250,8 @@ export type SoftwareValidationRecord = {
   decidedAt?: string | null
   createdAt: string
   updatedAt: string
+  failureSummary?: string | null
+  latestFailSignal?: Record<string, unknown> | null
   evidence: SoftwareValidationEvidence[]
   history: SoftwareValidationHistory[]
 }
@@ -236,6 +268,8 @@ export type SoftwareValidationQueueItem = {
   decidedAt?: string | null
   decidedBy?: string | null
   summary?: string | null
+  failureSummary?: string | null
+  failSignalCount?: number
 }
 
 export type ScriptValidationResult = {
@@ -845,6 +879,8 @@ function ensureMockSoftwareValidation(item: LibraryItem, version: LibraryVersion
     decidedAt: version.validatedAt ?? null,
     createdAt: now,
     updatedAt: now,
+    failureSummary: null,
+    latestFailSignal: null,
     evidence: [],
     history: [],
   }
@@ -1857,13 +1893,15 @@ export const controlApi = {
             itemName: item.name,
             version: version.version,
             versionId: record.versionId,
-            sourceType: version.language ?? 'winget',
+            sourceType: version.sourceType ?? 'winget',
             supportTier: item.supportTier,
             status: record.status,
             latestEvidenceAt: record.evidence[0]?.collectedAt ?? null,
             decidedAt: record.decidedAt ?? null,
             decidedBy: record.decidedBy ?? null,
             summary: record.decisionSummary ?? null,
+            failureSummary: record.failureSummary ?? null,
+            failSignalCount: record.evidence.filter((entry) => entry.signalLevel === 'fail').length,
           })
         }
       }
@@ -1970,6 +2008,13 @@ export const controlApi = {
         source: payload.source ?? 'manual',
         collectedAt: now,
       })
+      const latestFail = record.evidence.find((entry) => entry.signalLevel === 'fail') ?? null
+      record.latestFailSignal = latestFail ? { ...latestFail } : null
+      record.failureSummary = latestFail
+        ? typeof latestFail.signalValue === 'string'
+          ? latestFail.signalValue
+          : `${latestFail.signalKey} failed`
+        : null
       record.updatedAt = now
       return record
     }
