@@ -156,7 +156,9 @@ def validate_winget(
     failed_signals: list[str] = []
 
     if not skip_preclean:
-        preclean = uninstall(package_id=target.package_id, source=target.source, timeout_seconds=300)
+        preclean = uninstall(
+            package_id=target.package_id, source=target.source, timeout_seconds=300
+        )
         _signal(
             cp,
             item_id=item_id,
@@ -325,7 +327,9 @@ def verify_receivers(
             sync = client.feed_sync_now()
             item = client.software_item(item_id)
             item_body = item.get("item") if isinstance(item.get("item"), dict) else item
-            latest = item_body.get("latest_published_version") if isinstance(item_body, dict) else {}
+            latest = (
+                item_body.get("latest_published_version") if isinstance(item_body, dict) else {}
+            )
             latest_version = latest.get("version") if isinstance(latest, dict) else None
             outcomes.append(
                 {

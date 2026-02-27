@@ -29,9 +29,7 @@ def _parse_tenants(args: argparse.Namespace) -> list[tuple[str, str]]:
     if len(admin_keys) == 1 and len(base_urls) > 1:
         return [(url, admin_keys[0]) for url in base_urls]
     if len(admin_keys) != len(base_urls):
-        raise ValueError(
-            "tenant-admin-key count must be 1 or match tenant-base-url count exactly"
-        )
+        raise ValueError("tenant-admin-key count must be 1 or match tenant-base-url count exactly")
     return list(zip(base_urls, admin_keys, strict=True))
 
 
