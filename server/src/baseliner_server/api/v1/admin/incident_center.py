@@ -19,17 +19,18 @@ from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.db.models import (
     AdminScope,
     DashboardTriageState,
-    Device,
+    IncidentAction,
+    IncidentActionQueue,
+    IncidentRecord,
+    RemediationBinding,
     RemediationPlaybook,
     RemediationPlaybookRun,
-    RemediationPlaybookStep,
-    Run,
-    RunItem,
     TenantIntegrationFinding,
 )
 from baseliner_server.schemas.incident_center import (
     IncidentCenterActionQueueItem,
     IncidentCenterActionQueueResponse,
+    IncidentCenterActionRecord,
     IncidentCenterActionRequest,
     IncidentCenterActionResponse,
     IncidentCenterEntity,
@@ -38,10 +39,11 @@ from baseliner_server.schemas.incident_center import (
     IncidentCenterIncident,
     IncidentCenterIncidentDetailResponse,
     IncidentCenterIncidentListResponse,
+    IncidentCenterQueueDecisionRequest,
+    IncidentCenterQueueDecisionResponse,
     IncidentCenterRemediationRecommendation,
     IncidentCenterTimelineEvent,
     IncidentCenterTimelineResponse,
-    RemediationBinding,
     RemediationBindingListResponse,
     RemediationBindingPatch,
     RemediationCatalogCreate,
@@ -51,254 +53,78 @@ from baseliner_server.schemas.incident_center import (
     RemediationExecuteRequest,
     RemediationExecuteResponse,
 )
-from baseliner_server.services.audit import emit_admin_audit
-from baseliner_server.services.incidents import (
-    get_incident,
-    list_incidents,
-    patch_incident_state,
+from baseliner_server.schemas.incident_center import (
+    RemediationBinding as RemediationBindingOut,
 )
+from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.incident_center import (
+    append_incident_action,
+    create_or_update_queue_item,
+    decide_queue_item,
+    get_incident_record,
+    list_incident_records,
+    list_queue_items,
+    materialize_incident_records,
+    queue_playbook_run,
+    recommend_playbooks_for_incident,
+)
+from baseliner_server.services.incidents import patch_incident_state
 
 router = APIRouter(tags=["admin"])
-
-_PLAYBOOK_STEP_ORDER = [
-    "retry_run",
-    "run_fix_script",
-    "retry_run_validate",
-    "collect_diagnostics",
-    "emit_webhook",
-]
 
 
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
-def _incident_class(incident_type: str) -> str:
-    normalized = (incident_type or "").strip().lower()
-    if normalized in {"device_risk", "device_health"}:
-        return "device_health"
-    if normalized in {"integration_finding"}:
-        return "integration_finding"
-    if normalized in {"automation_failure"}:
-        return "automation_failure"
-    return normalized or "unknown"
+def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord) -> dict[str, Any]:
+    state = db.scalar(
+        select(DashboardTriageState).where(
+            DashboardTriageState.tenant_id == incident.tenant_id,
+            DashboardTriageState.incident_key == incident.incident_key,
+        )
+    )
+    if state is None:
+        return {
+            "status": "open" if incident.state in {"new", "triaging", "in_progress"} else incident.state,
+            "assignee": None,
+            "silenced_until": None,
+            "note": None,
+            "last_action_by": None,
+            "last_action_at": None,
+        }
+    status = state.status
+    if status == "snoozed":
+        status = "silenced"
+    return {
+        "status": status,
+        "assignee": state.assignee,
+        "silenced_until": state.snoozed_until,
+        "note": state.note,
+        "last_action_by": state.last_action_by,
+        "last_action_at": state.last_action_at,
+    }
 
 
-def _state_from_workflow(status: str) -> str:
-    value = (status or "").strip().lower()
-    if value == "open":
-        return "new"
-    if value == "acknowledged":
-        return "acknowledged"
-    if value == "silenced":
-        return "suppressed"
-    if value == "resolved":
-        return "resolved"
-    return value or "new"
-
-
-def _confidence_score(item: dict[str, Any]) -> int:
-    severity = str(item.get("severity") or "Info")
-    evidence = item.get("evidence") or {}
-    failed_runs = int(evidence.get("failed_runs_24h") or 0)
-    stale = evidence.get("stale_minutes")
-    stale_bonus = 0
-    if isinstance(stale, int):
-        stale_bonus = min(20, stale // 20)
-    base = 45
-    if severity == "Critical":
-        base = 75
-    elif severity == "Warning":
-        base = 60
-    return max(35, min(99, base + failed_runs * 5 + stale_bonus))
-
-
-def _to_incident(item: dict[str, Any]) -> IncidentCenterIncident:
-    workflow = item.get("workflow") or {}
+def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenterIncident:
     return IncidentCenterIncident(
-        incident_id=str(item.get("incident_id") or ""),
-        incident_key=str(item.get("incident_key") or ""),
-        incident_type=str(item.get("incident_type") or ""),
-        incident_class=_incident_class(str(item.get("incident_type") or "")),
-        state=_state_from_workflow(str(workflow.get("status") or "")),
-        severity=item.get("severity") or "Info",
-        priority_score=int(item.get("priority_score") or 0),
-        confidence_score=_confidence_score(item),
-        title=str(item.get("title") or ""),
-        detail=str(item.get("detail") or ""),
-        entity=IncidentCenterEntity.model_validate(item.get("entity") or {}),
-        evidence=IncidentCenterEvidence.model_validate(item.get("evidence") or {}),
-        workflow={
-            "status": str(workflow.get("status") or "open"),
-            "assignee": workflow.get("assignee"),
-            "silenced_until": workflow.get("silenced_until"),
-            "note": workflow.get("note"),
-            "last_action_by": workflow.get("last_action_by"),
-            "last_action_at": workflow.get("last_action_at"),
-        },
+        incident_id=str(row.id),
+        incident_key=row.incident_key,
+        incident_type=row.incident_type,
+        incident_class=row.incident_class,
+        state=row.state,
+        severity=row.severity,  # type: ignore[arg-type]
+        priority_score=int(row.priority_score or 0),
+        confidence_score=int(row.confidence_score or 0),
+        title=row.title,
+        detail=row.detail or "",
+        entity=IncidentCenterEntity.model_validate(row.entity_json or {}),
+        evidence=IncidentCenterEvidence.model_validate(row.evidence_json or {}),
+        workflow=_workflow_for_incident(db, incident=row),
     )
 
 
-def _runitem_failed(row: RunItem) -> bool:
-    for step_status in (row.status_remediate, row.status_validate):
-        value = str(getattr(step_status, "value", step_status) or "").lower()
-        if value in {"fail", "failed"}:
-            return True
-    if isinstance(row.error, dict) and row.error.get("type"):
-        return True
-    return row.compliant_after is False
-
-
-def _infer_resource_from_incident(
-    db: TenantScopedSession,
-    *,
-    incident: IncidentCenterIncident,
-) -> tuple[str, str]:
-    if incident.entity.run_id:
-        try:
-            run_id = uuid.UUID(str(incident.entity.run_id))
-        except ValueError:
-            run_id = None
-        if run_id:
-            run_items = list(
-                db.scalars(
-                    select(RunItem)
-                    .where(RunItem.run_id == run_id)
-                    .order_by(RunItem.ordinal.asc())
-                )
-            )
-            for item in run_items:
-                if _runitem_failed(item):
-                    return item.resource_type, item.resource_id
-    if incident.entity.device_id:
-        return "device.health", str(incident.entity.device_id)
-    return incident.incident_type or "unknown", incident.incident_id
-
-
-def _candidate_playbooks(
-    db: TenantScopedSession,
-    *,
-    tenant_id: uuid.UUID,
-    incident: IncidentCenterIncident,
-) -> list[RemediationPlaybook]:
-    resource_type, resource_id = _infer_resource_from_incident(db, incident=incident)
-    rows = list(
-        db.scalars(
-            select(RemediationPlaybook).where(
-                RemediationPlaybook.tenant_id == tenant_id,
-                RemediationPlaybook.enabled.is_(True),
-                RemediationPlaybook.resource_type == resource_type,
-                RemediationPlaybook.resource_id == resource_id,
-            )
-        )
-    )
-    if rows:
-        return rows
-    # Fallback: any enabled playbooks for this tenant for manual selection.
-    return list(
-        db.scalars(
-            select(RemediationPlaybook)
-            .where(
-                RemediationPlaybook.tenant_id == tenant_id,
-                RemediationPlaybook.enabled.is_(True),
-            )
-            .order_by(desc(RemediationPlaybook.updated_at))
-            .limit(20)
-        )
-    )
-
-
-def _recommendations(
-    db: TenantScopedSession,
-    *,
-    tenant_id: uuid.UUID,
-    incident: IncidentCenterIncident,
-) -> list[IncidentCenterRemediationRecommendation]:
-    rows = _candidate_playbooks(db, tenant_id=tenant_id, incident=incident)
-    inferred_type, inferred_id = _infer_resource_from_incident(db, incident=incident)
-    items: list[IncidentCenterRemediationRecommendation] = []
-    for row in rows:
-        exact = row.resource_type == inferred_type and row.resource_id == inferred_id
-        title = f"{row.resource_type}:{row.resource_id}"
-        reason = "Matched failing resource from incident evidence" if exact else "Reusable tenant remediation"
-        items.append(
-            IncidentCenterRemediationRecommendation(
-                remediation_id=str(row.id),
-                resource_type=row.resource_type,
-                resource_id=row.resource_id,
-                title=title,
-                reason=reason,
-                confidence=88 if exact else 62,
-            )
-        )
-    return items
-
-
-def _queue_playbook_run(
-    db: TenantScopedSession,
-    *,
-    tenant_id: uuid.UUID,
-    incident: IncidentCenterIncident | None,
-    remediation_id: str,
-    device_id: str | None,
-    resource_type: str | None,
-    resource_id: str | None,
-    note: str | None,
-    actor: str,
-    params: dict[str, Any] | None = None,
-) -> RemediationPlaybookRun:
-    playbook = db.get(RemediationPlaybook, uuid.UUID(remediation_id))
-    if playbook is None or playbook.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Remediation not found")
-
-    resolved_device_id = device_id or (incident.entity.device_id if incident else None)
-    if not resolved_device_id:
-        raise HTTPException(status_code=400, detail="device_id is required for execution")
-    try:
-        device_uuid = uuid.UUID(str(resolved_device_id))
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail="Invalid device_id") from exc
-
-    device = db.get(Device, device_uuid)
-    if device is None or device.tenant_id != tenant_id:
-        raise HTTPException(status_code=404, detail="Device not found")
-
-    resolved_resource_type = resource_type or playbook.resource_type
-    resolved_resource_id = resource_id or playbook.resource_id
-
-    row = RemediationPlaybookRun(
-        tenant_id=tenant_id,
-        playbook_id=playbook.id,
-        device_id=device_uuid,
-        resource_type=resolved_resource_type,
-        resource_id=resolved_resource_id,
-        trigger_run_id=uuid.UUID(incident.entity.run_id) if incident and incident.entity.run_id else None,
-        trigger_reason="manual_incident_action",
-        status="queued",
-        diagnostic_meta_json={
-            "source": "incident_center",
-            "incident_id": incident.incident_id if incident else None,
-            "note": note,
-            "requested_by": actor,
-            "params": params or {},
-        },
-        last_transition_at=_utcnow(),
-    )
-    db.add(row)
-    db.flush()
-    for idx, step_type in enumerate(_PLAYBOOK_STEP_ORDER, start=1):
-        db.add(
-            RemediationPlaybookStep(
-                playbook_run_id=row.id,
-                step_ordinal=idx,
-                step_type=step_type,
-                status="pending",
-            )
-        )
-    return row
-
-
-def _catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
+def _to_catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
     return RemediationCatalogItem(
         remediation_id=str(row.id),
         resource_type=row.resource_type,
@@ -315,6 +141,61 @@ def _catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
     )
 
 
+def _to_queue_item(db: TenantScopedSession, row: IncidentActionQueue) -> IncidentCenterActionQueueItem:
+    incident_id = str(row.incident_id) if row.incident_id else None
+    device_id = None
+    if row.incident_id:
+        incident = db.get(IncidentRecord, row.incident_id)
+        if incident:
+            entity = dict(incident.entity_json or {})
+            device_id = entity.get("device_id")
+    if device_id is None and row.playbook_run_id:
+        pb = db.get(RemediationPlaybookRun, row.playbook_run_id)
+        if pb:
+            device_id = str(pb.device_id)
+    return IncidentCenterActionQueueItem(
+        item_id=str(row.id),
+        item_type=row.queue_type,  # type: ignore[arg-type]
+        title=row.title,
+        severity=row.risk_level,
+        status=row.status,
+        incident_id=incident_id,
+        playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
+        device_id=device_id,
+        assignee=row.assignee,
+        created_at=row.created_at,
+        updated_at=row.updated_at,
+        reason=row.reason,
+    )
+
+
+def _to_action_record(row: IncidentAction) -> IncidentCenterActionRecord:
+    return IncidentCenterActionRecord(
+        action_id=str(row.id),
+        incident_id=str(row.incident_id),
+        action_type=row.action_type,
+        actor_id=row.actor_id,
+        actor_type=row.actor_type,
+        reason=row.reason,
+        note=row.note,
+        payload=row.payload_json or {},
+        result=row.result_json or {},
+        playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
+        created_at=row.created_at,
+    )
+
+
+def _ensure_materialized(
+    db: TenantScopedSession,
+    *,
+    tenant: TenantContext,
+    admin_actor: str,
+    window: str,
+) -> None:
+    materialize_incident_records(db, tenant_id=tenant.id, current_actor=admin_actor, window=window)
+    db.commit()
+
+
 @router.get(
     "/admin/incident-center/incidents",
     response_model=IncidentCenterIncidentListResponse,
@@ -327,33 +208,34 @@ def list_incident_center_incidents(
     window: str = Query("24h", pattern="^(24h|7d)$"),
     status: str = Query("all", pattern="^(open|acknowledged|silenced|resolved|all)$"),
     severity: str = Query("all", pattern="^(critical|warning|info|all)$"),
-    assignee: str = Query("all"),
-    silenced: str = Query("all", pattern="^(all|yes|no)$"),
     search: str = Query(""),
-    sort: str = Query("priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> IncidentCenterIncidentListResponse:
-    payload = list_incidents(
+    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
+    rows, total = list_incident_records(
         db,
         tenant_id=tenant.id,
-        window=window,
         status=status,
         severity=severity,
-        assignee=assignee,
-        silenced=silenced,
         search=search,
-        sort=sort,
         limit=limit,
         offset=offset,
-        current_actor=admin_actor,
     )
+    incidents = [_to_incident(db, row) for row in rows]
+    summary = {
+        "total": total,
+        "critical": sum(1 for row in rows if str(row.severity).lower() == "critical"),
+        "warning": sum(1 for row in rows if str(row.severity).lower() == "warning"),
+        "open": sum(1 for row in rows if row.state in {"new", "triaging", "in_progress"}),
+        "silenced": sum(1 for row in rows if row.state == "suppressed"),
+    }
     return IncidentCenterIncidentListResponse(
-        items=[_to_incident(item) for item in payload.get("items", [])],
-        total=int(payload.get("total") or 0),
-        limit=int(payload.get("limit") or limit),
-        offset=int(payload.get("offset") or offset),
-        summary=dict(payload.get("summary") or {}),
+        items=incidents,
+        total=total,
+        limit=limit,
+        offset=offset,
+        summary=summary,
     )
 
 
@@ -369,52 +251,46 @@ def get_incident_center_incident(
     admin_actor: str = Depends(require_admin_actor),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> IncidentCenterIncidentDetailResponse:
-    item = get_incident(
-        db,
-        tenant_id=tenant.id,
-        incident_id=incident_id,
-        window=window,
-        current_actor=admin_actor,
-    )
-    if item is None:
+    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
+    row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    incident = _to_incident(item)
+
+    incident = _to_incident(db, row)
 
     evidence_packs = [
         IncidentCenterEvidencePack(
-            source="triage",
-            title="Incident Signal",
+            source="incident",
+            title="Signal Summary",
             summary=incident.detail,
             data={
                 "failed_runs_24h": incident.evidence.failed_runs_24h,
                 "stale_minutes": incident.evidence.stale_minutes,
-                "event_ts": incident.evidence.event_ts.isoformat()
-                if incident.evidence.event_ts
-                else None,
+                "event_ts": incident.evidence.event_ts,
             },
         ),
         IncidentCenterEvidencePack(
             source="workflow",
-            title="Workflow State",
+            title="Workflow",
             summary=f"Status: {incident.workflow.status}",
             data={
                 "assignee": incident.workflow.assignee,
                 "note": incident.workflow.note,
                 "last_action_by": incident.workflow.last_action_by,
-                "last_action_at": incident.workflow.last_action_at.isoformat()
-                if incident.workflow.last_action_at
-                else None,
+                "last_action_at": incident.workflow.last_action_at,
             },
         ),
     ]
 
-    if incident.entity.device_id:
+    entity = dict(row.entity_json or {})
+    device_id = entity.get("device_id")
+    if device_id:
         findings = list(
             db.scalars(
                 select(TenantIntegrationFinding)
                 .where(
                     TenantIntegrationFinding.tenant_id == tenant.id,
-                    TenantIntegrationFinding.asset_external_id == str(incident.entity.device_id),
+                    TenantIntegrationFinding.asset_external_id == str(device_id),
                 )
                 .order_by(desc(TenantIntegrationFinding.last_seen_at))
                 .limit(8)
@@ -425,30 +301,56 @@ def get_incident_center_incident(
                 IncidentCenterEvidencePack(
                     source="integrations",
                     title="External Findings",
-                    summary=f"{len(findings)} recent integration findings",
+                    summary=f"{len(findings)} recent findings",
                     data={
                         "items": [
                             {
-                                "id": str(row.id),
-                                "provider": row.provider,
-                                "title": row.title,
-                                "severity": row.severity,
-                                "status": row.status,
-                                "last_seen_at": row.last_seen_at.isoformat()
-                                if row.last_seen_at
-                                else None,
+                                "id": str(item.id),
+                                "provider": item.provider,
+                                "title": item.title,
+                                "severity": item.severity,
+                                "status": item.status,
+                                "last_seen_at": item.last_seen_at,
                             }
-                            for row in findings
+                            for item in findings
                         ]
                     },
                 )
             )
 
-    recommendations = _recommendations(db, tenant_id=tenant.id, incident=incident)
+    actions = list(
+        db.scalars(
+            select(IncidentAction)
+            .where(
+                IncidentAction.tenant_id == tenant.id,
+                IncidentAction.incident_id == row.id,
+            )
+            .order_by(desc(IncidentAction.created_at))
+            .limit(100)
+        )
+    )
+    recommendations = [
+        IncidentCenterRemediationRecommendation(
+            remediation_id=str(playbook.id),
+            resource_type=playbook.resource_type,
+            resource_id=playbook.resource_id,
+            title=f"{playbook.resource_type}:{playbook.resource_id}",
+            reason="Routing rule matched" if source == "binding" else "Reusable remediation",
+            binding_source=source,
+            confidence=confidence,
+        )
+        for playbook, source, confidence in recommend_playbooks_for_incident(
+            db,
+            tenant_id=tenant.id,
+            incident=row,
+        )
+    ]
+
     return IncidentCenterIncidentDetailResponse(
         incident=incident,
         evidence_packs=evidence_packs,
         recommendations=recommendations,
+        action_history=[_to_action_record(item) for item in actions],
     )
 
 
@@ -464,72 +366,71 @@ def get_incident_center_timeline(
     admin_actor: str = Depends(require_admin_actor),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> IncidentCenterTimelineResponse:
-    item = get_incident(
-        db,
-        tenant_id=tenant.id,
-        incident_id=incident_id,
-        window=window,
-        current_actor=admin_actor,
-    )
-    if item is None:
+    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
+    row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    incident = _to_incident(item)
-    events: list[IncidentCenterTimelineEvent] = []
 
-    state = db.scalar(
-        select(DashboardTriageState).where(
-            DashboardTriageState.tenant_id == tenant.id,
-            DashboardTriageState.incident_key == incident_id,
+    events: list[IncidentCenterTimelineEvent] = []
+    actions = list(
+        db.scalars(
+            select(IncidentAction)
+            .where(
+                IncidentAction.tenant_id == tenant.id,
+                IncidentAction.incident_id == row.id,
+            )
+            .order_by(desc(IncidentAction.created_at))
+            .limit(200)
         )
     )
-    if state and state.updated_at:
+    for item in actions:
         events.append(
             IncidentCenterTimelineEvent(
-                ts=state.updated_at,
-                type="workflow_update",
-                actor=state.last_action_by,
-                message=f"Workflow status is {state.status}",
+                ts=item.created_at,
+                type=item.action_type,
+                actor=item.actor_id,
+                message=f"Action: {item.action_type}",
                 data={
-                    "assignee": state.assignee,
-                    "note": state.note,
-                    "snoozed_until": state.snoozed_until.isoformat()
-                    if state.snoozed_until
-                    else None,
+                    "reason": item.reason,
+                    "note": item.note,
+                    "playbook_run_id": str(item.playbook_run_id) if item.playbook_run_id else None,
+                    "payload": item.payload_json or {},
+                    "result": item.result_json or {},
                 },
             )
         )
 
-    if incident.entity.device_id:
-        playbook_runs = list(
+    playbook_ids = {item.playbook_run_id for item in actions if item.playbook_run_id}
+    if playbook_ids:
+        playbook_rows = list(
             db.scalars(
                 select(RemediationPlaybookRun)
                 .where(
                     RemediationPlaybookRun.tenant_id == tenant.id,
-                    RemediationPlaybookRun.device_id == uuid.UUID(incident.entity.device_id),
+                    RemediationPlaybookRun.id.in_(list(playbook_ids)),
                 )
-                .order_by(desc(RemediationPlaybookRun.created_at))
-                .limit(20)
+                .order_by(desc(RemediationPlaybookRun.updated_at))
             )
         )
-        for row in playbook_runs:
+        for pb in playbook_rows:
             events.append(
                 IncidentCenterTimelineEvent(
-                    ts=row.updated_at or row.created_at,
+                    ts=pb.updated_at or pb.created_at,
                     type="remediation_run",
                     actor=None,
-                    message=f"Remediation run {row.status}",
+                    message=f"Remediation run {pb.status}",
                     data={
-                        "playbook_run_id": str(row.id),
-                        "resource_type": row.resource_type,
-                        "resource_id": row.resource_id,
-                        "trigger_reason": row.trigger_reason,
-                        "terminal_reason": row.terminal_reason,
-                        "human_action_required": bool(row.human_action_required),
+                        "playbook_run_id": str(pb.id),
+                        "resource_type": pb.resource_type,
+                        "resource_id": pb.resource_id,
+                        "terminal_reason": pb.terminal_reason,
+                        "human_action_required": bool(pb.human_action_required),
+                        "human_action_hint": pb.human_action_hint,
                     },
                 )
             )
 
-    events.sort(key=lambda row: row.ts, reverse=True)
+    events.sort(key=lambda item: item.ts, reverse=True)
     return IncidentCenterTimelineResponse(items=events)
 
 
@@ -547,83 +448,85 @@ def post_incident_center_action(
     db: TenantScopedSession = Depends(get_scoped_session),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> IncidentCenterActionResponse:
-    item = get_incident(
-        db,
-        tenant_id=tenant.id,
-        incident_id=incident_id,
-        window=window,
-        current_actor=admin_actor,
-    )
-    if item is None:
+    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
+    row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
+    if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
-    incident = _to_incident(item)
 
     queued_playbook_run_id: str | None = None
+
     if payload.action_type == "assign":
         if not payload.assignee:
             raise HTTPException(status_code=400, detail="assignee is required for assign")
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
+            incident_id=row.incident_key,
             action="assign",
             actor=admin_actor,
             assignee=payload.assignee,
             silenced_until=None,
             note=payload.note,
         )
+        row.state = "triaging"
     elif payload.action_type == "suppress":
         if payload.suppress_until is None:
             raise HTTPException(status_code=400, detail="suppress_until is required for suppress")
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
+            incident_id=row.incident_key,
             action="silence",
             actor=admin_actor,
             assignee=None,
             silenced_until=payload.suppress_until,
             note=payload.note,
         )
+        row.state = "suppressed"
     elif payload.action_type == "acknowledge":
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
+            incident_id=row.incident_key,
             action="acknowledge",
             actor=admin_actor,
             assignee=None,
             silenced_until=None,
             note=payload.note,
         )
+        row.state = "acknowledged"
     elif payload.action_type == "resolve":
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
+            incident_id=row.incident_key,
             action="resolve",
             actor=admin_actor,
             assignee=None,
             silenced_until=None,
             note=payload.note,
         )
+        row.state = "resolved"
+        row.resolved_at = _utcnow()
     elif payload.action_type == "reopen":
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
+            incident_id=row.incident_key,
             action="reopen",
             actor=admin_actor,
             assignee=None,
             silenced_until=None,
             note=payload.note,
         )
+        row.state = "new"
+        row.resolved_at = None
     elif payload.action_type == "add_note":
         patch_incident_state(
             db,
             tenant_id=tenant.id,
-            incident_id=incident_id,
-            action="note",
+            incident_id=row.incident_key,
+            action="acknowledge",
             actor=admin_actor,
             assignee=None,
             silenced_until=None,
@@ -632,32 +535,71 @@ def post_incident_center_action(
     elif payload.action_type == "execute_remediation":
         if not payload.remediation_id:
             raise HTTPException(status_code=400, detail="remediation_id is required")
-        row = _queue_playbook_run(
-            db,
-            tenant_id=tenant.id,
-            incident=incident,
-            remediation_id=payload.remediation_id,
-            device_id=incident.entity.device_id,
-            resource_type=None,
-            resource_id=None,
-            note=payload.note,
-            actor=admin_actor,
-            params=payload.params,
-        )
-        queued_playbook_run_id = str(row.id)
-        # Keep workflow synchronized when remediation is dispatched.
-        patch_incident_state(
-            db,
-            tenant_id=tenant.id,
-            incident_id=incident_id,
-            action="acknowledge",
-            actor=admin_actor,
-            assignee=None,
-            silenced_until=None,
-            note=payload.note or "Remediation queued from Incident Center",
-        )
+        try:
+            remediation_uuid = uuid.UUID(payload.remediation_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="invalid remediation_id") from exc
+        playbook = db.get(RemediationPlaybook, remediation_uuid)
+        if playbook is None or playbook.tenant_id != tenant.id:
+            raise HTTPException(status_code=404, detail="Remediation not found")
+        entity = dict(row.entity_json or {})
+        device_id = payload.params.get("device_id") if payload.params else None
+        if not device_id:
+            device_id = payload.params.get("device") if payload.params else None
+        if not device_id:
+            device_id = entity.get("device_id")
+        if not device_id:
+            raise HTTPException(status_code=400, detail="No device scope found for remediation")
+        try:
+            playbook_run = queue_playbook_run(
+                db,
+                tenant_id=tenant.id,
+                playbook=playbook,
+                device_id=str(device_id),
+                incident=row,
+                actor=admin_actor,
+                note=payload.note,
+                params=payload.params,
+                resource_type=payload.resource_type,
+                resource_id=payload.resource_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        queued_playbook_run_id = str(playbook_run.id)
+        row.state = "in_progress"
     else:
         raise HTTPException(status_code=400, detail="Unsupported action_type")
+
+    row.updated_at = _utcnow()
+    db.add(row)
+    action_row = append_incident_action(
+        db,
+        tenant_id=tenant.id,
+        incident=row,
+        action_type=payload.action_type,
+        actor_id=admin_actor,
+        reason=payload.reason,
+        note=payload.note,
+        payload_json=payload.model_dump(exclude_none=True),
+        result_json={"queued_playbook_run_id": queued_playbook_run_id},
+        playbook_run_id=uuid.UUID(queued_playbook_run_id) if queued_playbook_run_id else None,
+    )
+
+    if str(row.severity).lower() == "critical" and row.state in {"new", "triaging", "in_progress"}:
+        create_or_update_queue_item(
+            db,
+            tenant_id=tenant.id,
+            queue_type="critical_incident",
+            status="pending",
+            risk_level="critical",
+            title=row.title,
+            incident_id=row.id,
+            reason=row.detail,
+            assignee=payload.assignee,
+            requested_by=admin_actor,
+        )
 
     emit_admin_audit(
         db,
@@ -666,34 +608,20 @@ def post_incident_center_action(
         actor_id=admin_actor,
         action="incident_center.action",
         target_type="incident",
-        target_id=incident_id,
+        target_id=str(row.id),
         data={
             "action_type": payload.action_type,
-            "assignee": payload.assignee,
-            "remediation_id": payload.remediation_id,
             "queued_playbook_run_id": queued_playbook_run_id,
+            "action_id": str(action_row.id),
         },
     )
     db.commit()
+    db.refresh(row)
 
-    refreshed = get_incident(
-        db,
-        tenant_id=tenant.id,
-        incident_id=incident_id,
-        window=window,
-        current_actor=admin_actor,
-    )
-    if refreshed is None:
-        refreshed_incident = incident
-    else:
-        refreshed_incident = _to_incident(refreshed)
-    message = "Action applied"
-    if queued_playbook_run_id:
-        message = "Remediation queued"
     return IncidentCenterActionResponse(
-        incident=refreshed_incident,
+        incident=_to_incident(db, row),
         queued_playbook_run_id=queued_playbook_run_id,
-        message=message,
+        message="Remediation queued" if queued_playbook_run_id else "Action applied",
     )
 
 
@@ -705,79 +633,144 @@ def post_incident_center_action(
 def get_incident_center_action_queue(
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
-    admin_actor: str = Depends(require_admin_actor),
     limit: int = Query(100, ge=1, le=500),
 ) -> IncidentCenterActionQueueResponse:
-    items: list[IncidentCenterActionQueueItem] = []
+    rows = list_queue_items(db, tenant_id=tenant.id, limit=limit)
+    items = [_to_queue_item(db, row) for row in rows]
+    return IncidentCenterActionQueueResponse(items=items, total=len(items))
 
-    playbook_rows = list(
-        db.scalars(
-            select(RemediationPlaybookRun)
-            .where(
-                RemediationPlaybookRun.tenant_id == tenant.id,
-                RemediationPlaybookRun.status.in_(["queued", "failed", "paused", "running"]),
-            )
-            .order_by(desc(RemediationPlaybookRun.updated_at))
-            .limit(limit)
-        )
-    )
-    for row in playbook_rows:
-        item_type = "human_action" if bool(row.human_action_required) else "approval"
-        if row.status == "failed":
-            item_type = "human_action"
-        items.append(
-            IncidentCenterActionQueueItem(
-                item_id=f"playbook:{row.id}",
-                item_type=item_type,
-                title=f"Remediation {row.status}: {row.resource_type}:{row.resource_id}",
-                severity="high" if row.status == "failed" else "medium",
-                status=row.status,
-                incident_id=None,
-                playbook_run_id=str(row.id),
-                device_id=str(row.device_id),
-                assignee=None,
-                created_at=row.created_at,
-                updated_at=row.updated_at,
-                reason=row.human_action_hint or row.terminal_reason,
-            )
-        )
 
-    incident_payload = list_incidents(
+@router.post(
+    "/admin/incident-center/action-queue/{queue_item_id}/approve",
+    response_model=IncidentCenterQueueDecisionResponse,
+)
+def approve_queue_item(
+    request: Request,
+    payload: IncidentCenterQueueDecisionRequest,
+    queue_item_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> IncidentCenterQueueDecisionResponse:
+    try:
+        row = decide_queue_item(
+            db,
+            tenant_id=tenant.id,
+            queue_item_id=queue_item_id,
+            decision="approved",
+            actor_id=admin_actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if row.incident_id:
+        incident = db.get(IncidentRecord, row.incident_id)
+        if incident is not None:
+            append_incident_action(
+                db,
+                tenant_id=tenant.id,
+                incident=incident,
+                action_type="queue_approved",
+                actor_id=admin_actor,
+                note=payload.note,
+                payload_json={"queue_item_id": str(row.id)},
+            )
+
+    emit_admin_audit(
         db,
+        request,
         tenant_id=tenant.id,
-        window="24h",
-        status="open",
-        severity="critical",
-        assignee="all",
-        silenced="no",
-        search="",
-        sort="priority_desc",
-        limit=limit,
-        offset=0,
-        current_actor=admin_actor,
+        actor_id=admin_actor,
+        action="incident_center.queue.approve",
+        target_type="incident_queue",
+        target_id=str(row.id),
+        data={"note": payload.note},
     )
-    for item in incident_payload.get("items", []):
-        incident = _to_incident(item)
-        ts = incident.evidence.event_ts or _utcnow()
-        items.append(
-            IncidentCenterActionQueueItem(
-                item_id=f"incident:{incident.incident_id}",
-                item_type="critical_incident",
-                title=incident.title,
-                severity=str(incident.severity).lower(),
-                status=incident.workflow.status,
-                incident_id=incident.incident_id,
-                playbook_run_id=None,
-                device_id=incident.entity.device_id,
-                assignee=incident.workflow.assignee,
-                created_at=ts,
-                updated_at=ts,
-                reason=incident.detail,
-            )
-        )
+    db.commit()
+    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item approved")
 
-    items.sort(key=lambda row: row.updated_at, reverse=True)
-    return IncidentCenterActionQueueResponse(items=items[:limit], total=len(items))
+
+@router.post(
+    "/admin/incident-center/action-queue/{queue_item_id}/reject",
+    response_model=IncidentCenterQueueDecisionResponse,
+)
+def reject_queue_item(
+    request: Request,
+    payload: IncidentCenterQueueDecisionRequest,
+    queue_item_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> IncidentCenterQueueDecisionResponse:
+    try:
+        row = decide_queue_item(
+            db,
+            tenant_id=tenant.id,
+            queue_item_id=queue_item_id,
+            decision="rejected",
+            actor_id=admin_actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="incident_center.queue.reject",
+        target_type="incident_queue",
+        target_id=str(row.id),
+        data={"note": payload.note},
+    )
+    db.commit()
+    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item rejected")
+
+
+@router.post(
+    "/admin/incident-center/action-queue/{queue_item_id}/dismiss",
+    response_model=IncidentCenterQueueDecisionResponse,
+)
+def dismiss_queue_item(
+    request: Request,
+    payload: IncidentCenterQueueDecisionRequest,
+    queue_item_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
+    admin_actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> IncidentCenterQueueDecisionResponse:
+    try:
+        row = decide_queue_item(
+            db,
+            tenant_id=tenant.id,
+            queue_item_id=queue_item_id,
+            decision="dismissed",
+            actor_id=admin_actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    emit_admin_audit(
+        db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=admin_actor,
+        action="incident_center.queue.dismiss",
+        target_type="incident_queue",
+        target_id=str(row.id),
+        data={"note": payload.note},
+    )
+    db.commit()
+    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item dismissed")
 
 
 @router.get(
@@ -801,10 +794,7 @@ def list_remediation_catalog(
             | (RemediationPlaybook.resource_id.ilike(needle))
         )
     rows = list(db.scalars(stmt.order_by(desc(RemediationPlaybook.updated_at)).limit(500)))
-    return RemediationCatalogListResponse(
-        items=[_catalog_item(row) for row in rows],
-        total=len(rows),
-    )
+    return RemediationCatalogListResponse(items=[_to_catalog_item(row) for row in rows], total=len(rows))
 
 
 @router.post("/admin/remediation/catalog", response_model=RemediationCatalogItem)
@@ -831,10 +821,23 @@ def create_remediation_catalog_item(
         resource_id=payload.resource_id.strip().lower(),
         fix_script_id=uuid.UUID(payload.fix_script_id) if payload.fix_script_id else None,
         fix_params_json=payload.fix_params_json or {},
-        enabled=bool(payload.enabled),
+        enabled=payload.enabled,
         created_by=admin_actor,
     )
     db.add(row)
+    db.flush()
+    # Seed persisted multi-binding graph with a default resource binding.
+    db.add(
+        RemediationBinding(
+            tenant_id=tenant.id,
+            trigger_type="resource",
+            trigger_value=f"{row.resource_type}:{row.resource_id}",
+            remediation_playbook_id=row.id,
+            enabled=bool(row.enabled),
+            priority=100,
+            conditions_json={},
+        )
+    )
     emit_admin_audit(
         db,
         request,
@@ -847,7 +850,7 @@ def create_remediation_catalog_item(
     )
     db.commit()
     db.refresh(row)
-    return _catalog_item(row)
+    return _to_catalog_item(row)
 
 
 @router.patch("/admin/remediation/catalog/{remediation_id}", response_model=RemediationCatalogItem)
@@ -888,7 +891,7 @@ def patch_remediation_catalog_item(
     )
     db.commit()
     db.refresh(row)
-    return _catalog_item(row)
+    return _to_catalog_item(row)
 
 
 @router.post(
@@ -921,6 +924,18 @@ def clone_remediation_catalog_item(
         created_by=admin_actor,
     )
     db.add(clone)
+    db.flush()
+    db.add(
+        RemediationBinding(
+            tenant_id=tenant.id,
+            trigger_type="resource",
+            trigger_value=f"{clone.resource_type}:{clone.resource_id}",
+            remediation_playbook_id=clone.id,
+            enabled=bool(clone.enabled),
+            priority=100,
+            conditions_json={},
+        )
+    )
     emit_admin_audit(
         db,
         request,
@@ -933,7 +948,7 @@ def clone_remediation_catalog_item(
     )
     db.commit()
     db.refresh(clone)
-    return _catalog_item(clone)
+    return _to_catalog_item(clone)
 
 
 @router.get(
@@ -947,30 +962,34 @@ def list_remediation_bindings(
 ) -> RemediationBindingListResponse:
     rows = list(
         db.scalars(
-            select(RemediationPlaybook)
-            .where(RemediationPlaybook.tenant_id == tenant.id)
-            .order_by(desc(RemediationPlaybook.updated_at))
-            .limit(500)
+            select(RemediationBinding)
+            .where(RemediationBinding.tenant_id == tenant.id)
+            .order_by(RemediationBinding.priority.asc(), RemediationBinding.updated_at.desc())
+            .limit(1000)
         )
     )
-    items = [
-        RemediationBinding(
-            binding_id=str(row.id),
-            trigger_type="policy_resource",
-            trigger_value=f"{row.resource_type}:{row.resource_id}",
-            remediation_id=str(row.id),
-            resource_type=row.resource_type,
-            resource_id=row.resource_id,
-            enabled=bool(row.enabled),
-            priority=100,
-            conditions={},
+    items = []
+    for row in rows:
+        playbook = db.get(RemediationPlaybook, row.remediation_playbook_id)
+        if playbook is None:
+            continue
+        items.append(
+            RemediationBindingOut(
+                binding_id=str(row.id),
+                trigger_type=row.trigger_type,
+                trigger_value=row.trigger_value,
+                remediation_id=str(playbook.id),
+                resource_type=playbook.resource_type,
+                resource_id=playbook.resource_id,
+                enabled=bool(row.enabled),
+                priority=int(row.priority or 100),
+                conditions=row.conditions_json or {},
+            )
         )
-        for row in rows
-    ]
     return RemediationBindingListResponse(items=items, total=len(items))
 
 
-@router.put("/admin/remediation/bindings/{binding_id}", response_model=RemediationBinding)
+@router.put("/admin/remediation/bindings/{binding_id}", response_model=RemediationBindingOut)
 def upsert_remediation_binding(
     request: Request,
     payload: RemediationBindingPatch,
@@ -979,11 +998,11 @@ def upsert_remediation_binding(
     _admin_key: AdminKey = Depends(require_admin_scope(AdminScope.tenant_admin)),
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
-) -> RemediationBinding:
+) -> RemediationBindingOut:
     row = db.scalar(
-        select(RemediationPlaybook).where(
-            RemediationPlaybook.id == binding_id,
-            RemediationPlaybook.tenant_id == tenant.id,
+        select(RemediationBinding).where(
+            RemediationBinding.id == binding_id,
+            RemediationBinding.tenant_id == tenant.id,
         )
     )
     if row is None:
@@ -991,10 +1010,16 @@ def upsert_remediation_binding(
     patch = payload.model_dump(exclude_none=True)
     if "enabled" in patch:
         row.enabled = bool(patch["enabled"])
-    if "fix_script_id" in patch:
-        row.fix_script_id = uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
-    if "fix_params_json" in patch:
-        row.fix_params_json = patch["fix_params_json"] or {}
+    if "priority" in patch:
+        row.priority = max(1, int(patch["priority"]))
+    if "fix_script_id" in patch or "fix_params_json" in patch:
+        playbook = db.get(RemediationPlaybook, row.remediation_playbook_id)
+        if playbook is not None:
+            if "fix_script_id" in patch:
+                playbook.fix_script_id = uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
+            if "fix_params_json" in patch:
+                playbook.fix_params_json = patch["fix_params_json"] or {}
+            db.add(playbook)
     db.add(row)
     emit_admin_audit(
         db,
@@ -1008,16 +1033,19 @@ def upsert_remediation_binding(
     )
     db.commit()
     db.refresh(row)
-    return RemediationBinding(
+    playbook = db.get(RemediationPlaybook, row.remediation_playbook_id)
+    if playbook is None:
+        raise HTTPException(status_code=404, detail="Remediation not found")
+    return RemediationBindingOut(
         binding_id=str(row.id),
-        trigger_type="policy_resource",
-        trigger_value=f"{row.resource_type}:{row.resource_id}",
-        remediation_id=str(row.id),
-        resource_type=row.resource_type,
-        resource_id=row.resource_id,
+        trigger_type=row.trigger_type,
+        trigger_value=row.trigger_value,
+        remediation_id=str(playbook.id),
+        resource_type=playbook.resource_type,
+        resource_id=playbook.resource_id,
         enabled=bool(row.enabled),
-        priority=payload.priority or 100,
-        conditions={},
+        priority=int(row.priority or 100),
+        conditions=row.conditions_json or {},
     )
 
 
@@ -1031,30 +1059,63 @@ def execute_remediation_from_center(
     db: TenantScopedSession = Depends(get_scoped_session),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> RemediationExecuteResponse:
-    incident: IncidentCenterIncident | None = None
+    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
+
+    try:
+        remediation_uuid = uuid.UUID(payload.remediation_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid remediation_id") from exc
+    playbook = db.get(RemediationPlaybook, remediation_uuid)
+    if playbook is None or playbook.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Remediation not found")
+
+    incident = None
     if payload.incident_id:
-        raw_incident = get_incident(
+        incident = get_incident_record(db, tenant_id=tenant.id, incident_id=payload.incident_id)
+        if incident is None:
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+    device_id = payload.device_id
+    if not device_id and incident is not None:
+        entity = dict(incident.entity_json or {})
+        device_id = entity.get("device_id")
+    if not device_id:
+        raise HTTPException(status_code=400, detail="device_id is required")
+
+    try:
+        row = queue_playbook_run(
             db,
             tenant_id=tenant.id,
-            incident_id=payload.incident_id,
-            window=window,
-            current_actor=admin_actor,
+            playbook=playbook,
+            device_id=str(device_id),
+            incident=incident,
+            actor=admin_actor,
+            note=payload.note,
+            params=payload.params,
+            resource_type=payload.resource_type,
+            resource_id=payload.resource_id,
         )
-        if raw_incident is None:
-            raise HTTPException(status_code=404, detail="Incident not found")
-        incident = _to_incident(raw_incident)
-    row = _queue_playbook_run(
-        db,
-        tenant_id=tenant.id,
-        incident=incident,
-        remediation_id=payload.remediation_id,
-        device_id=payload.device_id,
-        resource_type=payload.resource_type,
-        resource_id=payload.resource_id,
-        note=payload.note,
-        actor=admin_actor,
-        params=payload.params,
-    )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if incident is not None:
+        append_incident_action(
+            db,
+            tenant_id=tenant.id,
+            incident=incident,
+            action_type="execute_remediation",
+            actor_id=admin_actor,
+            note=payload.note,
+            payload_json=payload.model_dump(exclude_none=True),
+            result_json={"playbook_run_id": str(row.id)},
+            playbook_run_id=row.id,
+        )
+        incident.state = "in_progress"
+        incident.updated_at = _utcnow()
+        db.add(incident)
+
     emit_admin_audit(
         db,
         request,

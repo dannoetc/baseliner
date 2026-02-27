@@ -7,6 +7,7 @@ import {
   Card,
   Divider,
   Group,
+  Progress,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -18,6 +19,15 @@ import {
   Title,
 } from '@mantine/core'
 import {
+  IconArrowUpRight,
+  IconBolt,
+  IconChecks,
+  IconClock,
+  IconPlayerPlay,
+  IconRefresh,
+  IconShield,
+} from '@tabler/icons-react'
+import {
   api,
   type DashboardWindow,
   type IncidentCenterActionQueueItem,
@@ -28,6 +38,7 @@ import {
   type IncidentWorkflowStatus,
   type RemediationCatalogItem,
 } from '../lib/api'
+import classes from './IncidentCenterPage.module.css'
 
 const LIMIT = 200
 
@@ -46,9 +57,9 @@ const scoreColor = (score: number) => {
 const stateColor = (state: string) => {
   const value = String(state || '').toLowerCase()
   if (value === 'resolved' || value === 'closed') return 'green'
-  if (value === 'suppressed') return 'blue'
+  if (value === 'suppressed' || value === 'silenced') return 'blue'
   if (value === 'acknowledged' || value === 'monitoring') return 'yellow'
-  if (value === 'new' || value === 'triaging') return 'red'
+  if (value === 'new' || value === 'triaging' || value === 'in_progress') return 'red'
   return 'gray'
 }
 
@@ -56,7 +67,12 @@ const formatDateTime = (value?: string | null) => {
   if (!value) return '—'
   const dt = new Date(value)
   if (Number.isNaN(dt.getTime())) return value
-  return dt.toLocaleString()
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: '2-digit',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(dt)
 }
 
 const formatRelativeTime = (value?: string | null) => {
@@ -70,6 +86,12 @@ const formatRelativeTime = (value?: string | null) => {
   if (hrs < 24) return `${hrs}h ago`
   const days = Math.round(hrs / 24)
   return `${days}d ago`
+}
+
+const confidenceTone = (score: number) => {
+  if (score >= 85) return 'green'
+  if (score >= 60) return 'yellow'
+  return 'orange'
 }
 
 export default function IncidentCenterPage() {
@@ -206,6 +228,29 @@ export default function IncidentCenterPage() {
     [selectedIncident, noteInput, windowValue, loadCore]
   )
 
+  const applyQueueDecision = useCallback(
+    async (row: IncidentCenterActionQueueItem, decision: 'approve' | 'reject' | 'dismiss') => {
+      setMutating(true)
+      setError('')
+      try {
+        if (decision === 'approve') {
+          await api.approveIncidentCenterQueueItem(row.item_id, { note: noteInput || undefined })
+        } else if (decision === 'reject') {
+          await api.rejectIncidentCenterQueueItem(row.item_id, { note: noteInput || undefined })
+        } else {
+          await api.dismissIncidentCenterQueueItem(row.item_id, { note: noteInput || undefined })
+        }
+        await loadCore()
+      } catch (err) {
+        console.error('Queue decision failed', err)
+        setError('Failed to apply queue decision.')
+      } finally {
+        setMutating(false)
+      }
+    },
+    [loadCore, noteInput]
+  )
+
   const createCatalogItem = useCallback(async () => {
     if (!creatingResourceType.trim() || !creatingResourceId.trim()) return
     setMutating(true)
@@ -227,25 +272,94 @@ export default function IncidentCenterPage() {
     }
   }, [creatingResourceType, creatingResourceId, loadCore])
 
+  const toggleCatalogEnabled = useCallback(async (row: RemediationCatalogItem) => {
+    setMutating(true)
+    setError('')
+    try {
+      await api.patchRemediationCatalogItem(row.remediation_id, {
+        enabled: !row.enabled,
+      })
+      await loadCore()
+    } catch (err) {
+      console.error('Failed to update remediation catalog item', err)
+      setError('Failed to update remediation catalog item.')
+    } finally {
+      setMutating(false)
+    }
+  }, [loadCore])
+
+  const cloneCatalogItem = useCallback(async (row: RemediationCatalogItem) => {
+    setMutating(true)
+    setError('')
+    try {
+      await api.cloneRemediationCatalogItem(row.remediation_id)
+      await loadCore()
+    } catch (err) {
+      console.error('Failed to clone remediation item', err)
+      setError('Failed to clone remediation item.')
+    } finally {
+      setMutating(false)
+    }
+  }, [loadCore])
+
+  const executeCatalogItem = useCallback(async (row: RemediationCatalogItem) => {
+    if (!selectedIncident?.entity.device_id) {
+      setError('Select an incident with a device scope before launching remediation.')
+      return
+    }
+    setMutating(true)
+    setError('')
+    try {
+      await api.executeRemediation(
+        {
+          incident_id: selectedIncident.incident_id,
+          remediation_id: row.remediation_id,
+          device_id: selectedIncident.entity.device_id,
+          resource_type: row.resource_type,
+          resource_id: row.resource_id,
+          note: noteInput || undefined,
+        },
+        { window: windowValue }
+      )
+      await loadCore()
+    } catch (err) {
+      console.error('Failed to execute remediation', err)
+      setError('Failed to execute remediation.')
+    } finally {
+      setMutating(false)
+    }
+  }, [selectedIncident, noteInput, windowValue, loadCore])
+
   const insights = useMemo(() => {
     const criticalOpen = items.filter(
       (item) =>
         String(item.severity).toLowerCase() === 'critical' &&
-        ['new', 'triaging', 'acknowledged'].includes(String(item.state || '').toLowerCase())
+        ['new', 'triaging', 'acknowledged', 'in_progress'].includes(String(item.state || '').toLowerCase())
     ).length
-    const humanActionQueue = queueItems.filter((item) => item.item_type === 'human_action').length
+    const pendingQueue = queueItems.filter((item) => item.status === 'pending').length
     const enabledCatalog = catalogItems.filter((item) => item.enabled).length
-    return { criticalOpen, humanActionQueue, enabledCatalog }
+    const automatedCoverage = catalogItems.length
+      ? Math.round((enabledCatalog / Math.max(catalogItems.length, 1)) * 100)
+      : 0
+    return { criticalOpen, pendingQueue, enabledCatalog, automatedCoverage }
   }, [items, queueItems, catalogItems])
 
+  const queueByStatus = useMemo(() => {
+    const pending = queueItems.filter((item) => item.status === 'pending')
+    const approved = queueItems.filter((item) => item.status === 'approved')
+    const rejected = queueItems.filter((item) => ['rejected', 'dismissed'].includes(item.status))
+    return { pending, approved, rejected }
+  }, [queueItems])
+
   return (
-    <Stack gap="md">
-      <Card withBorder radius="md" bg="gray.0">
+    <Stack gap="md" className={classes.pageWrap}>
+      <Card withBorder radius="lg" className={classes.heroCard}>
         <Group justify="space-between" align="center" wrap="wrap">
           <Stack gap={2}>
-            <Title order={3}>Incident & Remediation Center</Title>
+            <Text className={classes.heroEyebrow}>Incident & Remediation Center</Text>
+            <Title order={2} className={classes.heroTitle}>Operations Command Deck</Title>
             <Text size="sm" c="gray.7">
-              Correlated incident triage, action queue, and reusable remediation operations.
+              Triage incidents, approve queue actions, and launch reusable remediations from a single control surface.
             </Text>
           </Stack>
           <Group gap="xs" wrap="wrap">
@@ -253,7 +367,7 @@ export default function IncidentCenterPage() {
             <Badge variant="light" color="orange">{summary.warning || 0} warning</Badge>
             <Badge variant="light" color="gray">{summary.open || 0} open</Badge>
             <Badge variant="light" color="blue">{summary.silenced || 0} silenced</Badge>
-            <Button size="xs" variant="light" loading={loading || mutating} onClick={loadCore}>
+            <Button size="xs" variant="light" leftSection={<IconRefresh size={14} />} loading={loading || mutating} onClick={loadCore}>
               Refresh
             </Button>
           </Group>
@@ -296,33 +410,56 @@ export default function IncidentCenterPage() {
             label="Search"
             value={search}
             onChange={(event) => setSearch(event.currentTarget.value)}
-            placeholder="Incident, host, details"
+            placeholder="Incident key, host, details"
           />
         </SimpleGrid>
       </Card>
 
+      <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
+        <Card withBorder radius="md" className={classes.kpiCard}>
+          <Text size="xs" c="gray.6">Critical Open</Text>
+          <Title order={3} c="red.7">{insights.criticalOpen}</Title>
+          <Progress value={Math.min(100, insights.criticalOpen * 12)} color="red" size="sm" radius="xl" />
+        </Card>
+        <Card withBorder radius="md" className={classes.kpiCard}>
+          <Text size="xs" c="gray.6">Pending Queue</Text>
+          <Title order={3} c="orange.7">{insights.pendingQueue}</Title>
+          <Progress value={Math.min(100, insights.pendingQueue * 10)} color="orange" size="sm" radius="xl" />
+        </Card>
+        <Card withBorder radius="md" className={classes.kpiCard}>
+          <Text size="xs" c="gray.6">Enabled Remediations</Text>
+          <Title order={3} c="olive.7">{insights.enabledCatalog}</Title>
+          <Progress value={Math.min(100, insights.enabledCatalog * 8)} color="olive" size="sm" radius="xl" />
+        </Card>
+        <Card withBorder radius="md" className={classes.kpiCard}>
+          <Text size="xs" c="gray.6">Automation Coverage</Text>
+          <Title order={3}>{insights.automatedCoverage}%</Title>
+          <Progress value={insights.automatedCoverage} color="teal" size="sm" radius="xl" />
+        </Card>
+      </SimpleGrid>
+
       {error ? (
-        <Text size="sm" c="red.6">
-          {error}
-        </Text>
+        <Card withBorder radius="md" className={classes.errorCard}>
+          <Text size="sm" c="red.7">{error}</Text>
+        </Card>
       ) : null}
 
       <Tabs value={activeTab} onChange={(value) => setActiveTab(value || 'triage')}>
         <Tabs.List>
-          <Tabs.Tab value="triage">Triage Board</Tabs.Tab>
-          <Tabs.Tab value="queue">Action Queue</Tabs.Tab>
-          <Tabs.Tab value="catalog">Remediation Catalog</Tabs.Tab>
-          <Tabs.Tab value="insights">Insights</Tabs.Tab>
+          <Tabs.Tab value="triage" leftSection={<IconShield size={14} />}>Triage Board</Tabs.Tab>
+          <Tabs.Tab value="queue" leftSection={<IconChecks size={14} />}>Action Queue</Tabs.Tab>
+          <Tabs.Tab value="catalog" leftSection={<IconBolt size={14} />}>Remediation Catalog</Tabs.Tab>
+          <Tabs.Tab value="insights" leftSection={<IconClock size={14} />}>Insights</Tabs.Tab>
         </Tabs.List>
 
         <Tabs.Panel value="triage" pt="md">
           <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
-            <Card withBorder radius="md" bg="gray.0">
+            <Card withBorder radius="lg" className={classes.panelCard}>
               <Group justify="space-between" mb="xs">
                 <Text fw={700}>Incident Stream</Text>
                 <Badge variant="light">{items.length}</Badge>
               </Group>
-              <ScrollArea h="calc(100vh - 360px)">
+              <ScrollArea h="calc(100vh - 380px)">
                 <Stack gap="xs" pt={2}>
                   {loading ? (
                     <Text size="sm" c="dimmed">Loading incidents...</Text>
@@ -335,24 +472,28 @@ export default function IncidentCenterPage() {
                         withBorder
                         radius="md"
                         p="xs"
-                        bg={item.incident_id === selectedIncident?.incident_id ? 'olive.0' : 'gray.0'}
+                        className={
+                          item.incident_id === selectedIncident?.incident_id
+                            ? `${classes.streamRow} ${classes.streamRowActive}`
+                            : classes.streamRow
+                        }
                         style={{ cursor: 'pointer' }}
                         onClick={() => setSelectedIncidentId(item.incident_id)}
                       >
                         <Group justify="space-between" align="flex-start" wrap="nowrap">
-                          <Stack gap={2} style={{ minWidth: 0 }}>
+                          <Stack gap={3} style={{ minWidth: 0 }}>
                             <Group gap={6}>
                               <Badge size="xs" variant="light" color={severityColor(item.severity)}>
                                 {item.severity}
                               </Badge>
                               <Badge size="xs" variant="light" color={stateColor(item.state)}>
-                                {item.state}
+                                {item.workflow.status}
                               </Badge>
                             </Group>
                             <Text fw={600}>{item.title}</Text>
                             <Text size="xs" c="gray.7">{item.detail}</Text>
                             <Text size="xs" c="gray.6">
-                              Last event {formatRelativeTime(item.evidence.event_ts)} • Confidence {item.confidence_score}
+                              Last event {formatRelativeTime(item.evidence.event_ts)} • Confidence {item.confidence_score}%
                             </Text>
                           </Stack>
                           <Badge variant="light" color={scoreColor(item.priority_score)}>
@@ -366,28 +507,34 @@ export default function IncidentCenterPage() {
               </ScrollArea>
             </Card>
 
-            <Card withBorder radius="md" bg="gray.0">
+            <Card withBorder radius="lg" className={classes.panelCard}>
               <Text fw={700} mb="xs">Incident Detail</Text>
               {selectedIncident ? (
                 <Stack gap="xs">
-                  <Group gap={6}>
-                    <Badge variant="light" color={severityColor(selectedIncident.severity)}>
-                      {selectedIncident.severity}
-                    </Badge>
-                    <Badge variant="light" color={stateColor(selectedIncident.state)}>
-                      {selectedIncident.state}
-                    </Badge>
-                    <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
-                      Priority {selectedIncident.priority_score}
+                  <Group justify="space-between" align="flex-start">
+                    <Stack gap={2} style={{ minWidth: 0 }}>
+                      <Group gap={6}>
+                        <Badge variant="light" color={severityColor(selectedIncident.severity)}>
+                          {selectedIncident.severity}
+                        </Badge>
+                        <Badge variant="light" color={stateColor(selectedIncident.state)}>
+                          {selectedIncident.workflow.status}
+                        </Badge>
+                        <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
+                          Priority {selectedIncident.priority_score}
+                        </Badge>
+                      </Group>
+                      <Text fw={700}>{selectedIncident.title}</Text>
+                    </Stack>
+                    <Badge variant="filled" color={confidenceTone(selectedIncident.confidence_score)}>
+                      {selectedIncident.confidence_score}% confidence
                     </Badge>
                   </Group>
-                  <Text fw={700}>{selectedIncident.title}</Text>
+
                   <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
                   <Text size="xs" c="gray.6">Class: {selectedIncident.incident_class}</Text>
-                  <Text size="xs" c="gray.6">Assignee: {selectedIncident.workflow.assignee || 'Unassigned'}</Text>
-                  <Text size="xs" c="gray.6">
-                    Last seen: {formatDateTime(selectedIncident.evidence.event_ts)}
-                  </Text>
+                  <Text size="xs" c="gray.6">Last seen: {formatDateTime(selectedIncident.evidence.event_ts)}</Text>
+
                   <Group gap="xs">
                     {selectedIncident.entity.device_id ? (
                       <Button component={Link} to={`/devices/${selectedIncident.entity.device_id}`} size="compact-xs" variant="light">
@@ -407,7 +554,51 @@ export default function IncidentCenterPage() {
                   </Group>
 
                   <Divider />
-                  <Text fw={600} size="sm">Workflow Actions</Text>
+                  <Text fw={600} size="sm">Evidence Packs</Text>
+                  <Stack gap="xs">
+                    {(detail?.evidence_packs || []).slice(0, 3).map((pack) => (
+                      <Card key={pack.source} withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                        <Text fw={600} size="sm">{pack.title}</Text>
+                        <Text size="xs" c="gray.7">{pack.summary}</Text>
+                      </Card>
+                    ))}
+                  </Stack>
+
+                  <Divider />
+                  <Text fw={600} size="sm">Recent Actions</Text>
+                  <ScrollArea h={140}>
+                    <Stack gap="xs">
+                      {(detail?.action_history || []).length === 0 ? (
+                        <Text size="sm" c="dimmed">No action history yet.</Text>
+                      ) : (
+                        (detail?.action_history || []).slice(0, 12).map((row) => (
+                          <Card key={row.action_id} withBorder radius="md" p="xs" className={classes.timelineCard}>
+                            <Group justify="space-between" align="flex-start">
+                              <Stack gap={2}>
+                                <Text size="sm" fw={600}>{row.action_type.replaceAll('_', ' ')}</Text>
+                                <Text size="xs" c="gray.6">
+                                  {row.actor_id || 'system'}
+                                  {row.reason ? ` • ${row.reason}` : ''}
+                                  {row.note ? ` • ${row.note}` : ''}
+                                </Text>
+                              </Stack>
+                              <Text size="xs" c="gray.6">{formatDateTime(row.created_at)}</Text>
+                            </Group>
+                          </Card>
+                        ))
+                      )}
+                    </Stack>
+                  </ScrollArea>
+                </Stack>
+              ) : (
+                <Text size="sm" c="dimmed">Select an incident from the stream.</Text>
+              )}
+            </Card>
+
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Text fw={700} mb="xs">Workflow & Remediation</Text>
+              {selectedIncident ? (
+                <Stack gap="xs">
                   <TextInput
                     label="Assignee"
                     placeholder="operator@company"
@@ -416,7 +607,7 @@ export default function IncidentCenterPage() {
                   />
                   <TextInput
                     label="Note"
-                    placeholder="Add action context"
+                    placeholder="Action context"
                     value={noteInput}
                     onChange={(event) => setNoteInput(event.currentTarget.value)}
                   />
@@ -431,13 +622,9 @@ export default function IncidentCenterPage() {
                       { value: '24', label: '24 hours' },
                     ]}
                   />
+
                   <SimpleGrid cols={2} spacing="xs">
-                    <Button
-                      size="xs"
-                      variant="default"
-                      loading={mutating}
-                      onClick={() => applyIncidentAction('acknowledge')}
-                    >
+                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('acknowledge')}>
                       Acknowledge
                     </Button>
                     <Button
@@ -462,84 +649,183 @@ export default function IncidentCenterPage() {
                     >
                       Suppress
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      loading={mutating}
-                      onClick={() => applyIncidentAction('reopen')}
-                    >
+                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('reopen')}>
                       Reopen
                     </Button>
-                    <Button
-                      size="xs"
-                      color="red"
-                      loading={mutating}
-                      onClick={() => applyIncidentAction('resolve')}
-                    >
+                    <Button size="xs" color="red" loading={mutating} onClick={() => applyIncidentAction('resolve')}>
                       Resolve
                     </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      loading={mutating}
-                      onClick={() => applyIncidentAction('add_note')}
-                    >
+                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('add_note')}>
                       Save note
                     </Button>
                   </SimpleGrid>
+
+                  <Divider />
+                  <Text fw={600} size="sm">Recommended remediations</Text>
+                  <Stack gap="xs">
+                    {(detail?.recommendations || []).length === 0 ? (
+                      <Text size="sm" c="dimmed">No remediation recommendations available.</Text>
+                    ) : (
+                      detail?.recommendations?.map((row) => (
+                        <Card key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`} withBorder radius="md" p="xs" className={classes.recommendationCard}>
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={2} style={{ minWidth: 0 }}>
+                              <Text fw={600}>{row.title}</Text>
+                              <Text size="xs" c="gray.7">{row.reason}</Text>
+                              <Group gap={6}>
+                                <Badge size="xs" variant="light" color="gray">{row.binding_source || 'fallback'}</Badge>
+                                <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
+                                  {row.confidence}%
+                                </Badge>
+                              </Group>
+                            </Stack>
+                            <Button
+                              size="xs"
+                              color="green"
+                              loading={mutating}
+                              leftSection={<IconPlayerPlay size={12} />}
+                              onClick={() =>
+                                applyIncidentAction('execute_remediation', {
+                                  remediation_id: row.remediation_id,
+                                  resource_type: row.resource_type,
+                                  resource_id: row.resource_id,
+                                })
+                              }
+                            >
+                              Run
+                            </Button>
+                          </Group>
+                        </Card>
+                      ))
+                    )}
+                  </Stack>
                 </Stack>
               ) : (
                 <Text size="sm" c="dimmed">Select an incident from the stream.</Text>
               )}
             </Card>
+          </SimpleGrid>
 
-            <Card withBorder radius="md" bg="gray.0">
-              <Text fw={700} mb="xs">Recommendations & Timeline</Text>
-              {detail?.recommendations?.length ? (
-                <Stack gap="xs">
-                  <Text size="sm" fw={600}>Recommended remediations</Text>
-                  {detail.recommendations.map((row) => (
-                    <Card key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`} withBorder radius="md" p="xs">
-                      <Group justify="space-between" align="flex-start" wrap="nowrap">
-                        <Stack gap={2} style={{ minWidth: 0 }}>
-                          <Text fw={600}>{row.title}</Text>
-                          <Text size="xs" c="gray.7">{row.reason}</Text>
-                          <Text size="xs" c="gray.6">Confidence {row.confidence}%</Text>
+          <Card withBorder radius="lg" className={classes.panelCard} mt="md">
+            <Group justify="space-between" mb="xs">
+              <Text fw={700}>Correlated Timeline</Text>
+              <Badge variant="light">{timeline.length} events</Badge>
+            </Group>
+            <ScrollArea h={220}>
+              <Stack gap="xs">
+                {(timeline || []).length === 0 ? (
+                  <Text size="sm" c="dimmed">No timeline events yet.</Text>
+                ) : (
+                  timeline.map((event) => (
+                    <Card key={`${event.type}-${event.ts}-${event.message}`} withBorder radius="md" p="xs" className={classes.timelineCard}>
+                      <Group justify="space-between" align="flex-start">
+                        <Stack gap={2}>
+                          <Text size="sm" fw={600}>{event.message}</Text>
+                          <Text size="xs" c="gray.6">{event.type}{event.actor ? ` • ${event.actor}` : ''}</Text>
                         </Stack>
-                        <Button
-                          size="xs"
-                          color="green"
-                          loading={mutating}
-                          onClick={() =>
-                            applyIncidentAction('execute_remediation', { remediation_id: row.remediation_id })
-                          }
-                        >
-                          Run
-                        </Button>
+                        <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
                       </Group>
                     </Card>
-                  ))}
-                </Stack>
-              ) : (
-                <Text size="sm" c="dimmed">No remediation recommendations available.</Text>
-              )}
+                  ))
+                )}
+              </Stack>
+            </ScrollArea>
+          </Card>
+        </Tabs.Panel>
 
-              <Divider my="sm" />
-              <Text size="sm" fw={600} mb={6}>Timeline</Text>
-              <ScrollArea h={240}>
-                <Stack gap="xs">
-                  {(timeline || []).length === 0 ? (
-                    <Text size="sm" c="dimmed">No timeline events yet.</Text>
-                  ) : (
-                    timeline.map((event) => (
-                      <Card key={`${event.type}-${event.ts}-${event.message}`} withBorder radius="md" p="xs">
-                        <Group justify="space-between" align="flex-start">
-                          <Stack gap={2}>
-                            <Text size="sm" fw={600}>{event.message}</Text>
-                            <Text size="xs" c="gray.6">{event.type}{event.actor ? ` • ${event.actor}` : ''}</Text>
+        <Tabs.Panel value="queue" pt="md">
+          <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Pending Decisions</Text>
+                <Badge variant="light" color="orange">{queueByStatus.pending.length}</Badge>
+              </Group>
+              <Stack gap="xs">
+                {queueByStatus.pending.length === 0 ? (
+                  <Text size="sm" c="dimmed">No pending queue items.</Text>
+                ) : (
+                  queueByStatus.pending.map((row) => (
+                    <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCard}>
+                      <Stack gap={6}>
+                        <Group justify="space-between" wrap="nowrap" align="flex-start">
+                          <Stack gap={2} style={{ minWidth: 0 }}>
+                            <Text fw={600}>{row.title}</Text>
+                            <Text size="xs" c="gray.6">{row.reason || 'No additional context'}</Text>
                           </Stack>
-                          <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
+                          <Badge size="xs" variant="light" color={row.item_type === 'critical_incident' ? 'red' : row.item_type === 'human_action' ? 'orange' : 'blue'}>
+                            {row.item_type}
+                          </Badge>
                         </Group>
+                        <Group gap={6} wrap="wrap">
+                          {row.incident_id ? (
+                            <Button component={Link} to={`/incident-center`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                              Open incident
+                            </Button>
+                          ) : null}
+                          {row.device_id ? (
+                            <Button component={Link} to={`/devices/${row.device_id}`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                              Open device
+                            </Button>
+                          ) : null}
+                          {row.playbook_run_id ? (
+                            <Button component={Link} to={`/logs?tab=runs&runId=${encodeURIComponent(row.playbook_run_id)}`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                              Open run
+                            </Button>
+                          ) : null}
+                        </Group>
+                        <Group grow>
+                          <Button size="xs" color="green" loading={mutating} onClick={() => applyQueueDecision(row, 'approve')}>Approve</Button>
+                          <Button size="xs" color="orange" variant="light" loading={mutating} onClick={() => applyQueueDecision(row, 'reject')}>
+                            Reject
+                          </Button>
+                          <Button size="xs" variant="default" loading={mutating} onClick={() => applyQueueDecision(row, 'dismiss')}>
+                            Dismiss
+                          </Button>
+                        </Group>
+                      </Stack>
+                    </Card>
+                  ))
+                )}
+              </Stack>
+            </Card>
+
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Approved</Text>
+                <Badge variant="light" color="green">{queueByStatus.approved.length}</Badge>
+              </Group>
+              <ScrollArea h={420}>
+                <Stack gap="xs">
+                  {queueByStatus.approved.length === 0 ? (
+                    <Text size="sm" c="dimmed">No approved items yet.</Text>
+                  ) : (
+                    queueByStatus.approved.map((row) => (
+                      <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardDone}>
+                        <Text fw={600}>{row.title}</Text>
+                        <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
+                        <Text size="xs" c="gray.6">Updated {formatDateTime(row.updated_at)}</Text>
+                      </Card>
+                    ))
+                  )}
+                </Stack>
+              </ScrollArea>
+            </Card>
+
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Group justify="space-between" mb="xs">
+                <Text fw={700}>Rejected / Dismissed</Text>
+                <Badge variant="light" color="gray">{queueByStatus.rejected.length}</Badge>
+              </Group>
+              <ScrollArea h={420}>
+                <Stack gap="xs">
+                  {queueByStatus.rejected.length === 0 ? (
+                    <Text size="sm" c="dimmed">No rejected items.</Text>
+                  ) : (
+                    queueByStatus.rejected.map((row) => (
+                      <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardDone}>
+                        <Text fw={600}>{row.title}</Text>
+                        <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
+                        <Text size="xs" c="gray.6">Status: {row.status} • {formatDateTime(row.updated_at)}</Text>
                       </Card>
                     ))
                   )}
@@ -549,61 +835,9 @@ export default function IncidentCenterPage() {
           </SimpleGrid>
         </Tabs.Panel>
 
-        <Tabs.Panel value="queue" pt="md">
-          <Card withBorder radius="md" bg="gray.0">
-            <Group justify="space-between" mb="xs">
-              <Text fw={700}>Action Queue</Text>
-              <Badge variant="light">{queueItems.length}</Badge>
-            </Group>
-            {queueItems.length === 0 ? (
-              <Text size="sm" c="dimmed">No queued actions right now.</Text>
-            ) : (
-              <Table withTableBorder highlightOnHover>
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Type</Table.Th>
-                    <Table.Th>Title</Table.Th>
-                    <Table.Th>Status</Table.Th>
-                    <Table.Th>Updated</Table.Th>
-                    <Table.Th>Scope</Table.Th>
-                  </Table.Tr>
-                </Table.Thead>
-                <Table.Tbody>
-                  {queueItems.map((row) => (
-                    <Table.Tr key={row.item_id}>
-                      <Table.Td>
-                        <Badge size="xs" variant="light" color={row.item_type === 'human_action' ? 'orange' : row.item_type === 'critical_incident' ? 'red' : 'blue'}>
-                          {row.item_type}
-                        </Badge>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm" fw={600}>{row.title}</Text>
-                        {row.reason ? <Text size="xs" c="gray.6">{row.reason}</Text> : null}
-                      </Table.Td>
-                      <Table.Td>
-                        <Badge size="xs" variant="light" color={stateColor(row.status)}>
-                          {row.status}
-                        </Badge>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="sm">{formatDateTime(row.updated_at)}</Text>
-                      </Table.Td>
-                      <Table.Td>
-                        <Text size="xs" c="gray.7">
-                          {row.device_id ? `Device ${row.device_id.slice(0, 8)}...` : row.incident_id || row.playbook_run_id || '—'}
-                        </Text>
-                      </Table.Td>
-                    </Table.Tr>
-                  ))}
-                </Table.Tbody>
-              </Table>
-            )}
-          </Card>
-        </Tabs.Panel>
-
         <Tabs.Panel value="catalog" pt="md">
           <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
-            <Card withBorder radius="md" bg="gray.0">
+            <Card withBorder radius="lg" className={classes.panelCard}>
               <Text fw={700} mb="xs">New Remediation</Text>
               <Stack gap="xs">
                 <Select
@@ -622,13 +856,13 @@ export default function IncidentCenterPage() {
                   onChange={(event) => setCreatingResourceId(event.currentTarget.value)}
                   placeholder="resource identifier"
                 />
-                <Button loading={mutating} onClick={createCatalogItem}>
+                <Button loading={mutating} onClick={createCatalogItem} leftSection={<IconBolt size={14} />}>
                   Create remediation
                 </Button>
               </Stack>
             </Card>
 
-            <Card withBorder radius="md" bg="gray.0" style={{ gridColumn: 'span 2' }}>
+            <Card withBorder radius="lg" className={classes.panelCard} style={{ gridColumn: 'span 2' }}>
               <Group justify="space-between" mb="xs">
                 <Text fw={700}>Remediation Catalog</Text>
                 <Badge variant="light">{catalogItems.length}</Badge>
@@ -640,10 +874,9 @@ export default function IncidentCenterPage() {
                   <Table.Thead>
                     <Table.Tr>
                       <Table.Th>Remediation</Table.Th>
-                      <Table.Th>Executor</Table.Th>
-                      <Table.Th>Risk</Table.Th>
                       <Table.Th>Status</Table.Th>
                       <Table.Th>Updated</Table.Th>
+                      <Table.Th>Actions</Table.Th>
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -651,15 +884,7 @@ export default function IncidentCenterPage() {
                       <Table.Tr key={row.remediation_id}>
                         <Table.Td>
                           <Text size="sm" fw={600}>{row.title}</Text>
-                          <Text size="xs" c="gray.6">{row.remediation_id}</Text>
-                        </Table.Td>
-                        <Table.Td>
-                          <Badge size="xs" variant="light">{row.executor_type}</Badge>
-                        </Table.Td>
-                        <Table.Td>
-                          <Badge size="xs" variant="light" color={row.risk_level === 'high' ? 'red' : 'orange'}>
-                            {row.risk_level}
-                          </Badge>
+                          <Text size="xs" c="gray.6">{row.executor_type} • {row.resource_type}:{row.resource_id}</Text>
                         </Table.Td>
                         <Table.Td>
                           <Badge size="xs" variant="light" color={row.enabled ? 'green' : 'gray'}>
@@ -668,6 +893,25 @@ export default function IncidentCenterPage() {
                         </Table.Td>
                         <Table.Td>
                           <Text size="sm">{formatDateTime(row.updated_at)}</Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Group gap={6} wrap="wrap">
+                            <Button size="compact-xs" variant="light" loading={mutating} onClick={() => toggleCatalogEnabled(row)}>
+                              {row.enabled ? 'Disable' : 'Enable'}
+                            </Button>
+                            <Button size="compact-xs" variant="light" loading={mutating} onClick={() => cloneCatalogItem(row)}>
+                              Clone
+                            </Button>
+                            <Button
+                              size="compact-xs"
+                              color="green"
+                              loading={mutating}
+                              disabled={!selectedIncident?.entity.device_id}
+                              onClick={() => executeCatalogItem(row)}
+                            >
+                              Execute
+                            </Button>
+                          </Group>
                         </Table.Td>
                       </Table.Tr>
                     ))}
@@ -680,29 +924,28 @@ export default function IncidentCenterPage() {
 
         <Tabs.Panel value="insights" pt="md">
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
-            <Card withBorder radius="md" bg="gray.0">
+            <Card withBorder radius="md" className={classes.kpiCard}>
               <Text size="xs" c="gray.6">Critical Open</Text>
               <Title order={2} c="red.7">{insights.criticalOpen}</Title>
             </Card>
-            <Card withBorder radius="md" bg="gray.0">
-              <Text size="xs" c="gray.6">Human Action Queue</Text>
-              <Title order={2} c="orange.7">{insights.humanActionQueue}</Title>
+            <Card withBorder radius="md" className={classes.kpiCard}>
+              <Text size="xs" c="gray.6">Pending Queue</Text>
+              <Title order={2} c="orange.7">{insights.pendingQueue}</Title>
             </Card>
-            <Card withBorder radius="md" bg="gray.0">
+            <Card withBorder radius="md" className={classes.kpiCard}>
               <Text size="xs" c="gray.6">Enabled Remediations</Text>
               <Title order={2} c="olive.7">{insights.enabledCatalog}</Title>
             </Card>
-            <Card withBorder radius="md" bg="gray.0">
-              <Text size="xs" c="gray.6">Last Refresh</Text>
-              <Title order={4}>{new Date().toLocaleTimeString()}</Title>
+            <Card withBorder radius="md" className={classes.kpiCard}>
+              <Text size="xs" c="gray.6">Automation Coverage</Text>
+              <Title order={2}>{insights.automatedCoverage}%</Title>
             </Card>
           </SimpleGrid>
 
-          <Card withBorder radius="md" bg="gray.0" mt="md">
+          <Card withBorder radius="lg" className={classes.panelCard} mt="md">
             <Text fw={700} mb={4}>Signal Posture</Text>
             <Text size="sm" c="gray.7">
-              Incident Center currently correlates triage evidence, remediation run outcomes, and integration findings into a single operational stream.
-              Use this page to drive assignment, suppression, and execution decisions without hopping across dashboards.
+              The command deck fuses incident timeline, queue approvals, and reusable remediations so operators can move from detection to resolution without context switching.
             </Text>
             <Box mt="sm">
               <Text size="xs" c="gray.6">Most recent incident event</Text>

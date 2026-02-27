@@ -60,6 +60,7 @@ class IncidentCenterRemediationRecommendation(ORMModel):
     resource_id: str
     title: str
     reason: str
+    binding_source: str = "fallback"
     confidence: int = 50
 
 
@@ -69,6 +70,20 @@ class IncidentCenterTimelineEvent(ORMModel):
     actor: str | None = None
     message: str
     data: dict[str, Any] = Field(default_factory=dict)
+
+
+class IncidentCenterActionRecord(ORMModel):
+    action_id: str
+    incident_id: str
+    action_type: str
+    actor_id: str | None = None
+    actor_type: str
+    reason: str | None = None
+    note: str | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    result: dict[str, Any] = Field(default_factory=dict)
+    playbook_run_id: str | None = None
+    created_at: datetime
 
 
 class IncidentCenterIncidentListResponse(ORMModel):
@@ -83,6 +98,7 @@ class IncidentCenterIncidentDetailResponse(ORMModel):
     incident: IncidentCenterIncident
     evidence_packs: list[IncidentCenterEvidencePack] = Field(default_factory=list)
     recommendations: list[IncidentCenterRemediationRecommendation] = Field(default_factory=list)
+    action_history: list[IncidentCenterActionRecord] = Field(default_factory=list)
 
 
 class IncidentCenterActionRequest(ORMModel):
@@ -99,6 +115,8 @@ class IncidentCenterActionRequest(ORMModel):
     note: str | None = None
     suppress_until: datetime | None = None
     remediation_id: str | None = None
+    resource_type: str | None = None
+    resource_id: str | None = None
     params: dict[str, Any] = Field(default_factory=dict)
     reason: str | None = None
 
@@ -131,6 +149,15 @@ class IncidentCenterActionQueueItem(ORMModel):
 class IncidentCenterActionQueueResponse(ORMModel):
     items: list[IncidentCenterActionQueueItem] = Field(default_factory=list)
     total: int = 0
+
+
+class IncidentCenterQueueDecisionRequest(ORMModel):
+    note: str | None = None
+
+
+class IncidentCenterQueueDecisionResponse(ORMModel):
+    item: IncidentCenterActionQueueItem
+    message: str
 
 
 class RemediationCatalogItem(ORMModel):

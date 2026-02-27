@@ -827,11 +827,28 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
             run.ended_at = run.ended_at or now
             _finalize_run_terminal_state(run)
             db.add(run)
+            try:
+                from baseliner_server.services.incident_center import (
+                    sync_queue_item_for_playbook_run,
+                )
+
+                sync_queue_item_for_playbook_run(db, playbook_run=run)
+            except Exception:
+                # Keep remediation worker resilient if incident-center persistence is unavailable.
+                pass
             processed += 1
             continue
         _process_step(db, playbook_run=run, step=next_step)
         _finalize_run_terminal_state(run)
         db.add(run)
+        try:
+            from baseliner_server.services.incident_center import (
+                sync_queue_item_for_playbook_run,
+            )
+
+            sync_queue_item_for_playbook_run(db, playbook_run=run)
+        except Exception:
+            pass
         processed += 1
     return processed
 

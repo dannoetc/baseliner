@@ -104,6 +104,7 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     assert detail_body["incident"]["incident_id"] == incident_id
     assert isinstance(detail_body["evidence_packs"], list)
     assert isinstance(detail_body["recommendations"], list)
+    assert isinstance(detail_body["action_history"], list)
 
     timeline = client.get(
         f"/api/v1/admin/incident-center/incidents/{incident_id}/timeline", headers=admin_headers
@@ -135,7 +136,19 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     queue = client.get("/api/v1/admin/incident-center/action-queue?limit=50", headers=admin_headers)
     assert queue.status_code == 200, queue.text
     queue_items = queue.json()["items"]
-    assert any(item.get("playbook_run_id") == queued_body["queued_playbook_run_id"] for item in queue_items)
+    queue_item = next(
+        (item for item in queue_items if item.get("playbook_run_id") == queued_body["queued_playbook_run_id"]),
+        None,
+    )
+    assert queue_item is not None
+
+    approved = client.post(
+        f"/api/v1/admin/incident-center/action-queue/{queue_item['item_id']}/approve",
+        headers=admin_headers,
+        json={"note": "Operator approved"},
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["item"]["status"] == "approved"
 
 
 def test_remediation_catalog_bindings_and_execute(client, db, admin_headers):

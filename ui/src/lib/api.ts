@@ -196,7 +196,22 @@ export type IncidentCenterRemediationRecommendation = {
   resource_id: string
   title: string
   reason: string
+  binding_source?: string
   confidence: number
+}
+
+export type IncidentCenterActionRecord = {
+  action_id: string
+  incident_id: string
+  action_type: string
+  actor_id?: string | null
+  actor_type: string
+  reason?: string | null
+  note?: string | null
+  payload: Record<string, unknown>
+  result: Record<string, unknown>
+  playbook_run_id?: string | null
+  created_at: string
 }
 
 export type IncidentCenterIncidentListResponse = {
@@ -211,6 +226,7 @@ export type IncidentCenterIncidentDetailResponse = {
   incident: IncidentCenterIncident
   evidence_packs: IncidentCenterEvidencePack[]
   recommendations: IncidentCenterRemediationRecommendation[]
+  action_history: IncidentCenterActionRecord[]
 }
 
 export type IncidentCenterTimelineEvent = {
@@ -238,6 +254,8 @@ export type IncidentCenterActionRequest = {
   note?: string
   suppress_until?: string
   remediation_id?: string
+  resource_type?: string
+  resource_id?: string
   params?: Record<string, unknown>
   reason?: string
 }
@@ -266,6 +284,15 @@ export type IncidentCenterActionQueueItem = {
 export type IncidentCenterActionQueueResponse = {
   items: IncidentCenterActionQueueItem[]
   total: number
+}
+
+export type IncidentCenterQueueDecisionRequest = {
+  note?: string
+}
+
+export type IncidentCenterQueueDecisionResponse = {
+  item: IncidentCenterActionQueueItem
+  message: string
 }
 
 export type RemediationCatalogItem = {
@@ -1426,6 +1453,39 @@ export const api = {
   getIncidentCenterActionQueue: (params: { limit?: number } = {}) =>
     apiFetch<IncidentCenterActionQueueResponse>(
       `/api/v1/admin/incident-center/action-queue${buildQueryString(params)}`
+    ),
+  approveIncidentCenterQueueItem: (
+    queueItemId: string,
+    payload: IncidentCenterQueueDecisionRequest = {}
+  ) =>
+    apiFetch<IncidentCenterQueueDecisionResponse>(
+      `/api/v1/admin/incident-center/action-queue/${encodeURIComponent(queueItemId)}/approve`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  rejectIncidentCenterQueueItem: (
+    queueItemId: string,
+    payload: IncidentCenterQueueDecisionRequest = {}
+  ) =>
+    apiFetch<IncidentCenterQueueDecisionResponse>(
+      `/api/v1/admin/incident-center/action-queue/${encodeURIComponent(queueItemId)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  dismissIncidentCenterQueueItem: (
+    queueItemId: string,
+    payload: IncidentCenterQueueDecisionRequest = {}
+  ) =>
+    apiFetch<IncidentCenterQueueDecisionResponse>(
+      `/api/v1/admin/incident-center/action-queue/${encodeURIComponent(queueItemId)}/dismiss`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
     ),
   listRemediationCatalog: (params: { q?: string; enabled?: boolean } = {}) =>
     apiFetch<RemediationCatalogListResponse>(
