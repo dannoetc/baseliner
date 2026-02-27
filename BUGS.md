@@ -51,6 +51,62 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260227-003
+
+- Status: `in_progress`
+- Severity: `S2`
+- First seen: `2026-02-27 16:53 UTC`
+- Last updated: `2026-02-27 17:05 UTC`
+- Reported by: `operator + agent-driven validator run`
+- Owner: `codex`
+- Area: `agent winget.package drift/compliance detection`
+- Environment: `dbcheck1771548489` tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` on `DESKTOP-FTVVO4A`
+
+#### Symptoms
+- `Adobe.Acrobat.Reader.64-bit` repeatedly fails compliance in agent apply runs even though Acrobat is installed locally.
+- Command queue shows trigger command completes, but subsequent apply runs fail one item (`items_failed=1`) on Acrobat.
+
+#### Reproduction
+1. Run agent-driven validation for `software-adobe-acrobat-reader` (`latest`) targeting `DESKTOP-FTVVO4A`.
+2. Observe trigger command leases and eventually succeeds.
+3. Inspect latest apply run details: Acrobat item fails with winget remediation error while local executable exists.
+
+#### Evidence
+- Command lifecycle:
+  - `d050068c-0170-47a7-ace1-c4c24878ded1` (`trigger_run`) transitioned `leased -> succeeded` (`completed_at=2026-02-27T17:00:26.672238Z`).
+- Failing runs:
+  - `0733ead6-f468-46cf-a608-3d206b6ca78c` (`apply`, failed, `items_failed=1`, `items_changed=1`)
+  - `6884e91d-4e47-442b-9070-b1345715750b` (`apply`, failed, `items_failed=1`)
+  - `3c279fc9-1f0b-4f2a-8c9b-078a63f7290c` (`apply`, failed, `items_failed=1`)
+- Failing run item (`run_id=3c279fc9-1f0b-4f2a-8c9b-078a63f7290c`):
+  - `resource_id=adobe.acrobat.reader.64-bit`
+  - `status_remediate=fail`
+  - `compliant_before=false`, `compliant_after=false`
+  - remediate output includes:
+    - `Found an existing package already installed. Trying to upgrade the installed package...`
+    - `No available upgrade found.`
+    - exit code `2316632107`
+  - detect/validate include `stale_registration_detected=true`.
+- Local host evidence:
+  - `C:\Program Files\Adobe\Acrobat DC\Acrobat\Acrobat.exe` exists (`true`) at verification time.
+
+#### Impact
+- Drift/compliance signal is incorrect for Acrobat: installed reality diverges from policy compliance outcome.
+- Repeated failed applies can contaminate subsequent validation runs when assignments accumulate.
+
+#### Root Cause
+- Under investigation.
+- Current hypothesis: `winget.package` installed/compliance logic for `Adobe.Acrobat.Reader.64-bit` does not correctly reconcile Acrobat installation footprint/registration and treats it as non-compliant despite local install state.
+
+#### Resolution
+- In progress.
+- Immediate mitigation in validator workflow: run with `--clear-assignments` per package to isolate validations while root fix is developed.
+
+#### Verification
+- Automated: `python -m ruff check tools/software-validator/src` and `python -m pytest -q tools/software-validator/src/baseliner_software_validator/tests` pass for validator tooling changes.
+- Manual: run and API evidence confirm mismatch persists for Acrobat package id.
+- Result: `fail` (bug reproducible).
+
 ### BUG-20260227-002
 
 - Status: `fixed_pending_verify`
