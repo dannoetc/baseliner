@@ -1,0 +1,98 @@
+name: Security
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      RUN_ID: ci-${{ github.run_id }}
+      SECURITY_ENFORCE: ${{ vars.SECURITY_ENFORCE || 'false' }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            server/requirements.txt
+            tools/security-harness/pyproject.toml
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.12.0"
+
+      - name: Install scanner dependencies
+        run: |
+          python -m pip install --upgrade pip wheel setuptools
+          pip install pip-audit semgrep
+          pip install -r server/requirements.txt
+          pip install -e ./server
+          pip install -e ./tools/security-harness
+
+      - name: Run security harness
+        run: |
+          baseliner-security run \
+            --profile soc2-phase1 \
+            --repo-root . \
+            --output-root .artifacts/security/runs \
+            --run-id "${RUN_ID}"
+
+      - name: Render triage report
+        run: |
+          baseliner-security triage \
+            --run-id "${RUN_ID}" \
+            --repo-root . \
+            --output-root .artifacts/security/runs
+
+      - name: Upload security artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-${{ env.RUN_ID }}
+          path: .artifacts/security/runs/${{ env.RUN_ID }}
+          if-no-files-found: error
+
+      - name: Security gate (warn-first)
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          run_id = os.environ["RUN_ID"]
+          enforce = os.environ.get("SECURITY_ENFORCE", "false").lower() == "true"
+          summary_path = Path(".artifacts/security/runs") / run_id / "summary.json"
+          findings_path = Path(".artifacts/security/runs") / run_id / "findings.json"
+          summary = json.loads(summary_path.read_text(encoding="utf-8"))
+          findings = json.loads(findings_path.read_text(encoding="utf-8"))
+
+          blocking = int(summary.get("blocking_new_or_regressed_s1_s2", 0))
+          secret_findings = int(summary.get("secret_leak_count", 0))
+          print(f"SECURITY_ENFORCE={enforce}")
+          print(f"blocking_new_or_regressed_s1_s2={blocking}")
+          print(f"secret_leak_count={secret_findings}")
+          print(f"total_findings={summary.get('total_findings')}")
+
+          if not enforce:
+              print("warn-only mode enabled; not failing job")
+              raise SystemExit(0)
+
+          if blocking > 0 or secret_findings > 0:
+              print("security gate failed in enforce mode")
+              raise SystemExit(1)
+          print("security gate passed")
+          PY
+

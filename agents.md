@@ -351,3 +351,15 @@ Rules:
 - Do not mark `resolved` until verification steps and outcomes are written in the entry.
 - If any bug work is intentionally deferred, add a linked item in `TODO.md`.
 - For regressions, add a test where feasible and reference it in the bug entry.
+
+## Security lifecycle (`SECURITY_BUGS.md`)
+
+Track security findings, triage, remediation, and closure verification in `SECURITY_BUGS.md`.
+
+Rules:
+- Create/update a `SECURITY_BUGS.md` entry for each distinct security issue using id format `SEC-YYYYMMDD-###`.
+- Always include severity, SOC 2 controls mapping, owner, SLA due date, and a stable finding fingerprint.
+- Link run artifacts from `.artifacts/security/runs/<run_id>/` (at minimum `evidence-index.json`).
+- Do not mark `resolved` until verification steps are written and closure verification is captured.
+- If remediation is deferred, add a linked `TODO.md` item with explicit acceptance criteria and due date.
+- Keep `.env` secret handling explicitly tracked as accepted risk until secrets manager migration is complete.

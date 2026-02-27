@@ -2,6 +2,17 @@
 
 Backlog for deferred engineering follow-ups.
 
+## Security Program
+
+- [ ] Expand security harness from phase 1 to phase 2 coverage
+  - Scope:
+    - Add DAST API scanning and container/image vulnerability scanning modules to `tools/security-harness`.
+    - Add normalized finding ingestion for those modules into `findings.json`.
+    - Add CI gate mode for new high/critical DAST/image findings after baseline period.
+  - Acceptance:
+    - `baseliner-security run --profile soc2-phase2` produces DAST and image scan findings with stable fingerprints.
+    - CI can enforce phase 2 findings via `SECURITY_ENFORCE=true`.
+
 ## Hardening
 
 - [ ] Implement centralized secrets manager before production go-live
