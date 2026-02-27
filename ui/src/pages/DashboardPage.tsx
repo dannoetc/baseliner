@@ -1,6 +1,20 @@
 import type { ReactNode } from 'react'
-import { useEffect, useMemo, useState } from 'react'
-import { Badge, Box, Button, Card, Group, ScrollArea, SimpleGrid, Stack, Tabs, Table, Text, rem, } from '@mantine/core'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Badge,
+  Box,
+  Button,
+  Card,
+  Group,
+  Modal,
+  ScrollArea,
+  SimpleGrid,
+  Stack,
+  Tabs,
+  Table,
+  Text,
+  rem,
+} from '@mantine/core'
 import classes from './DashboardPage.module.css'
 import { Line, Doughnut, Chart as ChartComponent } from 'react-chartjs-2'
 import {
@@ -28,7 +42,7 @@ import {
   type ApiError,
 } from '../lib/api'
 import { semanticColors } from '../theme'
-
+import RunDetailModal from './logs/RunDetailModal'
 
 ChartJS.register(
   CategoryScale,
@@ -46,9 +60,11 @@ ChartJS.register(
 
 type Severity = 'Critical' | 'Warning' | 'Info'
 type SparkVariant = 'default' | 'failures'
+type AttentionFilter = 'all' | 'critical' | 'warning' | 'info'
 
 type AttentionRow = {
   pill: number
+  deviceId: string
   device: string
   reason: string
   severity: Severity
@@ -57,6 +73,7 @@ type AttentionRow = {
 
 type RunRow = {
   id: string
+  deviceId?: string
   host: string
   os: string
   status: string
@@ -64,7 +81,16 @@ type RunRow = {
   duration: string
 }
 
-
+type ActionQueueItem = {
+  id: string
+  title: string
+  detail: string
+  severity: Severity
+  priorityScore: number
+  primaryTo: string
+  secondaryTo: string
+  runId?: string
+}
 
 const resolveCssColor = (name: string, fallback: string) => {
   if (typeof window === 'undefined') return fallback
@@ -72,22 +98,29 @@ const resolveCssColor = (name: string, fallback: string) => {
   return value ? value.trim() : fallback
 }
 
-function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
-  const dataPoints = variant === 'failures' ? [8, 6, 9, 12, 11, 13, 10, 12] : [6, 4, 3, 7, 14, 12, 16, 13]
-  const max = Math.max(...dataPoints) + 2
+function SparkArea({
+  variant = 'default',
+  dataPoints,
+}: {
+  variant?: SparkVariant
+  dataPoints: number[]
+}) {
+  const safePoints = dataPoints.length ? dataPoints : [0, 0, 0, 0, 0, 0, 0, 0]
+  const max = Math.max(...safePoints, 1) + 2
 
   const data = {
-    labels: dataPoints.map((_, idx) => idx + 1),
+    labels: safePoints.map((_, idx) => idx + 1),
     datasets: [
       {
-        data: dataPoints,
+        data: safePoints,
         fill: true,
         tension: 0.42,
         borderWidth: 1.2,
         pointRadius: 0,
-        borderColor: variant === 'failures'
-          ? resolveCssColor('--mantine-color-red-7', '#c92a2a')
-          : resolveCssColor('--mantine-color-olive-6', '#6c8b3d'),
+        borderColor:
+          variant === 'failures'
+            ? resolveCssColor('--mantine-color-red-7', '#c92a2a')
+            : resolveCssColor('--mantine-color-olive-6', '#6c8b3d'),
         backgroundColor: (ctx: any) => {
           const { ctx: canvas, chartArea } = ctx.chart
           if (!chartArea) return resolveCssColor('--mantine-color-olive-2', '#d7e7bd')
@@ -168,32 +201,32 @@ function SparkArea({ variant = 'default' }: { variant?: SparkVariant }) {
 }
 
 function MiniRing({
-  labelValue = '91%',
-  variant = 'compliance',
+  labelValue,
+  values,
   maxSize = 104,
 }: {
-  labelValue?: string
-  variant?: 'compliance' | 'drift'
+  labelValue: string
+  values: number[]
   maxSize?: number
 }) {
-  const values =
-    variant === 'compliance'
-      ? [91, 9]
-      : [78, 13, 9]
-
-
-
+  const ringValues = values.length ? values : [0, 100]
   const colors =
-    variant === 'compliance'
-      ? [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)')]
-      : [resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'), resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'), resolveCssColor('--mantine-color-red-7', 'var(--mantine-color-red-7)')]
-
+    ringValues.length <= 2
+      ? [
+          resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'),
+          resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'),
+        ]
+      : [
+          resolveCssColor('--mantine-color-olive-6', 'var(--mantine-color-olive-6)'),
+          resolveCssColor('--mantine-color-orange-4', 'var(--mantine-color-orange-4)'),
+          resolveCssColor('--mantine-color-gray-3', 'var(--mantine-color-gray-3)'),
+        ]
 
   const data = {
-    labels: values.map((_, idx) => `segment-${idx}`),
+    labels: ringValues.map((_, idx) => `segment-${idx}`),
     datasets: [
       {
-        data: values,
+        data: ringValues,
         backgroundColor: colors,
         borderWidth: 0,
         cutout: '72%',
@@ -201,7 +234,11 @@ function MiniRing({
     ],
   }
 
-  const options = { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { enabled: false } } }
+  const options = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+  }
 
   return (
     <Box
@@ -215,7 +252,13 @@ function MiniRing({
       }}
     >
       <Doughnut data={data} options={options} />
-      <Text fw={600} ta="center" fz={18} c="gray.8" style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+      <Text
+        fw={600}
+        ta="center"
+        fz={18}
+        c="gray.8"
+        style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}
+      >
         {labelValue}
       </Text>
     </Box>
@@ -229,6 +272,7 @@ function KpiCard({
   right,
   subtitleAccent,
   tone = 'default',
+  actionTo,
 }: {
   title: string
   value: string
@@ -236,6 +280,7 @@ function KpiCard({
   right: ReactNode
   subtitleAccent?: ReactNode
   tone?: 'default' | 'devices'
+  actionTo: string
 }) {
   const isDevices = tone === 'devices'
 
@@ -258,7 +303,11 @@ function KpiCard({
             <Text fw={800} lh={1} style={{ fontSize: 'clamp(1.75rem, 2.6vw, 2rem)' }}>
               {value}
             </Text>
-            <Text c="gray.8" fw={600} style={{ fontSize: 'clamp(1rem, 1.4vw, 1.125rem)', overflowWrap: 'anywhere' }}>
+            <Text
+              c="gray.8"
+              fw={600}
+              style={{ fontSize: 'clamp(1rem, 1.4vw, 1.125rem)', overflowWrap: 'anywhere' }}
+            >
               {title}
             </Text>
           </Group>
@@ -273,6 +322,8 @@ function KpiCard({
           )}
 
           <Button
+            component={Link}
+            to={actionTo}
             variant="subtle"
             color="olive"
             size="xs"
@@ -284,7 +335,18 @@ function KpiCard({
           </Button>
         </Stack>
 
-        <Box style={{ width: 'clamp(86px, 38%, 176px)', minWidth: 86, alignSelf: 'stretch', display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>{right}</Box>
+        <Box
+          style={{
+            width: 'clamp(86px, 38%, 176px)',
+            minWidth: 86,
+            alignSelf: 'stretch',
+            display: 'flex',
+            justifyContent: 'flex-end',
+            alignItems: 'center',
+          }}
+        >
+          {right}
+        </Box>
       </Group>
     </Card>
   )
@@ -309,24 +371,12 @@ function SeverityBadge({ severity }: { severity: Severity }) {
   }
 
   if (severity === 'Critical') {
-    return (
-      <Badge color={semanticColors.critical.base} {...common}>
-        Critical
-      </Badge>
-    )
+    return <Badge color={semanticColors.critical.base} {...common}>Critical</Badge>
   }
   if (severity === 'Warning') {
-    return (
-      <Badge color={semanticColors.warning.base} {...common}>
-        Warning
-      </Badge>
-    )
+    return <Badge color={semanticColors.warning.base} {...common}>Warning</Badge>
   }
-  return (
-    <Badge color={semanticColors.neutral.mutedText} {...common}>
-      Info
-    </Badge>
-  )
+  return <Badge color={semanticColors.neutral.mutedText} {...common}>Info</Badge>
 }
 
 function DevicePill({ n }: { n: number }) {
@@ -417,7 +467,8 @@ function OverviewChart({
         borderWidth: 1.15,
         fill: false,
         tension: 0.36,
-        pointRadius: (ctx: any) => (highlightIdx.includes(ctx.dataIndex) || ctx.dataIndex === line.length - 1 ? 3.2 : 0),
+        pointRadius: (ctx: any) =>
+          highlightIdx.includes(ctx.dataIndex) || ctx.dataIndex === line.length - 1 ? 3.2 : 0,
         pointBackgroundColor: 'var(--mantine-color-red-7)',
         pointBorderColor: 'white',
         pointBorderWidth: 1.2,
@@ -511,6 +562,13 @@ const formatDuration = (start?: string | null, end?: string | null) => {
   return `${minutes}m ${remainder}s`
 }
 
+const minutesSince = (value?: string | null) => {
+  if (!value) return null
+  const time = new Date(value).getTime()
+  if (Number.isNaN(time)) return null
+  return Math.max(0, Math.round((Date.now() - time) / 60000))
+}
+
 const resolveRunStatus = (run: any) => {
   const status = normalizeStatus(run?.status || run?.summary?.status)
   if (status) return status
@@ -522,50 +580,88 @@ const isRunFailure = (run: any) => {
   return ['failed', 'error', 'unhealthy', 'critical'].includes(status)
 }
 
+const severityWeight = (severity: Severity) => {
+  if (severity === 'Critical') return 3
+  if (severity === 'Warning') return 2
+  return 1
+}
+
+const statusBadgeColor = (status: string) => {
+  if (['healthy', 'ok', 'success', 'succeeded'].includes(status)) return 'olive.6'
+  if (['warning', 'stale', 'partial'].includes(status)) return 'orange.5'
+  if (['failed', 'error', 'critical'].includes(status)) return 'red.6'
+  return 'gray.7'
+}
+
 export default function DashboardPage() {
   const [devices, setDevices] = useState<any[]>([])
   const [runs, setRuns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const [deviceLoadError, setDeviceLoadError] = useState('')
+  const [runLoadError, setRunLoadError] = useState('')
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
+  const [attentionFilter, setAttentionFilter] = useState<AttentionFilter>('all')
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
+  const [selectedQueueItem, setSelectedQueueItem] = useState<ActionQueueItem | null>(null)
+
+  const loadData = useCallback(async (isBackground = false) => {
+    if (isBackground) {
+      setRefreshing(true)
+    } else {
+      setLoading(true)
+    }
+
+    setDeviceLoadError('')
+    setRunLoadError('')
+
+    const [devicesResult, runsResult] = await Promise.allSettled([
+      fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
+      api.listRuns({ limit: 50 }),
+    ])
+
+    if (devicesResult.status === 'fulfilled') {
+      setDevices(devicesResult.value?.items || [])
+    } else {
+      const err = devicesResult.reason as ApiError
+      console.error('Failed to load devices', err, err?.detail)
+      setDeviceLoadError('Unable to load devices. Please try again.')
+      setDevices([])
+    }
+
+    if (runsResult.status === 'fulfilled') {
+      setRuns(runsResult.value?.items || [])
+    } else {
+      console.error('Failed to load runs', runsResult.reason)
+      setRunLoadError('Unable to load runs. Please try again.')
+      setRuns([])
+    }
+
+    setLastUpdatedAt(new Date())
+    setLoading(false)
+    setRefreshing(false)
+  }, [])
 
   useEffect(() => {
     let active = true
 
-    const loadData = async () => {
-      setLoading(true)
-      setDeviceLoadError('')
-      const [devicesResult, runsResult] = await Promise.allSettled([
-        fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
-        api.listRuns({ limit: 30 }),
-      ])
-
+    const initialLoad = async () => {
+      await loadData(false)
       if (!active) return
-
-      if (devicesResult.status === 'fulfilled') {
-        setDevices(devicesResult.value?.items || [])
-      } else {
-        const err = devicesResult.reason as ApiError
-        console.error('Failed to load devices', err, err?.detail)
-        setDeviceLoadError('Unable to load devices. Please try again.')
-        setDevices([])
-      }
-
-      if (runsResult.status === 'fulfilled') {
-        setRuns(runsResult.value?.items || [])
-      } else {
-        console.error('Failed to load runs', runsResult.reason)
-        setRuns([])
-      }
-
-      setLoading(false)
     }
 
-    loadData()
+    initialLoad()
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      loadData(true)
+    }, 30_000)
 
     return () => {
       active = false
+      window.clearInterval(intervalId)
     }
-  }, [])
+  }, [loadData])
 
   const deviceHealthSummary = useMemo(() => {
     const total = devices.length
@@ -587,10 +683,8 @@ export default function DashboardPage() {
     return { total, online, stale, unhealthy, healthy }
   }, [devices])
 
-  const hasHealthData = useMemo(
-    () => devices.some((device) => device?.health),
-    [devices]
-  )
+  const hasHealthData = useMemo(() => devices.some((device) => device?.health), [devices])
+
   const deviceNameById = useMemo(() => {
     const map = new Map<string, string>()
     devices.forEach((device) => {
@@ -601,7 +695,9 @@ export default function DashboardPage() {
     return map
   }, [devices])
 
-  const attentionRows = useMemo<AttentionRow[]>(() => {
+  const deviceNameByIdObject = useMemo(() => Object.fromEntries(deviceNameById.entries()), [deviceNameById])
+
+  const attentionRowsAll = useMemo<AttentionRow[]>(() => {
     if (!hasHealthData) return []
     const rows: AttentionRow[] = []
     devices.forEach((device: any) => {
@@ -617,6 +713,7 @@ export default function DashboardPage() {
 
       rows.push({
         pill: severity === 'Critical' ? 1 : severity === 'Warning' ? 2 : 3,
+        deviceId: device.id,
         device: device.hostname || device.device_key || device.id,
         reason: device?.health?.reason || device?.health?.message || device?.status || 'Needs attention',
         severity,
@@ -624,8 +721,16 @@ export default function DashboardPage() {
       })
     })
 
-    return rows.slice(0, 6)
+    return rows.sort((a, b) => severityWeight(b.severity) - severityWeight(a.severity))
   }, [devices, hasHealthData])
+
+  const attentionRows = useMemo(() => attentionRowsAll.slice(0, 6), [attentionRowsAll])
+
+  const filteredAttentionRows = useMemo(() => {
+    if (attentionFilter === 'all') return attentionRows
+    const label = attentionFilter.charAt(0).toUpperCase() + attentionFilter.slice(1)
+    return attentionRows.filter((row) => row.severity === label)
+  }, [attentionFilter, attentionRows])
 
   const runRows = useMemo<RunRow[]>(() => {
     const filteredRuns = runs.filter((run: any) => {
@@ -643,6 +748,7 @@ export default function DashboardPage() {
       const normalizedStatus = status === 'successful' ? 'success' : status
       return {
         id: run.id,
+        deviceId: run.device_id,
         host:
           run.device_hostname ||
           run.hostname ||
@@ -656,6 +762,34 @@ export default function DashboardPage() {
       }
     })
   }, [runs, deviceNameById])
+
+  const last8DayKeys = useMemo(() => {
+    return Array.from({ length: 8 }, (_, idx) => {
+      const date = new Date()
+      date.setDate(date.getDate() - (7 - idx))
+      return date.toISOString().slice(0, 10)
+    })
+  }, [])
+
+  const sparkMetrics = useMemo(() => {
+    const counts = new Map<string, { total: number; failed: number }>()
+    last8DayKeys.forEach((key) => counts.set(key, { total: 0, failed: 0 }))
+
+    runs.forEach((run) => {
+      const startedAt = run?.started_at
+      if (!startedAt) return
+      const key = new Date(startedAt).toISOString().slice(0, 10)
+      const entry = counts.get(key)
+      if (!entry) return
+      entry.total += 1
+      if (isRunFailure(run)) entry.failed += 1
+    })
+
+    return {
+      total: last8DayKeys.map((key) => counts.get(key)?.total || 0),
+      failed: last8DayKeys.map((key) => counts.get(key)?.failed || 0),
+    }
+  }, [last8DayKeys, runs])
 
   const overviewData = useMemo(() => {
     const days = Array.from({ length: 14 }, (_, idx) => {
@@ -701,17 +835,126 @@ export default function DashboardPage() {
     return sorted[0]
   }, [runs])
 
-  const complianceValue = hasHealthData && deviceHealthSummary.total
-    ? `${Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100)}%`
-    : '—'
+  const compliancePercent =
+    hasHealthData && deviceHealthSummary.total
+      ? Math.round((deviceHealthSummary.healthy / deviceHealthSummary.total) * 100)
+      : null
 
+  const driftPercent =
+    hasHealthData && deviceHealthSummary.total
+      ? Math.round((deviceHealthSummary.stale / deviceHealthSummary.total) * 100)
+      : null
+
+  const complianceValue = compliancePercent === null ? '—' : `${compliancePercent}%`
   const failuresValue = runs.filter((run) => isRunFailure(run)).length
-
   const driftValue = deviceHealthSummary.stale
+
+  const actionQueue = useMemo<ActionQueueItem[]>(() => {
+    const failureCountByDevice = new Map<string, number>()
+    const now = Date.now()
+    const oneDayMs = 24 * 60 * 60 * 1000
+
+    runs.forEach((run) => {
+      if (!isRunFailure(run)) return
+      const deviceId = String(run?.device_id || '')
+      if (!deviceId) return
+      const startedAt = run?.started_at ? new Date(run.started_at).getTime() : NaN
+      if (Number.isNaN(startedAt) || now - startedAt > oneDayMs) return
+      failureCountByDevice.set(deviceId, (failureCountByDevice.get(deviceId) || 0) + 1)
+    })
+
+    const lastSeenByDevice = new Map<string, string | null>()
+    devices.forEach((device) => {
+      const id = String(device?.id || '')
+      if (!id) return
+      lastSeenByDevice.set(id, device?.last_seen_at || null)
+    })
+
+    const items: ActionQueueItem[] = []
+
+    attentionRowsAll.slice(0, 4).forEach((row) => {
+      const staleMinutes = minutesSince(lastSeenByDevice.get(row.deviceId))
+      const staleScore = staleMinutes === null ? 0 : Math.min(20, Math.floor(staleMinutes / 60))
+      const repeatedFailures = failureCountByDevice.get(row.deviceId) || 0
+      const repeatFailureScore = repeatedFailures > 1 ? repeatedFailures * 6 : 0
+      const priorityScore = severityWeight(row.severity) * 40 + staleScore + repeatFailureScore
+
+      items.push({
+        id: `device-${row.deviceId}`,
+        title: row.device,
+        detail:
+          repeatedFailures > 1
+            ? `${row.reason} • ${repeatedFailures} failed runs in 24h`
+            : row.reason,
+        severity: row.severity,
+        priorityScore,
+        primaryTo: `/devices/${row.deviceId}`,
+        secondaryTo: `/logs?tab=runs&run_device_id=${encodeURIComponent(row.deviceId)}&run_time_range=24h`,
+      })
+    })
+
+    runs
+      .filter((run) => isRunFailure(run))
+      .slice(0, 3)
+      .forEach((run) => {
+        const deviceId = String(run?.device_id || '')
+        const host = deviceId ? deviceNameById.get(deviceId) || deviceId : run.id
+        const startedMinutesAgo = minutesSince(run?.started_at) || 60
+        const recencyScore = Math.max(0, 30 - Math.floor(startedMinutesAgo / 20))
+        const repeatedFailures = deviceId ? failureCountByDevice.get(deviceId) || 0 : 0
+        const repeatFailureScore = repeatedFailures > 1 ? repeatedFailures * 8 : 0
+        const priorityScore = severityWeight('Critical') * 45 + recencyScore + repeatFailureScore
+        items.push({
+          id: `run-${run.id}`,
+          title: `Failed run on ${host}`,
+          detail:
+            repeatedFailures > 1
+              ? `Status: ${resolveRunStatus(run)} • ${formatRelativeTime(run?.started_at)} • ${repeatedFailures} fails in 24h`
+              : `Status: ${resolveRunStatus(run)} • ${formatRelativeTime(run?.started_at)}`,
+          severity: 'Critical',
+          priorityScore,
+          primaryTo: `/logs?tab=runs&runId=${encodeURIComponent(run.id)}`,
+          secondaryTo: deviceId
+            ? `/devices/${encodeURIComponent(deviceId)}`
+            : '/logs?tab=runs&run_status=failed&run_time_range=24h',
+          runId: run.id,
+        })
+      })
+
+    return items
+      .sort((a, b) => b.priorityScore - a.priorityScore)
+      .slice(0, 6)
+  }, [attentionRowsAll, deviceNameById, devices, runs])
 
   return (
     <Stack gap="lg">
-      <SimpleGrid cols={{ base: 1, sm: 2, md: 4 }} spacing={{ base: 'md', sm: 'lg' }} verticalSpacing={{ base: 'md', sm: 'lg' }} styles={{ root: { alignItems: 'stretch' } }}>
+      <Card bg="gray.0" radius="md" shadow="sm" withBorder>
+        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
+          <Stack gap={2}>
+            <Text fw={700} size="sm" c="gray.8">
+              Dashboard Control
+            </Text>
+            <Text size="xs" c="gray.6">
+              Last updated: {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString() : 'Not yet synced'}
+            </Text>
+          </Stack>
+          <Group gap="xs">
+            <Badge variant="light" color={refreshing ? 'blue' : 'gray'}>
+              {refreshing ? 'Auto-refreshing' : 'Auto-refresh 30s'}
+            </Badge>
+            <Button size="xs" variant="light" onClick={() => loadData(false)} loading={loading || refreshing}>
+              Refresh now
+            </Button>
+          </Group>
+        </Group>
+      </Card>
+
+      <SimpleGrid
+        cols={{ base: 1, sm: 2, md: 4 }}
+        spacing={{ base: 'md', sm: 'lg' }}
+        verticalSpacing={{ base: 'md', sm: 'lg' }}
+        styles={{ root: { alignItems: 'stretch' } }}
+      >
         <KpiCard
           tone="devices"
           title="Devices"
@@ -723,7 +966,8 @@ export default function DashboardPage() {
                 ? `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`
                 : 'Health data unavailable'
           }
-          right={<SparkArea />}
+          actionTo="/devices"
+          right={<SparkArea dataPoints={sparkMetrics.total} />}
         />
 
         <KpiCard
@@ -735,7 +979,8 @@ export default function DashboardPage() {
               : 'No health data available'
           }
           subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
-          right={<MiniRing labelValue={complianceValue} variant="compliance" />}
+          actionTo="/compliance"
+          right={<MiniRing labelValue={complianceValue} values={[compliancePercent || 0, 100 - (compliancePercent || 0)]} />}
         />
 
         <KpiCard
@@ -743,7 +988,8 @@ export default function DashboardPage() {
           value={String(failuresValue)}
           subtitle={runs.length ? `${runs.length} runs tracked` : 'No runs yet'}
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
-          right={<SparkArea variant="failures" />}
+          actionTo="/logs?tab=runs&run_status=failed&run_time_range=24h"
+          right={<SparkArea variant="failures" dataPoints={sparkMetrics.failed} />}
         />
 
         <KpiCard
@@ -757,19 +1003,26 @@ export default function DashboardPage() {
               : 'No health data available'
           }
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
-          right={<MiniRing labelValue="91%" variant="drift" />}
+          actionTo="/devices?quick=needs-attention"
+          right={<MiniRing labelValue={driftPercent === null ? '—' : `${driftPercent}%`} values={[driftPercent || 0, 100 - (driftPercent || 0)]} />}
         />
       </SimpleGrid>
 
-      <SimpleGrid cols={{ base: 1, lg: 2 }} spacing={{ base: 'lg', lg: 'xl' }} verticalSpacing="lg" styles={{ root: { alignItems: 'flex-start' } }}>
+      <SimpleGrid
+        cols={{ base: 1, lg: 2 }}
+        spacing={{ base: 'lg', lg: 'xl' }}
+        verticalSpacing="lg"
+        styles={{ root: { alignItems: 'flex-start' } }}
+      >
         <Card bg="gray.0" radius="md" shadow="sm" withBorder>
           <Group justify="space-between" mb="sm" wrap="nowrap">
             <Text className={classes.needsAttentionTitle}>Needs Attention</Text>
-            <ViewAllButton to="/devices">View all ›</ViewAllButton>
+            <ViewAllButton to="/devices?quick=needs-attention">View all ›</ViewAllButton>
           </Group>
 
           <Tabs
-            defaultValue="all"
+            value={attentionFilter}
+            onChange={(value) => setAttentionFilter((value as AttentionFilter) || 'all')}
             variant="pills"
             color="olive"
             styles={{
@@ -788,61 +1041,61 @@ export default function DashboardPage() {
               <Tabs.Tab value="warning">Warning</Tabs.Tab>
               <Tabs.Tab value="info">Info</Tabs.Tab>
             </Tabs.List>
-
-            <Tabs.Panel value="all" pt="sm">
-              <ScrollArea h={220} type="auto" scrollbarSize={8} offsetScrollbars>
-                <Box pb="xs">
-                  <Table
-                    verticalSpacing="md"
-                    styles={{
-                      th: { fontSize: rem(13), fontWeight: 700 },
-                      td: { fontSize: rem(14) },
-                    }}
-                  >
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Device</Table.Th>
-                        <Table.Th>Reason</Table.Th>
-                        <Table.Th>Severity</Table.Th>
-                        <Table.Th>Last Seen</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {attentionRows.length === 0 ? (
-                        <Table.Tr>
-                          <Table.Td colSpan={4}>
-                            <Text size="sm" c="dimmed">
-                              {loading
-                                ? 'Loading devices...'
-                                : deviceLoadError
-                                  ? deviceLoadError
-                                  : hasHealthData
-                                    ? 'No devices need attention.'
-                                    : 'Device health details unavailable — showing general device list.'}
-                            </Text>
-                          </Table.Td>
-                        </Table.Tr>
-                      ) : (
-                        attentionRows.map((row, idx) => (
-                          <Table.Tr key={`${row.device}-${idx}`}>
-                            <Table.Td>
-                              <Group gap={10}>
-                                <DevicePill n={row.pill} />
-                                <Text fw={600}>{row.device}</Text>
-                              </Group>
-                            </Table.Td>
-                            <Table.Td c="gray.8">{row.reason}</Table.Td>
-                            <Table.Td><SeverityBadge severity={row.severity} /></Table.Td>
-                            <Table.Td c="gray.7">{row.lastSeen}</Table.Td>
-                          </Table.Tr>
-                        ))
-                      )}
-                    </Table.Tbody>
-                  </Table>
-                </Box>
-              </ScrollArea>
-            </Tabs.Panel>
           </Tabs>
+
+          <ScrollArea h={220} type="auto" scrollbarSize={8} offsetScrollbars mt="sm">
+            <Box pb="xs">
+              <Table
+                verticalSpacing="md"
+                styles={{
+                  th: { fontSize: rem(13), fontWeight: 700 },
+                  td: { fontSize: rem(14) },
+                }}
+              >
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th>Device</Table.Th>
+                    <Table.Th>Reason</Table.Th>
+                    <Table.Th>Severity</Table.Th>
+                    <Table.Th>Last Seen</Table.Th>
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {filteredAttentionRows.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={4}>
+                        <Text size="sm" c="dimmed">
+                          {loading
+                            ? 'Loading devices...'
+                            : deviceLoadError
+                              ? deviceLoadError
+                              : hasHealthData
+                                ? 'No devices need attention in this filter.'
+                                : 'Device health details unavailable — showing general device list.'}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : (
+                    filteredAttentionRows.map((row, idx) => (
+                      <Table.Tr key={`${row.device}-${idx}`}>
+                        <Table.Td>
+                          <Group gap={10} wrap="nowrap">
+                            <DevicePill n={row.pill} />
+                            <Button component={Link} to={`/devices/${row.deviceId}`} variant="subtle" px={0} fw={600}>
+                              {row.device}
+                            </Button>
+                          </Group>
+                        </Table.Td>
+                        <Table.Td c="gray.8">{row.reason}</Table.Td>
+                        <Table.Td><SeverityBadge severity={row.severity} /></Table.Td>
+                        <Table.Td c="gray.7">{row.lastSeen}</Table.Td>
+                      </Table.Tr>
+                    ))
+                  )}
+                </Table.Tbody>
+              </Table>
+            </Box>
+          </ScrollArea>
         </Card>
 
         <Stack style={{ flex: 1 }} gap="lg">
@@ -870,11 +1123,20 @@ export default function DashboardPage() {
               hasData={overviewData.hasData}
             />
 
-            <Group justify="space-between" mt="sm">
+            <Group justify="space-between" mt="sm" wrap="wrap" gap="xs">
               <Text size="sm" c="gray.7">Last Run: <Text span c="gray.9" fw={600}>{formatRelativeTime(mostRecentRun?.started_at)}</Text></Text>
               <Text size="sm" c="gray.7">Online: <Text span c="gray.9" fw={600}>{deviceHealthSummary.online}</Text></Text>
               <Text size="sm" c="gray.7">Stale: <Text span c="gray.9" fw={600}>{deviceHealthSummary.stale}</Text></Text>
               <Text size="sm" c="gray.7">Unhealthy: <Text span c="gray.9" fw={600}>{deviceHealthSummary.unhealthy}</Text></Text>
+            </Group>
+
+            <Group gap="xs" mt="sm" wrap="wrap">
+              <Button component={Link} to="/logs?tab=runs&run_status=failed&run_time_range=24h" size="xs" variant="light">
+                Open failed runs
+              </Button>
+              <Button component={Link} to="/devices?quick=needs-attention" size="xs" variant="light">
+                Open stale devices
+              </Button>
             </Group>
           </Card>
 
@@ -898,21 +1160,26 @@ export default function DashboardPage() {
                   <Table.Th>Status</Table.Th>
                   <Table.Th>Time</Table.Th>
                   <Table.Th>Duration</Table.Th>
+                  <Table.Th />
                 </Table.Tr>
               </Table.Thead>
               <Table.Tbody>
                 {runRows.length === 0 ? (
                   <Table.Tr>
-                    <Table.Td colSpan={5}>
+                    <Table.Td colSpan={6}>
                       <Text size="sm" c="dimmed">
-                        {loading ? 'Loading runs...' : 'No recent runs yet.'}
+                        {loading ? 'Loading runs...' : runLoadError || 'No recent runs yet.'}
                       </Text>
                     </Table.Td>
                   </Table.Tr>
                 ) : (
                   runRows.map((run) => (
                     <Table.Tr key={run.id}>
-                      <Table.Td fw={600}>{run.host}</Table.Td>
+                      <Table.Td>
+                        <Button component={Link} to={`/logs?tab=runs&runId=${encodeURIComponent(run.id)}`} variant="subtle" px={0} fw={600}>
+                          {run.host}
+                        </Button>
+                      </Table.Td>
                       <Table.Td c="gray.8">{run.os}</Table.Td>
                       <Table.Td>
                         <Badge
@@ -922,27 +1189,103 @@ export default function DashboardPage() {
                             root: { height: rem(22), paddingInline: rem(10) },
                             label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
                           }}
-                          color={
-                            run.status === 'healthy' || run.status === 'ok' || run.status === 'success'
-                              ? 'olive.6'
-                              : run.status === 'stale'
-                                ? 'orange.5'
-                                : 'gray.7'
-                          }
+                          color={statusBadgeColor(run.status)}
                         >
                           {run.status}
                         </Badge>
                       </Table.Td>
                       <Table.Td c="gray.8">{run.time}</Table.Td>
                       <Table.Td c="gray.8">{run.duration}</Table.Td>
+                      <Table.Td>
+                        <Button size="compact-xs" variant="light" onClick={() => setSelectedRunId(run.id)}>
+                          Quick view
+                        </Button>
+                      </Table.Td>
                     </Table.Tr>
                   ))
                 )}
               </Table.Tbody>
             </Table>
           </Card>
+
+          <Card bg="gray.0" radius="md" shadow="sm" withBorder>
+            <Group justify="space-between" mb="sm" wrap="nowrap">
+              <Text fw={700} size="lg">Action Queue</Text>
+              <Badge variant="light" color="red">{actionQueue.length} items</Badge>
+            </Group>
+
+            <Stack gap="xs">
+              {actionQueue.length === 0 ? (
+                <Text size="sm" c="dimmed">No urgent actions right now.</Text>
+              ) : (
+                actionQueue.map((item) => (
+                  <Card key={item.id} withBorder radius="md" padding="sm" bg="gray.0">
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Stack gap={2} style={{ minWidth: 0 }}>
+                        <Group gap="xs">
+                          <SeverityBadge severity={item.severity} />
+                          <Text fw={600} style={{ overflowWrap: 'anywhere' }}>{item.title}</Text>
+                        </Group>
+                        <Text size="sm" c="gray.7" style={{ overflowWrap: 'anywhere' }}>{item.detail}</Text>
+                      </Stack>
+                      <Group gap="xs">
+                        <Button component={Link} to={item.primaryTo} size="compact-xs" variant="light">
+                          Open
+                        </Button>
+                        <Button size="compact-xs" variant="subtle" onClick={() => setSelectedQueueItem(item)}>
+                          Details
+                        </Button>
+                      </Group>
+                    </Group>
+                  </Card>
+                ))
+              )}
+            </Stack>
+          </Card>
         </Stack>
       </SimpleGrid>
+
+      <RunDetailModal
+        runId={selectedRunId}
+        opened={!!selectedRunId}
+        onClose={() => setSelectedRunId(null)}
+        deviceNameById={deviceNameByIdObject}
+      />
+
+      <Modal
+        opened={!!selectedQueueItem}
+        onClose={() => setSelectedQueueItem(null)}
+        title="Queue Item Details"
+        size="md"
+      >
+        {selectedQueueItem && (
+          <Stack gap="sm">
+            <Group gap="xs">
+              <SeverityBadge severity={selectedQueueItem.severity} />
+              <Text fw={700}>{selectedQueueItem.title}</Text>
+            </Group>
+            <Text size="sm" c="gray.7">{selectedQueueItem.detail}</Text>
+            <Group gap="sm" justify="flex-end">
+              {selectedQueueItem.runId ? (
+                <Button
+                  variant="light"
+                  onClick={() => {
+                    setSelectedRunId(selectedQueueItem.runId || null)
+                  }}
+                >
+                  Quick run view
+                </Button>
+              ) : null}
+              <Button component={Link} to={selectedQueueItem.secondaryTo} variant="default" onClick={() => setSelectedQueueItem(null)}>
+                Related context
+              </Button>
+              <Button component={Link} to={selectedQueueItem.primaryTo} onClick={() => setSelectedQueueItem(null)}>
+                Open primary action
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
     </Stack>
   )
 }
