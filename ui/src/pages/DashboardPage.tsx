@@ -1135,7 +1135,7 @@ export default function DashboardPage() {
             <Text className={classes.needsAttentionTitle}>Triage Cockpit</Text>
             <Group gap="xs">
               <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
-              <Button component={Link} to="/incidents" size="xs" variant="subtle">
+              <Button component={Link} to="/incident-center" size="xs" variant="subtle">
                 Incidents
               </Button>
               <Button size="xs" onClick={() => setTriageDrawerOpened(true)}>Open cockpit</Button>
@@ -1371,7 +1371,7 @@ export default function DashboardPage() {
             <Group gap="xs" wrap="wrap" justify="flex-end">
               <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
               <Badge variant="light" color="orange">{triageSummary.warning || 0} warning</Badge>
-              <Button component={Link} to="/incidents" size="xs" variant="subtle">
+              <Button component={Link} to="/incident-center" size="xs" variant="subtle">
                 Full incidents page
               </Button>
               <Button size="xs" variant="light" onClick={() => loadData(false)} loading={refreshing}>

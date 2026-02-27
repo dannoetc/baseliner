@@ -141,6 +141,207 @@ export type IncidentPatchRequest = {
   note?: string
 }
 
+export type IncidentCenterState =
+  | 'new'
+  | 'triaging'
+  | 'acknowledged'
+  | 'in_progress'
+  | 'monitoring'
+  | 'resolved'
+  | 'closed'
+  | 'suppressed'
+  | string
+
+export type IncidentCenterIncident = {
+  incident_id: string
+  incident_key: string
+  incident_type: string
+  incident_class: string
+  state: IncidentCenterState
+  severity: 'Critical' | 'Warning' | 'Info'
+  priority_score: number
+  confidence_score: number
+  title: string
+  detail: string
+  entity: {
+    device_id?: string | null
+    run_id?: string | null
+    hostname?: string | null
+  }
+  evidence: {
+    event_ts?: string | null
+    failed_runs_24h?: number
+    stale_minutes?: number | null
+  }
+  workflow: {
+    status: string
+    assignee?: string | null
+    silenced_until?: string | null
+    note?: string | null
+    last_action_by?: string | null
+    last_action_at?: string | null
+  }
+}
+
+export type IncidentCenterEvidencePack = {
+  source: string
+  title: string
+  summary: string
+  data: Record<string, unknown>
+}
+
+export type IncidentCenterRemediationRecommendation = {
+  remediation_id: string
+  resource_type: string
+  resource_id: string
+  title: string
+  reason: string
+  confidence: number
+}
+
+export type IncidentCenterIncidentListResponse = {
+  items: IncidentCenterIncident[]
+  total: number
+  limit: number
+  offset: number
+  summary: Record<string, number>
+}
+
+export type IncidentCenterIncidentDetailResponse = {
+  incident: IncidentCenterIncident
+  evidence_packs: IncidentCenterEvidencePack[]
+  recommendations: IncidentCenterRemediationRecommendation[]
+}
+
+export type IncidentCenterTimelineEvent = {
+  ts: string
+  type: string
+  actor?: string | null
+  message: string
+  data: Record<string, unknown>
+}
+
+export type IncidentCenterTimelineResponse = {
+  items: IncidentCenterTimelineEvent[]
+}
+
+export type IncidentCenterActionRequest = {
+  action_type:
+    | 'acknowledge'
+    | 'assign'
+    | 'suppress'
+    | 'resolve'
+    | 'reopen'
+    | 'add_note'
+    | 'execute_remediation'
+  assignee?: string
+  note?: string
+  suppress_until?: string
+  remediation_id?: string
+  params?: Record<string, unknown>
+  reason?: string
+}
+
+export type IncidentCenterActionResponse = {
+  incident: IncidentCenterIncident
+  queued_playbook_run_id?: string | null
+  message: string
+}
+
+export type IncidentCenterActionQueueItem = {
+  item_id: string
+  item_type: 'approval' | 'human_action' | 'critical_incident'
+  title: string
+  severity: string
+  status: string
+  incident_id?: string | null
+  playbook_run_id?: string | null
+  device_id?: string | null
+  assignee?: string | null
+  created_at: string
+  updated_at: string
+  reason?: string | null
+}
+
+export type IncidentCenterActionQueueResponse = {
+  items: IncidentCenterActionQueueItem[]
+  total: number
+}
+
+export type RemediationCatalogItem = {
+  remediation_id: string
+  resource_type: string
+  resource_id: string
+  title: string
+  enabled: boolean
+  executor_type: string
+  risk_level: string
+  fix_script_id?: string | null
+  fix_params_json: Record<string, unknown>
+  created_by?: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type RemediationCatalogListResponse = {
+  items: RemediationCatalogItem[]
+  total: number
+}
+
+export type RemediationCatalogCreate = {
+  resource_type: string
+  resource_id: string
+  fix_script_id?: string | null
+  fix_params_json?: Record<string, unknown>
+  enabled?: boolean
+}
+
+export type RemediationCatalogPatch = {
+  fix_script_id?: string | null
+  fix_params_json?: Record<string, unknown>
+  enabled?: boolean
+}
+
+export type RemediationBinding = {
+  binding_id: string
+  trigger_type: string
+  trigger_value: string
+  remediation_id: string
+  resource_type: string
+  resource_id: string
+  enabled: boolean
+  priority: number
+  conditions: Record<string, unknown>
+}
+
+export type RemediationBindingListResponse = {
+  items: RemediationBinding[]
+  total: number
+}
+
+export type RemediationBindingPatch = {
+  enabled?: boolean
+  fix_script_id?: string | null
+  fix_params_json?: Record<string, unknown>
+  priority?: number
+}
+
+export type RemediationExecuteRequest = {
+  incident_id?: string
+  remediation_id: string
+  device_id?: string
+  resource_type?: string
+  resource_id?: string
+  note?: string
+  params?: Record<string, unknown>
+}
+
+export type RemediationExecuteResponse = {
+  playbook_run_id: string
+  status: string
+  message: string
+}
+
 export type DashboardPulseBand = {
   key: string
   label: string
@@ -1167,6 +1368,104 @@ export const api = {
       `/api/v1/admin/incidents/${encodeURIComponent(incidentId)}${buildQueryString({ window: params.window })}`,
       {
         method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  listIncidentCenterIncidents: (
+    params: {
+      window?: DashboardWindow
+      status?: IncidentWorkflowStatus
+      severity?: IncidentSeverity
+      assignee?: string
+      silenced?: 'all' | 'yes' | 'no'
+      search?: string
+      sort?: 'priority_desc' | 'priority_asc' | 'event_desc' | 'event_asc'
+      limit?: number
+      offset?: number
+    } = {}
+  ) =>
+    apiFetch<IncidentCenterIncidentListResponse>(
+      `/api/v1/admin/incident-center/incidents${buildQueryString({
+        window: params.window,
+        status: params.status,
+        severity: params.severity,
+        assignee: params.assignee,
+        silenced: params.silenced,
+        search: params.search,
+        sort: params.sort,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getIncidentCenterIncident: (incidentId: string, params: { window?: DashboardWindow } = {}) =>
+    apiFetch<IncidentCenterIncidentDetailResponse>(
+      `/api/v1/admin/incident-center/incidents/${encodeURIComponent(incidentId)}${buildQueryString({
+        window: params.window,
+      })}`
+    ),
+  postIncidentCenterAction: (
+    incidentId: string,
+    payload: IncidentCenterActionRequest,
+    params: { window?: DashboardWindow } = {}
+  ) =>
+    apiFetch<IncidentCenterActionResponse>(
+      `/api/v1/admin/incident-center/incidents/${encodeURIComponent(incidentId)}/actions${buildQueryString({
+        window: params.window,
+      })}`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  getIncidentCenterTimeline: (incidentId: string, params: { window?: DashboardWindow } = {}) =>
+    apiFetch<IncidentCenterTimelineResponse>(
+      `/api/v1/admin/incident-center/incidents/${encodeURIComponent(incidentId)}/timeline${buildQueryString({
+        window: params.window,
+      })}`
+    ),
+  getIncidentCenterActionQueue: (params: { limit?: number } = {}) =>
+    apiFetch<IncidentCenterActionQueueResponse>(
+      `/api/v1/admin/incident-center/action-queue${buildQueryString(params)}`
+    ),
+  listRemediationCatalog: (params: { q?: string; enabled?: boolean } = {}) =>
+    apiFetch<RemediationCatalogListResponse>(
+      `/api/v1/admin/remediation/catalog${buildQueryString(params)}`
+    ),
+  createRemediationCatalogItem: (payload: RemediationCatalogCreate) =>
+    apiFetch<RemediationCatalogItem>(`/api/v1/admin/remediation/catalog`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  patchRemediationCatalogItem: (remediationId: string, payload: RemediationCatalogPatch) =>
+    apiFetch<RemediationCatalogItem>(
+      `/api/v1/admin/remediation/catalog/${encodeURIComponent(remediationId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    ),
+  cloneRemediationCatalogItem: (remediationId: string) =>
+    apiFetch<RemediationCatalogItem>(
+      `/api/v1/admin/remediation/catalog/${encodeURIComponent(remediationId)}/clone-template`,
+      {
+        method: 'POST',
+      }
+    ),
+  listRemediationBindings: () =>
+    apiFetch<RemediationBindingListResponse>(`/api/v1/admin/remediation/bindings`),
+  upsertRemediationBinding: (bindingId: string, payload: RemediationBindingPatch) =>
+    apiFetch<RemediationBinding>(
+      `/api/v1/admin/remediation/bindings/${encodeURIComponent(bindingId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    ),
+  executeRemediation: (payload: RemediationExecuteRequest, params: { window?: DashboardWindow } = {}) =>
+    apiFetch<RemediationExecuteResponse>(
+      `/api/v1/admin/remediation/execute${buildQueryString({ window: params.window })}`,
+      {
+        method: 'POST',
         body: JSON.stringify(payload),
       }
     ),
