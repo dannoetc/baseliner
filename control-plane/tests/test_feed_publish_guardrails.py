@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from baseliner_control_plane import main as main_module
 from baseliner_control_plane.main import (
     create_library_item,
     create_revision,
@@ -79,3 +80,10 @@ def test_publish_revision_guardrails_block_and_allow_override(cp_app, cp_state) 
     assert "feed.publish_blocked" in actions
     assert "feed.publish_override" in actions
     assert "feed.publish" in actions
+
+
+def test_feed_revision_routes_prioritize_preflight() -> None:
+    route_paths = [route.path for route in main_module.app.routes if hasattr(route, "path")]
+    preflight_idx = route_paths.index("/feed/revisions/{revision}/preflight")
+    detail_idx = route_paths.index("/feed/revisions/{channel}/{revision}")
+    assert preflight_idx < detail_idx

@@ -48,6 +48,7 @@ from .models import (
     EntitlementsPayload,
     EnvironmentSyncRequest,
     EnvironmentSyncResult,
+    FeedChannel,
     FeedRevision,
     FeedRevisionDetail,
     FreezeRequest,
@@ -1605,12 +1606,26 @@ def get_revisions(
 
 
 @app.get(
+    "/feed/revisions/{revision}/preflight",
+    dependencies=[Depends(require_admin_key)],
+    response_model=PublishRevisionPreflight,
+)
+def publish_revision_preflight(
+    revision: str, state: ControlPlaneState = Depends(_state_dep)
+) -> PublishRevisionPreflight:
+    try:
+        return state.revision_publish_preflight(revision)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
+@app.get(
     "/feed/revisions/{channel}/{revision}",
     dependencies=[Depends(require_admin_key)],
     response_model=FeedRevisionDetail,
 )
 def get_revision_detail(
-    channel: str, revision: str, state: ControlPlaneState = Depends(_state_dep)
+    channel: FeedChannel, revision: str, state: ControlPlaneState = Depends(_state_dep)
 ) -> FeedRevisionDetail:
     return state.revision_detail(channel=channel, revision=revision)
 
@@ -1651,20 +1666,6 @@ def publish_revision(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
-
-
-@app.get(
-    "/feed/revisions/{revision}/preflight",
-    dependencies=[Depends(require_admin_key)],
-    response_model=PublishRevisionPreflight,
-)
-def publish_revision_preflight(
-    revision: str, state: ControlPlaneState = Depends(_state_dep)
-) -> PublishRevisionPreflight:
-    try:
-        return state.revision_publish_preflight(revision)
-    except LookupError as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
 
 @app.get("/audit", dependencies=[Depends(require_admin_key)], response_model=PaginatedAudit)

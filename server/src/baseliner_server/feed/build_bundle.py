@@ -185,6 +185,16 @@ def _write_bundle_files(
     bundle_path.write_bytes(canonical_json_bytes(bundle))
     latest_path = channel_dir / "latest.json"
     latest_path.write_bytes(bundle_path.read_bytes())
+    latest_meta = {
+        "feed_revision": bundle.get("feed_revision"),
+        "published_at": bundle.get("published_at"),
+        "channel": bundle.get("channel"),
+    }
+    latest_meta_path = channel_dir / "latest.meta"
+    latest_meta_path.write_text(
+        json.dumps(latest_meta, separators=(",", ":"), ensure_ascii=False),
+        encoding="utf-8",
+    )
     return bundle_path
 
 
