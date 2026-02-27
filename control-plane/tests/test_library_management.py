@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import pytest
-from baseliner_control_plane.db import CPFeedRevision
+from baseliner_control_plane.db import CPFeedRevision, CPLibraryItem
 from baseliner_control_plane.main import (
     create_library_item,
     create_library_version,
     delete_library_item,
+    get_software_validation,
     get_library_impact,
     set_library_latest,
     update_library_item,
@@ -137,3 +138,108 @@ def test_library_impact_and_script_validation(cp_app, cp_state) -> None:
     )
     assert any("risky pattern" in item.lower() for item in result.warnings)
     assert any("blocked pattern" in item.lower() for item in result.errors)
+
+
+def test_software_semver_version_persists_uninstall_fields(cp_app, cp_state) -> None:
+    uninstall_script = create_library_item(
+        item_type="script",
+        payload=CreateLibraryItemPayload(
+            name="TeamViewer uninstall helper",
+            supportTier="supported",
+            version="1.0.0",
+            status="published",
+            content='Write-Host "uninstall"',
+            language="powershell",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    software = create_library_item(
+        item_type="software",
+        payload=CreateLibraryItemPayload(
+            name="TeamViewer",
+            supportTier="supported",
+            version="latest",
+            status="published",
+            sourceType="winget",
+            wingetId="TeamViewer.TeamViewer",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+
+    updated = create_library_version(
+        item_type="software",
+        item_id=software.id,
+        payload=CreateLibraryVersionPayload(
+            version="15.72.6.2",
+            status="published",
+            sourceType="winget",
+            wingetId="TeamViewer.TeamViewer",
+            uninstallScriptId=uninstall_script.id,
+            uninstallScript='Write-Host "uninstall-teams"',
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert updated.latestVersion == "15.72.6.2"
+    semver = next((entry for entry in updated.versions if entry.version == "15.72.6.2"), None)
+    assert semver is not None
+    assert semver.uninstallScriptId == uninstall_script.id
+    assert semver.uninstallScript == 'Write-Host "uninstall-teams"'
+
+    latest = set_library_latest(
+        item_type="software",
+        item_id=software.id,
+        payload=SetLibraryLatestPayload(version="15.72.6.2"),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    assert latest.latestVersion == "15.72.6.2"
+
+    detail = cp_state.library_detail("software", software.id)
+    assert any(entry.version == "15.72.6.2" for entry in detail.versions)
+    detail_semver = next(entry for entry in detail.versions if entry.version == "15.72.6.2")
+    assert detail_semver.uninstallScriptId == uninstall_script.id
+    assert detail_semver.uninstallScript == 'Write-Host "uninstall-teams"'
+
+
+def test_legacy_pinned_latest_validation_is_auto_healed(cp_app, cp_state) -> None:
+    software = create_library_item(
+        item_type="software",
+        payload=CreateLibraryItemPayload(
+            name="Git",
+            supportTier="supported",
+            version="latest",
+            status="published",
+            sourceType="winget",
+            wingetId="Git.Git",
+        ),
+        settings=cp_app.state.settings,
+        state=cp_state,
+    )
+    cp_state.add_software_validation_evidence(
+        item_id=software.id,
+        version="latest",
+        signal_key="install.verify",
+        signal_value={"result": "ok"},
+        signal_level="info",
+        source="manual",
+    )
+    with cp_state.db.session() as session:
+        row = session.get(CPLibraryItem, software.id)
+        assert row is not None
+        row.latest_version = "2.52.0"
+
+    validation = get_software_validation(
+        item_id=software.id,
+        version="2.52.0",
+        state=cp_state,
+    )
+    assert validation.version == "2.52.0"
+    assert validation.versionId == f"{software.id}:2.52.0"
+    assert len(validation.evidence) >= 1
+
+    detail = cp_state.library_detail("software", software.id)
+    assert any(entry.version == "2.52.0" for entry in detail.versions)
+    assert not any(entry.version == "latest" for entry in detail.versions)

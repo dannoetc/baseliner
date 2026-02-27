@@ -1413,6 +1413,7 @@ class ControlPlaneState:
         return row
 
     def _library_item(self, session, row: CPLibraryItem) -> LibraryItem:
+        self._normalize_legacy_latest_seed(session, row)
         validation_by_version_id: dict[str, CPLibrarySoftwareValidation] = {}
         if row.type == "software":
             validation_by_version_id = self._software_validation_by_version_id(session, row.id)
@@ -1472,6 +1473,59 @@ class ControlPlaneState:
             latestStatus=(latest.status if latest else None),
             latestSha256=(str(metadata.get("sha256")) if metadata.get("sha256") else None),
         )
+
+    def _normalize_legacy_latest_seed(self, session, row: CPLibraryItem) -> None:
+        if row.type != "software":
+            return
+        versions_json = row.versions_json or []
+        if not versions_json:
+            return
+        pinned_latest = self._extract_text(row.latest_version)
+        if pinned_latest is None or pinned_latest.lower() == "latest":
+            return
+        if any(
+            str(entry.get("version", "")).strip() == pinned_latest for entry in versions_json
+        ):
+            return
+        legacy_index = next(
+            (
+                idx
+                for idx, entry in enumerate(versions_json)
+                if str(entry.get("version", "")).strip().lower() == "latest"
+            ),
+            None,
+        )
+        if legacy_index is None:
+            return
+
+        migrated_versions = [dict(entry) for entry in versions_json]
+        migrated_entry = dict(migrated_versions[legacy_index])
+        migrated_entry["version"] = pinned_latest
+        migrated_entry["id"] = self._library_version_id(row.id, pinned_latest)
+        migrated_versions[legacy_index] = migrated_entry
+        row.versions_json = migrated_versions
+
+        legacy_version_id = self._library_version_id(row.id, "latest")
+        pinned_version_id = self._library_version_id(row.id, pinned_latest)
+        validations = session.scalars(
+            select(CPLibrarySoftwareValidation).where(
+                CPLibrarySoftwareValidation.software_item_id == row.id,
+                CPLibrarySoftwareValidation.software_version_id.in_(
+                    [legacy_version_id, pinned_version_id]
+                ),
+            )
+        ).all()
+        legacy_validation = next(
+            (entry for entry in validations if entry.software_version_id == legacy_version_id),
+            None,
+        )
+        pinned_validation = next(
+            (entry for entry in validations if entry.software_version_id == pinned_version_id),
+            None,
+        )
+        if legacy_validation is not None and pinned_validation is None:
+            legacy_validation.software_version_id = pinned_version_id
+            legacy_validation.updated_at = _now()
 
     def _revision_detail(self, row: CPFeedRevision) -> FeedRevisionDetail:
         return FeedRevisionDetail(
@@ -3607,7 +3661,7 @@ class ControlPlaneState:
             rows = session.scalars(
                 select(CPLibraryItem).where(CPLibraryItem.type == normalized_type)
             ).all()
-        return [self._library_item(session, row) for row in rows]
+            return [self._library_item(session, row) for row in rows]
 
     def library_detail(self, item_type: str, item_id: str) -> LibraryItem:
         normalized_type = _normalize_library_type(item_type)
@@ -4065,8 +4119,10 @@ class ControlPlaneState:
                     current_tags if tags is None else [tag.strip() for tag in tags if tag.strip()]
                 )
                 if row.versions_json:
-                    row.versions_json[-1]["description"] = next_description
-                    row.versions_json[-1]["tags"] = next_tags
+                    updated_versions = [dict(entry) for entry in row.versions_json]
+                    updated_versions[-1]["description"] = next_description
+                    updated_versions[-1]["tags"] = next_tags
+                    row.versions_json = updated_versions
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
@@ -4112,6 +4168,7 @@ class ControlPlaneState:
                 row = session.get(CPLibraryItem, item_id)
                 if row is None or row.type != normalized_type:
                     raise LookupError("library item not found")
+                self._normalize_legacy_latest_seed(session, row)
                 if any(entry.get("version") == version for entry in (row.versions_json or [])):
                     raise ValueError("version already exists")
                 description, tags = self._library_row_metadata(row)
@@ -4145,41 +4202,34 @@ class ControlPlaneState:
                     if isinstance(resolved_definition_json.get("compat"), dict)
                     else {}
                 )
-                row.versions_json.append(
-                    {
-                        "id": f"{item_id}:{version}",
-                        "version": version,
-                        "createdAt": created_at,
-                        "status": status,
-                        "sha256": self._library_version_sha(
-                            content, sha256_value, item_id, version
-                        ),
-                        "notes": notes,
-                        "content": content,
-                        "language": (language or self._library_default_language(normalized_type)),
-                        "sourceType": resolved_source_type,
-                        "wingetId": resolved_winget_id,
-                        "wingetSource": self._extract_text(compat.get("winget_source")),
-                        "wingetVersion": self._extract_text(compat.get("winget_version")),
-                        "preInstallScriptId": self._extract_text(
-                            compat.get("pre_install_script_id")
-                        ),
-                        "postInstallScriptId": self._extract_text(
-                            compat.get("post_install_script_id")
-                        ),
-                        "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
-                        "detectScript": self._extract_text(compat.get("detect_script")),
-                        "installScript": self._extract_text(compat.get("ps_script")),
-                        "uninstallScript": self._extract_text(compat.get("ps_uninstall_script")),
-                        "installTimeoutSeconds": self._coerce_int(
-                            compat.get("install_timeout_seconds")
-                        ),
-                        "allowUpgrade": self._coerce_bool(compat.get("allow_upgrade"), True),
-                        "definitionJson": resolved_definition_json,
-                        "description": description,
-                        "tags": tags,
-                    }
-                )
+                next_entry = {
+                    "id": f"{item_id}:{version}",
+                    "version": version,
+                    "createdAt": created_at,
+                    "status": status,
+                    "sha256": self._library_version_sha(content, sha256_value, item_id, version),
+                    "notes": notes,
+                    "content": content,
+                    "language": (language or self._library_default_language(normalized_type)),
+                    "sourceType": resolved_source_type,
+                    "wingetId": resolved_winget_id,
+                    "wingetSource": self._extract_text(compat.get("winget_source")),
+                    "wingetVersion": self._extract_text(compat.get("winget_version")),
+                    "preInstallScriptId": self._extract_text(compat.get("pre_install_script_id")),
+                    "postInstallScriptId": self._extract_text(compat.get("post_install_script_id")),
+                    "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
+                    "detectScript": self._extract_text(compat.get("detect_script")),
+                    "installScript": self._extract_text(compat.get("ps_script")),
+                    "uninstallScript": self._extract_text(compat.get("ps_uninstall_script")),
+                    "installTimeoutSeconds": self._coerce_int(
+                        compat.get("install_timeout_seconds")
+                    ),
+                    "allowUpgrade": self._coerce_bool(compat.get("allow_upgrade"), True),
+                    "definitionJson": resolved_definition_json,
+                    "description": description,
+                    "tags": tags,
+                }
+                row.versions_json = [*row.versions_json, next_entry]
                 row.latest_version = version
                 session.add(
                     CPAuditEvent(
@@ -4214,6 +4264,7 @@ class ControlPlaneState:
                 row = session.get(CPLibraryItem, item_id)
                 if row is None or row.type != normalized_type:
                     raise LookupError("library item not found")
+                self._normalize_legacy_latest_seed(session, row)
                 if not any(entry.get("version") == version for entry in (row.versions_json or [])):
                     raise ValueError("version not found")
                 row.latest_version = version
@@ -4373,6 +4424,7 @@ class ControlPlaneState:
             item = session.get(CPLibraryItem, item_id)
             if item is None or item.type != "software":
                 raise LookupError("library item not found")
+            self._normalize_legacy_latest_seed(session, item)
             version_entry = next(
                 (entry for entry in (item.versions_json or []) if entry.get("version") == version),
                 None,
@@ -4440,6 +4492,7 @@ class ControlPlaneState:
                 item = session.get(CPLibraryItem, item_id)
                 if item is None or item.type != "software":
                     raise LookupError("library item not found")
+                self._normalize_legacy_latest_seed(session, item)
                 if not any(entry.get("version") == version for entry in (item.versions_json or [])):
                     raise LookupError("version not found")
                 validation = self._ensure_software_validation_record(
@@ -4518,6 +4571,7 @@ class ControlPlaneState:
                 item = session.get(CPLibraryItem, item_id)
                 if item is None or item.type != "software":
                     raise LookupError("library item not found")
+                self._normalize_legacy_latest_seed(session, item)
                 if not any(entry.get("version") == version for entry in (item.versions_json or [])):
                     raise LookupError("version not found")
                 validation = self._ensure_software_validation_record(
@@ -4568,6 +4622,7 @@ class ControlPlaneState:
                 .order_by(CPLibraryItem.name.asc())
             ).all()
             for row in rows:
+                self._normalize_legacy_latest_seed(session, row)
                 validations = self._software_validation_by_version_id(session, row.id)
                 emitted_versions: set[str] = set()
                 pinned_latest = str(row.latest_version or "").strip()
