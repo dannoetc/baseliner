@@ -153,7 +153,9 @@ def _iso_to_dt(value: str | None) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _find_run_item_for_package(run_detail: dict[str, Any], package_id: str) -> dict[str, Any] | None:
+def _find_run_item_for_package(
+    run_detail: dict[str, Any], package_id: str
+) -> dict[str, Any] | None:
     package_token = package_id.strip().lower()
     for item in run_detail.get("items") or []:
         if not isinstance(item, dict):
@@ -259,8 +261,7 @@ def validate_winget(
             (
                 d
                 for d in (devices.get("items") or [])
-                if str(d.get("device_key") or "").strip().lower()
-                == str(device_key).strip().lower()
+                if str(d.get("device_key") or "").strip().lower() == str(device_key).strip().lower()
             ),
             None,
         )
@@ -290,8 +291,7 @@ def validate_winget(
         policy_upsert = tenant.upsert_policy(
             name=policy_name,
             description=(
-                "software-validator agent-driven winget validation policy "
-                f"for {target.package_id}"
+                f"software-validator agent-driven winget validation policy for {target.package_id}"
             ),
             package_id=target.package_id,
             source=target.source,
@@ -410,7 +410,9 @@ def validate_winget(
                 version=version,
                 signal_key="local.install.evidence",
                 signal_value=local_evidence,
-                signal_level="fail" if local_evidence.get("stale_registration_detected") else "info",
+                signal_level="fail"
+                if local_evidence.get("stale_registration_detected")
+                else "info",
             )
             decision = build_decision(
                 install_exit_code=1,
@@ -452,8 +454,12 @@ def validate_winget(
             payload["artifact_path"] = _persist_run_artifact(correlation_id, payload)
             return payload
 
-        item_evidence = matched_item.get("evidence") if isinstance(matched_item.get("evidence"), dict) else {}
-        detect_ev = item_evidence.get("detect") if isinstance(item_evidence.get("detect"), dict) else {}
+        item_evidence = (
+            matched_item.get("evidence") if isinstance(matched_item.get("evidence"), dict) else {}
+        )
+        detect_ev = (
+            item_evidence.get("detect") if isinstance(item_evidence.get("detect"), dict) else {}
+        )
         validate_ev = (
             item_evidence.get("validate") if isinstance(item_evidence.get("validate"), dict) else {}
         )

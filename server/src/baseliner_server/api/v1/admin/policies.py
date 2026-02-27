@@ -59,11 +59,11 @@ from baseliner_server.schemas.admin import (
 )
 from baseliner_server.schemas.policy_admin import (
     PoliciesListResponse,
-    PolicyBulkActionRequest,
-    PolicyBulkActionResponse,
     PolicyAssignmentPlanMatch,
     PolicyAssignmentsSummaryResponse,
     PolicyAssignmentSummaryItem,
+    PolicyBulkActionRequest,
+    PolicyBulkActionResponse,
     PolicyComplianceValidationResponse,
     PolicyDetailResponse,
     PolicyOperationsPlaybookSummary,
@@ -1418,7 +1418,9 @@ def bulk_policy_action(
         )
 
     policies = list(
-        db.scalars(select(Policy).where(Policy.tenant_id == tenant.id, Policy.id.in_(parsed_ids))).all()
+        db.scalars(
+            select(Policy).where(Policy.tenant_id == tenant.id, Policy.id.in_(parsed_ids))
+        ).all()
     )
     policies_by_id = {policy.id: policy for policy in policies}
     matched_policy_ids = [policy.id for policy in policies]
@@ -1523,9 +1525,7 @@ def delete_policy(
     if not policy:
         raise HTTPException(status_code=404, detail="Policy not found")
 
-    affected_device_ids = _device_ids_for_policies(
-        db, tenant_id=tenant.id, policy_ids=[policy.id]
-    )
+    affected_device_ids = _device_ids_for_policies(db, tenant_id=tenant.id, policy_ids=[policy.id])
     policy_name = policy.name
     db.delete(policy)
     emit_admin_audit(

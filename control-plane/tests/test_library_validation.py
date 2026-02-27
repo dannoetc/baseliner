@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pytest
+from baseliner_control_plane.db import CPLibraryItem
 from baseliner_control_plane.main import (
     create_library_item,
     create_revision,
@@ -11,7 +12,6 @@ from baseliner_control_plane.main import (
     publish_revision_preflight,
     put_software_validation,
 )
-from baseliner_control_plane.db import CPLibraryItem
 from baseliner_control_plane.models import (
     AddSoftwareValidationEvidencePayload,
     CreateLibraryItemPayload,

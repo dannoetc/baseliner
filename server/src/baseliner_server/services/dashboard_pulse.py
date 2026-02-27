@@ -83,14 +83,18 @@ def build_pulse(db: Session, *, tenant_id: uuid.UUID, window: str) -> dict:
 
     success_rate = ((total_runs - failed_runs) / total_runs * 100.0) if total_runs else 100.0
     prev_success_rate = (
-        ((prev_total_runs - prev_failed_runs) / prev_total_runs * 100.0) if prev_total_runs else 100.0
+        ((prev_total_runs - prev_failed_runs) / prev_total_runs * 100.0)
+        if prev_total_runs
+        else 100.0
     )
 
     failure_rate = (failed_runs / total_runs * 100.0) if total_runs else 0.0
     prev_failure_rate = (prev_failed_runs / prev_total_runs * 100.0) if prev_total_runs else 0.0
 
     freshness = (devices_seen / devices_total * 100.0) if devices_total else 100.0
-    prev_freshness = (prev_devices_seen / prev_devices_total * 100.0) if prev_devices_total else 100.0
+    prev_freshness = (
+        (prev_devices_seen / prev_devices_total * 100.0) if prev_devices_total else 100.0
+    )
 
     unhealthy_load = max(0.0, 100.0 - freshness)
     prev_unhealthy_load = max(0.0, 100.0 - prev_freshness)

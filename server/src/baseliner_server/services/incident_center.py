@@ -114,7 +114,9 @@ def infer_resource_for_incident(
         if run_uuid:
             run_items = list(
                 db.scalars(
-                    select(RunItem).where(RunItem.run_id == run_uuid).order_by(RunItem.ordinal.asc())
+                    select(RunItem)
+                    .where(RunItem.run_id == run_uuid)
+                    .order_by(RunItem.ordinal.asc())
                 )
             )
             for item in run_items:

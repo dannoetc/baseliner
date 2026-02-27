@@ -51,18 +51,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     report_cmd = sub.add_parser("report", help="Render stored run report")
     report_cmd.add_argument("--run-id", required=True)
     report_cmd.add_argument("--repo-root", default=str(_default_repo_root()))
-    report_cmd.add_argument("--output-root", help="Output root (defaults to .artifacts/security/runs)")
+    report_cmd.add_argument(
+        "--output-root", help="Output root (defaults to .artifacts/security/runs)"
+    )
     report_cmd.add_argument("--format", choices=["markdown", "json"], default="markdown")
 
     triage_cmd = sub.add_parser("triage", help="Show triage-ready summary")
     triage_cmd.add_argument("--run-id", required=True)
     triage_cmd.add_argument("--repo-root", default=str(_default_repo_root()))
-    triage_cmd.add_argument("--output-root", help="Output root (defaults to .artifacts/security/runs)")
+    triage_cmd.add_argument(
+        "--output-root", help="Output root (defaults to .artifacts/security/runs)"
+    )
 
     sync_cmd = sub.add_parser("sync-trackers", help="Create SECURITY_BUGS entries for new findings")
     sync_cmd.add_argument("--run-id", required=True)
     sync_cmd.add_argument("--repo-root", default=str(_default_repo_root()))
-    sync_cmd.add_argument("--output-root", help="Output root (defaults to .artifacts/security/runs)")
+    sync_cmd.add_argument(
+        "--output-root", help="Output root (defaults to .artifacts/security/runs)"
+    )
     sync_cmd.add_argument("--tracker-path", default="SECURITY_BUGS.md")
 
     verify_cmd = sub.add_parser("verify-close", help="Verify a security issue closure record")
@@ -73,7 +79,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(argv)
     repo_root = Path(args.repo_root).resolve()
     output_root = (
-        Path(args.output_root).resolve() if getattr(args, "output_root", None) else _default_output_root(repo_root)
+        Path(args.output_root).resolve()
+        if getattr(args, "output_root", None)
+        else _default_output_root(repo_root)
     )
 
     if args.command == "run":
@@ -91,7 +99,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "report":
         loaded = load_run_artifacts(output_root=output_root, run_id=args.run_id)
         if args.format == "json":
-            print(json.dumps({"summary": loaded["summary"], "findings": loaded["findings"]}, indent=2))
+            print(
+                json.dumps({"summary": loaded["summary"], "findings": loaded["findings"]}, indent=2)
+            )
         else:
             print(loaded["summary_md"])
         return 0

@@ -79,7 +79,9 @@ def upgrade() -> None:
         sa.Column("playbook_run_id", sa.UUID(), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["incident_id"], ["incident_records.id"], ondelete="CASCADE"),
-        sa.ForeignKeyConstraint(["playbook_run_id"], ["remediation_playbook_runs.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["playbook_run_id"], ["remediation_playbook_runs.id"], ondelete="SET NULL"
+        ),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -112,7 +114,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.ForeignKeyConstraint(["incident_id"], ["incident_records.id"], ondelete="SET NULL"),
-        sa.ForeignKeyConstraint(["playbook_run_id"], ["remediation_playbook_runs.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(
+            ["playbook_run_id"], ["remediation_playbook_runs.id"], ondelete="SET NULL"
+        ),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )

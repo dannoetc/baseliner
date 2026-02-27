@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import select
-
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import Policy
+from sqlalchemy import select
 
 
 def _mk_policy(name: str, *, active: bool = True) -> Policy:

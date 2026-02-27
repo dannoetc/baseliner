@@ -13,7 +13,9 @@ def load_run_artifacts(*, output_root: Path, run_id: str) -> dict[str, Any]:
     if not summary_path.exists():
         raise FileNotFoundError(f"run summary not found: {summary_path}")
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    findings = json.loads(findings_path.read_text(encoding="utf-8")) if findings_path.exists() else []
+    findings = (
+        json.loads(findings_path.read_text(encoding="utf-8")) if findings_path.exists() else []
+    )
     summary_md = summary_md_path.read_text(encoding="utf-8") if summary_md_path.exists() else ""
     return {
         "run_dir": str(run_dir),
@@ -42,4 +44,3 @@ def render_triage(summary: dict[str, Any], findings: list[dict[str, Any]]) -> st
     if not top:
         lines.append("  - none")
     return "\n".join(lines)
-

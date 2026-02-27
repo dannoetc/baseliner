@@ -86,7 +86,9 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
     )
     if state is None:
         return {
-            "status": "open" if incident.state in {"new", "triaging", "in_progress"} else incident.state,
+            "status": "open"
+            if incident.state in {"new", "triaging", "in_progress"}
+            else incident.state,
             "assignee": None,
             "silenced_until": None,
             "note": None,
@@ -141,7 +143,9 @@ def _to_catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
     )
 
 
-def _to_queue_item(db: TenantScopedSession, row: IncidentActionQueue) -> IncidentCenterActionQueueItem:
+def _to_queue_item(
+    db: TenantScopedSession, row: IncidentActionQueue
+) -> IncidentCenterActionQueueItem:
     incident_id = str(row.incident_id) if row.incident_id else None
     device_id = None
     if row.incident_id:
@@ -690,7 +694,9 @@ def approve_queue_item(
         data={"note": payload.note},
     )
     db.commit()
-    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item approved")
+    return IncidentCenterQueueDecisionResponse(
+        item=_to_queue_item(db, row), message="Queue item approved"
+    )
 
 
 @router.post(
@@ -730,7 +736,9 @@ def reject_queue_item(
         data={"note": payload.note},
     )
     db.commit()
-    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item rejected")
+    return IncidentCenterQueueDecisionResponse(
+        item=_to_queue_item(db, row), message="Queue item rejected"
+    )
 
 
 @router.post(
@@ -770,7 +778,9 @@ def dismiss_queue_item(
         data={"note": payload.note},
     )
     db.commit()
-    return IncidentCenterQueueDecisionResponse(item=_to_queue_item(db, row), message="Queue item dismissed")
+    return IncidentCenterQueueDecisionResponse(
+        item=_to_queue_item(db, row), message="Queue item dismissed"
+    )
 
 
 @router.get(
@@ -794,7 +804,9 @@ def list_remediation_catalog(
             | (RemediationPlaybook.resource_id.ilike(needle))
         )
     rows = list(db.scalars(stmt.order_by(desc(RemediationPlaybook.updated_at)).limit(500)))
-    return RemediationCatalogListResponse(items=[_to_catalog_item(row) for row in rows], total=len(rows))
+    return RemediationCatalogListResponse(
+        items=[_to_catalog_item(row) for row in rows], total=len(rows)
+    )
 
 
 @router.post("/admin/remediation/catalog", response_model=RemediationCatalogItem)
@@ -1016,7 +1028,9 @@ def upsert_remediation_binding(
         playbook = db.get(RemediationPlaybook, row.remediation_playbook_id)
         if playbook is not None:
             if "fix_script_id" in patch:
-                playbook.fix_script_id = uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
+                playbook.fix_script_id = (
+                    uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
+                )
             if "fix_params_json" in patch:
                 playbook.fix_params_json = patch["fix_params_json"] or {}
             db.add(playbook)

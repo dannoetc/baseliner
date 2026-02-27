@@ -4,7 +4,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import Select, desc, func, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import DashboardTriageState, Device, DeviceStatus, Run
@@ -48,7 +48,8 @@ def _severity_weight(value: str) -> int:
 
 def _status_active(status: str, snoozed_until: datetime | None, now: datetime) -> str:
     if status == "snoozed" and snoozed_until is not None:
-        if _coerce_aware(snoozed_until) and _coerce_aware(snoozed_until) > now:
+        snoozed_until_aware = _coerce_aware(snoozed_until)
+        if snoozed_until_aware is not None and snoozed_until_aware > now:
             return "snoozed"
         return "open"
     return status
@@ -213,7 +214,13 @@ def merge_with_state(
 
             # reopen previously resolved incidents on fresh evidence
             if status == "resolved" and item.event_ts and last_action_at:
-                if _coerce_aware(item.event_ts) and _coerce_aware(item.event_ts) > _coerce_aware(last_action_at):
+                event_ts_aware = _coerce_aware(item.event_ts)
+                last_action_at_aware = _coerce_aware(last_action_at)
+                if (
+                    event_ts_aware is not None
+                    and last_action_at_aware is not None
+                    and event_ts_aware > last_action_at_aware
+                ):
                     status = "open"
 
         merged.append(

@@ -91,14 +91,18 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     db.add(playbook)
     db.commit()
 
-    listed = client.get("/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers)
+    listed = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers
+    )
     assert listed.status_code == 200, listed.text
     body = listed.json()
     assert body["total"] >= 1
     incident_id = body["items"][0]["incident_id"]
     assert body["items"][0]["confidence_score"] >= 35
 
-    detail = client.get(f"/api/v1/admin/incident-center/incidents/{incident_id}", headers=admin_headers)
+    detail = client.get(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}", headers=admin_headers
+    )
     assert detail.status_code == 200, detail.text
     detail_body = detail.json()
     assert detail_body["incident"]["incident_id"] == incident_id
@@ -137,7 +141,11 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     assert queue.status_code == 200, queue.text
     queue_items = queue.json()["items"]
     queue_item = next(
-        (item for item in queue_items if item.get("playbook_run_id") == queued_body["queued_playbook_run_id"]),
+        (
+            item
+            for item in queue_items
+            if item.get("playbook_run_id") == queued_body["queued_playbook_run_id"]
+        ),
         None,
     )
     assert queue_item is not None
@@ -214,7 +222,9 @@ def test_remediation_catalog_bindings_and_execute(client, db, admin_headers):
     assert execute.json()["playbook_run_id"]
 
     # Ensure incident-driven execution path can also resolve incident IDs.
-    incidents = client.get("/api/v1/admin/incident-center/incidents?window=24h", headers=admin_headers)
+    incidents = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h", headers=admin_headers
+    )
     assert incidents.status_code == 200, incidents.text
     incident_id = incidents.json()["items"][0]["incident_id"]
     execute_from_incident = client.post(

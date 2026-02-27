@@ -48,9 +48,7 @@ def test_extract_path_candidate_handles_unquoted_spaces_and_icon_suffix() -> Non
     assert _extract_path_candidate(value) == r"C:\Program Files\Mozilla Firefox\firefox.exe"
 
 
-def test_collect_local_install_evidence_with_real_footprint(
-    monkeypatch, tmp_path: Path
-) -> None:
+def test_collect_local_install_evidence_with_real_footprint(monkeypatch, tmp_path: Path) -> None:
     install_dir = tmp_path / "Firefox"
     install_dir.mkdir(parents=True, exist_ok=True)
     helper = install_dir / "helper.exe"
@@ -147,7 +145,9 @@ def test_collect_local_install_evidence_ignores_command_token_probe(monkeypatch)
         command=["winget", "list", "--id", "Cloudflare.Warp"],
         exit_code=0,
         duration_ms=10,
-        stdout=("Name            Id              Version\nCloudflare WARP Cloudflare.Warp 26.1.150.0"),
+        stdout=(
+            "Name            Id              Version\nCloudflare WARP Cloudflare.Warp 26.1.150.0"
+        ),
         stderr="",
     )
 

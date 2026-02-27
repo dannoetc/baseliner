@@ -62,12 +62,12 @@ from .models import (
     DatabaseOverview,
     EnableInstanceKeycloakResult,
     EnvironmentSyncResult,
-    FeedRevision,
-    FeedRevisionDetail,
-    FeedRevisionVerifyResult,
     FeedReleaseRolloutSummary,
     FeedReleaseStage,
     FeedReleaseStatus,
+    FeedRevision,
+    FeedRevisionDetail,
+    FeedRevisionVerifyResult,
     InstanceDatabaseStats,
     InstanceDetail,
     InstanceEvent,
@@ -1517,9 +1517,7 @@ class ControlPlaneState:
         pinned_latest = self._extract_text(row.latest_version)
         if pinned_latest is None or pinned_latest.lower() == "latest":
             return
-        if any(
-            str(entry.get("version", "")).strip() == pinned_latest for entry in versions_json
-        ):
+        if any(str(entry.get("version", "")).strip() == pinned_latest for entry in versions_json):
             return
         legacy_index = next(
             (
@@ -3958,8 +3956,10 @@ class ControlPlaneState:
         signal_key: str, signal_value: dict[str, object] | str | int | float | bool | None
     ) -> str:
         if isinstance(signal_value, dict):
-            reason = signal_value.get("reason") or signal_value.get("error") or signal_value.get(
-                "message"
+            reason = (
+                signal_value.get("reason")
+                or signal_value.get("error")
+                or signal_value.get("message")
             )
             if isinstance(reason, str) and reason.strip():
                 return reason.strip()
@@ -4058,11 +4058,8 @@ class ControlPlaneState:
                         allow_upgrade=allow_upgrade,
                         definition_json=definition_json,
                     )
-                compat = (
-                    resolved_definition_json.get("compat", {})
-                    if isinstance(resolved_definition_json.get("compat"), dict)
-                    else {}
-                )
+                compat_raw = resolved_definition_json.get("compat")
+                compat: dict[str, object] = dict(compat_raw) if isinstance(compat_raw, dict) else {}
                 entry = {
                     "id": f"{item_id}:{version}",
                     "version": version,
@@ -4077,9 +4074,7 @@ class ControlPlaneState:
                     "wingetSource": self._extract_text(compat.get("winget_source")),
                     "wingetVersion": self._extract_text(compat.get("winget_version")),
                     "preInstallScriptId": self._extract_text(compat.get("pre_install_script_id")),
-                    "postInstallScriptId": self._extract_text(
-                        compat.get("post_install_script_id")
-                    ),
+                    "postInstallScriptId": self._extract_text(compat.get("post_install_script_id")),
                     "uninstallScriptId": self._extract_text(compat.get("uninstall_script_id")),
                     "detectScript": self._extract_text(compat.get("detect_script")),
                     "installScript": self._extract_text(compat.get("ps_script")),
@@ -4231,11 +4226,8 @@ class ControlPlaneState:
                         allow_upgrade=allow_upgrade,
                         definition_json=definition_json,
                     )
-                compat = (
-                    resolved_definition_json.get("compat", {})
-                    if isinstance(resolved_definition_json.get("compat"), dict)
-                    else {}
-                )
+                compat_raw = resolved_definition_json.get("compat")
+                compat: dict[str, object] = dict(compat_raw) if isinstance(compat_raw, dict) else {}
                 next_entry = {
                     "id": f"{item_id}:{version}",
                     "version": version,
@@ -4465,11 +4457,7 @@ class ControlPlaneState:
             )
             if version_entry is None:
                 pinned_latest = str(item.latest_version or "").strip()
-                if (
-                    pinned_latest
-                    and pinned_latest == version
-                    and pinned_latest.lower() != "latest"
-                ):
+                if pinned_latest and pinned_latest == version and pinned_latest.lower() != "latest":
                     legacy_entry = next(
                         (
                             entry
@@ -5160,7 +5148,9 @@ class ControlPlaneState:
         out_of_date = max(0, total - on_revision)
         failure_buckets = [
             {"reason": reason, "count": count}
-            for reason, count in sorted(failure_counts.items(), key=lambda item: item[1], reverse=True)
+            for reason, count in sorted(
+                failure_counts.items(), key=lambda item: item[1], reverse=True
+            )
         ][:5]
         return FeedReleaseRolloutSummary(
             environment=environment,
@@ -5175,7 +5165,11 @@ class ControlPlaneState:
         )
 
     def feed_release_status(
-        self, revision: str, *, environment: Literal["dev", "prod"] = "prod", include_frozen: bool = False
+        self,
+        revision: str,
+        *,
+        environment: Literal["dev", "prod"] = "prod",
+        include_frozen: bool = False,
     ) -> FeedReleaseStatus:
         with self.db.session() as session:
             row = session.get(CPFeedRevision, revision)

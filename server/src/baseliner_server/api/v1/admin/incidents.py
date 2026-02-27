@@ -40,7 +40,9 @@ def list_admin_incidents(
     assignee: str = Query("all"),
     silenced: str = Query("all", pattern="^(all|yes|no)$"),
     search: str = Query(""),
-    sort: str = Query("priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"),
+    sort: str = Query(
+        "priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"
+    ),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> IncidentListResponse:
@@ -76,7 +78,9 @@ def get_admin_incidents_summary(
     assignee: str = Query("all"),
     silenced: str = Query("all", pattern="^(all|yes|no)$"),
     search: str = Query(""),
-    sort: str = Query("priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"),
+    sort: str = Query(
+        "priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"
+    ),
 ) -> IncidentSummaryResponse:
     return IncidentSummaryResponse(
         summary=incident_summary(

@@ -286,9 +286,7 @@ class Tenant(Base):
     incident_action_queue_items: Mapped[list["IncidentActionQueue"]] = relationship(
         back_populates="tenant"
     )
-    remediation_bindings: Mapped[list["RemediationBinding"]] = relationship(
-        back_populates="tenant"
-    )
+    remediation_bindings: Mapped[list["RemediationBinding"]] = relationship(back_populates="tenant")
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -1895,8 +1893,12 @@ class IncidentAction(Base):
     incident: Mapped["IncidentRecord"] = relationship(back_populates="actions")
 
     __table_args__ = (
-        Index("ix_incident_actions_tenant_incident_created", "tenant_id", "incident_id", "created_at"),
-        Index("ix_incident_actions_tenant_action_created", "tenant_id", "action_type", "created_at"),
+        Index(
+            "ix_incident_actions_tenant_incident_created", "tenant_id", "incident_id", "created_at"
+        ),
+        Index(
+            "ix_incident_actions_tenant_action_created", "tenant_id", "action_type", "created_at"
+        ),
     )
 
 
