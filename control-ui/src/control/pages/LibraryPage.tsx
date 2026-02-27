@@ -7,6 +7,7 @@ import {
   Grid,
   Group,
   Modal,
+  Tabs,
   ScrollArea,
   SegmentedControl,
   Select,
@@ -40,6 +41,13 @@ import { useRevisionDraft } from '../lib/draft'
 
 type LibraryTab = 'software' | 'scripts'
 type WorkspaceTab = 'catalog' | 'validation' | 'release'
+type EvidenceInspectEntry = {
+  signalKey: string
+  signalLevel: 'info' | 'warn' | 'fail'
+  source: 'manual' | 'agent' | 'ci'
+  collectedAt: string
+  signalValue: Record<string, unknown> | string | number | boolean | null
+}
 
 function normalizeTab(raw: string | null): LibraryTab {
   return raw === 'scripts' ? 'scripts' : 'software'
@@ -177,9 +185,42 @@ export default function LibraryPage() {
   const [evidenceLevel, setEvidenceLevel] = useState<'info' | 'warn' | 'fail'>('info')
   const [evidenceSource, setEvidenceSource] = useState<'manual' | 'agent' | 'ci'>('manual')
   const [evidenceValue, setEvidenceValue] = useState('{"exit_code":0,"duration_ms":0}')
-  const [evidenceInspectValue, setEvidenceInspectValue] = useState<string | null>(null)
+  const [evidenceInspectValue, setEvidenceInspectValue] = useState<EvidenceInspectEntry | null>(null)
 
   const [releaseRevision, setReleaseRevision] = useState<string | null>(null)
+
+  const evidenceInspectParsed = useMemo(() => {
+    if (!evidenceInspectValue) return []
+    const value = evidenceInspectValue.signalValue
+    if (value == null) return []
+    if (typeof value !== 'object') {
+      return [{ key: 'value', value: String(value) }]
+    }
+    const objectValue = value as Record<string, unknown>
+    const preferredOrder = [
+      'reason',
+      'error',
+      'message',
+      'exit_code',
+      'duration_ms',
+      'package_id',
+      'version',
+      'stdout_tail',
+      'stderr_tail',
+    ]
+    const allKeys = Array.from(new Set([...preferredOrder.filter((key) => key in objectValue), ...Object.keys(objectValue)]))
+    return allKeys.map((key) => {
+      const raw = objectValue[key]
+      if (raw == null) return { key, value: 'null' }
+      if (typeof raw === 'object') return { key, value: JSON.stringify(raw) }
+      return { key, value: String(raw) }
+    })
+  }, [evidenceInspectValue])
+
+  const evidenceInspectRawJson = useMemo(() => {
+    if (!evidenceInspectValue) return ''
+    return JSON.stringify(evidenceInspectValue.signalValue ?? null, null, 2)
+  }, [evidenceInspectValue])
 
   const listQuery = useQuery({
     queryKey: ['control', 'library', itemType],
@@ -229,6 +270,9 @@ export default function LibraryPage() {
 
   const items = Array.isArray(listQuery.data) ? listQuery.data : []
   const releaseRevisions = Array.isArray(revisionsQuery.data) ? revisionsQuery.data : []
+  const preflightIssues = Array.isArray(preflightQuery.data?.issues)
+    ? preflightQuery.data.issues
+    : []
   const filteredItems = useMemo(() => {
     return items
       .filter((item) => item.type === itemType)
@@ -243,6 +287,12 @@ export default function LibraryPage() {
         )
       })
   }, [items, itemType, showDeprecated, search])
+  const validationEvidence = Array.isArray(validationQuery.data?.evidence)
+    ? validationQuery.data.evidence
+    : []
+  const validationHistory = Array.isArray(validationQuery.data?.history)
+    ? validationQuery.data.history
+    : []
 
   useEffect(() => {
     if (!filteredItems.length) {
@@ -1144,10 +1194,10 @@ export default function LibraryPage() {
                     <Text fw={700} mt="sm">Evidence timeline</Text>
                     <ScrollArea h={130}>
                       <Stack gap={6}>
-                        {validationQuery.data.evidence.length === 0 ? (
+                        {validationEvidence.length === 0 ? (
                           <Text size="sm" c="dimmed">No evidence signals captured yet.</Text>
                         ) : (
-                          validationQuery.data.evidence.map((entry) => (
+                          validationEvidence.map((entry) => (
                             <Card key={entry.id} withBorder padding="xs">
                               <Group justify="space-between">
                                 <Text fw={600} size="sm">{entry.signalKey}</Text>
@@ -1164,9 +1214,13 @@ export default function LibraryPage() {
                                   size="compact-xs"
                                   variant="subtle"
                                   onClick={() =>
-                                    setEvidenceInspectValue(
-                                      JSON.stringify(entry.signalValue ?? null, null, 2)
-                                    )
+                                    setEvidenceInspectValue({
+                                      signalKey: entry.signalKey,
+                                      signalLevel: entry.signalLevel,
+                                      source: entry.source,
+                                      collectedAt: entry.collectedAt,
+                                      signalValue: entry.signalValue ?? null,
+                                    })
                                   }
                                 >
                                   Inspect
@@ -1181,10 +1235,10 @@ export default function LibraryPage() {
                     <Text fw={700} mt="sm">Decision history</Text>
                     <ScrollArea h={130}>
                       <Stack gap={6}>
-                        {validationQuery.data.history.length === 0 ? (
+                        {validationHistory.length === 0 ? (
                           <Text size="sm" c="dimmed">No validation decisions recorded yet.</Text>
                         ) : (
-                          validationQuery.data.history.map((entry) => (
+                          validationHistory.map((entry) => (
                             <Card key={entry.id} withBorder padding="xs">
                               <Group justify="space-between">
                                 <Text size="sm" fw={600}>{entry.fromStatus ?? 'none'} → {entry.toStatus}</Text>
@@ -1211,7 +1265,7 @@ export default function LibraryPage() {
             items={[
               { label: 'Draft revisions', value: (revisionsQuery.data ?? []).filter((entry) => entry.status === 'draft').length },
               { label: 'Published revisions', value: (revisionsQuery.data ?? []).filter((entry) => entry.status === 'published').length },
-              { label: 'Blocked issues', value: preflightQuery.data?.issues.length ?? 0 },
+              { label: 'Blocked issues', value: preflightIssues.length },
               { label: 'Unvalidated blockers', value: preflightQuery.data?.blockedUnvalidatedCount ?? 0 },
             ]}
           />
@@ -1261,14 +1315,14 @@ export default function LibraryPage() {
                       </Table.Tr>
                     </Table.Thead>
                     <Table.Tbody>
-                      {preflightQuery.data.issues.length === 0 ? (
+                      {preflightIssues.length === 0 ? (
                         <Table.Tr>
                           <Table.Td colSpan={4}>
                             <Text size="sm" c="dimmed">No guardrail issues.</Text>
                           </Table.Td>
                         </Table.Tr>
                       ) : (
-                        preflightQuery.data.issues.map((issue) => (
+                        preflightIssues.map((issue) => (
                           <Table.Tr key={`${issue.itemType}:${issue.itemId}:${issue.reason}`}>
                             <Table.Td>{issue.itemType}</Table.Td>
                             <Table.Td>{issue.name}</Table.Td>
@@ -1703,7 +1757,67 @@ export default function LibraryPage() {
         title="Validation evidence payload"
         size="xl"
       >
-        <Textarea value={evidenceInspectValue ?? ''} minRows={18} readOnly autosize={false} />
+        {!evidenceInspectValue ? null : (
+          <Stack gap="sm">
+            <Group justify="space-between" wrap="wrap">
+              <Text fw={700}>{evidenceInspectValue.signalKey}</Text>
+              <Badge
+                size="sm"
+                color={
+                  evidenceInspectValue.signalLevel === 'fail'
+                    ? 'red'
+                    : evidenceInspectValue.signalLevel === 'warn'
+                      ? 'orange'
+                      : 'gray'
+                }
+              >
+                {evidenceInspectValue.signalLevel}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed">
+              {new Date(evidenceInspectValue.collectedAt).toLocaleString()} · {evidenceInspectValue.source}
+            </Text>
+            <Tabs defaultValue="parsed">
+              <Tabs.List>
+                <Tabs.Tab value="parsed">Parsed evidence</Tabs.Tab>
+                <Tabs.Tab value="raw">Raw JSON</Tabs.Tab>
+              </Tabs.List>
+              <Tabs.Panel value="parsed" pt="sm">
+                {evidenceInspectParsed.length === 0 ? (
+                  <Alert variant="light" color="gray">No structured fields found in this evidence payload.</Alert>
+                ) : (
+                  <Card withBorder padding="xs">
+                    <CompactTable>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th style={{ width: '30%' }}>Field</Table.Th>
+                          <Table.Th>Value</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {evidenceInspectParsed.map((entry) => (
+                          <Table.Tr key={entry.key}>
+                            <Table.Td>
+                              <Text fw={600} size="sm">{entry.key}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text size="sm" style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+                                {entry.value}
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </CompactTable>
+                  </Card>
+                )}
+              </Tabs.Panel>
+              <Tabs.Panel value="raw" pt="sm">
+                <Textarea value={evidenceInspectRawJson} minRows={16} readOnly autosize={false} />
+              </Tabs.Panel>
+            </Tabs>
+          </Stack>
+        )}
       </Modal>
     </Stack>
   )
