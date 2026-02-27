@@ -278,6 +278,9 @@ class Tenant(Base):
         back_populates="tenant"
     )
     onboarding_plans: Mapped[list["OnboardingPlan"]] = relationship(back_populates="tenant")
+    dashboard_triage_states: Mapped[list["DashboardTriageState"]] = relationship(
+        back_populates="tenant"
+    )
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -1746,6 +1749,46 @@ class OnboardingPlan(Base):
     __table_args__ = (
         UniqueConstraint("tenant_id", "name", name="uq_onboarding_plans_tenant_name"),
         Index("ix_onboarding_plans_tenant_created", "tenant_id", "created_at"),
+    )
+
+
+class DashboardTriageState(Base):
+    __tablename__ = "dashboard_triage_state"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    incident_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    incident_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    assignee: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    snoozed_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    priority_override: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    last_action_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_action_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="dashboard_triage_states")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "incident_key",
+            name="uq_dashboard_triage_state_tenant_incident",
+        ),
+        Index("ix_dashboard_triage_state_tenant_status", "tenant_id", "status"),
+        Index("ix_dashboard_triage_state_tenant_assignee", "tenant_id", "assignee"),
     )
 
 

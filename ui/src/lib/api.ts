@@ -41,6 +41,79 @@ export type RunsListParams = {
   end_ts?: string
 }
 
+export type DashboardWindow = '24h' | '7d'
+
+export type DashboardTriageStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved' | 'all'
+
+export type DashboardTriageSeverity = 'critical' | 'warning' | 'info' | 'all'
+
+export type DashboardTriageIncident = {
+  incident_id: string
+  incident_key: string
+  incident_type: string
+  severity: 'Critical' | 'Warning' | 'Info'
+  title: string
+  detail: string
+  priority_score: number
+  entity: {
+    device_id?: string | null
+    run_id?: string | null
+    hostname?: string | null
+  }
+  evidence: {
+    event_ts?: string | null
+    failed_runs_24h?: number
+    stale_minutes?: number | null
+  }
+  workflow: {
+    status: DashboardTriageStatus
+    assignee?: string | null
+    snoozed_until?: string | null
+    note?: string | null
+    last_action_by?: string | null
+    last_action_at?: string | null
+  }
+}
+
+export type DashboardTriageListResponse = {
+  items: DashboardTriageIncident[]
+  total: number
+  limit: number
+  offset: number
+  summary: Record<string, number>
+}
+
+export type DashboardTriagePatchRequest = {
+  action: 'acknowledge' | 'snooze' | 'assign' | 'resolve' | 'reopen'
+  assignee?: string
+  snoozed_until?: string
+  note?: string
+}
+
+export type DashboardPulseBand = {
+  key: string
+  label: string
+  current: number
+  previous: number
+  delta: number
+  unit: string
+  route: string
+}
+
+export type DashboardPulsePoint = {
+  bucket: string
+  runs_total: number
+  runs_failed: number
+  devices_seen: number
+}
+
+export type DashboardPulseResponse = {
+  window: DashboardWindow
+  generated_at: string
+  bands: DashboardPulseBand[]
+  points: DashboardPulsePoint[]
+}
+
 export type RunItemDetail = {
   id: string
   ordinal: number
@@ -957,6 +1030,35 @@ export const api = {
     )
   },
   listRuns: (params: RunsListParams = {}) => listRunsWithFilters(params),
+  getDashboardTriage: (
+    params: {
+      window?: DashboardWindow
+      status?: DashboardTriageStatus
+      severity?: DashboardTriageSeverity
+      assignee?: string
+      limit?: number
+      offset?: number
+    } = {}
+  ) =>
+    apiFetch<DashboardTriageListResponse>(
+      `/api/v1/admin/dashboard/triage${buildQueryString({
+        window: params.window,
+        status: params.status,
+        severity: params.severity,
+        assignee: params.assignee,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  updateDashboardTriageIncident: (incidentId: string, payload: DashboardTriagePatchRequest) =>
+    apiFetch<DashboardTriageIncident>(`/api/v1/admin/dashboard/triage/${encodeURIComponent(incidentId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getDashboardPulse: (params: { window?: DashboardWindow } = {}) =>
+    apiFetch<DashboardPulseResponse>(
+      `/api/v1/admin/dashboard/pulse${buildQueryString({ window: params.window })}`
+    ),
   getRunDetail: (runId: string) => getRunDetail(runId),
   searchAdmin: (q: string) =>
     apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),

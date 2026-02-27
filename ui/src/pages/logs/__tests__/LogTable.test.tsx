@@ -33,7 +33,7 @@ describe('LogTable', () => {
     expect(dialog).toBeInTheDocument()
     expect(within(dialog).getByText(sampleLog.message)).toBeInTheDocument()
 
-    await userEvent.click(screen.getByLabelText('View run'))
+    await userEvent.click(screen.getByLabelText('Open related'))
     expect(onViewRun).toHaveBeenCalledWith(sampleLog.run_id)
   })
 })
