@@ -8,6 +8,7 @@ import PolicyDetailPage from './pages/PolicyDetailPage'
 import DashboardPage from './pages/DashboardPage'
 import RunsPage from './pages/RunsPage'
 import ReportsPage from './pages/ReportsPage'
+import IncidentsPage from './pages/IncidentsPage'
 import SettingsPage from './pages/SettingsPage'
 import Shell from './layout/Shell'
 import LibraryCenterPage from './pages/LibraryCenterPage'
@@ -52,6 +53,7 @@ export default function App() {
         <Route path="software-library" element={<Navigate to="/library?tab=software" replace />} />
         <Route path="script-library" element={<Navigate to="/library?tab=scripts" replace />} />
         <Route path="reports" element={<ReportsPage />} />
+        <Route path="incidents" element={<IncidentsPage />} />
         <Route path="logs" element={<LogsPage />} />
         <Route path="compliance" element={<CompliancePage />} />
         <Route path="settings" element={<SettingsPage />} />

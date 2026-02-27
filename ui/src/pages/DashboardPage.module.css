@@ -97,7 +97,7 @@
 
 .cockpitStreamCard:hover {
     border-color: var(--mantine-color-olive-4) !important;
-    transform: translateY(-1px);
+    box-shadow: 0 2px 8px rgba(116, 129, 92, 0.16);
 }
 
 .cockpitStreamCardActive {
@@ -165,6 +165,7 @@
 :global([data-mantine-color-scheme='dark']) .cockpitStreamCardActive {
     border-color: rgba(45, 212, 191, 0.5) !important;
     background: rgba(6, 64, 78, 0.48) !important;
+    box-shadow: 0 2px 8px rgba(45, 212, 191, 0.18);
 }
 
 :global([data-mantine-color-scheme='dark']) .cockpitFooter {

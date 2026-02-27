@@ -90,6 +90,57 @@ export type DashboardTriagePatchRequest = {
   note?: string
 }
 
+export type IncidentWorkflowStatus = 'open' | 'acknowledged' | 'silenced' | 'resolved' | 'all'
+
+export type IncidentSeverity = 'critical' | 'warning' | 'info' | 'all'
+
+export type IncidentItem = {
+  incident_id: string
+  incident_key: string
+  incident_type: string
+  severity: 'Critical' | 'Warning' | 'Info'
+  title: string
+  detail: string
+  priority_score: number
+  entity: {
+    device_id?: string | null
+    run_id?: string | null
+    hostname?: string | null
+  }
+  evidence: {
+    event_ts?: string | null
+    failed_runs_24h?: number
+    stale_minutes?: number | null
+  }
+  workflow: {
+    status: Exclude<IncidentWorkflowStatus, 'all'>
+    assignee?: string | null
+    silenced_until?: string | null
+    note?: string | null
+    last_action_by?: string | null
+    last_action_at?: string | null
+  }
+}
+
+export type IncidentListResponse = {
+  items: IncidentItem[]
+  total: number
+  limit: number
+  offset: number
+  summary: Record<string, number>
+}
+
+export type IncidentSummaryResponse = {
+  summary: Record<string, number>
+}
+
+export type IncidentPatchRequest = {
+  action: 'acknowledge' | 'silence' | 'assign' | 'resolve' | 'reopen' | 'unsilence'
+  assignee?: string
+  silenced_until?: string
+  note?: string
+}
+
 export type DashboardPulseBand = {
   key: string
   label: string
@@ -1058,6 +1109,66 @@ export const api = {
   getDashboardPulse: (params: { window?: DashboardWindow } = {}) =>
     apiFetch<DashboardPulseResponse>(
       `/api/v1/admin/dashboard/pulse${buildQueryString({ window: params.window })}`
+    ),
+  listIncidents: (
+    params: {
+      window?: DashboardWindow
+      status?: IncidentWorkflowStatus
+      severity?: IncidentSeverity
+      assignee?: string
+      silenced?: 'all' | 'yes' | 'no'
+      search?: string
+      sort?: 'priority_desc' | 'priority_asc' | 'event_desc' | 'event_asc'
+      limit?: number
+      offset?: number
+    } = {}
+  ) =>
+    apiFetch<IncidentListResponse>(
+      `/api/v1/admin/incidents${buildQueryString({
+        window: params.window,
+        status: params.status,
+        severity: params.severity,
+        assignee: params.assignee,
+        silenced: params.silenced,
+        search: params.search,
+        sort: params.sort,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getIncidentSummary: (
+    params: {
+      window?: DashboardWindow
+      status?: IncidentWorkflowStatus
+      severity?: IncidentSeverity
+      assignee?: string
+      silenced?: 'all' | 'yes' | 'no'
+      search?: string
+      sort?: 'priority_desc' | 'priority_asc' | 'event_desc' | 'event_asc'
+    } = {}
+  ) =>
+    apiFetch<IncidentSummaryResponse>(
+      `/api/v1/admin/incidents/summary${buildQueryString({
+        window: params.window,
+        status: params.status,
+        severity: params.severity,
+        assignee: params.assignee,
+        silenced: params.silenced,
+        search: params.search,
+        sort: params.sort,
+      })}`
+    ),
+  getIncident: (incidentId: string, params: { window?: DashboardWindow } = {}) =>
+    apiFetch<IncidentItem>(
+      `/api/v1/admin/incidents/${encodeURIComponent(incidentId)}${buildQueryString({ window: params.window })}`
+    ),
+  updateIncident: (incidentId: string, payload: IncidentPatchRequest, params: { window?: DashboardWindow } = {}) =>
+    apiFetch<IncidentItem>(
+      `/api/v1/admin/incidents/${encodeURIComponent(incidentId)}${buildQueryString({ window: params.window })}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
     ),
   getRunDetail: (runId: string) => getRunDetail(runId),
   searchAdmin: (q: string) =>
