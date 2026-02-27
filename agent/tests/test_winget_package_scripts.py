@@ -354,3 +354,66 @@ def test_detects_stale_registration_as_not_installed(monkeypatch):
     assert validate["installed"] is False
     assert validate["stale_registration_detected"] is True
     assert result.item["error"]["type"] == "stale_registration_detected_after"
+
+
+def test_orphaned_is_suppressed_when_install_location_exists(monkeypatch):
+    def fake_list(package_id, source=None, timeout_s=None):
+        return WingetResult(
+            exit_code=0,
+            stdout=f"Adobe Acrobat Reader (64-bit) {package_id} 25.001.20982 winget",
+            stderr="",
+        )
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+
+    def fake_run_ps(script, timeout_s):
+        if "BASELINER_FOOTPRINT_DISPLAY_NAME" in script:
+            payload = {
+                "status": "ok",
+                "display_name": "Adobe Acrobat Reader (64-bit)",
+                "matched_count": 1,
+                "orphaned": True,
+                "matches": [
+                    {
+                        "display_name": "Adobe Acrobat Reader (64-bit)",
+                        "install_location": "C:\\Program Files\\Adobe\\Acrobat DC",
+                        "install_location_exists": True,
+                        "install_location_has_exe": False,
+                        "has_probe": True,
+                        "all_probe_paths_missing": True,
+                        "probes": [],
+                    }
+                ],
+            }
+            return PowerShellResult(
+                exit_code=0,
+                stdout=json.dumps(payload),
+                stderr="",
+                engine="pwsh",
+            )
+        return PowerShellResult(exit_code=0, stdout="", stderr="", engine="pwsh")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.run_ps", fake_run_ps)
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {
+            "id": "adobe.acrobat.reader.64-bit",
+            "package_id": "Adobe.Acrobat.Reader.64-bit",
+            "ensure": "present",
+        },
+        ordinal=1,
+        mode="audit",
+    )
+
+    assert result.success is True
+    detect = result.item["evidence"]["detect"]
+    validate = result.item["evidence"]["validate"]
+    assert detect["installed"] is True
+    assert detect["stale_registration_detected"] is False
+    assert validate["installed"] is True
+    assert validate["stale_registration_detected"] is False

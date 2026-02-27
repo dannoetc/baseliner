@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260227-003
 
-- Status: `in_progress`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-02-27 16:53 UTC`
-- Last updated: `2026-02-27 17:05 UTC`
+- Last updated: `2026-02-27 17:58 UTC`
 - Reported by: `operator + agent-driven validator run`
 - Owner: `codex`
 - Area: `agent winget.package drift/compliance detection`
@@ -95,17 +95,25 @@ Purpose:
 - Repeated failed applies can contaminate subsequent validation runs when assignments accumulate.
 
 #### Root Cause
-- Under investigation.
-- Current hypothesis: `winget.package` installed/compliance logic for `Adobe.Acrobat.Reader.64-bit` does not correctly reconcile Acrobat installation footprint/registration and treats it as non-compliant despite local install state.
+- `winget.package` stale-registration guard relied on footprint probe `orphaned=true` as an absolute signal.
+- For Acrobat-like installs, probe rows can report:
+  - `install_location_exists=true`
+  - `install_location_has_exe=false` (exe may live in nested child path)
+  - sparse/missing direct `DisplayIcon`/`UninstallString` executable probes
+- This produced false-positive `stale_registration_detected=true`, forcing `installed=false` in detect/validate and driving non-compliant outcomes despite local install presence.
 
 #### Resolution
-- In progress.
-- Immediate mitigation in validator workflow: run with `--clear-assignments` per package to isolate validations while root fix is developed.
+- Added defensive suppression in agent footprint parsing:
+  - when probe payload says `orphaned=true` but any match has `install_location_exists=true`, mark orphaned false and attach `orphaned_suppressed_reason=install_location_exists`.
+- Added regression test:
+  - `agent/tests/test_winget_package_scripts.py::test_orphaned_is_suppressed_when_install_location_exists`
+- Immediate mitigation in validator workflow (`--clear-assignments`) remains valid for isolation, but not required for this specific false-positive path after agent update.
 
 #### Verification
-- Automated: `python -m ruff check tools/software-validator/src` and `python -m pytest -q tools/software-validator/src/baseliner_software_validator/tests` pass for validator tooling changes.
-- Manual: run and API evidence confirm mismatch persists for Acrobat package id.
-- Result: `fail` (bug reproducible).
+- Automated:
+  - `pytest -q agent/tests/test_winget_package_scripts.py` -> pass (`8 passed`)
+  - `pytest -q agent/tests/test_winget_resolution_wrapper.py` -> pass (`13 passed`)
+- Runtime verify on `dbcheck1771548489` pending after agent rollout.
 
 ### BUG-20260227-002
 

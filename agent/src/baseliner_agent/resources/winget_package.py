@@ -279,6 +279,17 @@ def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] |
             "display_name": display_name,
             "error": "invalid_payload_type",
         }
+    # Guard against false positives where registry probe reports orphaned while
+    # install location still exists (for example product executable in subfolders).
+    if payload.get("status") == "ok" and payload.get("orphaned") is True:
+        matches = payload.get("matches")
+        if isinstance(matches, list):
+            if any(
+                isinstance(entry, dict) and entry.get("install_location_exists") is True
+                for entry in matches
+            ):
+                payload["orphaned"] = False
+                payload["orphaned_suppressed_reason"] = "install_location_exists"
     return payload
 
 
