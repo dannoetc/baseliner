@@ -78,28 +78,12 @@ export default function RunDetailDrawer({ opened, onClose, runId, deviceId, onRe
         queryKey: ['runDetail', runId],
         enabled: !!runId && opened,
         queryFn: () => apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`),
-    })
-
-    // IMPORTANT: this endpoint might return either:
-    //   - { items: [...] }
-    //   - [...]
-    // so we fetch as `any` and normalize with asArray()
-    const itemQuery = useQuery({
-        queryKey: ['runItems', runId],
-        enabled: !!runId && opened,
-        queryFn: () => apiFetch<any>(`/api/v1/admin/runs/${runId}/items`),
-    })
-
-    // Same idea: could be { logs: [...] } or [...]
-    const logsQuery = useQuery({
-        queryKey: ['runLogs', runId],
-        enabled: !!runId && opened,
-        queryFn: () => apiFetch<any>(`/api/v1/admin/runs/${runId}/logs`),
+        retry: false,
     })
 
     const run = runQuery.data
-    const items = asArray<RunItemDetail>(itemQuery.data, 'items')
-    const logs = asArray<any>(logsQuery.data, 'logs')
+    const items = asArray<RunItemDetail>(run?.items, 'items')
+    const logs = asArray<any>(run?.logs, 'logs')
 
     const started = run?.started_at ? new Date(run.started_at).toLocaleString() : '-'
     const ended = run?.ended_at ? new Date(run.ended_at).toLocaleString() : '-'
@@ -111,7 +95,7 @@ export default function RunDetailDrawer({ opened, onClose, runId, deviceId, onRe
         return `${(ms / 1000).toFixed(2)} s`
     }, [run?.duration_ms])
 
-    const loading = runQuery.isLoading || itemQuery.isLoading || logsQuery.isLoading
+    const loading = runQuery.isLoading
 
     return (
         <Drawer

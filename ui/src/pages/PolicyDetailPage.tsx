@@ -328,7 +328,8 @@ export default function PolicyDetailPage() {
   const q = useQuery({
     queryKey: ['policy', policyId],
     enabled: !!policyId && !isNew,
-    queryFn: () => api.getPolicy(policyId!)
+    queryFn: () => api.getPolicy(policyId!),
+    retry: false,
   })
 
   const tenantLibrary = useQuery({
@@ -350,8 +351,9 @@ export default function PolicyDetailPage() {
 
   const policyOperationsQuery = useQuery({
     queryKey: ['policy-operations', policyId],
-    enabled: !!policyId && !isNew,
+    enabled: !!policyId && !isNew && !!q.data,
     queryFn: () => api.getPolicyOperations(policyId!),
+    retry: false,
   })
 
 
