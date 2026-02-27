@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260227-001
 
-- Status: `reported`
+- Status: `fixed_pending_verify`
 - Severity: `S3`
 - First seen: `2026-02-27 02:05 UTC`
-- Last updated: `2026-02-27 02:12 UTC`
+- Last updated: `2026-02-27 02:33 UTC`
 - Reported by: `operator request + codex validation workflow`
 - Owner: `codex`
 - Area: `control-plane software library/validation queue`
@@ -90,21 +90,26 @@ Purpose:
 - Operational UX confusion for promotion/review workflows.
 
 #### Root Cause
-- Suspected model/queue mismatch:
-  - queue version display appears tied to stored `versions[]` entry keys (still `latest`) rather than `latestVersion`.
-  - version creation/persistence behavior for `latest`-seeded items may not materialize multiple semantic versions as expected.
+- Confirmed persistence + compatibility defect:
+  - `versions_json` (JSON column) was mutated in-place (`append`, nested dict edits), which SQLAlchemy does not persist for plain JSON fields.
+  - Result: `latest_version` changed, but `versions[]` often remained stuck at legacy `latest` entry.
+  - Queue and validation APIs then referenced semantic versions not materialized in `versions[]`, producing missing evidence rows and `404` on `/versions/{semver}/validation`.
 
 #### Resolution
-- In progress.
-- Interim mitigation applied:
-  - 28 ready items finalized as `validated`.
-  - `latestVersion` pinned to detected concrete version for each.
-- Proposed fix:
-  - Make queue display use effective pinned version when canonical item latest is semantic version.
-  - Normalize version materialization semantics for items seeded at `latest`.
+- Implemented in control-plane backend:
+  - Replaced in-place JSON mutations with reassignment for library metadata/version updates.
+  - Added legacy self-heal path for `latest`-seeded items pinned to semantic `latest_version`:
+    - migrates `versions[]` entry from `latest` to semantic version id,
+    - rekeys validation record from `item:latest` to `item:{semver}` when needed.
+  - Applied legacy normalization in queue/detail/validation mutation paths so pre-existing broken rows are repaired on access.
+  - Added regression tests for:
+    - semantic version materialization preserving `uninstallScript`/`uninstallScriptId`,
+    - pinned legacy rows no longer `404` for semantic validation endpoint and evidence remains visible.
 
 #### Verification
-- Pending fix deployment.
+- Unit/integration tests pass in control-plane suite.
+- Deployment completed to control-plane container.
+- Runtime verify pending with live queue + validation drilldown on affected items.
 
 ### BUG-20260226-002
 

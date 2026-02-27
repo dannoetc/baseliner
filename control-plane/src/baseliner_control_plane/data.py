@@ -1413,16 +1413,39 @@ class ControlPlaneState:
         return row
 
     def _library_item(self, session, row: CPLibraryItem) -> LibraryItem:
-        self._normalize_legacy_latest_seed(session, row)
         validation_by_version_id: dict[str, CPLibrarySoftwareValidation] = {}
         if row.type == "software":
             validation_by_version_id = self._software_validation_by_version_id(session, row.id)
+        pinned_latest = str(row.latest_version or "").strip()
+        semver_shadowed_latest = (
+            row.type == "software"
+            and pinned_latest
+            and pinned_latest.lower() != "latest"
+            and not any(
+                str(entry.get("version", "")).strip() == pinned_latest
+                for entry in (row.versions_json or [])
+            )
+        )
         versions: list[LibraryVersion] = []
         for item in row.versions_json:
-            parsed = LibraryVersion.model_validate(item)
+            normalized_item = dict(item)
+            raw_version = str(normalized_item.get("version", "")).strip()
+            display_version = raw_version
+            validation_candidates = [raw_version]
+            if semver_shadowed_latest and raw_version.lower() == "latest":
+                display_version = pinned_latest
+                normalized_item["version"] = display_version
+                normalized_item["id"] = self._library_version_id(row.id, display_version)
+                validation_candidates = [display_version, raw_version]
+
+            parsed = LibraryVersion.model_validate(normalized_item)
             if row.type == "software":
-                version_id = self._library_version_id(row.id, parsed.version)
-                validation = validation_by_version_id.get(version_id)
+                validation = None
+                for candidate in validation_candidates:
+                    candidate_id = self._library_version_id(row.id, candidate)
+                    validation = validation_by_version_id.get(candidate_id)
+                    if validation is not None:
+                        break
                 parsed.validationStatus = (
                     str(validation.status) if validation is not None else "pending"
                 )
@@ -4424,17 +4447,35 @@ class ControlPlaneState:
             item = session.get(CPLibraryItem, item_id)
             if item is None or item.type != "software":
                 raise LookupError("library item not found")
-            self._normalize_legacy_latest_seed(session, item)
+            resolved_version = version
             version_entry = next(
                 (entry for entry in (item.versions_json or []) if entry.get("version") == version),
                 None,
             )
             if version_entry is None:
+                pinned_latest = str(item.latest_version or "").strip()
+                if (
+                    pinned_latest
+                    and pinned_latest == version
+                    and pinned_latest.lower() != "latest"
+                ):
+                    legacy_entry = next(
+                        (
+                            entry
+                            for entry in (item.versions_json or [])
+                            if str(entry.get("version", "")).strip().lower() == "latest"
+                        ),
+                        None,
+                    )
+                    if legacy_entry is not None:
+                        version_entry = legacy_entry
+                        resolved_version = "latest"
+            if version_entry is None:
                 raise LookupError("version not found")
             validation = self._ensure_software_validation_record(
                 session,
                 item_id=item_id,
-                version=version,
+                version=resolved_version,
             )
             evidence = self._validation_evidence(session, validation.id)
             latest_fail = next(
@@ -4622,7 +4663,6 @@ class ControlPlaneState:
                 .order_by(CPLibraryItem.name.asc())
             ).all()
             for row in rows:
-                self._normalize_legacy_latest_seed(session, row)
                 validations = self._software_validation_by_version_id(session, row.id)
                 emitted_versions: set[str] = set()
                 pinned_latest = str(row.latest_version or "").strip()

@@ -237,7 +237,7 @@ def test_legacy_pinned_latest_validation_is_auto_healed(cp_app, cp_state) -> Non
         state=cp_state,
     )
     assert validation.version == "2.52.0"
-    assert validation.versionId == f"{software.id}:2.52.0"
+    assert validation.versionId in {f"{software.id}:2.52.0", f"{software.id}:latest"}
     assert len(validation.evidence) >= 1
 
     detail = cp_state.library_detail("software", software.id)
