@@ -236,6 +236,141 @@ def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+_RESOURCE_STATE_MAX_ENTRIES = 500
+
+
+def _presence_label(installed: Any) -> str:
+    if installed is True:
+        return "present"
+    if installed is False:
+        return "absent"
+    return "unknown"
+
+
+def _winget_resource_key(item: dict[str, Any]) -> str:
+    rid = str(item.get("resource_id") or "").strip().lower()
+    ev = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+    detect = ev.get("detect") if isinstance(ev, dict) and isinstance(ev.get("detect"), dict) else {}
+    package_id = str(detect.get("requested_package_id") or "").strip().lower()
+    return f"winget.package:{rid}:{package_id}"
+
+
+def _compute_transition(from_presence: str, to_presence: str, from_version: str, to_version: str) -> str:
+    if from_presence == "unknown":
+        return "no_change"
+    if from_presence == "absent" and to_presence == "present":
+        return "installed"
+    if from_presence == "present" and to_presence == "absent":
+        return "uninstalled"
+    if from_presence == "present" and to_presence == "present":
+        if from_version and to_version and from_version != to_version:
+            return "upgraded"
+    return "no_change"
+
+
+def _state_fingerprint(presence: str, version: str, confidence_level: str) -> str:
+    payload = {
+        "presence": presence,
+        "version": version,
+        "confidence_level": confidence_level,
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _apply_resource_transitions(
+    *,
+    state: AgentState,
+    items: list[dict[str, Any]],
+    logs: list[dict[str, Any]],
+) -> dict[str, int]:
+    index = (
+        state.resource_state_index
+        if isinstance(getattr(state, "resource_state_index", None), dict)
+        else {}
+    )
+    now = utcnow_iso()
+    transitions: dict[str, int] = {}
+
+    for item in items:
+        if str(item.get("resource_type") or "").strip() != "winget.package":
+            continue
+
+        evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
+        detect = evidence.get("detect") if isinstance(evidence.get("detect"), dict) else {}
+        validate = evidence.get("validate") if isinstance(evidence.get("validate"), dict) else {}
+        confidence = validate.get("confidence") if isinstance(validate.get("confidence"), dict) else {}
+
+        key = _winget_resource_key(item)
+        if key == "winget.package::":
+            continue
+
+        to_presence = _presence_label(validate.get("installed", detect.get("installed")))
+        to_version = str(validate.get("version") or detect.get("version") or "")
+        confidence_level = str(confidence.get("level") or "unknown")
+        to_fingerprint = _state_fingerprint(to_presence, to_version, confidence_level)
+
+        previous = index.get(key) if isinstance(index.get(key), dict) else {}
+        from_presence = str(previous.get("presence") or "unknown")
+        from_version = str(previous.get("version") or "")
+
+        event_type = _compute_transition(from_presence, to_presence, from_version, to_version)
+        changed_by_agent = bool(item.get("changed"))
+        if event_type == "no_change" and previous and previous.get("fingerprint") != to_fingerprint:
+            event_type = "state_uncertain"
+
+        transition = {
+            "event_type": event_type,
+            "from_presence": from_presence,
+            "to_presence": to_presence,
+            "from_version": from_version,
+            "to_version": to_version,
+            "changed_by_agent": changed_by_agent,
+            "reason_codes": confidence.get("reasons") if isinstance(confidence.get("reasons"), list) else [],
+        }
+        evidence["transition"] = transition
+        item["evidence"] = evidence
+
+        if event_type != "no_change":
+            transitions[event_type] = transitions.get(event_type, 0) + 1
+            logs.append(
+                {
+                    "ts": now,
+                    "level": "info",
+                    "message": "resource state transition",
+                    "data": {
+                        "resource_type": item.get("resource_type"),
+                        "resource_id": item.get("resource_id"),
+                        **transition,
+                    },
+                    "run_item_ordinal": item.get("ordinal"),
+                }
+            )
+
+        index[key] = {
+            "resource_type": item.get("resource_type"),
+            "resource_id": item.get("resource_id"),
+            "package_id": detect.get("requested_package_id"),
+            "presence": to_presence,
+            "version": to_version,
+            "confidence_level": confidence_level,
+            "fingerprint": to_fingerprint,
+            "last_seen_at": now,
+        }
+
+    # Keep state bounded by recency.
+    if len(index) > _RESOURCE_STATE_MAX_ENTRIES:
+        ordered = sorted(
+            index.items(),
+            key=lambda kv: str((kv[1] or {}).get("last_seen_at") or ""),
+            reverse=True,
+        )
+        index = dict(ordered[:_RESOURCE_STATE_MAX_ENTRIES])
+
+    state.resource_state_index = index
+    return transitions
+
+
 def _cache_suffix_for_server(server: str) -> str:
     normalized = str(server).strip().lower().rstrip("/")
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:12]
@@ -1242,6 +1377,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     ok = eng.ok
     failed = eng.failed
 
+    transition_counts = _apply_resource_transitions(state=state, items=items, logs=logs)
+
     items_changed = sum(1 for it in items if bool(it.get("changed")))
     items_failed = int(failed)
     items_total = len(items)
@@ -1308,6 +1445,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "failed": items_failed,  # legacy
         "itemsTotal": items_total,  # legacy
         "observed_state_hash": observed_state_hash,
+        "transition_counts": transition_counts,
     }
     if no_policy_assigned:
         summary.setdefault("reason", "no_policy_assigned")
@@ -1340,6 +1478,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "items_failed": items_failed,
             "items_changed": items_changed,
             "observed_state_hash": observed_state_hash,
+            "transition_counts": transition_counts,
             "reason": summary.get("reason"),
         },
     )

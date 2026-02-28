@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -273,6 +273,10 @@ class AgentState:
     # New code should prefer last_applied_policy_hash / last_reported_policy_hash.
     last_policy_hash: str | None = None
 
+    # Per-resource state snapshots used for transition signaling across runs.
+    # Keyed by canonical resource key (for example winget.package:<rid>:<package_id>).
+    resource_state_index: dict[str, dict[str, object]] = field(default_factory=dict)
+
     # State file health metadata (best-effort).
     state_file_status: str | None = None  # ok/missing/recovered/reset
     state_file_last_recovery_at: str | None = None
@@ -280,7 +284,7 @@ class AgentState:
     state_file_last_error: str | None = None
     state_file_last_corrupt_path: str | None = None
 
-    agent_version: str = "0.11.0"
+    agent_version: str = "0.12.0"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":
@@ -370,6 +374,8 @@ class AgentState:
 
         # Legacy field
         st.last_policy_hash = data.get("last_policy_hash")
+        idx = data.get("resource_state_index")
+        st.resource_state_index = idx if isinstance(idx, dict) else {}
 
         # Set current file health (do not discard historical fields)
         st.state_file_status = state_file_status

@@ -42,6 +42,7 @@ Environment variable overrides:
 - `BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH`
 - `BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE`
 - `BASELINER_UNINSTALL_HARDENING_ENABLED` (true/false; enables bounded uninstall retries)
+- `BASELINER_DETECT_STRICT_MODE` (`shadow` or `enforce`; default `shadow`)
 
 Tags can be supplied via `BASELINER_TAGS` using comma-separated values such as `role=workstation,team=it`.
 
@@ -108,6 +109,10 @@ If `state.json` is corrupted, the agent renames it to `state.json.bad-<timestamp
   `uninstall_retry_max_attempts`, `uninstall_retry_backoff_seconds`,
   `uninstall_retry_backoff_multiplier`, `uninstall_retry_jitter_seconds`,
   `uninstall_timeout_seconds`, and `uninstall_terminal_exit_codes`.
+- Detection strict mode defaults to `shadow`: the agent computes install-signal
+  confidence and transition evidence while preserving legacy compliance outcomes.
+  Set `BASELINER_DETECT_STRICT_MODE=enforce` to require corroborating install
+  signals for `winget.package` resources with `ensure=present`.
 
 **Windows Service**
 

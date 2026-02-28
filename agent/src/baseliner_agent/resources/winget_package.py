@@ -35,6 +35,9 @@ _DEFAULT_REMEDIATE_TIMEOUT_S = 900
 _DEFAULT_SCRIPT_TIMEOUT_S = 120
 _MIN_SCRIPT_TIMEOUT_S = 30
 _MAX_SCRIPT_TIMEOUT_S = 7200
+_DETECT_STRICT_MODE_ENV = "BASELINER_DETECT_STRICT_MODE"
+_DETECT_STRICT_MODE_SHADOW = "shadow"
+_DETECT_STRICT_MODE_ENFORCE = "enforce"
 
 _LOCAL_FOOTPRINT_PROBE_SCRIPT = r"""
 $ErrorActionPreference = 'Continue'
@@ -141,6 +144,57 @@ $orphaned = (@($rows | Where-Object { $_.has_probe -and $_.no_executable_signal 
     matched_count = @($rows).Count
     orphaned = $orphaned
     matches = @($rows)
+} | ConvertTo-Json -Depth 8 -Compress
+"""
+
+_APPX_PRESENCE_PROBE_SCRIPT = r"""
+$ErrorActionPreference = 'Continue'
+$packageId = $env:BASELINER_WINGET_PACKAGE_ID
+$displayName = $env:BASELINER_WINGET_DISPLAY_NAME
+
+if (-not $packageId) {
+    @{ status = 'skipped'; reason = 'missing_package_id' } | ConvertTo-Json -Depth 8 -Compress
+    return
+}
+
+$tokens = @($packageId -split '\.')
+$queries = @()
+if ($tokens.Count -gt 0) { $queries += $tokens[0] }
+if ($tokens.Count -gt 1) { $queries += $tokens[1] }
+if ($displayName) { $queries += $displayName }
+$queries += $packageId
+$queries = @($queries | Where-Object { $_ -and $_.Trim() } | Select-Object -Unique)
+
+$pkgs = @()
+foreach ($q in $queries) {
+    try { $pkgs += @(Get-AppxPackage -AllUsers *$q* -ErrorAction SilentlyContinue) } catch { }
+}
+$pkgs = @($pkgs | Group-Object PackageFullName | ForEach-Object { $_.Group[0] })
+
+$matches = @()
+foreach ($p in $pkgs) {
+    $name = [string]$p.Name
+    $full = [string]$p.PackageFullName
+    $location = [string]$p.InstallLocation
+    $locationExists = $false
+    if ($location) { $locationExists = Test-Path $location }
+    $matches += @{
+        name = $name
+        package_full_name = $full
+        version = [string]$p.Version
+        signature_kind = [string]$p.SignatureKind
+        install_location = $location
+        install_location_exists = $locationExists
+    }
+}
+
+@{
+    status = 'ok'
+    package_id = $packageId
+    display_name = $displayName
+    matched_count = @($matches).Count
+    installed = (@($matches).Count -gt 0)
+    matches = @($matches)
 } | ConvertTo-Json -Depth 8 -Compress
 """
 
@@ -292,6 +346,173 @@ def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] |
                 payload["orphaned"] = False
                 payload["orphaned_suppressed_reason"] = "install_location_exists"
     return payload
+
+
+def _detect_strict_mode() -> str:
+    raw = (os.environ.get(_DETECT_STRICT_MODE_ENV) or "").strip().lower()
+    if raw == _DETECT_STRICT_MODE_ENFORCE:
+        return _DETECT_STRICT_MODE_ENFORCE
+    return _DETECT_STRICT_MODE_SHADOW
+
+
+def _run_appx_probe(package_id: str, display_name: str | None) -> dict[str, Any] | None:
+    old_package_id = os.environ.get("BASELINER_WINGET_PACKAGE_ID")
+    old_display_name = os.environ.get("BASELINER_WINGET_DISPLAY_NAME")
+    os.environ["BASELINER_WINGET_PACKAGE_ID"] = package_id
+    if display_name and str(display_name).strip():
+        os.environ["BASELINER_WINGET_DISPLAY_NAME"] = str(display_name).strip()
+    else:
+        os.environ.pop("BASELINER_WINGET_DISPLAY_NAME", None)
+    try:
+        ps = run_ps(_APPX_PRESENCE_PROBE_SCRIPT, timeout_s=30)
+    finally:
+        if old_package_id is None:
+            os.environ.pop("BASELINER_WINGET_PACKAGE_ID", None)
+        else:
+            os.environ["BASELINER_WINGET_PACKAGE_ID"] = old_package_id
+        if old_display_name is None:
+            os.environ.pop("BASELINER_WINGET_DISPLAY_NAME", None)
+        else:
+            os.environ["BASELINER_WINGET_DISPLAY_NAME"] = old_display_name
+
+    if ps.exit_code != 0:
+        return {
+            "status": "error",
+            "package_id": package_id,
+            "display_name": display_name,
+            "error": f"powershell_exit_{ps.exit_code}",
+            "stderr": truncate(ps.stderr),
+        }
+    out = (ps.stdout or "").strip()
+    if not out:
+        return {
+            "status": "error",
+            "package_id": package_id,
+            "display_name": display_name,
+            "error": "no_output",
+        }
+    try:
+        payload = json.loads(out)
+    except Exception as e:
+        return {
+            "status": "error",
+            "package_id": package_id,
+            "display_name": display_name,
+            "error": f"json_parse_error: {e}",
+            "stdout": truncate(out),
+        }
+    if not isinstance(payload, dict):
+        return {
+            "status": "error",
+            "package_id": package_id,
+            "display_name": display_name,
+            "error": "invalid_payload_type",
+        }
+    return payload
+
+
+def _footprint_has_local_signal(footprint: dict[str, Any] | None) -> bool:
+    if not isinstance(footprint, dict):
+        return False
+    if footprint.get("status") != "ok":
+        return False
+    matches = footprint.get("matches")
+    if not isinstance(matches, list) or not matches:
+        return False
+    for entry in matches:
+        if not isinstance(entry, dict):
+            continue
+        if bool(entry.get("any_probe_exists")):
+            return True
+        if bool(entry.get("install_location_exists")):
+            return True
+    return False
+
+
+def _appx_has_local_signal(appx: dict[str, Any] | None) -> bool:
+    if not isinstance(appx, dict):
+        return False
+    if appx.get("status") != "ok":
+        return False
+    if not bool(appx.get("installed")):
+        return False
+    matches = appx.get("matches")
+    if not isinstance(matches, list) or not matches:
+        return False
+    return True
+
+
+def _build_presence_signals(
+    *,
+    winget_installed: bool,
+    winget_version: str | None,
+    display_name: str | None,
+    footprint: dict[str, Any] | None,
+    stale_registration_detected: bool,
+    appx: dict[str, Any] | None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    footprint_signal = _footprint_has_local_signal(footprint)
+    appx_signal = _appx_has_local_signal(appx)
+
+    corroborating_count = int(footprint_signal) + int(appx_signal)
+    has_two_signal = bool(winget_installed) and corroborating_count >= 1
+
+    reasons: list[str] = []
+    if winget_installed:
+        reasons.append("winget_reports_installed")
+    else:
+        reasons.append("winget_reports_not_installed")
+    if appx_signal:
+        reasons.append("appx_match_found")
+    if footprint_signal:
+        reasons.append("local_footprint_match_found")
+    if stale_registration_detected:
+        reasons.append("stale_registration_detected")
+    if winget_installed and corroborating_count == 0:
+        reasons.append("weak_install_signals")
+
+    score = 0
+    if winget_installed:
+        score += 60
+    if appx_signal:
+        score += 25
+    if footprint_signal:
+        score += 25
+    if stale_registration_detected:
+        score -= 40
+    if score < 0:
+        score = 0
+    if score > 100:
+        score = 100
+
+    if score >= 80:
+        level = "high"
+    elif score >= 50:
+        level = "medium"
+    else:
+        level = "low"
+
+    signals = {
+        "winget": {
+            "installed": bool(winget_installed),
+            "version": winget_version,
+            "display_name": display_name,
+        },
+        "appx": appx,
+        "registry_filesystem": {
+            "footprint": footprint,
+            "has_local_signal": footprint_signal,
+        },
+        "stale_registration_detected": bool(stale_registration_detected),
+        "corroborating_signal_count": corroborating_count,
+        "two_signal_satisfied": has_two_signal,
+    }
+    confidence = {
+        "score": score,
+        "level": level,
+        "reasons": reasons,
+    }
+    return signals, confidence
 
 
 def _version_eq(a: str | None, b: str | None) -> bool:
@@ -452,27 +673,40 @@ class WingetPackageHandler:
         detect_list_entry = parse_list_entry_output(detect.stdout, package_id) or {}
         detect_display_name = detect_list_entry.get("name")
         installed_ver = parse_version_from_list_output(detect.stdout, package_id)
-        installed = bool(installed_ver) and detect.exit_code == 0
+        winget_detect_installed = bool(installed_ver) and detect.exit_code == 0
         # NOTE: for some packages, list output may not include a version even when installed.
         # Fall back to a presence check by scanning tokens if parse returns None.
-        if not installed and detect.exit_code == 0:
+        if not winget_detect_installed and detect.exit_code == 0:
             pid = package_id.strip().lower()
-            installed = any(
+            winget_detect_installed = any(
                 pid == (tok.lower())
                 for ln in (detect.stdout or "").splitlines()
                 for tok in ln.split()
             )
 
         detect_footprint = (
-            _probe_local_install_footprint(detect_display_name) if installed else None
+            _probe_local_install_footprint(detect_display_name) if winget_detect_installed else None
         )
         detect_orphaned = bool(
             isinstance(detect_footprint, dict)
             and detect_footprint.get("status") == "ok"
             and detect_footprint.get("orphaned") is True
         )
+        detect_appx = (
+            _run_appx_probe(package_id, detect_display_name) if winget_detect_installed else None
+        )
+        installed = bool(winget_detect_installed)
         if detect_orphaned:
             installed = False
+
+        detect_signals, detect_confidence = _build_presence_signals(
+            winget_installed=winget_detect_installed,
+            winget_version=installed_ver,
+            display_name=detect_display_name,
+            footprint=detect_footprint,
+            stale_registration_detected=detect_orphaned,
+            appx=detect_appx,
+        )
 
         if ensure == "present":
             if pinned_version:
@@ -505,11 +739,15 @@ class WingetPackageHandler:
                 "allow_upgrade": allow_upgrade,
                 "uninstall_override": uninstall_override,
                 "timeout_seconds": detect_timeout_s,
+                "signals": detect_signals,
+                "confidence": detect_confidence,
             },
         }
         if detect_footprint is not None:
             evidence["detect"]["local_install_footprint"] = detect_footprint
             evidence["detect"]["stale_registration_detected"] = detect_orphaned
+        if detect_appx is not None:
+            evidence["detect"]["appx"] = detect_appx
 
         status_detect = "ok" if detect.exit_code == 0 else "fail"
         status_remediate = "skipped"
@@ -943,23 +1181,46 @@ class WingetPackageHandler:
         val_list_entry = parse_list_entry_output(val.stdout, package_id) or {}
         val_display_name = val_list_entry.get("name")
         ver_after = parse_version_from_list_output(val.stdout, package_id)
-        installed_after = bool(ver_after) and val.exit_code == 0
-        if not installed_after and val.exit_code == 0:
+        winget_validate_installed = bool(ver_after) and val.exit_code == 0
+        if not winget_validate_installed and val.exit_code == 0:
             pid = package_id.strip().lower()
-            installed_after = any(
+            winget_validate_installed = any(
                 pid == (tok.lower()) for ln in (val.stdout or "").splitlines() for tok in ln.split()
             )
 
         validate_footprint = (
-            _probe_local_install_footprint(val_display_name) if installed_after else None
+            _probe_local_install_footprint(val_display_name) if winget_validate_installed else None
         )
         validate_orphaned = bool(
             isinstance(validate_footprint, dict)
             and validate_footprint.get("status") == "ok"
             and validate_footprint.get("orphaned") is True
         )
+        validate_appx = (
+            _run_appx_probe(package_id, val_display_name) if winget_validate_installed else None
+        )
+        installed_after = bool(winget_validate_installed)
         if validate_orphaned:
             installed_after = False
+
+        validate_signals, validate_confidence = _build_presence_signals(
+            winget_installed=winget_validate_installed,
+            winget_version=ver_after,
+            display_name=val_display_name,
+            footprint=validate_footprint,
+            stale_registration_detected=validate_orphaned,
+            appx=validate_appx,
+        )
+        strict_mode = _detect_strict_mode()
+        strict_signal_failed = False
+        strict_signal_warning = False
+        if ensure == "present" and installed_after:
+            if not bool(validate_signals.get("two_signal_satisfied")):
+                if strict_mode == _DETECT_STRICT_MODE_ENFORCE:
+                    strict_signal_failed = True
+                    installed_after = False
+                else:
+                    strict_signal_warning = True
 
         if ensure == "present":
             if pinned_version:
@@ -985,16 +1246,30 @@ class WingetPackageHandler:
             "min_version": min_version,
             "allow_upgrade": allow_upgrade,
             "timeout_seconds": validate_timeout_s,
+            "signals": validate_signals,
+            "confidence": validate_confidence,
+            "strict_mode": strict_mode,
         }
         if validate_footprint is not None:
             evidence["validate"]["local_install_footprint"] = validate_footprint
             evidence["validate"]["stale_registration_detected"] = validate_orphaned
+        if validate_appx is not None:
+            evidence["validate"]["appx"] = validate_appx
+        if strict_signal_warning:
+            evidence["validate"]["signal_warning"] = "weak_install_signals_shadow_mode"
+        if strict_signal_failed:
+            evidence["validate"]["signal_error"] = "insufficient_install_signals_enforce_mode"
 
         # Final success gate
         if ensure == "present":
             if not installed_after:
                 success = False
-                if validate_orphaned:
+                if strict_signal_failed:
+                    error = error or {
+                        "type": "insufficient_install_signals_after",
+                        "message": "Package present per winget but corroborating local install signals are insufficient",
+                    }
+                elif validate_orphaned:
                     error = error or {
                         "type": "stale_registration_detected_after",
                         "message": "winget reports package installed but local install footprint is missing",
@@ -1063,9 +1338,29 @@ class WingetPackageHandler:
                     "allow_upgrade": allow_upgrade,
                     "stale_registration_detected_detect": detect_orphaned,
                     "stale_registration_detected_validate": validate_orphaned,
+                    "detect_confidence_level": detect_confidence.get("level"),
+                    "validate_confidence_level": validate_confidence.get("level"),
+                    "strict_mode": strict_mode,
+                    "strict_signal_warning": strict_signal_warning,
                 },
                 "run_item_ordinal": ordinal,
             }
         )
+
+        if strict_signal_warning:
+            log_entries.append(
+                {
+                    "ts": utcnow_iso(),
+                    "level": "warning",
+                    "message": "winget.package weak install signals (shadow mode)",
+                    "data": {
+                        "id": rid,
+                        "package_id": package_id,
+                        "strict_mode": strict_mode,
+                        "confidence": validate_confidence,
+                    },
+                    "run_item_ordinal": ordinal,
+                }
+            )
 
         return ItemResult(item=item, logs=log_entries, success=success)

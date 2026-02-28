@@ -73,6 +73,10 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
         lambda package_id: (True, "winget", None),
     )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._run_appx_probe",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+    )
     return state
 
 
@@ -510,3 +514,75 @@ def test_uninstall_retry_exhausted_sets_error_type(monkeypatch):
     summary = result.item["evidence"]["uninstall_summary"]
     assert summary["attempts_total"] == 2
     assert summary["exhausted_retries"] is True
+
+
+def test_present_shadow_mode_emits_signal_warning_when_corroboration_missing(monkeypatch):
+    state = _patch_winget(monkeypatch, installed=True)
+    monkeypatch.delenv("BASELINER_DETECT_STRICT_MODE", raising=False)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._run_appx_probe",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {"id": "pkg", "package_id": "Contoso.App", "ensure": "present"},
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    validate = result.item["evidence"]["validate"]
+    assert validate["strict_mode"] == "shadow"
+    assert validate["signals"]["two_signal_satisfied"] is False
+    assert validate["signal_warning"] == "weak_install_signals_shadow_mode"
+    assert state["installs"] == 0
+
+
+def test_present_enforce_mode_fails_when_corroboration_missing(monkeypatch):
+    _patch_winget(monkeypatch, installed=True)
+    monkeypatch.setenv("BASELINER_DETECT_STRICT_MODE", "enforce")
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._run_appx_probe",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {"id": "pkg", "package_id": "Contoso.App", "ensure": "present"},
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is False
+    assert result.item["error"]["type"] == "insufficient_install_signals_after"
+    validate = result.item["evidence"]["validate"]
+    assert validate["strict_mode"] == "enforce"
+    assert validate["signals"]["two_signal_satisfied"] is False
+    assert validate["signal_error"] == "insufficient_install_signals_enforce_mode"
+
+
+def test_present_enforce_mode_passes_with_appx_corroboration(monkeypatch):
+    _patch_winget(monkeypatch, installed=True)
+    monkeypatch.setenv("BASELINER_DETECT_STRICT_MODE", "enforce")
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._run_appx_probe",
+        lambda package_id, display_name: {
+            "status": "ok",
+            "installed": True,
+            "matched_count": 1,
+            "matches": [{"name": "MSTeams", "package_full_name": "MSTeams_1.0_x64__8wekyb3d8bbwe"}],
+        },
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {"id": "microsoft.teams", "package_id": "Microsoft.Teams", "ensure": "present"},
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    validate = result.item["evidence"]["validate"]
+    assert validate["strict_mode"] == "enforce"
+    assert validate["signals"]["two_signal_satisfied"] is True

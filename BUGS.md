@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260228-001
 
-- Status: `in_progress`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-02-28 00:00 UTC`
-- Last updated: `2026-02-28 21:08 UTC`
+- Last updated: `2026-02-28 21:42 UTC`
 - Reported by: `operator report + local apply evidence`
 - Owner: `codex`
 - Area: `agent uninstall remediation reliability`
@@ -66,6 +66,7 @@ Purpose:
 - Software removal flows are fragile under real endpoint conditions.
 - A single problematic uninstall (observed on Dropbox) can repeatedly fail and block clean compliance closure for that item.
 - Uninstall behavior is not reliably silent/effective across hosts and winget versions.
+- Install state signaling can be ambiguous: package-manager detect may mark software compliant without clear corroborating local signals.
 
 #### Reproduction
 1. Assign a policy/resource requiring software removal (`ensure=absent`) for Dropbox with uninstall arguments (`/S`).
@@ -84,6 +85,9 @@ Purpose:
   - Remediation note now records compatibility fallback:
     - `winget uninstall override unsupported; retried without override.`
   - Final item status still failed with `error.type=still_installed_after`.
+- Apply run `9805ea62-874f-4780-9d6c-ab65967c76e6` (`2026-02-28T21:13:19Z`):
+  - `microsoft.teams` reported `compliant_after=true` from `winget list`.
+  - Prior evidence lacked explicit confidence/transition signaling to explain whether this represented true install state or stale registration.
 
 #### Impact
 - Endpoint remediation reliability degrades on uninstall-heavy workflows.
@@ -93,6 +97,7 @@ Purpose:
 #### Root Cause
 - Original uninstall path assumed `winget uninstall --override` support, which is not portable across deployed winget versions.
 - Current flow still allows false-success remediation windows where uninstall returns success but package presence remains during immediate validation.
+- Detection model lacked confidence scoring and cross-run transition signals, so operators could not easily distinguish durable state changes from weak single-source detections.
 
 #### Resolution
 - Agent hardening implemented:
@@ -116,15 +121,31 @@ Purpose:
   - if uninstall with `--override` fails due unsupported argument, retry uninstall without `--override` and persist an explicit evidence note.
   - code: `agent/src/baseliner_agent/winget.py`.
   - tests: `agent/tests/test_winget_uninstall_override.py`.
+- Added detection and signaling hardening (shadow rollout):
+  - `winget.package` now emits structured install signals (`winget`, `appx`, footprint), confidence (`score`, `level`, `reasons`), and strictness mode.
+  - Added `BASELINER_DETECT_STRICT_MODE` (`shadow` default, `enforce` optional).
+  - In `enforce`, `ensure=present` requires corroborating install signals; weak single-source detections fail with `insufficient_install_signals_after`.
+  - Added cross-run transition signaling with per-resource state index and run-item transition evidence:
+    - `installed`, `uninstalled`, `upgraded`, `state_uncertain`, `no_change`.
+  - Added transition counts to run summary.
 
 #### Verification
 - Automated:
   - `ruff check agent/src/baseliner_agent/winget.py agent/tests/test_winget_uninstall_override.py` -> pass.
   - `cd agent && pytest -q tests/test_winget_uninstall_override.py tests/test_winget_package_scripts.py` -> pass (`13 passed`).
+  - Added regression coverage for strict detect mode + transition signaling:
+    - `agent/tests/test_winget_package_scripts.py` (strict mode shadow/enforce + appx corroboration)
+    - `agent/tests/test_resource_transitions.py`
 - Runtime:
   - Built + reinstalled agent (`0.11.0`) and forced apply run.
   - `--override` incompatibility is now contained (no hard failure on unsupported flag).
   - Dropbox still ended `still_installed_after`; additional uninstall/validation hardening remains required.
+  - Built + reinstalled agent (`0.12.0`) and forced apply run `cee7a855-97ab-4394-81f1-8c857bcfcfaf`.
+  - Teams run-item evidence now includes:
+    - `validate.signals` with corroboration (`two_signal_satisfied=true`)
+    - `validate.confidence` (`level=high`, reasons include `winget_reports_installed`, `appx_match_found`)
+    - `validate.strict_mode=shadow`
+    - `transition` payload (cross-run state signaling).
 
 ### BUG-20260227-006
 
