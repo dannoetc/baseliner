@@ -100,6 +100,30 @@ class Settings(BaseSettings):
     evidence_item_limit: int = 500
     evidence_log_limit: int = 200
     evidence_log_message_bytes: int = 4000
+    report_export_storage_backend: str = Field(
+        default="filesystem", alias="REPORT_EXPORT_STORAGE_BACKEND"
+    )
+    report_export_filesystem_dir: str = Field(
+        default="/tmp/baseliner-exports", alias="REPORT_EXPORT_FILESYSTEM_DIR"
+    )
+    report_export_s3_endpoint: str | None = Field(
+        default=None, alias="REPORT_EXPORT_S3_ENDPOINT"
+    )
+    report_export_s3_region: str = Field(default="us-sea-1", alias="REPORT_EXPORT_S3_REGION")
+    report_export_s3_bucket: str | None = Field(
+        default=None, alias="REPORT_EXPORT_S3_BUCKET"
+    )
+    report_export_s3_prefix: str = Field(default="reports", alias="REPORT_EXPORT_S3_PREFIX")
+    report_export_s3_access_key_id: str | None = Field(
+        default=None, alias="REPORT_EXPORT_S3_ACCESS_KEY_ID"
+    )
+    report_export_s3_secret_access_key: str | None = Field(
+        default=None, alias="REPORT_EXPORT_S3_SECRET_ACCESS_KEY"
+    )
+    report_export_presign_ttl_seconds: int = Field(
+        default=300, alias="REPORT_EXPORT_PRESIGN_TTL_SECONDS"
+    )
+    report_export_retention_days: int = Field(default=90, alias="REPORT_EXPORT_RETENTION_DAYS")
 
     # --- Compliance jobs worker ---
     compliance_worker_enabled: bool = True
@@ -182,6 +206,28 @@ def _validate_settings(s: Settings) -> None:
             raise RuntimeError(
                 "OIDC is enabled but neither OIDC_ISSUER nor OIDC_DISCOVERY_URL is set."
             )
+    storage_backend = str(s.report_export_storage_backend or "filesystem").strip().lower()
+    if storage_backend not in {"filesystem", "s3"}:
+        raise RuntimeError(
+            "REPORT_EXPORT_STORAGE_BACKEND must be either 'filesystem' or 's3'."
+        )
+    if storage_backend == "s3":
+        if not (s.report_export_s3_bucket or "").strip():
+            raise RuntimeError("REPORT_EXPORT_S3_BUCKET is required when backend is s3.")
+        if not (s.report_export_s3_endpoint or "").strip():
+            raise RuntimeError("REPORT_EXPORT_S3_ENDPOINT is required when backend is s3.")
+        if not (s.report_export_s3_access_key_id or "").strip():
+            raise RuntimeError(
+                "REPORT_EXPORT_S3_ACCESS_KEY_ID is required when backend is s3."
+            )
+        if not (s.report_export_s3_secret_access_key or "").strip():
+            raise RuntimeError(
+                "REPORT_EXPORT_S3_SECRET_ACCESS_KEY is required when backend is s3."
+            )
+    if s.report_export_presign_ttl_seconds < 30:
+        raise RuntimeError("REPORT_EXPORT_PRESIGN_TTL_SECONDS must be >= 30.")
+    if s.report_export_retention_days < 1:
+        raise RuntimeError("REPORT_EXPORT_RETENTION_DAYS must be >= 1.")
 
     env_value = s.env.lower()
     is_prod = env_value not in {"dev", "development", "test", "ci", "local"}

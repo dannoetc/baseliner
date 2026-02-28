@@ -24,6 +24,7 @@ import {
 import { useDisclosure, useMediaQuery, useLocalStorage } from '@mantine/hooks'
 import {
   IconBell,
+  IconChartBar,
   IconCheck,
   IconChevronDown,
   IconAlertTriangle,
@@ -77,6 +78,7 @@ const navItems: NavItem[] = [
   { label: 'Policies', icon: IconFileText, to: '/policies' },
   { label: 'Runs & Logs', icon: IconListDetails, to: '/logs' },
   { label: 'Compliance', icon: IconShieldCheck, to: '/compliance' },
+  { label: 'Reports', icon: IconChartBar, to: '/reports' },
   { label: 'Library', icon: IconLibrary, to: '/library' },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]

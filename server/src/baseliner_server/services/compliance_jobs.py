@@ -7,6 +7,7 @@ from typing import Any
 from sqlalchemy import Select, desc, select, update
 from sqlalchemy.orm import Session
 
+from baseliner_server.core.config import settings
 from baseliner_server.db.models import (
     ComplianceJob,
     ComplianceJobStatus,
@@ -20,8 +21,8 @@ from baseliner_server.schemas.compliance import ComplianceJobResponse
 from baseliner_server.services.compliance import (
     build_monthly_audit_pack,
     compute_compliance_snapshot,
-    write_export_bundle,
 )
+from baseliner_server.services.report_export_storage import get_report_export_storage
 
 REPORTING_SNAPSHOT_REQUESTED_BY = "system:compliance-reports"
 
@@ -189,6 +190,8 @@ def _run_export_job(db: Session, job: ComplianceJob) -> None:
         include_exceptions=include_exceptions,
         status=EvidenceExportStatus.running,
         requested_by=job.requested_by,
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(days=settings.report_export_retention_days),
     )
     db.add(export)
     db.flush()
@@ -199,7 +202,21 @@ def _run_export_job(db: Session, job: ComplianceJob) -> None:
         month_start=month,
         include_exceptions=include_exceptions,
     )
-    export.file_path = write_export_bundle(export_id=export.id, payload=bundle)
+    filename = f"monthly-audit-pack-{export.id}.zip"
+    stored = get_report_export_storage().store_export(
+        export_id=export.id,
+        tenant_id=job.tenant_id,
+        report_type="monthly-audit",
+        payload=bundle,
+        filename=filename,
+        content_type="application/zip",
+    )
+    export.storage_backend = stored.storage_backend
+    export.object_key = stored.object_key
+    export.file_path = stored.file_path
+    export.content_type = stored.content_type
+    export.file_size_bytes = stored.file_size_bytes
+    export.checksum_sha256 = stored.checksum_sha256
     export.status = EvidenceExportStatus.completed
     export.completed_at = datetime.now(timezone.utc)
     db.add(export)

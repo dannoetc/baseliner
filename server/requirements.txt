@@ -1,6 +1,7 @@
 alembic==1.14.0
 annotated-types==0.7.0
 anyio==4.12.0
+boto3==1.40.70
 certifi==2025.11.12
 cryptography==46.0.5
 cfgv==3.5.0

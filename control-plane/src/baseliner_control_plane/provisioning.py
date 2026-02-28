@@ -1871,6 +1871,28 @@ class ProvisioningExecutor:
             "BASELINER_SESSION_SECRET": session_secret,
             "BASELINER_ADMIN_KEY": admin_key,
             "RATE_LIMIT_BACKEND": os.getenv("CONTROL_K8S_RATE_LIMIT_BACKEND", "memory"),
+            "REPORT_EXPORT_STORAGE_BACKEND": os.getenv(
+                "CONTROL_K8S_REPORT_EXPORT_STORAGE_BACKEND", "filesystem"
+            ),
+            "REPORT_EXPORT_FILESYSTEM_DIR": os.getenv(
+                "CONTROL_K8S_REPORT_EXPORT_FILESYSTEM_DIR", "/tmp/baseliner-exports"
+            ),
+            "REPORT_EXPORT_S3_ENDPOINT": os.getenv("CONTROL_K8S_REPORT_EXPORT_S3_ENDPOINT", ""),
+            "REPORT_EXPORT_S3_REGION": os.getenv("CONTROL_K8S_REPORT_EXPORT_S3_REGION", "us-sea-1"),
+            "REPORT_EXPORT_S3_BUCKET": os.getenv("CONTROL_K8S_REPORT_EXPORT_S3_BUCKET", ""),
+            "REPORT_EXPORT_S3_PREFIX": os.getenv("CONTROL_K8S_REPORT_EXPORT_S3_PREFIX", "reports"),
+            "REPORT_EXPORT_S3_ACCESS_KEY_ID": (
+                _read_secret_env("CONTROL_K8S_REPORT_EXPORT_S3_ACCESS_KEY_ID") or ""
+            ),
+            "REPORT_EXPORT_S3_SECRET_ACCESS_KEY": (
+                _read_secret_env("CONTROL_K8S_REPORT_EXPORT_S3_SECRET_ACCESS_KEY") or ""
+            ),
+            "REPORT_EXPORT_PRESIGN_TTL_SECONDS": os.getenv(
+                "CONTROL_K8S_REPORT_EXPORT_PRESIGN_TTL_SECONDS", "300"
+            ),
+            "REPORT_EXPORT_RETENTION_DAYS": os.getenv(
+                "CONTROL_K8S_REPORT_EXPORT_RETENTION_DAYS", "90"
+            ),
         }
 
     def _cors_allowed_origins(self, host: str) -> str:

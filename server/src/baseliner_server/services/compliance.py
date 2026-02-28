@@ -13,6 +13,7 @@ from typing import Any
 from sqlalchemy import Select, and_, or_, select
 from sqlalchemy.orm import Session
 
+from baseliner_server.core.config import settings
 from baseliner_server.db.models import (
     ComplianceException,
     ComplianceExceptionStatus,
@@ -495,7 +496,7 @@ def build_monthly_audit_pack(
 
 
 def write_export_bundle(*, export_id: uuid.UUID, payload: bytes) -> str:
-    out_dir = Path("/tmp/baseliner-exports")
+    out_dir = Path(settings.report_export_filesystem_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"{export_id}.zip"
     path.write_bytes(payload)

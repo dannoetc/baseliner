@@ -34,7 +34,7 @@ def _mk_run(db, *, device: Device, policy_id: uuid.UUID, compliant_after: bool |
     run = Run(
         tenant_id=DEFAULT_TENANT_ID,
         device_id=device.id,
-        status=RunStatus.succeeded,
+        status=RunStatus.partial if compliant_after is False else RunStatus.succeeded,
         kind=RunKind.apply,
         policy_snapshot={"policy_id": str(policy_id), "policy_name": "ReportPack"},
         summary={"items_total": 1},
@@ -52,7 +52,7 @@ def _mk_run(db, *, device: Device, policy_id: uuid.UUID, compliant_after: bool |
             compliant_after=compliant_after,
             status_detect=StepStatus.ok,
             status_remediate=StepStatus.ok,
-            status_validate=StepStatus.ok,
+            status_validate=StepStatus.fail if compliant_after is False else StepStatus.ok,
             evidence={"ok": True},
             controls_json=[],
             error={},
@@ -140,6 +140,30 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert waiver.status_code == 200, waiver.text
     assert waiver.json()["active_total"] >= 1
+
+    software_failures = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/software-failures",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert software_failures.status_code == 200, software_failures.text
+    assert software_failures.json()["total"] >= 1
+
+    drift_hotspots = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/drift-hotspots",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert drift_hotspots.status_code == 200, drift_hotspots.text
+    assert drift_hotspots.json()["total"] >= 1
+
+    endpoint_instability = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert endpoint_instability.status_code == 200, endpoint_instability.text
+    assert endpoint_instability.json()["total"] >= 1
 
     create_export = client.post(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/exports",

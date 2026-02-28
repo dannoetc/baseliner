@@ -612,6 +612,10 @@ export type ComplianceReportExport = {
   export_id: string
   status: string
   download_url: string
+  content_type?: string | null
+  file_size_bytes?: number | null
+  checksum_sha256?: string | null
+  expires_at?: string | null
 }
 
 export type ComplianceReportExportListItem = {
@@ -623,6 +627,10 @@ export type ComplianceReportExportListItem = {
   created_at: string
   completed_at?: string | null
   download_url: string
+  content_type?: string | null
+  file_size_bytes?: number | null
+  checksum_sha256?: string | null
+  expires_at?: string | null
 }
 
 export type ComplianceReportExportListResponse = {
@@ -630,6 +638,54 @@ export type ComplianceReportExportListResponse = {
   total: number
   limit: number
   offset: number
+}
+
+export type OpsSoftwareFailureReportItem = {
+  resource_type: string
+  resource_id: string
+  failure_events: number
+  affected_devices: number
+  last_seen_at?: string | null
+  top_error?: string | null
+}
+
+export type OpsSoftwareFailureReportResponse = {
+  generated_at: string
+  window_days: number
+  total: number
+  items: OpsSoftwareFailureReportItem[]
+}
+
+export type OpsDriftHotspotReportItem = {
+  resource_type: string
+  resource_id: string
+  drift_events: number
+  affected_devices: number
+  last_seen_at?: string | null
+}
+
+export type OpsDriftHotspotReportResponse = {
+  generated_at: string
+  window_days: number
+  total: number
+  items: OpsDriftHotspotReportItem[]
+}
+
+export type OpsEndpointInstabilityReportItem = {
+  device_id: string
+  hostname?: string | null
+  failed_runs: number
+  drift_events: number
+  remediation_failures: number
+  instability_score: number
+  last_seen_at?: string | null
+}
+
+export type OpsEndpointInstabilityReportResponse = {
+  generated_at: string
+  window_days: number
+  total: number
+  items: OpsEndpointInstabilityReportItem[]
 }
 
 export type RunLogEvent = {
@@ -1705,6 +1761,39 @@ export const api = {
         baseline_pack_id: baselinePackId,
       })}`
     ),
+  getOpsSoftwareFailuresReport: (
+    tenantId: string,
+    params: { window_days?: number; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<OpsSoftwareFailureReportResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/software-failures${buildQueryString({
+        window_days: params.window_days,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getOpsDriftHotspotsReport: (
+    tenantId: string,
+    params: { window_days?: number; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<OpsDriftHotspotReportResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/drift-hotspots${buildQueryString({
+        window_days: params.window_days,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getOpsEndpointInstabilityReport: (
+    tenantId: string,
+    params: { window_days?: number; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<OpsEndpointInstabilityReportResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/endpoint-instability${buildQueryString({
+        window_days: params.window_days,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
   createComplianceReportExport: (
     tenantId: string,
     payload: {
@@ -1734,6 +1823,8 @@ export const api = {
     apiFetch<ComplianceReportExport>(
       `/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}`
     ),
+  getComplianceReportExportDownloadPath: (tenantId: string, exportId: string) =>
+    `/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`,
   downloadComplianceReportExport: (tenantId: string, exportId: string) =>
     apiFetchBlob(`/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`),
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),

@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as ApiPath
 from sqlalchemy import desc, select
+from starlette.responses import RedirectResponse
 
 from baseliner_server.api.deps import (
     get_admin_tenant_context,
@@ -15,6 +16,7 @@ from baseliner_server.api.deps import (
     require_admin_actor,
     require_admin_scope,
 )
+from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.db.models import (
     AdminScope,
@@ -48,11 +50,15 @@ from baseliner_server.schemas.compliance_reports import (
     ComplianceScorecardResponse,
     ComplianceWaiverAgingResponse,
 )
+from baseliner_server.schemas.ops_reports import (
+    OpsDriftHotspotReportResponse,
+    OpsEndpointInstabilityReportResponse,
+    OpsSoftwareFailureReportResponse,
+)
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance import (
     build_monthly_audit_pack,
     compute_compliance_snapshot,
-    write_export_bundle,
 )
 from baseliner_server.services.compliance_jobs import (
     enqueue_monthly_export_job,
@@ -69,6 +75,12 @@ from baseliner_server.services.compliance_reports import (
     create_compliance_report_export,
     list_compliance_report_exports,
 )
+from baseliner_server.services.ops_reports import (
+    build_drift_hotspots_report,
+    build_endpoint_instability_report,
+    build_software_failures_report,
+)
+from baseliner_server.services.report_export_storage import get_report_export_storage
 
 router = APIRouter(tags=["compliance"])
 
@@ -76,6 +88,14 @@ router = APIRouter(tags=["compliance"])
 def _require_tenant_match(path_tenant_id: uuid.UUID, tenant: TenantContext) -> None:
     if path_tenant_id != tenant.id:
         raise HTTPException(status_code=403, detail="Tenant mismatch")
+
+
+def _normalize_as_utc(dt: datetime | None) -> datetime | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def _to_exception_summary(exc: ComplianceException) -> ExceptionSummary:
@@ -100,6 +120,35 @@ def _to_exception_summary(exc: ComplianceException) -> ExceptionSummary:
         expires_at=exc.expires_at,
         revoked_at=exc.revoked_at,
     )
+
+
+def _build_export_download_response(export: EvidenceExport, *, filename: str) -> Response:
+    if export.status != EvidenceExportStatus.completed:
+        raise HTTPException(status_code=409, detail="Export not ready")
+    expires_at = _normalize_as_utc(export.expires_at)
+    if expires_at is not None and expires_at <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=410, detail="Export artifact has expired")
+    content_type = export.content_type or "application/zip"
+    if export.object_key:
+        try:
+            signed_url = get_report_export_storage().download_url(
+                object_key=export.object_key,
+                filename=filename,
+                content_type=content_type,
+                ttl_seconds=settings.report_export_presign_ttl_seconds,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Unable to create export download URL: {exc}"
+            ) from exc
+        return RedirectResponse(url=signed_url, status_code=302)
+    if export.file_path:
+        path = Path(export.file_path)
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="Export bundle not found")
+        headers = {"Content-Disposition": f'attachment; filename="{filename}"'}
+        return Response(content=path.read_bytes(), media_type=content_type, headers=headers)
+    raise HTTPException(status_code=404, detail="Export bundle not found")
 
 
 @router.get(
@@ -373,6 +422,8 @@ def create_export(
         include_exceptions=payload.include_exceptions,
         status=EvidenceExportStatus.pending,
         requested_by=admin_actor,
+        expires_at=datetime.now(timezone.utc)
+        + timedelta(days=settings.report_export_retention_days),
     )
     db.add(export)
     db.commit()
@@ -389,9 +440,24 @@ def create_export(
             month_start=month,
             include_exceptions=payload.include_exceptions,
         )
-        export.file_path = write_export_bundle(export_id=export.id, payload=bundle)
+        filename = f"monthly-audit-pack-{export.id}.zip"
+        stored = get_report_export_storage().store_export(
+            export_id=export.id,
+            tenant_id=tenant.id,
+            report_type="monthly-audit",
+            payload=bundle,
+            filename=filename,
+            content_type="application/zip",
+        )
+        export.storage_backend = stored.storage_backend
+        export.object_key = stored.object_key
+        export.file_path = stored.file_path
+        export.content_type = stored.content_type
+        export.file_size_bytes = stored.file_size_bytes
+        export.checksum_sha256 = stored.checksum_sha256
         export.status = EvidenceExportStatus.completed
         export.completed_at = datetime.now(timezone.utc)
+        export.error = None
         db.add(export)
         db.commit()
     except Exception as exc:
@@ -643,6 +709,75 @@ def get_compliance_waiver_aging(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/software-failures",
+    response_model=OpsSoftwareFailureReportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_software_failures_report(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> OpsSoftwareFailureReportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_software_failures_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/drift-hotspots",
+    response_model=OpsDriftHotspotReportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_drift_hotspots_report(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> OpsDriftHotspotReportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_drift_hotspots_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/endpoint-instability",
+    response_model=OpsEndpointInstabilityReportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_endpoint_instability_report(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> OpsEndpointInstabilityReportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_endpoint_instability_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.post(
     "/tenants/{tenant_id}/reports/compliance/exports",
     response_model=ComplianceReportExportResponse,
@@ -717,6 +852,10 @@ def get_compliance_reports_export(
         export_id=str(export.id),
         status=status_value,
         download_url=f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{export.id}/download",
+        content_type=export.content_type,
+        file_size_bytes=export.file_size_bytes,
+        checksum_sha256=export.checksum_sha256,
+        expires_at=export.expires_at,
     )
 
 
@@ -738,13 +877,9 @@ def download_compliance_reports_export(
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")
-    if export.status != EvidenceExportStatus.completed or not export.file_path:
-        raise HTTPException(status_code=409, detail="Export not ready")
-    path = Path(export.file_path)
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Export bundle not found")
-    headers = {"Content-Disposition": f'attachment; filename="compliance-report-{export.id}.zip"'}
-    return Response(content=path.read_bytes(), media_type="application/zip", headers=headers)
+    return _build_export_download_response(
+        export, filename=f"compliance-report-{export.id}.zip"
+    )
 
 
 @router.get(
@@ -790,10 +925,6 @@ def download_export(
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")
-    if export.status != EvidenceExportStatus.completed or not export.file_path:
-        raise HTTPException(status_code=409, detail="Export not ready")
-    path = Path(export.file_path)
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Export bundle not found")
-    headers = {"Content-Disposition": f'attachment; filename="monthly-audit-pack-{export.id}.zip"'}
-    return Response(content=path.read_bytes(), media_type="application/zip", headers=headers)
+    return _build_export_download_response(
+        export, filename=f"monthly-audit-pack-{export.id}.zip"
+    )

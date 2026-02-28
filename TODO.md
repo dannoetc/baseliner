@@ -4,6 +4,15 @@ Backlog for deferred engineering follow-ups.
 
 ## Security Program
 
+- [ ] Rotate Linode object-storage access keys before production report rollout
+  - Scope:
+    - Rotate `REPORT_EXPORT_S3_ACCESS_KEY_ID` / `REPORT_EXPORT_S3_SECRET_ACCESS_KEY` in control-plane secret inputs.
+    - Re-sync tenant instances after rotation and verify report export/download still works.
+    - Remove any temporary/dev credentials used during implementation from local/operator envs.
+  - Acceptance:
+    - Active keypair is rotated and documented in change record.
+    - DB Check export flow succeeds post-rotation using new credentials.
+
 - [ ] Replace hardcoded OIDC test private key fixture with ephemeral runtime key generation
   - Scope:
     - Update `server/tests/test_auth_oidc.py` to generate an in-memory RSA keypair at test runtime instead of storing PEM material in source.

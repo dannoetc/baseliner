@@ -79,6 +79,10 @@ class ComplianceReportExportResponse(BaseModel):
     export_id: str
     status: str
     download_url: str
+    content_type: str | None = None
+    file_size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    expires_at: datetime | None = None
 
 
 class ComplianceReportExportListItem(BaseModel):
@@ -90,6 +94,10 @@ class ComplianceReportExportListItem(BaseModel):
     created_at: datetime
     completed_at: datetime | None = None
     download_url: str
+    content_type: str | None = None
+    file_size_bytes: int | None = None
+    checksum_sha256: str | None = None
+    expires_at: datetime | None = None
 
 
 class ComplianceReportExportListResponse(BaseModel):

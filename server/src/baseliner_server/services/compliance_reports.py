@@ -7,12 +7,12 @@ import uuid
 import zipfile
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
+from baseliner_server.core.config import settings
 from baseliner_server.db.models import (
     ComplianceException,
     ComplianceExceptionStatus,
@@ -38,6 +38,7 @@ from baseliner_server.schemas.compliance_reports import (
 )
 from baseliner_server.services.compliance import compute_compliance_snapshot
 from baseliner_server.services.compliance_jobs import REPORTING_SNAPSHOT_REQUESTED_BY
+from baseliner_server.services.report_export_storage import get_report_export_storage
 
 
 @dataclass
@@ -470,14 +471,11 @@ def create_compliance_report_export(
         include_exceptions=include_exceptions,
         status=EvidenceExportStatus.running,
         requested_by="reports",
+        expires_at=_utc_now() + timedelta(days=settings.report_export_retention_days),
     )
     db.add(export)
     db.commit()
     db.refresh(export)
-
-    out_dir = Path("/tmp/baseliner-exports")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"report-{export.id}.zip"
 
     manifest = {
         "schema_version": 1,
@@ -555,23 +553,49 @@ def create_compliance_report_export(
         ],
     )
 
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("scorecard.csv", scorecard_csv)
         zf.writestr("device_posture_trend.csv", trend_csv)
         zf.writestr("waiver_aging.csv", waiver_csv)
         zf.writestr("evidence.json", json.dumps({"items": evidence_rows}, indent=2))
         zf.writestr("manifest.json", json.dumps(manifest, indent=2))
-
-    export.file_path = str(path)
-    export.status = EvidenceExportStatus.completed
-    export.completed_at = _utc_now()
+    payload = bundle.getvalue()
+    filename = f"compliance-report-{export.id}.zip"
+    try:
+        stored = get_report_export_storage().store_export(
+            export_id=export.id,
+            tenant_id=tenant_id,
+            report_type="compliance",
+            payload=payload,
+            filename=filename,
+            content_type="application/zip",
+        )
+        export.storage_backend = stored.storage_backend
+        export.object_key = stored.object_key
+        export.file_path = stored.file_path
+        export.content_type = stored.content_type
+        export.file_size_bytes = stored.file_size_bytes
+        export.checksum_sha256 = stored.checksum_sha256
+        export.status = EvidenceExportStatus.completed
+        export.completed_at = _utc_now()
+        export.error = None
+    except Exception as exc:
+        export.status = EvidenceExportStatus.failed
+        export.error = str(exc)
     db.add(export)
     db.commit()
+    if export.status != EvidenceExportStatus.completed:
+        raise RuntimeError(export.error or "failed to persist compliance export bundle")
 
     return ComplianceReportExportResponse(
         export_id=str(export.id),
         status="completed",
         download_url=f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{export.id}/download",
+        content_type=export.content_type,
+        file_size_bytes=export.file_size_bytes,
+        checksum_sha256=export.checksum_sha256,
+        expires_at=export.expires_at,
     )
 
 
@@ -603,6 +627,10 @@ def list_compliance_report_exports(
             download_url=(
                 f"/api/v1/tenants/{tenant_id}/reports/compliance/exports/{row.id}/download"
             ),
+            content_type=row.content_type,
+            file_size_bytes=row.file_size_bytes,
+            checksum_sha256=row.checksum_sha256,
+            expires_at=row.expires_at,
         )
         for row in page_rows
     ]
