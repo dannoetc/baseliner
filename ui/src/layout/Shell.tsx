@@ -52,37 +52,9 @@ import {
 
 const HEADER_H = 64
 
-const NAV_BASE =
-  'linear-gradient(180deg, rgba(62,68,64,0.98) 0%, rgba(86,92,88,0.98) 58%, rgba(74,80,76,0.98) 100%)'
-const NAV_ARCH =
-  'radial-gradient(120% 78% at 78% 40%, rgba(255,255,255,0.09) 0%, rgba(255,255,255,0.04) 38%, rgba(255,255,255,0.00) 62%)'
-const NAV_TOP_SHADE =
-  'linear-gradient(180deg, rgba(0,0,0,0.18) 0%, rgba(0,0,0,0.08) 22%, rgba(0,0,0,0.00) 70%)'
-const NAV_LIFT =
-  'linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(255,255,255,0.02) 60%, rgba(255,255,255,0.01) 100%)'
-
-const NAV_GRAIN = `url("${new URL('../assets/nav-grain.svg', import.meta.url).toString()}")`
-const NAV_CRINKLE = `url("${new URL('../assets/nav-crinkle.svg', import.meta.url).toString()}")`
-
-function makeNavBackground(offsetY: number): CSSProperties {
-  const pos = `0px ${offsetY}px`
-  const posAll = `${pos}, ${pos}, ${pos}, ${pos}, ${pos}, ${pos}`
-
-  const sizeAll = [
-    '220px 220px',
-    '360px 360px',
-    `260px calc(100vh + ${HEADER_H}px)`,
-    `260px calc(100vh + ${HEADER_H}px)`,
-    `260px calc(100vh + ${HEADER_H}px)`,
-    `260px calc(100vh + ${HEADER_H}px)`,
-  ].join(', ')
-
+function makeNavBackground(_offsetY: number): CSSProperties {
   return {
-    backgroundImage: `${NAV_GRAIN}, ${NAV_CRINKLE}, ${NAV_ARCH}, ${NAV_TOP_SHADE}, ${NAV_LIFT}, ${NAV_BASE}`,
-    backgroundBlendMode: 'multiply, multiply, normal, normal, normal, normal',
-    backgroundRepeat: 'repeat, repeat, no-repeat, no-repeat, no-repeat, no-repeat',
-    backgroundSize: sizeAll,
-    backgroundPosition: posAll,
+    background: 'rgba(70, 77, 73, 0.98)',
   }
 }
 

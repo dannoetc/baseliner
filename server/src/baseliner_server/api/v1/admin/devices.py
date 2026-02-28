@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
 import io
 import json
 import secrets
@@ -180,25 +178,128 @@ def _compute_enroll_token_expires_at(
 
 
 def _load_installer_script() -> str:
-    repo_root = FilePath(__file__).resolve().parents[5]
+    repo_root = FilePath(__file__).resolve().parents[6]
     installer_path = repo_root / "agent" / "packaging" / "Install-BaselinerAgent.ps1"
-    if installer_path.is_file():
-        return installer_path.read_text(encoding="utf-8")
-    return (
-        "# Placeholder installer script. Original file not found.\n"
-        'Write-Host "Install-BaselinerAgent.ps1 not bundled in this environment."\n'
-    )
+    if not installer_path.is_file():
+        raise HTTPException(
+            status_code=500,
+            detail="Installer script not found on server filesystem",
+        )
+    return installer_path.read_text(encoding="utf-8")
+
+
+def _resolve_installer_payload_dir() -> FilePath:
+    payload_dir_cfg = settings.agent_installer_payload_dir.strip()
+    if not payload_dir_cfg:
+        raise HTTPException(
+            status_code=500,
+            detail="Installer payload directory is not configured",
+        )
+
+    repo_root = FilePath(__file__).resolve().parents[6]
+    payload_dir = FilePath(payload_dir_cfg).expanduser()
+    if not payload_dir.is_absolute():
+        payload_dir = (repo_root / payload_dir).resolve()
+    else:
+        payload_dir = payload_dir.resolve()
+
+    if not payload_dir.exists() or not payload_dir.is_dir():
+        raise HTTPException(
+            status_code=500,
+            detail=f"Installer payload directory is missing: {payload_dir}",
+        )
+    return payload_dir
+
+
+def _add_installer_payload_files(bundle: zipfile.ZipFile) -> None:
+    payload_dir = _resolve_installer_payload_dir()
+    payload_root = payload_dir.resolve()
+
+    max_payload_bytes = int(settings.agent_installer_payload_max_bytes)
+    if max_payload_bytes < 1:
+        raise HTTPException(
+            status_code=500,
+            detail="Invalid AGENT_INSTALLER_PAYLOAD_MAX_BYTES configuration",
+        )
+
+    excluded_file_names = {
+        "install-baselineragent.ps1",
+        "uninstall-baselineragent.ps1",
+        "readme.md",
+    }
+    total_bytes = 0
+    has_agent_exe = False
+
+    payload_files = [
+        path for path in payload_root.rglob("*") if path.is_file() and not path.is_symlink()
+    ]
+    for payload_file in sorted(payload_files):
+        resolved_file = payload_file.resolve()
+        try:
+            relative_path = resolved_file.relative_to(payload_root).as_posix()
+        except ValueError:
+            continue
+
+        if not relative_path or FilePath(relative_path).name.lower() in excluded_file_names:
+            continue
+
+        file_size = resolved_file.stat().st_size
+        total_bytes += file_size
+        if total_bytes > max_payload_bytes:
+            raise HTTPException(
+                status_code=500,
+                detail=(
+                    "Installer payload is too large for configured maximum "
+                    f"({max_payload_bytes} bytes)"
+                ),
+            )
+
+        if relative_path.lower().endswith("baseliner-agent.exe"):
+            has_agent_exe = True
+
+        bundle.write(resolved_file, arcname=f"agent/{relative_path}")
+
+    if not has_agent_exe:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Installer payload directory does not contain baseliner-agent.exe: {payload_root}",
+        )
 
 
 def _render_install_wrapper() -> str:
     return (
         '$ErrorActionPreference = "Stop"\n'
         "$PSScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path\n"
-        '$Installer = Join-Path $PSScriptRoot "Install-BaselinerAgent.ps1"\n'
+        '$Installer = Join-Path $PSScriptRoot "agent\\Install-BaselinerAgent.ps1"\n'
         '$Config = Join-Path $PSScriptRoot "agent.toml"\n'
-        "$ServerUrl = (Get-Content $Config | Select-String -Pattern '^server_url').Line.Split('\"')[1]\n"
-        "$EnrollToken = (Get-Content $Config | Select-String -Pattern '^enroll_token').Line.Split('\"')[1]\n"
-        "& $Installer -ServerUrl $ServerUrl -EnrollToken $EnrollToken\n"
+        "\n"
+        "function Get-TomlValue([string]$Path, [string]$Key) {\n"
+        "  foreach ($line in Get-Content -LiteralPath $Path) {\n"
+        "    $pattern = '^\\s*' + [Regex]::Escape($Key) + '\\s*=\\s*\"([^\"]*)\"'\n"
+        "    if ($line -match $pattern) { return $Matches[1] }\n"
+        "  }\n"
+        '  return ""\n'
+        "}\n"
+        "\n"
+        '$ServerUrl = Get-TomlValue -Path $Config -Key "server_url"\n'
+        '$TenantId = Get-TomlValue -Path $Config -Key "tenant_id"\n'
+        '$EnrollToken = Get-TomlValue -Path $Config -Key "enroll_token"\n'
+        '$BulkTokenId = Get-TomlValue -Path $Config -Key "bulk_token_id"\n'
+        '$BulkSecret = Get-TomlValue -Path $Config -Key "bulk_secret"\n'
+        '$DeviceKey = Get-TomlValue -Path $Config -Key "device_key"\n'
+        '$InstallTags = Get-TomlValue -Path $Config -Key "install_tags"\n'
+        '$Args = @("-ServerUrl", $ServerUrl)\n'
+        'if ($TenantId) { $Args += @("-TenantId", $TenantId) }\n'
+        'if ($DeviceKey) { $Args += @("-DeviceKey", $DeviceKey) }\n'
+        'if ($InstallTags) { $Args += @("-Tags", $InstallTags) }\n'
+        "if ($BulkTokenId -and $BulkSecret) {\n"
+        '  $Args += @("-BulkTokenId", $BulkTokenId, "-BulkSecret", $BulkSecret)\n'
+        "} elseif ($EnrollToken) {\n"
+        '  $Args += @("-EnrollToken", $EnrollToken)\n'
+        "} else {\n"
+        '  throw "agent.toml must contain enroll_token or bulk_token_id + bulk_secret."\n'
+        "}\n"
+        "& $Installer @Args\n"
     )
 
 
@@ -207,13 +308,24 @@ def _render_agent_toml(
     *,
     server_url: str,
     tenant_id: uuid.UUID,
+    token_kind: str,
+    token_id: uuid.UUID,
     enroll_token: str,
+    bulk_secret: str | None,
 ) -> str:
+    escaped_server_url = server_url.replace("\\", "\\\\").replace('"', '\\"')
     lines = [
-        f'server_url = "{server_url}"',
+        f'server_url = "{escaped_server_url}"',
         f'tenant_id = "{tenant_id}"',
-        f'enroll_token = "{enroll_token}"',
     ]
+    if token_kind == "bulk":
+        if not bulk_secret:
+            raise HTTPException(status_code=500, detail="Bulk installer payload missing secret")
+        lines.append(f'bulk_token_id = "{token_id}"')
+        lines.append(f'bulk_secret = "{bulk_secret}"')
+    else:
+        lines.append(f'enroll_token = "{enroll_token}"')
+
     if payload.poll_interval_seconds is not None:
         lines.append(f"poll_interval_seconds = {int(payload.poll_interval_seconds)}")
     if payload.heartbeat_interval_seconds is not None:
@@ -225,6 +337,7 @@ def _render_agent_toml(
     if payload.tags:
         tag_list = ", ".join(f'"{t}"' for t in payload.tags)
         lines.append(f"tags = [{tag_list}]")
+        lines.append(f'install_tags = "{",".join(payload.tags)}"')
     return "\n".join(lines) + "\n"
 
 
@@ -1203,10 +1316,6 @@ def create_agent_installer(
     bulk_secret: str | None = None
     bulk_secret_encrypted: str | None = None
     if token_kind == "bulk":
-        if not payload.device_key:
-            raise HTTPException(
-                status_code=400, detail="device_key is required for bulk installer bundles"
-            )
         if payload.max_uses is None or payload.max_uses < 1:
             raise HTTPException(status_code=400, detail="max_uses must be set for bulk tokens")
         bulk_secret = secrets.token_urlsafe(32)
@@ -1265,16 +1374,14 @@ def create_agent_installer(
     db.commit()
 
     server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
-    enroll_token_value = raw
-    if token_kind == "bulk" and bulk_secret:
-        signature = hmac.new(
-            bulk_secret.encode("utf-8"),
-            payload.device_key.encode("utf-8"),
-            hashlib.sha256,
-        ).hexdigest()
-        enroll_token_value = f"{tok.id}.{signature}"
     agent_toml = _render_agent_toml(
-        payload, server_url=server_url, tenant_id=tenant_id, enroll_token=enroll_token_value
+        payload,
+        server_url=server_url,
+        tenant_id=tenant_id,
+        token_kind=token_kind,
+        token_id=tok.id,
+        enroll_token=raw,
+        bulk_secret=bulk_secret,
     )
     installer_script = _load_installer_script()
     wrapper_script = _render_install_wrapper()
@@ -1282,7 +1389,8 @@ def create_agent_installer(
     bundle = io.BytesIO()
     with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("agent.toml", agent_toml)
-        zf.writestr("Install-BaselinerAgent.ps1", installer_script)
+        zf.writestr("agent/Install-BaselinerAgent.ps1", installer_script)
+        _add_installer_payload_files(zf)
         zf.writestr("install-tenant.ps1", wrapper_script)
 
     headers = {"Content-Disposition": f'attachment; filename="baseliner-agent-{tenant_id}.zip"'}

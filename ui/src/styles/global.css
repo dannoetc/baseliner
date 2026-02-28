@@ -1,5 +1,14 @@
 @import './fonts.css';
 
+:root {
+    --app-surface-0: var(--mantine-color-gray-0);
+    --app-surface-1: #ffffff;
+    --app-surface-2: var(--mantine-color-gray-1);
+    --app-border-soft: rgba(126, 131, 128, 0.22);
+    --app-border-default: rgba(126, 131, 128, 0.34);
+    --app-border-strong: rgba(116, 129, 92, 0.42);
+}
+
 html,
 body,
 #root {
@@ -8,8 +17,13 @@ body,
 
 body {
     margin: 0;
-    background: var(--mantine-color-gray-2);
+    background: var(--app-surface-0);
     color: var(--mantine-color-gray-9);
+}
+
+.app-surface {
+    background: var(--app-surface-1);
+    border: 1px solid var(--app-border-default);
 }
 
 code,

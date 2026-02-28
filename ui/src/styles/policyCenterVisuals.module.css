@@ -1,17 +1,12 @@
 .canvas {
-  --policy-bg:
-    radial-gradient(120% 170% at 0% 0%, rgba(116, 129, 92, 0.09) 0%, rgba(116, 129, 92, 0) 54%),
-    radial-gradient(100% 130% at 100% 0%, rgba(148, 163, 184, 0.13) 0%, rgba(148, 163, 184, 0) 52%),
-    linear-gradient(165deg, #fcfcfc 0%, #f8f7f7 44%, #f4f3f4 100%);
+  --policy-bg: var(--mantine-color-gray-0);
   --policy-shell-border: rgba(164, 163, 160, 0.32);
-  --policy-panel-bg: rgba(255, 255, 255, 0.94);
+  --policy-panel-bg: var(--mantine-color-white);
   --policy-panel-border: rgba(164, 163, 160, 0.27);
-  --policy-panel-header: rgba(248, 249, 246, 0.92);
+  --policy-panel-header: var(--mantine-color-gray-0);
   --policy-panel-muted: var(--mantine-color-gray-7);
   --policy-panel-title: var(--mantine-color-gray-9);
-  --policy-glow: 0 18px 32px rgba(81, 87, 81, 0.09);
-  --policy-quiet-shadow: 0 10px 18px rgba(81, 87, 81, 0.06);
-  --policy-table-head: rgba(247, 246, 247, 0.96);
+  --policy-table-head: var(--mantine-color-gray-0);
   --policy-table-hover: rgba(212, 216, 183, 0.18);
   --policy-table-selected: rgba(212, 216, 183, 0.3);
   --policy-row-border: rgba(164, 163, 160, 0.24);
@@ -21,19 +16,17 @@
   border-radius: 1rem;
   padding: 1rem;
   background: var(--policy-bg);
-  box-shadow: var(--policy-glow);
 }
 
 .panel {
   background: var(--policy-panel-bg);
   border: 1px solid var(--policy-panel-border);
-  box-shadow: var(--policy-quiet-shadow);
   overflow: hidden;
 }
 
 .panelHeader {
   border-bottom: 1px solid var(--policy-panel-border);
-  background: linear-gradient(180deg, var(--policy-panel-header) 0%, rgba(252, 252, 252, 0.94) 100%);
+  background: var(--policy-panel-header);
   margin: -1rem -1rem 0;
   padding: 0.95rem 1rem;
 }
@@ -51,11 +44,11 @@
 }
 
 .heroPanel {
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--mantine-color-white);
 }
 
 .heroPanel .panelHeader {
-  background: rgba(255, 255, 255, 0.96);
+  background: var(--mantine-color-white);
 }
 
 .eyebrow {
@@ -74,10 +67,10 @@
   position: relative;
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 249, 250, 0.95) 100%);
+  background: var(--mantine-color-white);
   padding: 0.75rem;
   min-height: 96px;
-  transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+  transition: transform 160ms ease, border-color 160ms ease;
 }
 
 .stepCard::before {
@@ -86,13 +79,12 @@
   inset: 0.35rem auto 0.35rem 0.35rem;
   width: 3px;
   border-radius: 999px;
-  background: linear-gradient(180deg, var(--mantine-color-olive-4) 0%, var(--mantine-color-olive-6) 100%);
+  background: var(--mantine-color-olive-5);
 }
 
 .stepCard:hover {
   transform: translateY(-1px);
   border-color: rgba(116, 129, 92, 0.32);
-  box-shadow: 0 10px 16px rgba(81, 87, 81, 0.08);
 }
 
 .stepBody {
@@ -101,8 +93,7 @@
 
 .metricTile {
   border: 1px solid var(--policy-panel-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(250, 249, 250, 0.95) 100%);
-  box-shadow: 0 8px 14px rgba(81, 87, 81, 0.06);
+  background: var(--mantine-color-white);
 }
 
 .metricValue {
@@ -112,36 +103,35 @@
 
 .metricWarning {
   border-color: rgba(201, 111, 44, 0.44);
-  background: linear-gradient(180deg, rgba(255, 246, 236, 0.96) 0%, rgba(255, 232, 207, 0.92) 100%);
+  background: var(--mantine-color-orange-0);
 }
 
 .metricCritical {
   border-color: rgba(198, 63, 52, 0.45);
-  background: linear-gradient(180deg, rgba(255, 240, 239, 0.95) 0%, rgba(255, 216, 214, 0.92) 100%);
+  background: var(--mantine-color-red-0);
 }
 
 .metricSuccess {
   border-color: rgba(116, 129, 92, 0.34);
-  background: linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(241, 243, 234, 0.93) 100%);
+  background: var(--mantine-color-olive-0);
 }
 
 .actionStrip {
   border: 1px solid rgba(116, 129, 92, 0.3);
   border-radius: 0.86rem;
-  background: linear-gradient(140deg, rgba(249, 250, 247, 0.97) 0%, rgba(241, 243, 234, 0.94) 100%);
-  box-shadow: 0 10px 16px rgba(81, 87, 81, 0.07);
+  background: var(--mantine-color-olive-0);
 }
 
 .filterBar {
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--mantine-color-white);
   padding: 0.8rem;
 }
 
 .tableShell {
   border: 1px solid var(--policy-panel-border);
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--mantine-color-white);
   overflow: hidden;
 }
 
@@ -151,7 +141,7 @@
   gap: 0.75rem;
   padding: 0.9rem;
   border-bottom: 1px solid var(--policy-row-border);
-  background: rgba(255, 255, 255, 0.92);
+  background: var(--mantine-color-white);
 }
 
 .tableFooter {
@@ -161,7 +151,7 @@
   gap: 0.75rem;
   padding: 0.75rem 0.9rem;
   border-top: 1px solid var(--policy-row-border);
-  background: rgba(255, 255, 255, 0.9);
+  background: var(--mantine-color-white);
 }
 
 .tableShell :global(thead th) {
@@ -198,7 +188,7 @@
 .confirmModal :global(.mantine-Modal-content) {
   border: 1px solid rgba(198, 63, 52, 0.34);
   border-radius: 0.85rem;
-  background: linear-gradient(175deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 244, 243, 0.95) 100%);
+  background: var(--mantine-color-white);
 }
 
 @media (max-width: 64em) {
@@ -225,36 +215,22 @@
 }
 
 :global([data-mantine-color-scheme='dark']) .canvas {
-  --policy-bg:
-    radial-gradient(120% 160% at 0% 0%, rgba(116, 129, 92, 0.19) 0%, rgba(116, 129, 92, 0) 58%),
-    radial-gradient(100% 130% at 100% 0%, rgba(148, 163, 184, 0.23) 0%, rgba(148, 163, 184, 0) 50%),
-    linear-gradient(160deg, #151c18 0%, #1b241f 45%, #242e28 100%);
+  --policy-bg: rgba(21, 28, 24, 0.96);
   --policy-shell-border: rgba(148, 163, 184, 0.24);
-  --policy-panel-bg: rgba(27, 36, 31, 0.86);
+  --policy-panel-bg: rgba(27, 36, 31, 0.9);
   --policy-panel-border: rgba(148, 163, 184, 0.25);
-  --policy-panel-header: rgba(36, 46, 40, 0.9);
+  --policy-panel-header: rgba(27, 36, 31, 0.94);
   --policy-panel-muted: rgba(216, 224, 218, 0.74);
   --policy-panel-title: #edf3ef;
-  --policy-glow: 0 24px 36px rgba(0, 0, 0, 0.28);
-  --policy-quiet-shadow: 0 14px 24px rgba(0, 0, 0, 0.24);
-  --policy-table-head: rgba(36, 46, 40, 0.94);
-  --policy-table-hover: rgba(116, 129, 92, 0.25);
+  --policy-table-head: rgba(36, 46, 40, 0.96);
+  --policy-table-hover: rgba(116, 129, 92, 0.24);
   --policy-table-selected: rgba(116, 129, 92, 0.34);
   --policy-row-border: rgba(148, 163, 184, 0.22);
 }
 
-:global([data-mantine-color-scheme='dark']) .heroPanel {
-  background: rgba(27, 36, 31, 0.9);
-}
-
-:global([data-mantine-color-scheme='dark']) .heroPanel .panelHeader {
-  background: rgba(27, 36, 31, 0.9);
-}
-
-:global([data-mantine-color-scheme='dark']) .tableToolbar {
-  background: rgba(27, 36, 31, 0.9);
-}
-
+:global([data-mantine-color-scheme='dark']) .heroPanel,
+:global([data-mantine-color-scheme='dark']) .heroPanel .panelHeader,
+:global([data-mantine-color-scheme='dark']) .tableToolbar,
 :global([data-mantine-color-scheme='dark']) .tableFooter {
-  background: rgba(27, 36, 31, 0.88);
+  background: rgba(27, 36, 31, 0.92);
 }

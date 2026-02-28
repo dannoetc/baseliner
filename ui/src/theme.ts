@@ -1,4 +1,4 @@
-import { createTheme, rem } from '@mantine/core';
+import { createTheme, rem } from '@mantine/core'
 
 export const semanticColors = {
   success: {
@@ -26,7 +26,7 @@ export const semanticColors = {
     mutedText: 'gray.7',
     border: 'gray.4',
   },
-} as const;
+} as const
 
 export const theme = createTheme({
   primaryColor: 'olive',
@@ -100,32 +100,80 @@ export const theme = createTheme({
       '#657066',
       '#465048',
       '#2C342F',
-      '#1B241F', // surface2
-      '#151C18', // surface
-      '#0F1412', // bg
+      '#1B241F',
+      '#151C18',
+      '#0F1412',
     ],
   },
 
-  // Mantine uses this for default text/icon contrasts.
   black: '#0F1412',
-
   defaultRadius: 'md',
 
-
-
   components: {
+    Button: {
+      defaultProps: {
+        radius: 'md',
+        size: 'sm',
+      },
+      styles: {
+        root: {
+          fontWeight: 600,
+          borderWidth: rem(1),
+          transition: 'background-color 120ms ease, border-color 120ms ease, color 120ms ease',
+          '&[data-variant="filled"]': {
+            backgroundColor: 'var(--mantine-color-olive-6)',
+            borderColor: 'var(--mantine-color-olive-7)',
+            color: 'var(--mantine-color-white)',
+          },
+          '&[data-variant="light"]': {
+            backgroundColor: 'var(--mantine-color-olive-0)',
+            borderColor: 'var(--mantine-color-olive-2)',
+            color: 'var(--mantine-color-gray-9)',
+          },
+          '&[data-variant="default"]': {
+            backgroundColor: 'var(--mantine-color-white)',
+            borderColor: 'var(--mantine-color-gray-4)',
+            color: 'var(--mantine-color-gray-9)',
+          },
+          '&[data-variant="subtle"]': {
+            backgroundColor: 'transparent',
+            borderColor: 'transparent',
+            color: 'var(--mantine-color-gray-8)',
+          },
+        },
+      },
+    },
+
     Card: {
       defaultProps: {
         withBorder: true,
-        shadow: 'sm',
+        shadow: 'xs',
         radius: 'md',
+      },
+      styles: {
+        root: {
+          backgroundColor: 'var(--mantine-color-white)',
+          borderColor: 'var(--mantine-color-gray-4)',
+        },
+      },
+    },
+
+    Paper: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        root: {
+          backgroundColor: 'var(--mantine-color-white)',
+          borderColor: 'var(--mantine-color-gray-4)',
+        },
       },
     },
 
     Badge: {
       defaultProps: {
         radius: 'sm',
-        variant: 'filled',
+        variant: 'light',
       },
       styles: {
         root: {
@@ -143,13 +191,146 @@ export const theme = createTheme({
     Tabs: {
       styles: {
         list: {
-          gap: rem(8),
+          gap: rem(6),
+          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          borderRadius: rem(999),
+          padding: rem(4),
+          backgroundColor: 'var(--mantine-color-gray-0)',
         },
         tab: {
           height: rem(32),
+          borderRadius: rem(999),
+          border: `${rem(1)} solid transparent`,
           paddingInline: rem(14),
           fontSize: rem(13),
           fontWeight: 600,
+          color: 'var(--mantine-color-gray-8)',
+          '&[data-active]': {
+            color: 'var(--mantine-color-gray-9)',
+            backgroundColor: 'var(--mantine-color-white)',
+            borderColor: 'var(--mantine-color-gray-4)',
+          },
+        },
+      },
+    },
+
+    SegmentedControl: {
+      styles: {
+        root: {
+          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          borderRadius: rem(999),
+          backgroundColor: 'var(--mantine-color-gray-0)',
+          padding: rem(3),
+        },
+        indicator: {
+          backgroundColor: 'var(--mantine-color-white)',
+          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          boxShadow: 'none',
+        },
+        label: {
+          fontWeight: 600,
+          fontSize: rem(12),
+        },
+      },
+    },
+
+    TextInput: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        input: {
+          borderColor: 'var(--mantine-color-gray-4)',
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+      },
+    },
+
+    NumberInput: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        input: {
+          borderColor: 'var(--mantine-color-gray-4)',
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+      },
+    },
+
+    Textarea: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        input: {
+          borderColor: 'var(--mantine-color-gray-4)',
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+      },
+    },
+
+    Select: {
+      defaultProps: {
+        radius: 'md',
+      },
+      styles: {
+        input: {
+          borderColor: 'var(--mantine-color-gray-4)',
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+        dropdown: {
+          borderColor: 'var(--mantine-color-gray-4)',
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+      },
+    },
+
+    Modal: {
+      defaultProps: {
+        radius: 'lg',
+        centered: true,
+        overlayProps: { opacity: 0.5, blur: 2 },
+      },
+      styles: {
+        content: {
+          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          backgroundColor: 'var(--mantine-color-white)',
+          boxShadow: '0 10px 24px rgba(53, 58, 54, 0.14)',
+        },
+        header: {
+          borderBottom: `${rem(1)} solid var(--mantine-color-gray-3)`,
+          backgroundColor: 'var(--mantine-color-gray-0)',
+        },
+        body: {
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+        title: {
+          fontWeight: 700,
+          color: 'var(--mantine-color-gray-9)',
+        },
+      },
+    },
+
+    Drawer: {
+      defaultProps: {
+        radius: 'lg',
+      },
+      styles: {
+        content: {
+          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+        header: {
+          borderBottom: `${rem(1)} solid var(--mantine-color-gray-3)`,
+          backgroundColor: 'var(--mantine-color-gray-0)',
+        },
+        body: {
+          backgroundColor: 'var(--mantine-color-white)',
+        },
+        title: {
+          fontWeight: 700,
+          color: 'var(--mantine-color-gray-9)',
         },
       },
     },
@@ -157,16 +338,21 @@ export const theme = createTheme({
     Table: {
       defaultProps: {
         verticalSpacing: 'md',
+        highlightOnHover: true,
       },
       styles: {
         th: {
           fontSize: rem(13),
           fontWeight: 700,
+          color: 'var(--mantine-color-gray-8)',
+          backgroundColor: 'var(--mantine-color-gray-0)',
+          borderBottom: `${rem(1)} solid var(--mantine-color-gray-4)`,
         },
         td: {
           fontSize: rem(14),
+          borderBottom: `${rem(1)} solid var(--mantine-color-gray-3)`,
         },
       },
     },
   },
-});
+})

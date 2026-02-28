@@ -32,6 +32,16 @@ class Settings(BaseSettings):
     # If unset, defaults to the incoming request's base URL.
     public_base_url: str | None = None
 
+    # Filesystem-backed payload directory for generated installer bundles.
+    # Relative paths are resolved from the repository root.
+    agent_installer_payload_dir: str = Field(
+        default="tmp/intune-src", alias="AGENT_INSTALLER_PAYLOAD_DIR"
+    )
+    # Guardrail for uncompressed payload copied into installer ZIPs.
+    agent_installer_payload_max_bytes: int = Field(
+        default=100_000_000, alias="AGENT_INSTALLER_PAYLOAD_MAX_BYTES"
+    )
+
     # --- Request hardening (Issue #23) ---
     # NOTE: These defaults are intentionally conservative and can be tuned via env vars.
     # All sizes are in bytes.

@@ -123,19 +123,10 @@ function SparkArea({
           variant === 'failures'
             ? resolveCssColor('--mantine-color-red-7', '#c92a2a')
             : resolveCssColor('--mantine-color-olive-6', '#6c8b3d'),
-        backgroundColor: (ctx: any) => {
-          const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return resolveCssColor('--mantine-color-olive-2', '#d7e7bd')
-          const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
-          gradient.addColorStop(
-            0,
-            variant === 'failures'
-              ? resolveCssColor('--mantine-color-red-2', '#ffc9c9')
-              : resolveCssColor('--mantine-color-olive-2', '#d7e7bd'),
-          )
-          gradient.addColorStop(1, 'transparent')
-          return gradient
-        },
+        backgroundColor:
+          variant === 'failures'
+            ? 'rgba(238, 136, 128, 0.35)'
+            : 'rgba(212, 216, 183, 0.45)',
       },
     ],
   }
@@ -161,7 +152,7 @@ function SparkArea({
         borderRadius: 10,
         overflow: 'hidden',
         border: '1px solid var(--mantine-color-gray-4)',
-        background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-2))',
+        background: 'var(--mantine-color-gray-0)',
         position: 'relative',
       }}
     >
@@ -293,9 +284,7 @@ function KpiCard({
       withBorder
       style={{
         minHeight: 132,
-        background: isDevices
-          ? 'linear-gradient(135deg, var(--mantine-color-olive-0) 0%, var(--mantine-color-gray-1) 55%, var(--mantine-color-olive-1) 100%)'
-          : 'var(--mantine-color-gray-0)',
+        background: isDevices ? 'var(--mantine-color-olive-0)' : 'var(--mantine-color-gray-0)',
         borderColor: isDevices ? 'var(--mantine-color-olive-3)' : 'var(--mantine-color-gray-4)',
       }}
     >
@@ -441,7 +430,7 @@ function OverviewChart({
           height: 148,
           borderRadius: 10,
           border: '1px solid var(--mantine-color-gray-4)',
-          background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-1))',
+          background: 'var(--mantine-color-gray-0)',
           padding: 12,
           display: 'grid',
           placeItems: 'center',
@@ -464,20 +453,7 @@ function OverviewChart({
         type: 'bar' as const,
         data: bars,
         borderRadius: 4,
-        backgroundColor: (ctx: any) => {
-          const { ctx: canvas, chartArea } = ctx.chart
-          if (!chartArea) return resolveCssColor('--mantine-color-olive-6', '#6c8b3d')
-          const gradient = canvas.createLinearGradient(0, chartArea.top, 0, chartArea.bottom)
-          const isDark = ctx.dataIndex % 2 === 0
-          if (isDark) {
-            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-2', '#d7e7bd'))
-            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-6', '#6c8b3d'))
-          } else {
-            gradient.addColorStop(0, resolveCssColor('--mantine-color-olive-3', '#c2d99f'))
-            gradient.addColorStop(1, resolveCssColor('--mantine-color-olive-5', '#7d9954'))
-          }
-          return gradient
-        },
+        backgroundColor: resolveCssColor('--mantine-color-olive-5', '#8C9177'),
         borderSkipped: false,
       },
       {
@@ -513,7 +489,7 @@ function OverviewChart({
         height: 148,
         borderRadius: 10,
         border: '1px solid var(--mantine-color-gray-4)',
-        background: 'linear-gradient(180deg, var(--mantine-color-gray-0), var(--mantine-color-gray-1))',
+        background: 'var(--mantine-color-gray-0)',
         padding: 12,
         overflow: 'hidden',
       }}

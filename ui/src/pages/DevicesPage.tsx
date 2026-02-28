@@ -5,9 +5,12 @@ import {
   Button,
   Card,
   Checkbox,
+  Divider,
   Group,
+  List,
   Modal,
   NumberInput,
+  Paper,
   ScrollArea,
   Select,
   SegmentedControl,
@@ -17,9 +20,21 @@ import {
   Tabs,
   Text,
   TextInput,
+  ThemeIcon,
   Title,
 } from '@mantine/core'
-import { IconPlus, IconSearch, IconX } from '@tabler/icons-react'
+import {
+  IconChecklist,
+  IconCircleCheck,
+  IconDeviceDesktop,
+  IconKey,
+  IconPlus,
+  IconRocket,
+  IconSearch,
+  IconShieldCheck,
+  IconStack2,
+  IconX,
+} from '@tabler/icons-react'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -30,6 +45,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
 import QueryStateCard from '../components/states/QueryStateCard'
+import classes from './DevicesPage.module.css'
 
 type DeviceRow = {
   id: string
@@ -112,6 +128,7 @@ export default function DevicesPage() {
   const [bundleTokenKind, setBundleTokenKind] = useState<'single' | 'bulk'>('single')
   const [bundleMaxUses, setBundleMaxUses] = useState<number | ''>('')
   const [bundleDeviceKey, setBundleDeviceKey] = useState('')
+  const [bundleIdentityMode, setBundleIdentityMode] = useState<'hostname' | 'explicit'>('hostname')
 
   const [tokenKind, setTokenKind] = useState<'single' | 'bulk'>('single')
   const [tokenMaxUses, setTokenMaxUses] = useState<number | ''>('')
@@ -305,14 +322,15 @@ export default function DevicesPage() {
       notifications.show({ title: 'Tenant required', message: 'Select a tenant first.' })
       return
     }
+    const explicitDeviceKey = bundleDeviceKey.trim()
+    if (bundleIdentityMode === 'explicit' && !explicitDeviceKey) {
+      notifications.show({
+        title: 'Device key required',
+        message: 'Enter a device key override or switch to hostname mode.',
+      })
+      return
+    }
     if (bundleTokenKind === 'bulk') {
-      if (!bundleDeviceKey.trim()) {
-        notifications.show({
-          title: 'Device key required',
-          message: 'Bulk bundles require a device key.',
-        })
-        return
-      }
       if (!bundleMaxUses || Number(bundleMaxUses) < 1) {
         notifications.show({
           title: 'Max uses required',
@@ -326,7 +344,7 @@ export default function DevicesPage() {
       const blob = await api.generateAgentInstaller(tenantId, {
         enroll_token_kind: bundleTokenKind,
         max_uses: bundleTokenKind === 'bulk' ? Number(bundleMaxUses) : undefined,
-        device_key: bundleDeviceKey.trim() || undefined,
+        device_key: bundleIdentityMode === 'explicit' ? explicitDeviceKey : undefined,
       })
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
@@ -462,99 +480,265 @@ export default function DevicesPage() {
         </Stack>
       </Modal>
 
-      <Modal opened={addDeviceOpen} onClose={() => setAddDeviceOpen(false)} title="Add device" size="lg" centered>
-        <Tabs defaultValue="bundle">
-          <Tabs.List>
-            <Tabs.Tab value="bundle">Installer bundle</Tabs.Tab>
-            <Tabs.Tab value="token">Enrollment token</Tabs.Tab>
+      <Modal
+        opened={addDeviceOpen}
+        onClose={() => setAddDeviceOpen(false)}
+        title="Add device"
+        size="xl"
+        centered
+        classNames={{
+          content: classes.addDeviceModal,
+          header: classes.addDeviceModalHeader,
+          title: classes.addDeviceModalTitle,
+        }}
+      >
+        <Tabs defaultValue="bundle" variant="unstyled">
+          <Tabs.List className={classes.addDeviceTabList}>
+            <Tabs.Tab value="bundle" className={classes.addDeviceTab}>Installer bundle</Tabs.Tab>
+            <Tabs.Tab value="token" className={classes.addDeviceTab}>Enrollment token</Tabs.Tab>
           </Tabs.List>
 
           <Tabs.Panel value="bundle" pt="md">
-            <Card withBorder radius="md">
-              <Stack>
-                <Text fw={600}>Generate installer bundle</Text>
-                <Select
-                  label="Enroll token type"
-                  data={[
-                    { value: 'single', label: 'Single use' },
-                    { value: 'bulk', label: 'Bulk (multi-use)' },
-                  ]}
-                  value={bundleTokenKind}
-                  onChange={(value) => setBundleTokenKind((value as 'single' | 'bulk') ?? 'single')}
-                />
-                <TextInput
-                  label="Device key"
-                  placeholder="Optional for single tokens"
-                  value={bundleDeviceKey}
-                  onChange={(e) => setBundleDeviceKey(e.currentTarget.value)}
-                />
-                {bundleTokenKind === 'bulk' ? (
-                  <NumberInput
-                    label="Max uses"
-                    min={1}
-                    value={bundleMaxUses}
-                    onChange={(value) => setBundleMaxUses(typeof value === 'number' ? value : '')}
-                  />
-                ) : null}
-                <Group justify="flex-end">
-                  <Button onClick={handleDownloadBundle}>Download bundle</Button>
-                </Group>
+            <SimpleGrid cols={{ base: 1, md: 12 }} spacing="md">
+              <Stack gap="md" style={{ gridColumn: 'span 8' }}>
+                <Card withBorder radius="lg" className={classes.addDeviceSurface}>
+                  <Stack gap="md">
+                    <Group justify="space-between" align="center" wrap="wrap">
+                      <Group gap="xs">
+                        <ThemeIcon variant="light" color="olive" radius="xl">
+                          <IconChecklist size={16} />
+                        </ThemeIcon>
+                        <Text fw={700}>Bundle profile</Text>
+                      </Group>
+                      <Badge color="olive" variant="light">
+                        Filesystem-backed payload
+                      </Badge>
+                    </Group>
+                    <Text size="sm" c="dimmed">
+                      Build a ready-to-run package with agent runtime payload and tenant enrollment config.
+                    </Text>
+                    <SegmentedControl
+                      fullWidth
+                      value={bundleTokenKind}
+                      onChange={(value) => setBundleTokenKind(value as 'single' | 'bulk')}
+                      data={[
+                        { value: 'single', label: 'Single enroll' },
+                        { value: 'bulk', label: 'Bulk enroll' },
+                      ]}
+                    />
+                    {bundleTokenKind === 'bulk' ? (
+                      <NumberInput
+                        label="Max enrollments"
+                        description="Upper bound for how many endpoints can consume this bundle."
+                        min={1}
+                        value={bundleMaxUses}
+                        onChange={(value) => setBundleMaxUses(typeof value === 'number' ? value : '')}
+                      />
+                    ) : null}
+                    <Divider />
+                    <Stack gap="xs">
+                      <Group justify="space-between" align="center" wrap="wrap">
+                        <Text fw={600}>Device identity strategy</Text>
+                        <SegmentedControl
+                          value={bundleIdentityMode}
+                          onChange={(value) =>
+                            setBundleIdentityMode((value as 'hostname' | 'explicit') ?? 'hostname')
+                          }
+                          data={[
+                            { value: 'hostname', label: 'Use hostname' },
+                            { value: 'explicit', label: 'Override key' },
+                          ]}
+                          size="xs"
+                        />
+                      </Group>
+                      {bundleIdentityMode === 'explicit' ? (
+                        <TextInput
+                          label="Device key override"
+                          placeholder="dbcheck-rack-a-node-1"
+                          value={bundleDeviceKey}
+                          onChange={(e) => setBundleDeviceKey(e.currentTarget.value)}
+                        />
+                      ) : (
+                        <Alert color="blue" variant="light" title="No fixed device key needed">
+                          Each endpoint derives its device key from local hostname at install time.
+                        </Alert>
+                      )}
+                    </Stack>
+                  </Stack>
+                </Card>
+
+                <Card withBorder radius="lg" className={classes.addDeviceSurface}>
+                  <Stack gap="sm">
+                    <Group gap="xs">
+                      <ThemeIcon variant="light" color="gray" radius="xl">
+                        <IconStack2 size={16} />
+                      </ThemeIcon>
+                      <Text fw={700}>Bundle contents</Text>
+                    </Group>
+                    <SimpleGrid cols={{ base: 1, sm: 2 }}>
+                      <Paper withBorder p="sm" radius="md" className={classes.bundleItem}>
+                        <Text fw={600} size="sm" ff="monospace">agent/baseliner-agent.exe</Text>
+                        <Text size="xs" c="dimmed">Agent executable payload.</Text>
+                      </Paper>
+                      <Paper withBorder p="sm" radius="md" className={classes.bundleItem}>
+                        <Text fw={600} size="sm" ff="monospace">agent/_internal/*</Text>
+                        <Text size="xs" c="dimmed">Runtime dependencies and bundled libraries.</Text>
+                      </Paper>
+                      <Paper withBorder p="sm" radius="md" className={classes.bundleItem}>
+                        <Text fw={600} size="sm" ff="monospace">agent/Install-BaselinerAgent.ps1</Text>
+                        <Text size="xs" c="dimmed">Installer and enrollment orchestration script.</Text>
+                      </Paper>
+                      <Paper withBorder p="sm" radius="md" className={classes.bundleItem}>
+                        <Text fw={600} size="sm" ff="monospace">agent.toml + install-tenant.ps1</Text>
+                        <Text size="xs" c="dimmed">Tenant config plus one-command bootstrap wrapper.</Text>
+                      </Paper>
+                    </SimpleGrid>
+                  </Stack>
+                </Card>
               </Stack>
-            </Card>
+
+              <Stack gap="md" style={{ gridColumn: 'span 4' }}>
+                <Card withBorder radius="lg" className={classes.addDeviceActionRail}>
+                  <Stack gap="md">
+                    <Group gap="xs">
+                      <ThemeIcon variant="light" color="teal" radius="xl">
+                        <IconDeviceDesktop size={16} />
+                      </ThemeIcon>
+                      <Text fw={700}>Deployment snapshot</Text>
+                    </Group>
+                    <Paper withBorder radius="md" p="sm" className={classes.snapshotRow}>
+                      <Group justify="space-between">
+                        <Text size="sm" c="dimmed">Enrollment mode</Text>
+                        <Badge color={bundleTokenKind === 'bulk' ? 'orange' : 'olive'} variant="light">
+                          {bundleTokenKind === 'bulk' ? 'Bulk' : 'Single'}
+                        </Badge>
+                      </Group>
+                    </Paper>
+                    {bundleTokenKind === 'bulk' ? (
+                      <Paper withBorder radius="md" p="sm" className={classes.snapshotRow}>
+                        <Group justify="space-between">
+                          <Text size="sm" c="dimmed">Max enrollments</Text>
+                          <Text fw={700}>{bundleMaxUses || 'Unset'}</Text>
+                        </Group>
+                      </Paper>
+                    ) : null}
+                    <Paper withBorder radius="md" p="sm" className={classes.snapshotRow}>
+                      <Group justify="space-between">
+                        <Text size="sm" c="dimmed">Identity mode</Text>
+                        <Group gap={6}>
+                          <IconKey size={14} />
+                          <Text fw={700} size="sm">
+                            {bundleIdentityMode === 'explicit' ? 'Override key' : 'Hostname-derived'}
+                          </Text>
+                        </Group>
+                      </Group>
+                    </Paper>
+                    <List
+                      size="sm"
+                      spacing={6}
+                      icon={
+                        <ThemeIcon color="olive" variant="light" radius="xl" size={20}>
+                          <IconCircleCheck size={12} />
+                        </ThemeIcon>
+                      }
+                    >
+                      <List.Item>Bundle includes runtime payload from secure server path.</List.Item>
+                      <List.Item>Bulk bundles use token ID + secret, not a fixed device identity.</List.Item>
+                      <List.Item>Use the wrapper script for consistent endpoint enrollment.</List.Item>
+                    </List>
+                    <Button
+                      fullWidth
+                      color="olive"
+                      leftSection={<IconRocket size={15} />}
+                      onClick={handleDownloadBundle}
+                    >
+                      Download installer bundle
+                    </Button>
+                  </Stack>
+                </Card>
+              </Stack>
+            </SimpleGrid>
           </Tabs.Panel>
 
           <Tabs.Panel value="token" pt="md">
-            <Card withBorder radius="md">
-              <Stack>
-                <Text fw={600}>Create enrollment token</Text>
-                <Select
-                  label="Token type"
-                  data={[
-                    { value: 'single', label: 'Single use' },
-                    { value: 'bulk', label: 'Bulk (multi-use)' },
-                  ]}
-                  value={tokenKind}
-                  onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
-                />
-                {tokenKind === 'bulk' ? (
-                  <NumberInput
-                    label="Max uses"
-                    min={1}
-                    value={tokenMaxUses}
-                    onChange={(value) => setTokenMaxUses(typeof value === 'number' ? value : '')}
+            <SimpleGrid cols={{ base: 1, md: 12 }} spacing="md">
+              <Card withBorder radius="lg" className={classes.addDeviceSurface} style={{ gridColumn: 'span 8' }}>
+                <Stack>
+                  <Group justify="space-between" wrap="wrap">
+                    <Group gap="xs">
+                      <ThemeIcon variant="light" color="olive" radius="xl">
+                        <IconShieldCheck size={16} />
+                      </ThemeIcon>
+                      <Text fw={700}>Create enrollment token</Text>
+                    </Group>
+                    <Badge color="gray" variant="light">Shown once on creation</Badge>
+                  </Group>
+                  <Select
+                    label="Token type"
+                    data={[
+                      { value: 'single', label: 'Single use' },
+                      { value: 'bulk', label: 'Bulk (multi-use)' },
+                    ]}
+                    value={tokenKind}
+                    onChange={(value) => setTokenKind((value as 'single' | 'bulk') ?? 'single')}
                   />
-                ) : null}
-                <Select
-                  label="Device group (optional)"
-                  data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
-                  value={tokenGroupId}
-                  onChange={setTokenGroupId}
-                  clearable
-                />
-                <TextInput
-                  label="Note (optional)"
-                  value={tokenNote}
-                  onChange={(e) => setTokenNote(e.currentTarget.value)}
-                />
-                <Group justify="flex-end">
-                  <Button onClick={handleCreateEnrollToken}>Create token</Button>
-                </Group>
-                {createdToken ? (
-                  <Alert color="olive" title="New token (shown once)">
-                    <Stack gap={4}>
-                      <Text size="sm">Token: {createdToken.token}</Text>
-                      {createdToken.kind === 'bulk' && createdToken.token_id ? (
-                        <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
-                      ) : null}
-                      {createdToken.bulk_secret ? <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text> : null}
-                      {createdToken.bulk_token_instructions ? (
-                        <Text size="sm">{createdToken.bulk_token_instructions}</Text>
-                      ) : null}
-                    </Stack>
-                  </Alert>
-                ) : null}
-              </Stack>
-            </Card>
+                  {tokenKind === 'bulk' ? (
+                    <NumberInput
+                      label="Max uses"
+                      min={1}
+                      value={tokenMaxUses}
+                      onChange={(value) => setTokenMaxUses(typeof value === 'number' ? value : '')}
+                    />
+                  ) : null}
+                  <Select
+                    label="Device group (optional)"
+                    data={deviceGroupOptions.filter((opt) => opt.value !== 'all')}
+                    value={tokenGroupId}
+                    onChange={setTokenGroupId}
+                    clearable
+                  />
+                  <TextInput
+                    label="Note (optional)"
+                    value={tokenNote}
+                    onChange={(e) => setTokenNote(e.currentTarget.value)}
+                  />
+                  <Group justify="flex-end">
+                    <Button color="olive" onClick={handleCreateEnrollToken}>Create token</Button>
+                  </Group>
+                </Stack>
+              </Card>
+
+              <Card withBorder radius="lg" className={classes.addDeviceActionRail} style={{ gridColumn: 'span 4' }}>
+                <Stack>
+                  <Text fw={700}>Token output</Text>
+                  <Text size="sm" c="dimmed">
+                    Token values are only shown one time. Capture and store in your password vault.
+                  </Text>
+                  {createdToken ? (
+                    <Alert color="olive" title="New token">
+                      <Stack gap={4}>
+                        <Text size="sm">Token: {createdToken.token}</Text>
+                        {createdToken.kind === 'bulk' && createdToken.token_id ? (
+                          <Text size="sm">Bulk token ID: {createdToken.token_id}</Text>
+                        ) : null}
+                        {createdToken.bulk_secret ? (
+                          <Text size="sm">Bulk secret: {createdToken.bulk_secret}</Text>
+                        ) : null}
+                        {createdToken.bulk_token_instructions ? (
+                          <Text size="sm">{createdToken.bulk_token_instructions}</Text>
+                        ) : null}
+                      </Stack>
+                    </Alert>
+                  ) : (
+                    <Paper withBorder radius="md" p="sm" className={classes.snapshotRow}>
+                      <Text size="sm" c="dimmed">
+                        Generate a token to view it here.
+                      </Text>
+                    </Paper>
+                  )}
+                </Stack>
+              </Card>
+            </SimpleGrid>
           </Tabs.Panel>
         </Tabs>
       </Modal>

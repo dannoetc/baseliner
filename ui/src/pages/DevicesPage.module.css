@@ -1,0 +1,58 @@
+.addDeviceModal {
+  background: var(--mantine-color-white);
+  border: 1px solid rgba(164, 163, 160, 0.34);
+}
+
+.addDeviceModalHeader {
+  border-bottom: 1px solid rgba(164, 163, 160, 0.24);
+  background: var(--mantine-color-gray-0);
+}
+
+.addDeviceModalTitle {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.addDeviceTabList {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(164, 163, 160, 0.3);
+  background: var(--mantine-color-gray-0);
+}
+
+.addDeviceTab {
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-weight: 600;
+  color: #4a5742;
+  transition: all 120ms ease;
+}
+
+.addDeviceTab[data-active='true'] {
+  border-color: rgba(164, 163, 160, 0.4);
+  background: var(--mantine-color-white);
+  color: var(--mantine-color-gray-9);
+}
+
+.addDeviceSurface {
+  background: var(--mantine-color-white);
+  border-color: rgba(164, 163, 160, 0.24);
+}
+
+.addDeviceActionRail {
+  background: var(--mantine-color-gray-0);
+  border-color: rgba(164, 163, 160, 0.3);
+}
+
+.bundleItem {
+  background: var(--mantine-color-white);
+  border-color: rgba(164, 163, 160, 0.26);
+}
+
+.snapshotRow {
+  background: var(--mantine-color-white);
+  border-color: rgba(164, 163, 160, 0.26);
+}
