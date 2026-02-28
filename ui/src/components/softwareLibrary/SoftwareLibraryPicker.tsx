@@ -4,6 +4,7 @@ import {
   Badge,
   Box,
   Button,
+  Card,
   Checkbox,
   Collapse,
   Group,
@@ -32,6 +33,7 @@ import {
 import { loadSession } from '../../lib/auth'
 import { isCuratedScope, scopeUiLabel } from '../../lib/libraryScope'
 import { displayResourceType } from '../../lib/resourceDisplay'
+import classes from './SoftwareLibraryPicker.module.css'
 
 type LibraryListItem = SoftwareLibraryListItem & { source: 'tenant' | 'global' }
 
@@ -88,6 +90,8 @@ function applyModeLabel(value: ScriptApplyMode): string {
       return 'Create script resource'
   }
 }
+
+const join = (...parts: Array<string | undefined | false>) => parts.filter(Boolean).join(' ')
 
 export default function SoftwareLibraryPicker({
   opened,
@@ -269,13 +273,25 @@ export default function SoftwareLibraryPicker({
     <Modal
       opened={opened}
       onClose={onClose}
-      title="Add items to policy"
-      size="85vw"
-      styles={{ content: { maxWidth: 1420 } }}
-      padding="lg"
+      title="Add item to policy"
+      size="88vw"
+      classNames={{
+        content: classes.modalContent,
+        header: classes.modalHeader,
+        title: classes.modalTitle,
+        body: classes.modalBody,
+      }}
+      styles={{ content: { maxWidth: 1440 } }}
       centered
     >
-      <Stack gap="md">
+      <Stack gap="md" className={classes.shell}>
+        <Box className={classes.introPanel}>
+          <Text className={classes.introEyebrow}>Policy Builder</Text>
+          <Text className={classes.introTitle}>Resource Library</Text>
+          <Text className={classes.introSub}>
+            Stage software and scripts with per-item modes, then add them in one commit.
+          </Text>
+        </Box>
         <Tabs
           value={activeTab}
           onChange={(value) => {
@@ -283,6 +299,7 @@ export default function SoftwareLibraryPicker({
             setSoftwareOffset(0)
             setScriptOffset(0)
           }}
+          classNames={{ list: classes.tabsList, tab: classes.tab, panel: classes.panel }}
         >
           <Tabs.List>
             <Tabs.Tab value="create">Create new</Tabs.Tab>
@@ -298,8 +315,8 @@ export default function SoftwareLibraryPicker({
               <Text size="sm" fw={600}>
                 Core templates
               </Text>
-              <Group grow align="stretch">
-                <Paper withBorder radius="md" p="md">
+              <div className={classes.templateGrid}>
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
                   <Stack gap="xs">
                     <Badge variant="light">WinGet package</Badge>
                     <Text size="sm" c="dimmed">
@@ -316,7 +333,7 @@ export default function SoftwareLibraryPicker({
                     </Button>
                   </Stack>
                 </Paper>
-                <Paper withBorder radius="md" p="md">
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
                   <Stack gap="xs">
                     <Badge variant="light">PowerShell script</Badge>
                     <Text size="sm" c="dimmed">
@@ -333,7 +350,7 @@ export default function SoftwareLibraryPicker({
                     </Button>
                   </Stack>
                 </Paper>
-                <Paper withBorder radius="md" p="md">
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
                   <Stack gap="xs">
                     <Badge variant="light">Registry DWORD</Badge>
                     <Text size="sm" c="dimmed">
@@ -350,12 +367,12 @@ export default function SoftwareLibraryPicker({
                     </Button>
                   </Stack>
                 </Paper>
-              </Group>
+              </div>
               <Text size="sm" fw={600}>
                 Windows compliance templates
               </Text>
-              <Group grow align="stretch">
-                <Paper withBorder radius="md" p="md">
+              <div className={classes.templateGrid}>
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
                   <Stack gap="xs">
                     <Badge variant="light">Firewall profile</Badge>
                     <Text size="sm" c="dimmed">
@@ -372,7 +389,7 @@ export default function SoftwareLibraryPicker({
                     </Button>
                   </Stack>
                 </Paper>
-                <Paper withBorder radius="md" p="md">
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
                   <Stack gap="xs">
                     <Badge variant="light">User rights assignment</Badge>
                     <Text size="sm" c="dimmed">
@@ -389,22 +406,24 @@ export default function SoftwareLibraryPicker({
                     </Button>
                   </Stack>
                 </Paper>
-              </Group>
+              </div>
             </Stack>
           </Tabs.Panel>
 
           <Tabs.Panel value="software" pt="md">
-            <Group align="start" gap="lg" wrap="nowrap">
-              <Stack gap="sm" style={{ flex: 1, minWidth: 0 }}>
-                <TextInput
-                  placeholder="Search software library"
-                  value={softwareSearch}
-                  onChange={(event) => {
-                    setSoftwareSearch(event.currentTarget.value)
-                    setSoftwareOffset(0)
-                  }}
-                />
-                <Paper withBorder radius="md" p="sm">
+            <Group className={classes.dualPane}>
+              <Stack gap="sm" className={classes.catalogColumn}>
+                <Card className={classes.searchBar}>
+                  <TextInput
+                    placeholder="Search software library"
+                    value={softwareSearch}
+                    onChange={(event) => {
+                      setSoftwareSearch(event.currentTarget.value)
+                      setSoftwareOffset(0)
+                    }}
+                  />
+                </Card>
+                <Paper withBorder radius="md" p="sm" className={classes.catalogShell}>
                   {listLoading ? (
                     <Group>
                       <Loader size="sm" />
@@ -430,10 +449,7 @@ export default function SoftwareLibraryPicker({
                               withBorder
                               radius="md"
                               p="md"
-                              style={{
-                                borderColor: checked ? 'var(--mantine-color-olive-5)' : undefined,
-                                background: checked ? 'var(--mantine-color-olive-0)' : undefined,
-                              }}
+                              className={join(classes.catalogCard, checked && classes.catalogCardChecked)}
                             >
                               <Stack gap="xs">
                                 <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -464,6 +480,7 @@ export default function SoftwareLibraryPicker({
                                   <Button
                                     variant="subtle"
                                     size="compact-sm"
+                                    className={classes.detailsToggle}
                                     onClick={() => setExpandedSoftwareId(expanded ? null : item.id)}
                                     rightSection={expanded ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
                                   >
@@ -475,6 +492,7 @@ export default function SoftwareLibraryPicker({
                                   <SegmentedControl
                                     value={stagedSoftware[item.id]}
                                     onChange={(value) => setSoftwareEnsure(item.id, value as 'present' | 'absent')}
+                                    className={classes.modeSwitch}
                                     data={[
                                       { label: 'Present', value: 'present' },
                                       { label: 'Remove', value: 'absent' },
@@ -484,7 +502,7 @@ export default function SoftwareLibraryPicker({
                                 ) : null}
 
                                 <Collapse in={expanded}>
-                                  <Paper radius="sm" p="sm" bg="gray.0" withBorder>
+                                  <Paper radius="sm" p="sm" withBorder className={classes.detailsPanel}>
                                     <Stack gap={4}>
                                       <Text size="sm" c="dimmed">
                                         Source type: {item.source_type || 'unknown'}
@@ -509,7 +527,7 @@ export default function SoftwareLibraryPicker({
                     </ScrollArea>
                   )}
                 </Paper>
-                <Group justify="space-between">
+                <Group justify="space-between" className={classes.pagerRow}>
                   <Button
                     variant="default"
                     onClick={() => setSoftwareOffset((value) => Math.max(0, value - softwareLimit))}
@@ -527,7 +545,7 @@ export default function SoftwareLibraryPicker({
                 </Group>
               </Stack>
 
-              <Paper withBorder radius="md" p="md" style={{ width: 360, position: 'sticky', top: 0 }}>
+              <Paper withBorder radius="md" p="md" className={classes.stagedRail}>
                 <Stack gap="sm">
                   <Group justify="space-between">
                     <Title order={5}>Selected for add</Title>
@@ -542,7 +560,7 @@ export default function SoftwareLibraryPicker({
                         <Text size="sm" c="dimmed">No staged software.</Text>
                       ) : (
                         stagedSoftwareRows.map((row) => (
-                          <Paper key={row.id} withBorder radius="sm" p="sm">
+                          <Paper key={row.id} withBorder radius="sm" p="sm" className={classes.stagedRow}>
                             <Group justify="space-between" align="flex-start" wrap="nowrap">
                               <Box>
                                 <Text fw={600} size="sm">{row.item?.name || row.id}</Text>
@@ -565,7 +583,7 @@ export default function SoftwareLibraryPicker({
                       )}
                     </Stack>
                   </ScrollArea>
-                  <Group justify="space-between">
+                  <Group justify="space-between" className={classes.actionBar}>
                     <Button variant="default" onClick={clearCurrentTabSelections} disabled={softwareCount === 0}>
                       Clear
                     </Button>
@@ -579,17 +597,19 @@ export default function SoftwareLibraryPicker({
           </Tabs.Panel>
 
           <Tabs.Panel value="scripts" pt="md">
-            <Group align="start" gap="lg" wrap="nowrap">
-              <Stack gap="sm" style={{ flex: 1, minWidth: 0 }}>
-                <TextInput
-                  placeholder="Search scripts"
-                  value={scriptSearch}
-                  onChange={(event) => {
-                    setScriptSearch(event.currentTarget.value)
-                    setScriptOffset(0)
-                  }}
-                />
-                <Paper withBorder radius="md" p="sm">
+            <Group className={classes.dualPane}>
+              <Stack gap="sm" className={classes.catalogColumn}>
+                <Card className={classes.searchBar}>
+                  <TextInput
+                    placeholder="Search scripts"
+                    value={scriptSearch}
+                    onChange={(event) => {
+                      setScriptSearch(event.currentTarget.value)
+                      setScriptOffset(0)
+                    }}
+                  />
+                </Card>
+                <Paper withBorder radius="md" p="sm" className={classes.catalogShell}>
                   {scriptLoading ? (
                     <Group>
                       <Loader size="sm" />
@@ -615,10 +635,7 @@ export default function SoftwareLibraryPicker({
                               withBorder
                               radius="md"
                               p="md"
-                              style={{
-                                borderColor: checked ? 'var(--mantine-color-olive-5)' : undefined,
-                                background: checked ? 'var(--mantine-color-olive-0)' : undefined,
-                              }}
+                              className={join(classes.catalogCard, checked && classes.catalogCardChecked)}
                             >
                               <Stack gap="xs">
                                 <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -646,6 +663,7 @@ export default function SoftwareLibraryPicker({
                                   <Button
                                     variant="subtle"
                                     size="compact-sm"
+                                    className={classes.detailsToggle}
                                     onClick={() => setExpandedScriptId(expanded ? null : item.id)}
                                     rightSection={expanded ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
                                   >
@@ -657,6 +675,7 @@ export default function SoftwareLibraryPicker({
                                   <SegmentedControl
                                     value={stagedScripts[item.id]}
                                     onChange={(value) => setScriptApplyMode(item.id, value as ScriptApplyMode)}
+                                    className={classes.modeSwitch}
                                     data={[
                                       { label: 'Create', value: 'create' },
                                       { label: 'Detect', value: 'attach_detect' },
@@ -669,7 +688,7 @@ export default function SoftwareLibraryPicker({
                                 ) : null}
 
                                 <Collapse in={expanded}>
-                                  <Paper radius="sm" p="sm" bg="gray.0" withBorder>
+                                  <Paper radius="sm" p="sm" withBorder className={classes.detailsPanel}>
                                     <Stack gap={4}>
                                       <Text size="sm" c="dimmed">
                                         Language: {item.language || 'powershell'}
@@ -701,7 +720,7 @@ export default function SoftwareLibraryPicker({
                     </ScrollArea>
                   )}
                 </Paper>
-                <Group justify="space-between">
+                <Group justify="space-between" className={classes.pagerRow}>
                   <Button
                     variant="default"
                     onClick={() => setScriptOffset((value) => Math.max(0, value - scriptLimit))}
@@ -719,7 +738,7 @@ export default function SoftwareLibraryPicker({
                 </Group>
               </Stack>
 
-              <Paper withBorder radius="md" p="md" style={{ width: 360, position: 'sticky', top: 0 }}>
+              <Paper withBorder radius="md" p="md" className={classes.stagedRail}>
                 <Stack gap="sm">
                   <Group justify="space-between">
                     <Title order={5}>Selected for add</Title>
@@ -734,7 +753,7 @@ export default function SoftwareLibraryPicker({
                         <Text size="sm" c="dimmed">No staged scripts.</Text>
                       ) : (
                         stagedScriptRows.map((row) => (
-                          <Paper key={row.id} withBorder radius="sm" p="sm">
+                          <Paper key={row.id} withBorder radius="sm" p="sm" className={classes.stagedRow}>
                             <Group justify="space-between" align="flex-start" wrap="nowrap">
                               <Box>
                                 <Text fw={600} size="sm">{row.item?.name || row.id}</Text>
@@ -757,7 +776,7 @@ export default function SoftwareLibraryPicker({
                       )}
                     </Stack>
                   </ScrollArea>
-                  <Group justify="space-between">
+                  <Group justify="space-between" className={classes.actionBar}>
                     <Button variant="default" onClick={clearCurrentTabSelections} disabled={scriptCount === 0}>
                       Clear
                     </Button>

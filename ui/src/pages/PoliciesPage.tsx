@@ -11,15 +11,21 @@ import {
   ScrollArea,
   Select,
   Skeleton,
+  Stack,
   Switch,
   Table,
   Text,
   TextInput,
-  Title
+  Title,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { api } from '../lib/api'
 import QueryStateCard from '../components/states/QueryStateCard'
+import {
+  PolicyActionStrip,
+  PolicyPanel,
+} from '../components/policyCenter/PolicyVisualPrimitives'
+import classes from '../styles/policyCenterVisuals.module.css'
 
 type SortValue = 'updated_desc' | 'updated_asc' | 'name_asc' | 'name_desc'
 
@@ -34,7 +40,7 @@ export default function PoliciesPage() {
 
   const q = useQuery({
     queryKey: ['policies'],
-    queryFn: () => api.listPolicies({ limit: 200, offset: 0, include_inactive: true })
+    queryFn: () => api.listPolicies({ limit: 200, offset: 0, include_inactive: true }),
   })
 
   const items: Record<string, any>[] = q.data?.items || []
@@ -76,7 +82,7 @@ export default function PoliciesPage() {
 
   const selectedInViewCount = filteredItems.reduce(
     (count, item) => count + (selectedIds.includes(String(item.id)) ? 1 : 0),
-    0
+    0,
   )
   const allVisibleSelected = filteredItems.length > 0 && selectedInViewCount === filteredItems.length
   const someVisibleSelected = selectedInViewCount > 0 && !allVisibleSelected
@@ -131,18 +137,19 @@ export default function PoliciesPage() {
 
   if (q.isLoading) {
     return (
-      <Card withBorder radius="lg" padding="md">
-        <Group justify="space-between" mb="sm">
-          <Title order={2} m={0} fz={18} c="gray.9">
-            Policies
-          </Title>
-          <Skeleton h={34} w={110} radius="md" />
-        </Group>
-        <Skeleton h={70} mb="md" />
-        <Skeleton h={380} />
-      </Card>
+      <PolicyPanel
+        title={<Title order={2} m={0} fz={18}>Policies</Title>}
+        subtitle="Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab."
+        actions={<Skeleton h={34} w={110} radius="md" />}
+      >
+        <Stack gap="md">
+          <Skeleton h={74} radius="md" />
+          <Skeleton h={390} radius="md" />
+        </Stack>
+      </PolicyPanel>
     )
   }
+
   if (q.isError) {
     return (
       <QueryStateCard
@@ -155,12 +162,13 @@ export default function PoliciesPage() {
   }
 
   return (
-    <Card withBorder radius="lg" padding="md">
+    <>
       <Modal
         opened={deleteConfirmOpen}
         onClose={() => setDeleteConfirmOpen(false)}
         title="Delete selected policies"
         centered
+        className={classes.confirmModal}
       >
         <Text size="sm" mb="md">
           This will permanently delete {selectedIds.length} selected {selectedIds.length === 1 ? 'policy' : 'policies'}.
@@ -181,140 +189,141 @@ export default function PoliciesPage() {
         </Group>
       </Modal>
 
-      <Group justify="space-between" mb="sm">
-        <div>
-          <Title order={2} m={0} fz={18} c="gray.9">
-            Policies
-          </Title>
-          <Text fz={12} c="dimmed">
-            Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
-          </Text>
-        </div>
-        <Button color="olive" onClick={() => nav('/policies/new')}>
-          New policy
-        </Button>
-      </Group>
-
-      <Group mb="md" align="end" wrap="wrap">
-        <TextInput
-          label="Search"
-          placeholder="Policy name or ID"
-          value={search}
-          onChange={(event) => setSearch(event.currentTarget.value)}
-          style={{ flex: 1, minWidth: 220 }}
-        />
-        <Switch
-          label="Active only"
-          checked={activeOnly}
-          onChange={(event) => setActiveOnly(event.currentTarget.checked)}
-        />
-        <Select
-          label="Sort"
-          value={sortBy}
-          onChange={(value) => setSortBy((value as SortValue) || 'updated_desc')}
-          data={[
-            { value: 'updated_desc', label: 'Updated date (newest first)' },
-            { value: 'updated_asc', label: 'Updated date (oldest first)' },
-            { value: 'name_asc', label: 'Name (A–Z)' },
-            { value: 'name_desc', label: 'Name (Z–A)' }
-          ]}
-          w={250}
-        />
-      </Group>
-
-      {selectedIds.length ? (
-        <Card withBorder radius="md" p="sm" mb="md">
-          <Group justify="space-between" align="center" wrap="wrap">
-            <Text size="sm" fw={600}>
-              {selectedIds.length} selected
-            </Text>
-            <Group gap="xs">
-              <Button size="xs" variant="light" onClick={() => runBulkAction('activate')}>
-                Activate
-              </Button>
-              <Button size="xs" variant="light" color="gray" onClick={() => runBulkAction('deactivate')}>
-                Deactivate
-              </Button>
-              <Button size="xs" color="red" variant="light" onClick={() => setDeleteConfirmOpen(true)}>
-                Delete
-              </Button>
-              <Button size="xs" variant="subtle" color="gray" onClick={() => setSelectedIds([])}>
-                Clear
-              </Button>
+      <PolicyPanel
+        title={<Title order={2} m={0} fz={18}>Policies</Title>}
+        subtitle="Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab."
+        actions={
+          <Button color="olive" onClick={() => nav('/policies/new')}>
+            New policy
+          </Button>
+        }
+      >
+        <Stack gap="md">
+          <Card className={classes.filterBar}>
+            <Group align="end" wrap="wrap">
+              <TextInput
+                label="Search"
+                placeholder="Policy name or ID"
+                value={search}
+                onChange={(event) => setSearch(event.currentTarget.value)}
+                style={{ flex: 1, minWidth: 220 }}
+              />
+              <Switch
+                label="Active only"
+                checked={activeOnly}
+                onChange={(event) => setActiveOnly(event.currentTarget.checked)}
+              />
+              <Select
+                label="Sort"
+                value={sortBy}
+                onChange={(value) => setSortBy((value as SortValue) || 'updated_desc')}
+                data={[
+                  { value: 'updated_desc', label: 'Updated date (newest first)' },
+                  { value: 'updated_asc', label: 'Updated date (oldest first)' },
+                  { value: 'name_asc', label: 'Name (A–Z)' },
+                  { value: 'name_desc', label: 'Name (Z–A)' },
+                ]}
+                w={250}
+              />
             </Group>
-          </Group>
-        </Card>
-      ) : null}
+          </Card>
 
-      <Card withBorder radius="md" p={0}>
-        <ScrollArea h={480}>
-          <Table withTableBorder stickyHeader stickyHeaderOffset={0} highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
-            <Table.Thead>
-              <Table.Tr>
-                <Table.Th w={42}>
-                  <Checkbox
-                    checked={allVisibleSelected}
-                    indeterminate={someVisibleSelected}
-                    onChange={(event) => toggleSelectAllVisible(event.currentTarget.checked)}
-                    aria-label="Select all visible policies"
-                  />
-                </Table.Th>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Status</Table.Th>
-                <Table.Th>Schema</Table.Th>
-                <Table.Th>Updated at</Table.Th>
-                <Table.Th></Table.Th>
-              </Table.Tr>
-            </Table.Thead>
-            <Table.Tbody>
-              {!filteredItems.length ? (
-                <Table.Tr>
-                  <Table.Td colSpan={6}>
-                    <Text c="dimmed" ta="center">
-                      {items.some((policy) => policy.is_baseline_pack)
-                        ? 'No standard policies match current filters. Baseline packs are available in the Baseline Packs tab.'
-                        : 'No policies match current filters.'}
-                    </Text>
-                  </Table.Td>
-                </Table.Tr>
-              ) : null}
-              {filteredItems.map((p) => (
-                <Table.Tr key={p.id}>
-                  <Table.Td>
-                    <Checkbox
-                      checked={selectedIds.includes(String(p.id))}
-                      onChange={(event) => togglePolicySelection(String(p.id), event.currentTarget.checked)}
-                      aria-label={`Select ${p.name || p.id}`}
-                    />
-                  </Table.Td>
-                  <Table.Td>
-                    <Text component={Link} to={`/policies/${p.id}`} fw={600} c="olive" style={{ textDecoration: 'none' }}>
-                      {p.name || p.id}
-                    </Text>
-                    <Text c="dimmed" fz={12}>
-                      {p.id}
-                    </Text>
-                  </Table.Td>
-                  <Table.Td>
-                    <Badge variant="light" color={p.is_active ? 'olive' : 'gray'}>
-                      {p.is_active ? 'Active' : 'Inactive'}
-                    </Badge>
-                  </Table.Td>
-                  <Table.Td>
-                    <Text size="sm">{p.schema_version || '1.0'}</Text>
-                  </Table.Td>
-                  <Table.Td>{p.updated_at ? new Date(p.updated_at).toLocaleString() : '—'}</Table.Td>
-                  <Table.Td>
-                    <Button variant="light" size="xs" onClick={() => nav(`/policies/${p.id}`)}>
-                      Open
-                    </Button>
-                  </Table.Td>
-                </Table.Tr>
-              ))}
-            </Table.Tbody>
-          </Table>
-        </ScrollArea>
-      </Card>
-    </Card>
+          {selectedIds.length ? (
+            <PolicyActionStrip
+              label={`${selectedIds.length} selected`}
+              actions={
+                <>
+                  <Button size="xs" variant="light" onClick={() => runBulkAction('activate')}>
+                    Activate
+                  </Button>
+                  <Button size="xs" variant="light" color="gray" onClick={() => runBulkAction('deactivate')}>
+                    Deactivate
+                  </Button>
+                  <Button size="xs" color="red" variant="light" onClick={() => setDeleteConfirmOpen(true)}>
+                    Delete
+                  </Button>
+                  <Button size="xs" variant="subtle" color="gray" onClick={() => setSelectedIds([])}>
+                    Clear
+                  </Button>
+                </>
+              }
+            />
+          ) : null}
+
+          <Card withBorder radius="md" p={0} className={classes.tableShell}>
+            <ScrollArea h={480}>
+              <Table withTableBorder stickyHeader stickyHeaderOffset={0} highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
+                <Table.Thead>
+                  <Table.Tr>
+                    <Table.Th w={42}>
+                      <Checkbox
+                        checked={allVisibleSelected}
+                        indeterminate={someVisibleSelected}
+                        onChange={(event) => toggleSelectAllVisible(event.currentTarget.checked)}
+                        aria-label="Select all visible policies"
+                      />
+                    </Table.Th>
+                    <Table.Th>Name</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Schema</Table.Th>
+                    <Table.Th>Updated at</Table.Th>
+                    <Table.Th />
+                  </Table.Tr>
+                </Table.Thead>
+                <Table.Tbody>
+                  {!filteredItems.length ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={6}>
+                        <Text c="dimmed" ta="center">
+                          {items.some((policy) => policy.is_baseline_pack)
+                            ? 'No standard policies match current filters. Baseline packs are available in the Baseline Packs tab.'
+                            : 'No policies match current filters.'}
+                        </Text>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : null}
+                  {filteredItems.map((p) => {
+                    const selected = selectedIds.includes(String(p.id))
+                    return (
+                      <Table.Tr key={p.id} className={selected ? classes.rowSelected : undefined}>
+                        <Table.Td>
+                          <Checkbox
+                            checked={selected}
+                            onChange={(event) => togglePolicySelection(String(p.id), event.currentTarget.checked)}
+                            aria-label={`Select ${p.name || p.id}`}
+                          />
+                        </Table.Td>
+                        <Table.Td>
+                          <Text component={Link} to={`/policies/${p.id}`} fw={700} className={classes.policyLink}>
+                            {p.name || p.id}
+                          </Text>
+                          <Text c="dimmed" fz={12}>
+                            {p.id}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge variant="light" color={p.is_active ? 'olive' : 'gray'}>
+                            {p.is_active ? 'Active' : 'Inactive'}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm">{p.schema_version || '1.0'}</Text>
+                        </Table.Td>
+                        <Table.Td>{p.updated_at ? new Date(p.updated_at).toLocaleString() : '—'}</Table.Td>
+                        <Table.Td>
+                          <Button variant="light" size="xs" onClick={() => nav(`/policies/${p.id}`)}>
+                            Open
+                          </Button>
+                        </Table.Td>
+                      </Table.Tr>
+                    )
+                  })}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          </Card>
+        </Stack>
+      </PolicyPanel>
+    </>
   )
 }

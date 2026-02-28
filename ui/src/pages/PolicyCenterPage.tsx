@@ -7,7 +7,6 @@ import {
   Button,
   Card,
   Group,
-  Paper,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -17,8 +16,15 @@ import {
   Tabs,
   Text,
   TextInput,
+  ThemeIcon,
   Title,
 } from '@mantine/core'
+import {
+  IconChecklist,
+  IconLayersLinked,
+  IconRocket,
+  IconShieldCheck,
+} from '@tabler/icons-react'
 import { notifications } from '@mantine/notifications'
 import { api } from '../lib/api'
 import { loadSession } from '../lib/auth'
@@ -30,6 +36,12 @@ import {
   listPolicyAssignmentsSummary,
   type PolicyAssignmentsSummaryResponse,
 } from '../lib/adminApi'
+import {
+  PolicyCanvas,
+  PolicyMetricTile,
+  PolicyPanel,
+} from '../components/policyCenter/PolicyVisualPrimitives'
+import classes from '../styles/policyCenterVisuals.module.css'
 
 type CenterTab = 'policies' | 'baseline-packs' | 'onboarding' | 'assignments'
 
@@ -39,54 +51,61 @@ function getActiveTab(raw: string | null): CenterTab {
 }
 
 function WorkstreamHeader() {
-  return (
-    <Card withBorder radius="lg" padding="md">
-      <Stack gap="md">
-        <Group justify="space-between" align="flex-start" wrap="wrap">
-          <Stack gap={2}>
-            <Title order={2}>Policies</Title>
-            <Text c="dimmed" size="sm">
-              Build endpoint policy outcomes from one workspace: policy authoring, baseline packs,
-              rollout plans, and assignment visibility.
-            </Text>
-          </Stack>
-          <Badge variant="light" color="olive" size="lg">
-            Policy Center
-          </Badge>
-        </Group>
+  const steps = [
+    {
+      label: 'Step 1',
+      title: 'Compose policies',
+      description: 'Define resources and targets in the builder.',
+      icon: IconChecklist,
+    },
+    {
+      label: 'Step 2',
+      title: 'Validate baseline packs',
+      description: 'Track framework mapping and export readiness.',
+      icon: IconLayersLinked,
+    },
+    {
+      label: 'Step 3',
+      title: 'Stage onboarding plans',
+      description: 'Roll out safely with canary and audit-first flows.',
+      icon: IconRocket,
+    },
+    {
+      label: 'Step 4',
+      title: 'Verify assignment coverage',
+      description: 'Confirm each target has the expected policy posture.',
+      icon: IconShieldCheck,
+    },
+  ]
 
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }}>
-          <Paper withBorder radius="lg" p="sm">
-            <Badge size="xs" variant="light" color="olive" mb={6}>
-              Step 1
-            </Badge>
-            <Text fw={600} size="sm">Compose policies</Text>
-            <Text size="xs" c="dimmed">Define resources and targets in the builder.</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Badge size="xs" variant="light" color="olive" mb={6}>
-              Step 2
-            </Badge>
-            <Text fw={600} size="sm">Validate baseline packs</Text>
-            <Text size="xs" c="dimmed">Track framework mapping and export readiness.</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Badge size="xs" variant="light" color="olive" mb={6}>
-              Step 3
-            </Badge>
-            <Text fw={600} size="sm">Stage onboarding plans</Text>
-            <Text size="xs" c="dimmed">Roll out safely with canary and audit-first flows.</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Badge size="xs" variant="light" color="olive" mb={6}>
-              Step 4
-            </Badge>
-            <Text fw={600} size="sm">Verify assignment coverage</Text>
-            <Text size="xs" c="dimmed">Confirm each target has the expected policy posture.</Text>
-          </Paper>
-        </SimpleGrid>
-      </Stack>
-    </Card>
+  return (
+    <PolicyPanel
+      className={classes.heroPanel}
+      title={<Title order={2}>Policies</Title>}
+      subtitle="Build endpoint policy outcomes from one workspace: policy authoring, baseline packs, rollout plans, and assignment visibility."
+      actions={
+        <Badge variant="light" color="olive" size="lg">
+          Policy Center
+        </Badge>
+      }
+    >
+      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} className={classes.stepGrid}>
+        {steps.map((step) => (
+          <div key={step.label} className={classes.stepCard}>
+            <Stack gap={6} className={classes.stepBody}>
+              <Group gap={8} align="center">
+                <ThemeIcon size="sm" radius="xl" variant="light" color="olive">
+                  <step.icon size={14} />
+                </ThemeIcon>
+                <Text className={classes.eyebrow}>{step.label}</Text>
+              </Group>
+              <Text fw={700} size="sm">{step.title}</Text>
+              <Text size="xs" c="dimmed">{step.description}</Text>
+            </Stack>
+          </div>
+        ))}
+      </SimpleGrid>
+    </PolicyPanel>
   )
 }
 
@@ -178,156 +197,141 @@ function BaselinePacksPanel() {
   }
 
   return (
-    <Card withBorder radius="lg" p="md">
+    <PolicyPanel
+      title={<Title order={4}>Baseline packs</Title>}
+      subtitle="Curated policy packs mapped to framework controls and evidence workflows."
+      actions={
+        <TextInput
+          label="Export month"
+          type="month"
+          value={exportMonth}
+          onChange={(event) => setExportMonth(event.currentTarget.value)}
+          w={220}
+        />
+      }
+    >
       <Stack gap="md">
-        <Group justify="space-between" align="end" wrap="wrap">
-          <Stack gap={2}>
-            <Title order={4}>Baseline packs</Title>
-            <Text size="sm" c="dimmed">
-              Curated policy packs mapped to framework controls and evidence workflows.
-            </Text>
-          </Stack>
-          <TextInput
-            label="Export month"
-            type="month"
-            value={exportMonth}
-            onChange={(event) => setExportMonth(event.currentTarget.value)}
-            w={220}
-          />
-        </Group>
+        {q.isError ? (
+          <Alert color="red" title="Failed to load baseline packs">
+            {formatAdminError(q.error)}
+          </Alert>
+        ) : null}
 
-      {q.isError ? (
-        <Alert color="red" title="Failed to load baseline packs">
-          {formatAdminError(q.error)}
-        </Alert>
-      ) : null}
-
-      {q.isLoading ? (
-        <>
-          <SimpleGrid cols={{ base: 2, md: 5 }}>
-            {Array.from({ length: 5 }).map((_, i) => (
-              <Paper key={i} withBorder radius="lg" p="sm">
-                <Skeleton h={10} mb={8} />
-                <Skeleton h={20} w="50%" />
-              </Paper>
-            ))}
-          </SimpleGrid>
-          <Card withBorder radius="lg" p={0}>
-            <Skeleton h={320} />
-          </Card>
-        </>
-      ) : (
-        <>
-          <SimpleGrid cols={{ base: 2, md: 5 }}>
-            <Paper withBorder radius="lg" p="sm">
-              <Text size="xs" c="dimmed">Packs</Text>
-              <Text fw={700} size="lg">{summary.packs}</Text>
-            </Paper>
-            <Paper withBorder radius="lg" p="sm">
-              <Text size="xs" c="dimmed">Frameworks</Text>
-              <Text fw={700} size="lg">{summary.frameworks}</Text>
-            </Paper>
-            <Paper withBorder radius="lg" p="sm">
-              <Text size="xs" c="dimmed">Mapped resources</Text>
-              <Text fw={700} size="lg">{summary.mappedResources}</Text>
-            </Paper>
-            <Paper withBorder radius="lg" p="sm">
-              <Text size="xs" c="dimmed">Unmapped resources</Text>
-              <Text fw={700} size="lg" c={summary.unmappedResources > 0 ? 'orange' : undefined}>
-                {summary.unmappedResources}
-              </Text>
-            </Paper>
-            <Paper withBorder radius="lg" p="sm">
-              <Text size="xs" c="dimmed">Packs with warnings</Text>
-              <Text fw={700} size="lg" c={summary.packsWithWarnings > 0 ? 'orange' : undefined}>
-                {summary.packsWithWarnings}
-              </Text>
-            </Paper>
-          </SimpleGrid>
-
-          {items.length === 0 ? (
-            <Alert color="blue" title="No baseline packs found">
-              Create or update a policy with control mappings to seed your first baseline pack.
-            </Alert>
-          ) : (
-            <Card withBorder radius="lg" p={0}>
-              <ScrollArea h={440}>
-                <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th>Pack</Table.Th>
-                      <Table.Th>Frameworks</Table.Th>
-                      <Table.Th>Coverage</Table.Th>
-                      <Table.Th>Validation</Table.Th>
-                      <Table.Th />
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {items.map((item) => {
-                      const coverage = (item.baseline_pack_coverage ?? {}) as Record<string, number>
-                      const warnings = (item.baseline_pack_validation ?? []) as string[]
-                      return (
-                        <Table.Tr key={item.id}>
-                          <Table.Td>
-                            <Text fw={600}>{item.name || item.id}</Text>
-                            <Text size="xs" c="dimmed">{item.id}</Text>
-                          </Table.Td>
-                          <Table.Td>
-                            <Group gap={6}>
-                              {(item.baseline_frameworks || []).length ? (
-                                (item.baseline_frameworks || []).map((framework: string) => (
-                                  <Badge key={framework} variant="light">{framework}</Badge>
-                                ))
-                              ) : (
-                                <Text size="sm" c="dimmed">none</Text>
-                              )}
-                            </Group>
-                          </Table.Td>
-                          <Table.Td>
-                            <Text size="sm">{coverage.mapped_resources ?? 0}/{coverage.total_resources ?? 0} mapped</Text>
-                            <Text size="xs" c={Number(coverage.unmapped_resources || 0) > 0 ? 'red' : 'dimmed'}>
-                              {coverage.unmapped_resources ?? 0} unmapped
-                            </Text>
-                          </Table.Td>
-                          <Table.Td>
-                            {warnings.length ? (
-                              <Stack gap={2}>
-                                {warnings.slice(0, 2).map((warning) => (
-                                  <Text key={warning} size="xs" c="orange">{warning}</Text>
-                                ))}
-                              </Stack>
-                            ) : (
-                              <Badge color="olive" variant="light">Ready</Badge>
-                            )}
-                          </Table.Td>
-                          <Table.Td>
-                            <Group justify="flex-end" gap="xs" wrap="nowrap">
-                              <Button size="xs" variant="light" onClick={() => nav(`/policies/${item.id}`)}>
-                                Open
-                              </Button>
-                              <Button size="xs" variant="light" component={Link} to="/compliance">
-                                Posture
-                              </Button>
-                              <Button size="xs" variant="default" loading={snapshotM.isPending} onClick={() => snapshotM.mutate(item.id)}>
-                                Snapshot
-                              </Button>
-                              <Button size="xs" loading={exportM.isPending} onClick={() => exportM.mutate(item.id)}>
-                                Export
-                              </Button>
-                            </Group>
-                          </Table.Td>
-                        </Table.Tr>
-                      )
-                    })}
-                  </Table.Tbody>
-                </Table>
-              </ScrollArea>
+        {q.isLoading ? (
+          <>
+            <SimpleGrid cols={{ base: 2, md: 5 }}>
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Card key={i} withBorder radius="lg" p="sm">
+                  <Skeleton h={10} mb={8} />
+                  <Skeleton h={20} w="50%" />
+                </Card>
+              ))}
+            </SimpleGrid>
+            <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+              <Skeleton h={320} />
             </Card>
-          )}
-        </>
-      )}
+          </>
+        ) : (
+          <>
+            <SimpleGrid cols={{ base: 2, md: 5 }}>
+              <PolicyMetricTile label="Packs" value={summary.packs} />
+              <PolicyMetricTile label="Frameworks" value={summary.frameworks} />
+              <PolicyMetricTile label="Mapped resources" value={summary.mappedResources} tone="success" />
+              <PolicyMetricTile
+                label="Unmapped resources"
+                value={summary.unmappedResources}
+                tone={summary.unmappedResources > 0 ? 'warning' : 'default'}
+              />
+              <PolicyMetricTile
+                label="Packs with warnings"
+                value={summary.packsWithWarnings}
+                tone={summary.packsWithWarnings > 0 ? 'warning' : 'default'}
+              />
+            </SimpleGrid>
+
+            {items.length === 0 ? (
+              <Alert color="blue" title="No baseline packs found">
+                Create or update a policy with control mappings to seed your first baseline pack.
+              </Alert>
+            ) : (
+              <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+                <ScrollArea h={440}>
+                  <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Pack</Table.Th>
+                        <Table.Th>Frameworks</Table.Th>
+                        <Table.Th>Coverage</Table.Th>
+                        <Table.Th>Validation</Table.Th>
+                        <Table.Th />
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {items.map((item) => {
+                        const coverage = (item.baseline_pack_coverage ?? {}) as Record<string, number>
+                        const warnings = (item.baseline_pack_validation ?? []) as string[]
+                        return (
+                          <Table.Tr key={item.id}>
+                            <Table.Td>
+                              <Text fw={600}>{item.name || item.id}</Text>
+                              <Text size="xs" c="dimmed">{item.id}</Text>
+                            </Table.Td>
+                            <Table.Td>
+                              <Group gap={6}>
+                                {(item.baseline_frameworks || []).length ? (
+                                  (item.baseline_frameworks || []).map((framework: string) => (
+                                    <Badge key={framework} variant="light">{framework}</Badge>
+                                  ))
+                                ) : (
+                                  <Text size="sm" c="dimmed">none</Text>
+                                )}
+                              </Group>
+                            </Table.Td>
+                            <Table.Td>
+                              <Text size="sm">{coverage.mapped_resources ?? 0}/{coverage.total_resources ?? 0} mapped</Text>
+                              <Text size="xs" c={Number(coverage.unmapped_resources || 0) > 0 ? 'red' : 'dimmed'}>
+                                {coverage.unmapped_resources ?? 0} unmapped
+                              </Text>
+                            </Table.Td>
+                            <Table.Td>
+                              {warnings.length ? (
+                                <Stack gap={2}>
+                                  {warnings.slice(0, 2).map((warning) => (
+                                    <Text key={warning} size="xs" c="orange">{warning}</Text>
+                                  ))}
+                                </Stack>
+                              ) : (
+                                <Badge color="olive" variant="light">Ready</Badge>
+                              )}
+                            </Table.Td>
+                            <Table.Td>
+                              <Group justify="flex-end" gap="xs" wrap="nowrap">
+                                <Button size="xs" variant="light" onClick={() => nav(`/policies/${item.id}`)}>
+                                  Open
+                                </Button>
+                                <Button size="xs" variant="light" component={Link} to="/compliance">
+                                  Posture
+                                </Button>
+                                <Button size="xs" variant="default" loading={snapshotM.isPending} onClick={() => snapshotM.mutate(item.id)}>
+                                  Snapshot
+                                </Button>
+                                <Button size="xs" loading={exportM.isPending} onClick={() => exportM.mutate(item.id)}>
+                                  Export
+                                </Button>
+                              </Group>
+                            </Table.Td>
+                          </Table.Tr>
+                        )
+                      })}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Card>
+            )}
+          </>
+        )}
       </Stack>
-    </Card>
+    </PolicyPanel>
   )
 }
 
@@ -367,7 +371,7 @@ function AssignmentsPanel() {
         value: String(item.id),
         label: item.name ? `${item.name} (${item.id.slice(0, 8)}…)` : String(item.id),
       })),
-    [policiesQ.data]
+    [policiesQ.data],
   )
 
   if (!tenantId) {
@@ -381,191 +385,179 @@ function AssignmentsPanel() {
   const rows = summaryQ.data?.items || []
 
   return (
-    <Card withBorder radius="lg" p="md">
+    <PolicyPanel
+      title={<Title order={4}>Assignments</Title>}
+      subtitle="Policy to target linkage with onboarding-plan matches."
+    >
       <Stack gap="md">
-        <Group justify="space-between" align="center" mb="sm">
-          <Title order={4}>Assignments</Title>
-          <Text size="sm" c="dimmed">Policy to target linkage with onboarding-plan matches.</Text>
-        </Group>
-
-        <SimpleGrid cols={{ base: 1, md: 4 }}>
-          <TextInput
-            label="Search"
-            placeholder="Policy, device, group, or target key"
-            value={qText}
-            onChange={(event) => {
-              setQText(event.currentTarget.value)
-              setOffset(0)
-            }}
-          />
-          <Select
-            label="Policy"
-            clearable
-            searchable
-            data={policyOptions}
-            value={policyId}
-            onChange={(value) => {
-              setPolicyId(value)
-              setOffset(0)
-            }}
-          />
-          <Select
-            label="Target"
-            data={[
-              { value: 'all', label: 'All targets' },
-              { value: 'device', label: 'Device assignments' },
-              { value: 'group', label: 'Group assignments' },
-            ]}
-            value={targetType}
-            onChange={(value) => {
-              setTargetType((value as 'all' | 'device' | 'group') || 'all')
-              setOffset(0)
-            }}
-          />
-          <Select
-            label="Status"
-            data={[
-              { value: 'active', label: 'Active only' },
-              { value: 'all', label: 'Active + inactive' },
-            ]}
-            value={includeInactive}
-            onChange={(value) => {
-              setIncludeInactive((value as 'active' | 'all') || 'active')
-              setOffset(0)
-            }}
-          />
-        </SimpleGrid>
-
-      {summaryQ.isError ? (
-        <Alert color="red" title="Failed to load assignments">
-          {formatAdminError(summaryQ.error)}
-        </Alert>
-      ) : null}
-
-      {!summaryQ.isLoading && !summaryQ.isError ? (
-        <SimpleGrid cols={{ base: 2, md: 4 }}>
-          <Paper withBorder radius="lg" p="sm">
-            <Text size="xs" c="dimmed">Total assignments</Text>
-            <Text fw={700} size="lg">{summaryQ.data?.total_assignments ?? 0}</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Text size="xs" c="dimmed">Device assignments</Text>
-            <Text fw={700} size="lg">{summaryQ.data?.device_assignments ?? 0}</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Text size="xs" c="dimmed">Group assignments</Text>
-            <Text fw={700} size="lg">{summaryQ.data?.group_assignments ?? 0}</Text>
-          </Paper>
-          <Paper withBorder radius="lg" p="sm">
-            <Text size="xs" c="dimmed">Baseline-pack assignments</Text>
-            <Text fw={700} size="lg">{summaryQ.data?.baseline_pack_assignments ?? 0}</Text>
-          </Paper>
-        </SimpleGrid>
-      ) : null}
-
-      {summaryQ.isLoading ? (
-        <Card withBorder radius="lg" p={0}>
-          <Skeleton h={360} />
+        <Card className={classes.filterBar}>
+          <SimpleGrid cols={{ base: 1, md: 4 }}>
+            <TextInput
+              label="Search"
+              placeholder="Policy, device, group, or target key"
+              value={qText}
+              onChange={(event) => {
+                setQText(event.currentTarget.value)
+                setOffset(0)
+              }}
+            />
+            <Select
+              label="Policy"
+              clearable
+              searchable
+              data={policyOptions}
+              value={policyId}
+              onChange={(value) => {
+                setPolicyId(value)
+                setOffset(0)
+              }}
+            />
+            <Select
+              label="Target"
+              data={[
+                { value: 'all', label: 'All targets' },
+                { value: 'device', label: 'Device assignments' },
+                { value: 'group', label: 'Group assignments' },
+              ]}
+              value={targetType}
+              onChange={(value) => {
+                setTargetType((value as 'all' | 'device' | 'group') || 'all')
+                setOffset(0)
+              }}
+            />
+            <Select
+              label="Status"
+              data={[
+                { value: 'active', label: 'Active only' },
+                { value: 'all', label: 'Active + inactive' },
+              ]}
+              value={includeInactive}
+              onChange={(value) => {
+                setIncludeInactive((value as 'active' | 'all') || 'active')
+                setOffset(0)
+              }}
+            />
+          </SimpleGrid>
         </Card>
-      ) : (
-        <Card withBorder radius="lg" p={0}>
-          <ScrollArea h={440}>
-            <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Policy</Table.Th>
-                  <Table.Th>Target</Table.Th>
-                  <Table.Th>Mode / Priority</Table.Th>
-                  <Table.Th>Status</Table.Th>
-                  <Table.Th>Matched onboarding plans</Table.Th>
-                  <Table.Th>Updated</Table.Th>
-                  <Table.Th />
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {rows.map((row) => (
-                  <Table.Tr key={row.assignment_id}>
-                    <Table.Td>
-                      <Text fw={600}>{row.policy_name}</Text>
-                      <Text size="xs" c="dimmed">{row.policy_id}</Text>
-                      {row.policy_is_baseline_pack ? (
-                        <Badge size="xs" variant="light" color="indigo" mt={4}>Baseline pack</Badge>
-                      ) : null}
-                    </Table.Td>
-                    <Table.Td>
-                      <Badge size="xs" variant="light">{row.target_type}</Badge>
-                      <Text size="sm" mt={4}>{row.target_name || row.target_id}</Text>
-                      <Text size="xs" c="dimmed">{row.target_id}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Text size="sm">{row.mode}</Text>
-                      <Text size="xs" c="dimmed">priority {row.priority}</Text>
-                    </Table.Td>
-                    <Table.Td>
-                      <Badge color={row.active ? 'olive' : 'gray'} variant="light">
-                        {row.active ? 'Active' : 'Inactive'}
-                      </Badge>
-                    </Table.Td>
-                    <Table.Td>
-                      {row.matched_onboarding_plans.length ? (
-                        <Stack gap={4}>
-                          {row.matched_onboarding_plans.map((plan) => (
-                            <Badge key={plan.id} size="xs" variant="light" color="olive">{plan.name}</Badge>
-                          ))}
-                        </Stack>
-                      ) : (
-                        <Text size="xs" c="dimmed">—</Text>
-                      )}
-                    </Table.Td>
-                    <Table.Td>{new Date(row.updated_at).toLocaleString()}</Table.Td>
-                    <Table.Td>
-                      <Button size="xs" variant="light" onClick={() => nav(`/policies/${row.policy_id}`)}>
-                        Open
-                      </Button>
-                    </Table.Td>
-                  </Table.Tr>
-                ))}
-                {rows.length === 0 ? (
+
+        {summaryQ.isError ? (
+          <Alert color="red" title="Failed to load assignments">
+            {formatAdminError(summaryQ.error)}
+          </Alert>
+        ) : null}
+
+        {!summaryQ.isLoading && !summaryQ.isError ? (
+          <SimpleGrid cols={{ base: 2, md: 4 }}>
+            <PolicyMetricTile label="Total assignments" value={summaryQ.data?.total_assignments ?? 0} />
+            <PolicyMetricTile label="Device assignments" value={summaryQ.data?.device_assignments ?? 0} />
+            <PolicyMetricTile label="Group assignments" value={summaryQ.data?.group_assignments ?? 0} />
+            <PolicyMetricTile label="Baseline-pack assignments" value={summaryQ.data?.baseline_pack_assignments ?? 0} />
+          </SimpleGrid>
+        ) : null}
+
+        {summaryQ.isLoading ? (
+          <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+            <Skeleton h={360} />
+          </Card>
+        ) : (
+          <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+            <ScrollArea h={440}>
+              <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
+                <Table.Thead>
                   <Table.Tr>
-                    <Table.Td colSpan={7}>
-                      <Stack gap={4} py="md" align="center">
-                        <Text fw={600}>No assignments match current filters</Text>
-                        <Text c="dimmed" size="sm">Adjust filters or create assignments from Policy Details.</Text>
-                      </Stack>
-                    </Table.Td>
+                    <Table.Th>Policy</Table.Th>
+                    <Table.Th>Target</Table.Th>
+                    <Table.Th>Mode / Priority</Table.Th>
+                    <Table.Th>Status</Table.Th>
+                    <Table.Th>Matched onboarding plans</Table.Th>
+                    <Table.Th>Updated</Table.Th>
+                    <Table.Th />
                   </Table.Tr>
-                ) : null}
-              </Table.Tbody>
-            </Table>
-          </ScrollArea>
-        </Card>
-      )}
+                </Table.Thead>
+                <Table.Tbody>
+                  {rows.map((row) => (
+                    <Table.Tr key={row.assignment_id}>
+                      <Table.Td>
+                        <Text fw={600}>{row.policy_name}</Text>
+                        <Text size="xs" c="dimmed">{row.policy_id}</Text>
+                        {row.policy_is_baseline_pack ? (
+                          <Badge size="xs" variant="light" color="indigo" mt={4}>Baseline pack</Badge>
+                        ) : null}
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge size="xs" variant="light">{row.target_type}</Badge>
+                        <Text size="sm" mt={4}>{row.target_name || row.target_id}</Text>
+                        <Text size="xs" c="dimmed">{row.target_id}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Text size="sm">{row.mode}</Text>
+                        <Text size="xs" c="dimmed">priority {row.priority}</Text>
+                      </Table.Td>
+                      <Table.Td>
+                        <Badge color={row.active ? 'olive' : 'gray'} variant="light">
+                          {row.active ? 'Active' : 'Inactive'}
+                        </Badge>
+                      </Table.Td>
+                      <Table.Td>
+                        {row.matched_onboarding_plans.length ? (
+                          <Stack gap={4}>
+                            {row.matched_onboarding_plans.map((plan) => (
+                              <Badge key={plan.id} size="xs" variant="light" color="olive">{plan.name}</Badge>
+                            ))}
+                          </Stack>
+                        ) : (
+                          <Text size="xs" c="dimmed">—</Text>
+                        )}
+                      </Table.Td>
+                      <Table.Td>{new Date(row.updated_at).toLocaleString()}</Table.Td>
+                      <Table.Td>
+                        <Button size="xs" variant="light" onClick={() => nav(`/policies/${row.policy_id}`)}>
+                          Open
+                        </Button>
+                      </Table.Td>
+                    </Table.Tr>
+                  ))}
+                  {rows.length === 0 ? (
+                    <Table.Tr>
+                      <Table.Td colSpan={7}>
+                        <Stack gap={4} py="md" align="center">
+                          <Text fw={600}>No assignments match current filters</Text>
+                          <Text c="dimmed" size="sm">Adjust filters or create assignments from Policy Details.</Text>
+                        </Stack>
+                      </Table.Td>
+                    </Table.Tr>
+                  ) : null}
+                </Table.Tbody>
+              </Table>
+            </ScrollArea>
+          </Card>
+        )}
 
-      <Group justify="space-between">
-        <Text size="sm" c="dimmed">
-          Showing {rows.length} of {summaryQ.data?.total || 0}
-        </Text>
-        <Group gap="xs">
-          <Button
-            variant="default"
-            size="xs"
-            disabled={offset === 0 || summaryQ.isLoading}
-            onClick={() => setOffset((current) => Math.max(0, current - limit))}
-          >
-            Prev
-          </Button>
-          <Button
-            variant="default"
-            size="xs"
-            disabled={summaryQ.isLoading || rows.length < limit}
-            onClick={() => setOffset((current) => current + limit)}
-          >
-            Next
-          </Button>
+        <Group justify="space-between">
+          <Text size="sm" c="dimmed">
+            Showing {rows.length} of {summaryQ.data?.total || 0}
+          </Text>
+          <Group gap="xs">
+            <Button
+              variant="default"
+              size="xs"
+              disabled={offset === 0 || summaryQ.isLoading}
+              onClick={() => setOffset((current) => Math.max(0, current - limit))}
+            >
+              Prev
+            </Button>
+            <Button
+              variant="default"
+              size="xs"
+              disabled={summaryQ.isLoading || rows.length < limit}
+              onClick={() => setOffset((current) => current + limit)}
+            >
+              Next
+            </Button>
+          </Group>
         </Group>
-      </Group>
       </Stack>
-    </Card>
+    </PolicyPanel>
   )
 }
 
@@ -580,10 +572,14 @@ export default function PolicyCenterPage() {
   }
 
   return (
-    <Stack gap="md">
+    <PolicyCanvas>
       <WorkstreamHeader />
 
-      <Tabs value={activeTab} onChange={(value) => setTab(getActiveTab(value))}>
+      <Tabs
+        value={activeTab}
+        onChange={(value) => setTab(getActiveTab(value))}
+        classNames={{ list: classes.tabList, tab: classes.tab }}
+      >
         <Tabs.List>
           <Tabs.Tab value="policies">Policies</Tabs.Tab>
           <Tabs.Tab value="baseline-packs">Baseline Packs</Tabs.Tab>
@@ -598,16 +594,16 @@ export default function PolicyCenterPage() {
           <BaselinePacksPanel />
         </Tabs.Panel>
         <Tabs.Panel value="onboarding" pt="md">
-          <Card withBorder radius="lg" p="md">
+          <PolicyPanel>
             <OpsProvider>
               <OpsOnboardingPage />
             </OpsProvider>
-          </Card>
+          </PolicyPanel>
         </Tabs.Panel>
         <Tabs.Panel value="assignments" pt="md">
           <AssignmentsPanel />
         </Tabs.Panel>
       </Tabs>
-    </Stack>
+    </PolicyCanvas>
   )
 }

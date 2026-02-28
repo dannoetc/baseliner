@@ -89,10 +89,13 @@ describe('PolicyDetailPage library integration', () => {
     await userEvent.click(openButton)
 
     await screen.findByText('Add item to policy')
-    await userEvent.click(screen.getByText('Software'))
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
     await screen.findAllByText('Example App')
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Example App' })
+    await userEvent.click(checkbox)
+    await waitFor(() => expect(checkbox).toBeChecked())
 
-    const addButton = await screen.findByTestId('add-to-policy')
+    const addButton = await screen.findByRole('button', { name: /Add Selected \(1\)/i })
     await waitFor(() => expect(addButton).toBeEnabled())
     await userEvent.click(addButton)
 
