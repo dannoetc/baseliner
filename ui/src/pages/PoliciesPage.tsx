@@ -189,44 +189,48 @@ export default function PoliciesPage() {
         </Group>
       </Modal>
 
-      <PolicyPanel
-        title={<Title order={2} m={0} fz={18}>Policies</Title>}
-        subtitle="Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab."
-        actions={
-          <Button color="olive" onClick={() => nav('/policies/new')}>
-            New policy
-          </Button>
-        }
-      >
-        <Stack gap="md">
+      <PolicyPanel>
+        <Stack gap="sm">
           <Paper withBorder radius="md" p={0} className={classes.tableShell}>
             <div className={classes.tableToolbar}>
-            <Group align="end" wrap="wrap">
-              <TextInput
-                label="Search"
-                placeholder="Policy name or ID"
-                value={search}
-                onChange={(event) => setSearch(event.currentTarget.value)}
-                style={{ flex: 1, minWidth: 220 }}
-              />
-              <Switch
-                label="Active only"
-                checked={activeOnly}
-                onChange={(event) => setActiveOnly(event.currentTarget.checked)}
-              />
-              <Select
-                label="Sort"
-                value={sortBy}
-                onChange={(value) => setSortBy((value as SortValue) || 'updated_desc')}
-                data={[
-                  { value: 'updated_desc', label: 'Updated date (newest first)' },
-                  { value: 'updated_asc', label: 'Updated date (oldest first)' },
-                  { value: 'name_asc', label: 'Name (A–Z)' },
-                  { value: 'name_desc', label: 'Name (Z–A)' },
-                ]}
-                w={250}
-              />
-            </Group>
+              <Group justify="space-between" align="flex-start" wrap="wrap">
+                <Stack gap={2}>
+                  <Title order={2} m={0} fz={18}>Policies</Title>
+                  <Text size="sm" c="dimmed">
+                    Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
+                  </Text>
+                </Stack>
+                <Button color="olive" onClick={() => nav('/policies/new')}>
+                  New policy
+                </Button>
+              </Group>
+
+              <Group align="end" wrap="wrap">
+                <TextInput
+                  label="Search"
+                  placeholder="Policy name or ID"
+                  value={search}
+                  onChange={(event) => setSearch(event.currentTarget.value)}
+                  style={{ flex: 1, minWidth: 220 }}
+                />
+                <Switch
+                  label="Active only"
+                  checked={activeOnly}
+                  onChange={(event) => setActiveOnly(event.currentTarget.checked)}
+                />
+                <Select
+                  label="Sort"
+                  value={sortBy}
+                  onChange={(value) => setSortBy((value as SortValue) || 'updated_desc')}
+                  data={[
+                    { value: 'updated_desc', label: 'Updated date (newest first)' },
+                    { value: 'updated_asc', label: 'Updated date (oldest first)' },
+                    { value: 'name_asc', label: 'Name (A–Z)' },
+                    { value: 'name_desc', label: 'Name (Z–A)' },
+                  ]}
+                  w={250}
+                />
+              </Group>
               {selectedIds.length ? (
                 <PolicyActionStrip
                   label={`${selectedIds.length} selected`}
