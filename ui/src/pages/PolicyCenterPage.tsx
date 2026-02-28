@@ -37,7 +37,6 @@ import {
   type PolicyAssignmentsSummaryResponse,
 } from '../lib/adminApi'
 import {
-  PolicyCanvas,
   PolicyMetricTile,
   PolicyPanel,
 } from '../components/policyCenter/PolicyVisualPrimitives'
@@ -572,7 +571,7 @@ export default function PolicyCenterPage() {
   }
 
   return (
-    <PolicyCanvas>
+    <Stack gap="md">
       <WorkstreamHeader />
 
       <Tabs
@@ -604,6 +603,6 @@ export default function PolicyCenterPage() {
           <AssignmentsPanel />
         </Tabs.Panel>
       </Tabs>
-    </PolicyCanvas>
+    </Stack>
   )
 }
