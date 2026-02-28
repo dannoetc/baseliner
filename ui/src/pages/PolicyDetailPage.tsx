@@ -43,6 +43,7 @@ import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibrary
 import DynamicGroupsPanel from '../components/dynamicGroups/DynamicGroupsPanel'
 import { displayResourceType } from '../lib/resourceDisplay'
 import CodeEditor from '../components/CodeEditor/CodeEditor'
+import RemediationActionBuilderModal from '../components/remediation/RemediationActionBuilderModal'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -847,8 +848,9 @@ export default function PolicyDetailPage() {
   const [isPolicyFlowOpen, setIsPolicyFlowOpen] = useState(false)
   const [selectedOpsResourceKey, setSelectedOpsResourceKey] = useState<string | null>(null)
   const [opsRuleEnabled, setOpsRuleEnabled] = useState(true)
-  const [opsActionsText, setOpsActionsText] = useState('[]')
+  const [opsActions, setOpsActions] = useState<RemediationActionSpec[]>([])
   const [opsActionsError, setOpsActionsError] = useState<string | null>(null)
+  const [opsBuilderOpen, setOpsBuilderOpen] = useState(false)
   const [opsRunStatusFilter, setOpsRunStatusFilter] = useState<string>('all')
   const resourceCounter = useRef(1)
 
@@ -1938,12 +1940,12 @@ export default function PolicyDetailPage() {
     const rule: PolicyOperationsRuleSummary | null | undefined = selectedOpsResource?.rule
     if (!selectedOpsResource) {
       setOpsRuleEnabled(true)
-      setOpsActionsText('[]')
+      setOpsActions([])
       setOpsActionsError(null)
       return
     }
     setOpsRuleEnabled(rule?.enabled ?? true)
-    setOpsActionsText(pretty(defaultOpsActions(rule)))
+    setOpsActions(defaultOpsActions(rule))
     setOpsActionsError(null)
   }, [selectedOpsResource])
 
@@ -1969,16 +1971,7 @@ export default function PolicyDetailPage() {
   const saveOpsRule = useMutation({
     mutationFn: async () => {
       if (!policyId || !selectedOpsResource) throw new Error('Select a resource first')
-      let parsedActions: RemediationActionSpec[] = []
-      try {
-        const parsed = JSON.parse(opsActionsText || '[]')
-        if (!Array.isArray(parsed)) throw new Error('Actions must be a JSON array')
-        parsedActions = parsed as RemediationActionSpec[]
-      } catch (error: any) {
-        const message = error?.message || 'Invalid JSON'
-        setOpsActionsError(message)
-        throw new Error(message)
-      }
+      const parsedActions = [...opsActions]
       setOpsActionsError(null)
       return api.upsertPolicyOperationsRule(policyId, selectedOpsResource.resource_key, {
         enabled: opsRuleEnabled,
@@ -1990,6 +1983,7 @@ export default function PolicyDetailPage() {
       setStatusMessage('Remediation rule updated')
     },
     onError: (error: any) => {
+      setOpsActionsError(String(error?.message || error))
       setStatusMessage(String(error?.message || error))
     },
   })
@@ -2541,74 +2535,41 @@ export default function PolicyDetailPage() {
                             checked={opsRuleEnabled}
                             onChange={(e) => setOpsRuleEnabled(e.currentTarget.checked)}
                           />
-                          <Textarea
-                            label="Remediation actions (JSON array)"
-                            minRows={8}
-                            value={opsActionsText}
-                            onChange={(e) => {
-                              setOpsActionsText(e.currentTarget.value)
-                              setOpsActionsError(null)
-                            }}
-                          />
-                          <Group gap="xs">
-                            <Button
-                              size="xs"
-                              variant="light"
-                              onClick={() =>
-                                setOpsActionsText(
-                                  pretty([
-                                    {
-                                      action_type: 'script',
-                                      title: 'Script remediation',
-                                      enabled: true,
-                                      script_id: '',
-                                      params: {},
-                                    },
-                                  ])
-                                )
-                              }
-                            >
-                              Script template
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="light"
-                              onClick={() =>
-                                setOpsActionsText(
-                                  pretty([
-                                    {
-                                      action_type: 'api',
-                                      title: 'Tag device',
-                                      enabled: true,
-                                      api_action: 'device.tag_upsert',
-                                      api_params: { tags: { 'ops.remediation': 'pending' } },
-                                    },
-                                  ])
-                                )
-                              }
-                            >
-                              API template
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="light"
-                              onClick={() =>
-                                setOpsActionsText(
-                                  pretty([
-                                    {
-                                      action_type: 'command',
-                                      title: 'Preflight summary',
-                                      enabled: true,
-                                      command_type: 'one_off',
-                                      command_payload: { op: 'preflight_summary' },
-                                    },
-                                  ])
-                                )
-                              }
-                            >
-                              Command template
-                            </Button>
-                          </Group>
+                          <Paper withBorder p="sm" radius="md">
+                            <Group justify="space-between" align="center" mb={6}>
+                              <Text fw={600} size="sm">Remediation actions</Text>
+                              <Badge variant="light">{opsActions.length}</Badge>
+                            </Group>
+                            {opsActions.length === 0 ? (
+                              <Text size="sm" c="dimmed">
+                                No actions configured yet.
+                              </Text>
+                            ) : (
+                              <Group gap={6} wrap="wrap">
+                                {opsActions.map((action, index) => (
+                                  <Badge
+                                    key={`ops-action-${index}`}
+                                    variant="light"
+                                    color={
+                                      action.action_type === 'script'
+                                        ? 'blue'
+                                        : action.action_type === 'api'
+                                        ? 'violet'
+                                        : 'teal'
+                                    }
+                                  >
+                                    {action.action_type}:{' '}
+                                    {String(action.title || '').trim() || `action-${index + 1}`}
+                                  </Badge>
+                                ))}
+                              </Group>
+                            )}
+                            <Group mt="sm">
+                              <Button size="xs" variant="light" onClick={() => setOpsBuilderOpen(true)}>
+                                Edit actions
+                              </Button>
+                            </Group>
+                          </Paper>
                           {opsActionsError ? (
                             <Text size="sm" c="red">
                               {opsActionsError}
@@ -3097,6 +3058,20 @@ export default function PolicyDetailPage() {
             ) : null}
           </Stack>
         </Modal>
+
+        <RemediationActionBuilderModal
+          opened={opsBuilderOpen}
+          title={`Remediation Builder${selectedOpsResource ? ` • ${selectedOpsResource.resource_key}` : ''}`}
+          description="Define a reusable action sequence for this policy resource."
+          initialActions={opsActions}
+          scriptOptions={scriptOptions}
+          onClose={() => setOpsBuilderOpen(false)}
+          onSave={async (actions) => {
+            setOpsActions(actions)
+            setOpsActionsError(null)
+            setOpsBuilderOpen(false)
+          }}
+        />
 
       </Stack>
       <SoftwareLibraryPicker
