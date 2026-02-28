@@ -1,19 +1,19 @@
 .canvas {
   --policy-bg:
-    radial-gradient(120% 170% at 0% 0%, rgba(116, 129, 92, 0.14) 0%, rgba(116, 129, 92, 0) 52%),
-    radial-gradient(100% 130% at 100% 0%, rgba(148, 163, 184, 0.17) 0%, rgba(148, 163, 184, 0) 50%),
-    linear-gradient(165deg, #f8f7f7 0%, #f1eff0 44%, #ebe7e8 100%);
+    radial-gradient(120% 170% at 0% 0%, rgba(116, 129, 92, 0.09) 0%, rgba(116, 129, 92, 0) 54%),
+    radial-gradient(100% 130% at 100% 0%, rgba(148, 163, 184, 0.13) 0%, rgba(148, 163, 184, 0) 52%),
+    linear-gradient(165deg, #fcfcfc 0%, #f8f7f7 44%, #f4f3f4 100%);
   --policy-shell-border: rgba(164, 163, 160, 0.32);
-  --policy-panel-bg: rgba(255, 255, 255, 0.84);
-  --policy-panel-border: rgba(164, 163, 160, 0.3);
-  --policy-panel-header: rgba(244, 245, 241, 0.9);
+  --policy-panel-bg: rgba(255, 255, 255, 0.94);
+  --policy-panel-border: rgba(164, 163, 160, 0.27);
+  --policy-panel-header: rgba(248, 249, 246, 0.92);
   --policy-panel-muted: var(--mantine-color-gray-7);
   --policy-panel-title: var(--mantine-color-gray-9);
-  --policy-glow: 0 22px 38px rgba(81, 87, 81, 0.12);
-  --policy-quiet-shadow: 0 12px 22px rgba(81, 87, 81, 0.08);
-  --policy-table-head: rgba(241, 239, 240, 0.95);
-  --policy-table-hover: rgba(212, 216, 183, 0.3);
-  --policy-table-selected: rgba(212, 216, 183, 0.44);
+  --policy-glow: 0 18px 32px rgba(81, 87, 81, 0.09);
+  --policy-quiet-shadow: 0 10px 18px rgba(81, 87, 81, 0.06);
+  --policy-table-head: rgba(247, 246, 247, 0.96);
+  --policy-table-hover: rgba(212, 216, 183, 0.18);
+  --policy-table-selected: rgba(212, 216, 183, 0.3);
   --policy-row-border: rgba(164, 163, 160, 0.24);
 
   position: relative;
@@ -33,7 +33,7 @@
 
 .panelHeader {
   border-bottom: 1px solid var(--policy-panel-border);
-  background: linear-gradient(180deg, var(--policy-panel-header) 0%, rgba(248, 247, 247, 0.92) 100%);
+  background: linear-gradient(180deg, var(--policy-panel-header) 0%, rgba(252, 252, 252, 0.94) 100%);
   margin: -1rem -1rem 0;
   padding: 0.95rem 1rem;
 }
@@ -52,8 +52,8 @@
 
 .heroPanel {
   background:
-    radial-gradient(130% 180% at 0% 0%, rgba(116, 129, 92, 0.2) 0%, rgba(116, 129, 92, 0) 60%),
-    linear-gradient(162deg, rgba(255, 255, 255, 0.95) 0%, rgba(244, 245, 241, 0.93) 100%);
+    radial-gradient(130% 180% at 0% 0%, rgba(116, 129, 92, 0.12) 0%, rgba(116, 129, 92, 0) 64%),
+    linear-gradient(162deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 249, 246, 0.94) 100%);
 }
 
 .eyebrow {
@@ -72,7 +72,7 @@
   position: relative;
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 247, 247, 0.95) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(250, 249, 250, 0.95) 100%);
   padding: 0.75rem;
   min-height: 96px;
   transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
@@ -84,13 +84,13 @@
   inset: 0.35rem auto 0.35rem 0.35rem;
   width: 3px;
   border-radius: 999px;
-  background: linear-gradient(180deg, var(--mantine-color-olive-5) 0%, var(--mantine-color-olive-7) 100%);
+  background: linear-gradient(180deg, var(--mantine-color-olive-4) 0%, var(--mantine-color-olive-6) 100%);
 }
 
 .stepCard:hover {
   transform: translateY(-1px);
-  border-color: rgba(116, 129, 92, 0.48);
-  box-shadow: 0 12px 20px rgba(81, 87, 81, 0.12);
+  border-color: rgba(116, 129, 92, 0.32);
+  box-shadow: 0 10px 16px rgba(81, 87, 81, 0.08);
 }
 
 .stepBody {
@@ -99,8 +99,8 @@
 
 .metricTile {
   border: 1px solid var(--policy-panel-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(248, 247, 247, 0.95) 100%);
-  box-shadow: 0 10px 18px rgba(81, 87, 81, 0.08);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(250, 249, 250, 0.95) 100%);
+  box-shadow: 0 8px 14px rgba(81, 87, 81, 0.06);
 }
 
 .metricValue {
@@ -119,27 +119,27 @@
 }
 
 .metricSuccess {
-  border-color: rgba(116, 129, 92, 0.45);
-  background: linear-gradient(180deg, rgba(244, 245, 241, 0.97) 0%, rgba(231, 233, 220, 0.93) 100%);
+  border-color: rgba(116, 129, 92, 0.34);
+  background: linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(241, 243, 234, 0.93) 100%);
 }
 
 .actionStrip {
-  border: 1px solid rgba(116, 129, 92, 0.4);
+  border: 1px solid rgba(116, 129, 92, 0.3);
   border-radius: 0.86rem;
-  background: linear-gradient(140deg, rgba(244, 245, 241, 0.97) 0%, rgba(231, 233, 220, 0.94) 100%);
-  box-shadow: 0 12px 20px rgba(81, 87, 81, 0.1);
+  background: linear-gradient(140deg, rgba(249, 250, 247, 0.97) 0%, rgba(241, 243, 234, 0.94) 100%);
+  box-shadow: 0 10px 16px rgba(81, 87, 81, 0.07);
 }
 
 .filterBar {
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.9);
   padding: 0.8rem;
 }
 
 .tableShell {
   border: 1px solid var(--policy-panel-border);
-  background: rgba(255, 255, 255, 0.84);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .tableShell :global(thead th) {
@@ -178,7 +178,7 @@
   padding: 0.28rem;
   border: 1px solid var(--policy-panel-border);
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.84);
   width: fit-content;
 }
 
@@ -191,14 +191,46 @@
 
 .tab[data-active] {
   color: var(--mantine-color-olive-8);
-  background: linear-gradient(180deg, rgba(244, 245, 241, 0.98) 0%, rgba(231, 233, 220, 0.95) 100%);
-  box-shadow: 0 8px 14px rgba(81, 87, 81, 0.14);
+  background: linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(241, 243, 234, 0.95) 100%);
+  box-shadow: 0 6px 10px rgba(81, 87, 81, 0.1);
 }
 
 .confirmModal :global(.mantine-Modal-content) {
   border: 1px solid rgba(198, 63, 52, 0.34);
   border-radius: 0.85rem;
-  background: linear-gradient(175deg, rgba(255, 255, 255, 0.97) 0%, rgba(255, 240, 239, 0.95) 100%);
+  background: linear-gradient(175deg, rgba(255, 255, 255, 0.98) 0%, rgba(255, 244, 243, 0.95) 100%);
+}
+
+.detailCanvas {
+  composes: canvas;
+}
+
+.detailCanvas :global(.mantine-Paper-root[data-with-border]) {
+  border-color: var(--policy-panel-border);
+  background: var(--policy-panel-bg);
+  box-shadow: var(--policy-quiet-shadow);
+}
+
+.detailCanvas :global(.mantine-Tabs-list) {
+  gap: 0.45rem;
+  padding: 0.28rem;
+  border: 1px solid var(--policy-panel-border);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  width: fit-content;
+}
+
+.detailCanvas :global(.mantine-Tabs-tab) {
+  border-radius: 999px;
+  font-weight: 600;
+  color: var(--mantine-color-gray-7);
+  transition: all 130ms ease;
+}
+
+.detailCanvas :global(.mantine-Tabs-tab[data-active]) {
+  color: var(--mantine-color-olive-8);
+  background: linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(241, 243, 234, 0.95) 100%);
+  box-shadow: 0 6px 10px rgba(81, 87, 81, 0.1);
 }
 
 @media (max-width: 64em) {
@@ -231,7 +263,7 @@
 
 :global([data-mantine-color-scheme='dark']) .canvas {
   --policy-bg:
-    radial-gradient(120% 160% at 0% 0%, rgba(116, 129, 92, 0.23) 0%, rgba(116, 129, 92, 0) 56%),
+    radial-gradient(120% 160% at 0% 0%, rgba(116, 129, 92, 0.19) 0%, rgba(116, 129, 92, 0) 58%),
     radial-gradient(100% 130% at 100% 0%, rgba(148, 163, 184, 0.23) 0%, rgba(148, 163, 184, 0) 50%),
     linear-gradient(160deg, #151c18 0%, #1b241f 45%, #242e28 100%);
   --policy-shell-border: rgba(148, 163, 184, 0.24);

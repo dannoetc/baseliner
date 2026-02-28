@@ -42,6 +42,7 @@ import SoftwareLibraryPicker from '../components/softwareLibrary/SoftwareLibrary
 import DynamicGroupsPanel from '../components/dynamicGroups/DynamicGroupsPanel'
 import { displayResourceType } from '../lib/resourceDisplay'
 import CodeEditor from '../components/CodeEditor/CodeEditor'
+import classes from '../styles/policyCenterVisuals.module.css'
 
 function pretty(obj: any) {
   return JSON.stringify(obj ?? {}, null, 2)
@@ -2037,7 +2038,7 @@ export default function PolicyDetailPage() {
   }
 
   return (
-    <Stack gap="md">
+    <Stack gap="md" className={classes.detailCanvas}>
       <Paper withBorder p="lg" radius="lg">
         <Group justify="space-between" align="flex-start" wrap="wrap">
           <Stack gap={4}>
@@ -2063,7 +2064,7 @@ export default function PolicyDetailPage() {
             position: 'sticky',
             top: 8,
             zIndex: 20,
-            background: 'var(--mantine-color-body)'
+            background: 'var(--policy-panel-bg)'
           }}
         >
           <Group justify="space-between" align="center" wrap="wrap">
