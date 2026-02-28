@@ -10,22 +10,35 @@ from pathlib import Path
 
 import certifi
 import win32
-from PyInstaller.building.build_main import Analysis, PYZ, EXE, COLLECT
+from PyInstaller.building.build_main import COLLECT, EXE, PYZ, Analysis
 
 block_cipher = None
 
+repo_root = Path.cwd().resolve()
 certifi_cacert = Path(certifi.where())
 win32_lib = Path(list(win32.__path__)[0]) / "lib"
+tray_logo = repo_root / "src" / "baseliner_agent" / "assets" / "tray_logo.png"
 
 a = Analysis(
     ["entrypoint.py"],
     pathex=[".", str(win32_lib)],
     binaries=[],
-    datas=[(str(certifi_cacert), "certifi")],
+    datas=[
+        (str(certifi_cacert), "certifi"),
+        (str(tray_logo), "baseliner_assets"),
+    ],
     hiddenimports=[
         'win32service',
         'win32serviceutil',
         'win32event',
+        'win32file',
+        'win32pipe',
+        'win32security',
+        'win32api',
+        'win32con',
+        'win32process',
+        'win32profile',
+        'win32ts',
         'win32evtlog',
         'win32evtlogutil',
         'servicemanager',

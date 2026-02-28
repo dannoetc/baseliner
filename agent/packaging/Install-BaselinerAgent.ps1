@@ -37,7 +37,10 @@ param(
     [switch]$StartNow = $false,
 
     # If set, do not attempt to enroll (useful if you are just updating files).
-    [switch]$SkipEnroll = $false
+    [switch]$SkipEnroll = $false,
+
+    # If set, do not register all-users tray startup at logon.
+    [switch]$DisableTrayStartup = $false
 )
 
 Set-StrictMode -Version Latest
@@ -106,6 +109,22 @@ function Remove-ExistingTaskIfAny {
     catch {
         # ignore
     }
+}
+
+function Set-MachineRunValue {
+    param(
+        [Parameter(Mandatory)][string]$ValueName,
+        [Parameter(Mandatory)][string]$Command
+    )
+    $runKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run"
+    New-Item -Path $runKey -Force | Out-Null
+    Set-ItemProperty -Path $runKey -Name $ValueName -Value $Command | Out-Null
+}
+
+function Remove-MachineRunValue {
+    param([Parameter(Mandatory)][string]$ValueName)
+    $runKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run"
+    try { Remove-ItemProperty -Path $runKey -Name $ValueName -ErrorAction SilentlyContinue } catch { }
 }
 
 function Invoke-ScOrThrow {
@@ -275,6 +294,7 @@ if (-not $programFiles) { $programFiles = $env:ProgramFiles }
 if (-not $programFiles) { $programFiles = "C:\Program Files" }
 $installDir = Join-Path $programFiles "Baseliner"
 $exePath = Join-Path $installDir "baseliner-agent.exe"
+$trayExePath = Join-Path $installDir "baseliner-tray.exe"
 $runnerPath = Join-Path $installDir "baseliner-agent-run.ps1"
 
 $programData = $env:ProgramData
@@ -286,6 +306,7 @@ $queueDir = Join-Path $stateDir "queue"
 $runLogsDir = Join-Path $logsDir "runs"
 $runLoopLog = Join-Path $logsDir "run-loop.log"
 $taskName = "Baseliner Agent"
+$trayRunValueName = "BaselinerAgentTray"
 
 Write-Host "[INFO] InstallDir:   $installDir"
 Write-Host "[INFO] StateDir:     $stateDir"
@@ -311,6 +332,22 @@ $payloadExe = Resolve-AgentExe -PackagingDir $PackagingDir
 Write-Host "[INFO] PayloadExe:  $payloadExe"
 Copy-AgentPayload -PayloadExe $payloadExe -InstallDir $installDir
 Write-Host "[OK] Copied agent payload: $installDir"
+
+if ($DisableTrayStartup) {
+    Remove-MachineRunValue -ValueName $trayRunValueName
+    Write-Host "[INFO] Tray startup disabled by installer parameter."
+}
+else {
+    if (Test-Path -LiteralPath $trayExePath) {
+        $trayCommand = '"' + $trayExePath + '"'
+        Set-MachineRunValue -ValueName $trayRunValueName -Command $trayCommand
+        Write-Host "[OK] Registered all-users tray startup: $trayRunValueName"
+    }
+    else {
+        Write-Host "[WARN] Tray companion executable not found; startup registration skipped: $trayExePath"
+        Remove-MachineRunValue -ValueName $trayRunValueName
+    }
+}
 
 # Ensure/Upsert agent.toml scheduling knobs
 if (-not (Test-Path -LiteralPath $configPath)) {
@@ -498,6 +535,7 @@ if (-not $svcCheck) {
 $regPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$svcName"
 New-Item -Path "$regPath\Environment" -Force | Out-Null
 Set-ItemProperty -Path "$regPath\Environment" -Name "BASELINER_RUN_AS_SERVICE" -Value "1" | Out-Null
+Set-ItemProperty -Path "$regPath\Environment" -Name "BASELINER_TRAY_LAUNCH_MODE" -Value "disabled" | Out-Null
 
 # Configure failure recovery: restart on first/second/third failure, reset after 1 day
 Invoke-ScOrThrow -Arguments @("failure", $svcName, "reset=", "86400", "actions=", "restart/60000/restart/60000/restart/60000") -Action "failure"
@@ -515,3 +553,9 @@ Write-Host "[OK] Install complete."
 Write-Host "    Config:       $configPath"
 Write-Host "    State:        $stateDir"
 Write-Host "    Run-loop log: $runLoopLog"
+if ($DisableTrayStartup) {
+    Write-Host "    Tray startup: disabled"
+}
+else {
+    Write-Host "    Tray startup: HKLM\\...\\Run\\$trayRunValueName"
+}

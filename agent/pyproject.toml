@@ -4,12 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "baseliner-agent"
-version = "0.5.0"
+version = "0.11.0"
 description = "Baseliner Windows agent (MVP)"
 requires-python = ">=3.12"
 dependencies = [
     "requests>=2.31.0",
     "pywin32>=306; platform_system=='Windows'",
+    "pystray>=0.19.5; platform_system=='Windows'",
+    "Pillow>=10.0.0; platform_system=='Windows'",
 ]
 
 [tool.setuptools]

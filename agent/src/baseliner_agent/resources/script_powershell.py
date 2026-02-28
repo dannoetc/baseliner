@@ -5,6 +5,7 @@ from typing import Any
 
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import run_ps, run_ps_file
+from baseliner_agent.uninstall_hardening import build_uninstall_policy, execute_with_retry
 
 
 def truncate(s: str, n: int = 2000) -> str:
@@ -207,11 +208,36 @@ class PowerShellScriptHandler:
             return ItemResult(item=item, logs=[], success=False)
 
         remediate_kind = "inline"
-        if remediate_script:
-            rem = run_ps(remediate_script, timeout_s=remediate_timeout_s)
+        uninstall_policy = build_uninstall_policy(res, fallback_timeout_seconds=remediate_timeout_s)
+        uninstall_exec = None
+        if ensure == "absent":
+            if remediate_script:
+                uninstall_exec = execute_with_retry(
+                    operation=lambda timeout_s: run_ps(remediate_script, timeout_s=timeout_s),
+                    policy=uninstall_policy,
+                    get_exit_code=lambda r: r.exit_code,
+                    get_stdout=lambda r: r.stdout,
+                    get_stderr=lambda r: r.stderr,
+                    clean_output=truncate,
+                )
+                rem = uninstall_exec.result
+            else:
+                uninstall_exec = execute_with_retry(
+                    operation=lambda timeout_s: run_ps_file(remediate_path, timeout_s=timeout_s),  # type: ignore[arg-type]
+                    policy=uninstall_policy,
+                    get_exit_code=lambda r: r.exit_code,
+                    get_stdout=lambda r: r.stdout,
+                    get_stderr=lambda r: r.stderr,
+                    clean_output=truncate,
+                )
+                rem = uninstall_exec.result
+                remediate_kind = "file"
         else:
-            rem = run_ps_file(remediate_path, timeout_s=remediate_timeout_s)  # type: ignore[arg-type]
-            remediate_kind = "file"
+            if remediate_script:
+                rem = run_ps(remediate_script, timeout_s=remediate_timeout_s)
+            else:
+                rem = run_ps_file(remediate_path, timeout_s=remediate_timeout_s)  # type: ignore[arg-type]
+                remediate_kind = "file"
 
         status_remediate = "ok" if rem.exit_code == 0 else "fail"
         changed = rem.exit_code == 0
@@ -222,7 +248,21 @@ class PowerShellScriptHandler:
             "exit_code": rem.exit_code,
             "stdout": truncate(rem.stdout),
             "stderr": truncate(rem.stderr),
+            "timeout_seconds": (
+                uninstall_policy.timeout_seconds if ensure == "absent" else remediate_timeout_s
+            ),
         }
+        if ensure == "absent" and uninstall_exec is not None:
+            evidence["uninstall_attempts"] = uninstall_exec.attempts
+            evidence["uninstall_summary"] = {
+                "attempts_total": len(uninstall_exec.attempts),
+                "final_exit_code": uninstall_exec.final_exit_code,
+                "final_classification": uninstall_exec.final_classification,
+                "exhausted_retries": uninstall_exec.exhausted_retries,
+                "timeout_seconds": uninstall_policy.timeout_seconds,
+                "retry_max_attempts": uninstall_policy.max_attempts,
+                "hardening_enabled": uninstall_policy.enabled,
+            }
 
         if rem.exit_code == 124:
             item = {
@@ -240,6 +280,33 @@ class PowerShellScriptHandler:
                 "evidence": {
                     **evidence,
                     "error": {"type": "timeout", "message": "remediate script timed out"},
+                },
+            }
+            return ItemResult(item=item, logs=[], success=False)
+        if ensure == "absent" and uninstall_exec is not None and uninstall_exec.exhausted_retries:
+            item = {
+                "resource_type": self.resource_type,
+                "resource_id": rid,
+                "name": name,
+                "ordinal": ordinal,
+                "status": "fail",
+                "changed": False,
+                "compliant_before": compliant_before,
+                "compliant_after": None,
+                "status_detect": status_detect,
+                "status_remediate": "fail",
+                "status_validate": "skipped",
+                "evidence": {
+                    **evidence,
+                    "error": {
+                        "type": "uninstall_retry_exhausted",
+                        "message": "uninstall retries exhausted",
+                    },
+                },
+                "error": {
+                    "type": "uninstall_retry_exhausted",
+                    "message": "uninstall retries exhausted",
+                    "exit_code": uninstall_exec.final_exit_code,
                 },
             }
             return ItemResult(item=item, logs=[], success=False)

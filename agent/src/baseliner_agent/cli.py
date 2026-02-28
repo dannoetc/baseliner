@@ -211,6 +211,51 @@ def main(argv: list[str] | None = None) -> int:
         "--json", action="store_true", help="Output status as JSON instead of human-readable text"
     )
 
+    # TRAY
+    p_tray = sub.add_parser("tray", help="Run tray companion UI (Windows interactive session)")
+    p_tray.add_argument(
+        "--refresh-seconds",
+        type=int,
+        default=5,
+        help="Tray refresh interval in seconds (default: %(default)s)",
+    )
+    p_tray.add_argument(
+        "--pipe-name",
+        default="",
+        help="Override UI broker named pipe path (default: \\\\.\\pipe\\BaselinerAgent.Ui.v1)",
+    )
+
+    # TRAY-STATUS
+    p_tray_status = sub.add_parser(
+        "tray-status",
+        help="Print normalized tray snapshot (default JSON)",
+    )
+    p_tray_status.add_argument(
+        "--text",
+        action="store_true",
+        help="Output as human-readable text instead of JSON.",
+    )
+
+    # UI-BROKER
+    p_broker = sub.add_parser("ui-broker", help="Query local UI broker over named pipe")
+    p_broker.add_argument(
+        "--method",
+        default="Ping",
+        choices=["Ping", "GetSnapshot", "GetDiagnostics"],
+        help="UI broker method (default: %(default)s)",
+    )
+    p_broker.add_argument(
+        "--pipe-name",
+        default="",
+        help="Override broker named pipe path",
+    )
+    p_broker.add_argument(
+        "--timeout-ms",
+        type=int,
+        default=3000,
+        help="Pipe wait timeout in milliseconds (default: %(default)s)",
+    )
+
     # SUPPORT-BUNDLE
     p_sb = sub.add_parser(
         "support-bundle",
@@ -271,6 +316,41 @@ def main(argv: list[str] | None = None) -> int:
             return run_status(
                 state_dir, Path(args.config).expanduser(), json_output=bool(args.json)
             )
+
+        if args.cmd == "tray":
+            from .tray_app import run_tray
+            from .ui_broker import UI_BROKER_PIPE_NAME
+
+            return run_tray(
+                state_dir=state_dir,
+                config_path=Path(args.config).expanduser(),
+                refresh_seconds=max(2, int(args.refresh_seconds)),
+                pipe_name=str(args.pipe_name or UI_BROKER_PIPE_NAME),
+            )
+
+        if args.cmd == "tray-status":
+            from .ui_snapshot import collect_ui_snapshot, format_snapshot_text
+
+            snap = collect_ui_snapshot(
+                state_dir=state_dir,
+                config_path=Path(args.config).expanduser(),
+            )
+            if bool(args.text):
+                print(format_snapshot_text(snap))
+            else:
+                print(json.dumps(snap, indent=2, sort_keys=True))
+            return 0
+
+        if args.cmd == "ui-broker":
+            from .ui_broker import UI_BROKER_PIPE_NAME, request_ui_broker
+
+            response = request_ui_broker(
+                method=str(args.method),
+                pipe_name=str(args.pipe_name or UI_BROKER_PIPE_NAME),
+                timeout_ms=max(100, int(args.timeout_ms)),
+            )
+            print(json.dumps(response, indent=2, sort_keys=True))
+            return 0
 
         if args.cmd == "enroll":
             _assert_server_allowed(args.server, cfg)

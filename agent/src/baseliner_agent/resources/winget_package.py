@@ -9,6 +9,7 @@ from typing import Any
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import run_ps
 from baseliner_agent.reporting import truncate, utcnow_iso
+from baseliner_agent.uninstall_hardening import build_uninstall_policy, execute_with_retry
 from baseliner_agent.winget import (
     WingetResult,
     install_package,
@@ -417,6 +418,16 @@ class WingetPackageHandler:
         pinned_version = str(pinned_version).strip() if pinned_version is not None else None
         if pinned_version == "":
             pinned_version = None
+        uninstall_override = (
+            res.get("uninstall_override")
+            or res.get("uninstallOverride")
+            or res.get("uninstall_arguments")
+        )
+        uninstall_override = (
+            str(uninstall_override).strip() if uninstall_override is not None else None
+        )
+        if uninstall_override == "":
+            uninstall_override = None
 
         # Determine which catalog source to use (winget vs msstore).
         # Policy can override; otherwise try preflight.
@@ -432,6 +443,7 @@ class WingetPackageHandler:
         started_at = utcnow_iso()
 
         remediate_timeout_s = _get_timeout_seconds(res)
+        uninstall_policy = build_uninstall_policy(res, fallback_timeout_seconds=remediate_timeout_s)
         detect_timeout_s = min(120, remediate_timeout_s)
         validate_timeout_s = detect_timeout_s
 
@@ -491,6 +503,7 @@ class WingetPackageHandler:
                 "pinned_version": pinned_version,
                 "min_version": min_version,
                 "allow_upgrade": allow_upgrade,
+                "uninstall_override": uninstall_override,
                 "timeout_seconds": detect_timeout_s,
             },
         }
@@ -639,6 +652,7 @@ class WingetPackageHandler:
             status_remediate = "skipped"
         else:
             rem: WingetResult | None = None
+            uninstall_exec = None
 
             if need and action:
                 proceed_with_winget = True
@@ -709,9 +723,20 @@ class WingetPackageHandler:
                         )
 
                     elif action == "reinstall_pinned":
-                        rem1 = uninstall_package(
-                            package_id, source=source, timeout_s=remediate_timeout_s
+                        uninstall_exec = execute_with_retry(
+                            operation=lambda timeout_s: uninstall_package(
+                                package_id,
+                                source=source,
+                                override=uninstall_override,
+                                timeout_s=timeout_s,
+                            ),
+                            policy=uninstall_policy,
+                            get_exit_code=lambda r: r.exit_code,
+                            get_stdout=lambda r: r.stdout,
+                            get_stderr=lambda r: r.stderr,
+                            clean_output=truncate,
                         )
+                        rem1 = uninstall_exec.result
                         rem2 = install_package(
                             package_id,
                             source=source,
@@ -742,6 +767,7 @@ class WingetPackageHandler:
                                 "requested_package_id": package_id,
                                 "source": source,
                                 "action": "uninstall",
+                                "override": uninstall_override,
                                 "exit_code": rem1.exit_code,
                                 "stdout": truncate(rem1.stdout),
                                 "stderr": truncate(rem1.stderr),
@@ -755,6 +781,16 @@ class WingetPackageHandler:
                                 "stderr": truncate(rem2.stderr),
                             },
                         ]
+                        evidence["uninstall_attempts"] = uninstall_exec.attempts
+                        evidence["uninstall_summary"] = {
+                            "attempts_total": len(uninstall_exec.attempts),
+                            "final_exit_code": uninstall_exec.final_exit_code,
+                            "final_classification": uninstall_exec.final_classification,
+                            "exhausted_retries": uninstall_exec.exhausted_retries,
+                            "timeout_seconds": uninstall_policy.timeout_seconds,
+                            "retry_max_attempts": uninstall_policy.max_attempts,
+                            "hardening_enabled": uninstall_policy.enabled,
+                        }
 
                     elif action == "upgrade":
                         rem = upgrade_package(
@@ -762,9 +798,30 @@ class WingetPackageHandler:
                         )
 
                     elif action == "uninstall":
-                        rem = uninstall_package(
-                            package_id, source=source, timeout_s=remediate_timeout_s
+                        uninstall_exec = execute_with_retry(
+                            operation=lambda timeout_s: uninstall_package(
+                                package_id,
+                                source=source,
+                                override=uninstall_override,
+                                timeout_s=timeout_s,
+                            ),
+                            policy=uninstall_policy,
+                            get_exit_code=lambda r: r.exit_code,
+                            get_stdout=lambda r: r.stdout,
+                            get_stderr=lambda r: r.stderr,
+                            clean_output=truncate,
                         )
+                        rem = uninstall_exec.result
+                        evidence["uninstall_attempts"] = uninstall_exec.attempts
+                        evidence["uninstall_summary"] = {
+                            "attempts_total": len(uninstall_exec.attempts),
+                            "final_exit_code": uninstall_exec.final_exit_code,
+                            "final_classification": uninstall_exec.final_classification,
+                            "exhausted_retries": uninstall_exec.exhausted_retries,
+                            "timeout_seconds": uninstall_policy.timeout_seconds,
+                            "retry_max_attempts": uninstall_policy.max_attempts,
+                            "hardening_enabled": uninstall_policy.enabled,
+                        }
 
                     else:
                         rem = None
@@ -781,17 +838,34 @@ class WingetPackageHandler:
                             "requested_package_id": package_id,
                             "source": source,
                             "action": action,
+                            "override": uninstall_override if action == "uninstall" else None,
                             "exit_code": rem.exit_code,
                             "stdout": truncate(getattr(rem, "stdout", "")),
                             "stderr": truncate(getattr(rem, "stderr", "")),
                             "pinned_version": pinned_version,
-                            "timeout_seconds": remediate_timeout_s,
+                            "timeout_seconds": (
+                                uninstall_policy.timeout_seconds
+                                if action == "uninstall"
+                                else remediate_timeout_s
+                            ),
                         }
                         changed = rem.exit_code == 0
 
                         if rem.exit_code != 0:
                             success = False
-                            if rem.exit_code == 124:
+                            if (
+                                action in {"uninstall", "reinstall_pinned"}
+                                and uninstall_exec is not None
+                                and uninstall_exec.exhausted_retries
+                                and uninstall_exec.final_exit_code != 0
+                            ):
+                                error = {
+                                    "type": "uninstall_retry_exhausted",
+                                    "message": f"winget uninstall exhausted retries (attempts={len(uninstall_exec.attempts)})",
+                                    "exit_code": uninstall_exec.final_exit_code,
+                                    "detail": truncate(getattr(rem, "stderr", "")),
+                                }
+                            elif rem.exit_code == 124:
                                 error = {
                                     "type": "timeout",
                                     "message": f"winget {action} timed out",

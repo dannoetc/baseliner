@@ -89,3 +89,82 @@ def test_script_powershell_compliant_marks_steps_as_skipped(monkeypatch) -> None
     assert result.item["status_validate"] == "skipped"
     assert result.item["name"] == "Script"
     assert "resource_name" not in result.item
+
+
+def test_script_powershell_absent_uninstall_retries_then_succeeds(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=0),  # detect: present
+            _Result(exit_code=1, stderr="busy"),  # rem attempt 1
+            _Result(exit_code=0),  # rem attempt 2
+            _Result(exit_code=1),  # validate: absent
+        ]
+    )
+    monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
+    monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps_file",
+        lambda path, timeout_s: next(sequence),
+    )
+
+    handler = PowerShellScriptHandler()
+    result = handler.run(
+        {
+            "id": "abc",
+            "detect": "detect-script",
+            "remediate": "uninstall-script",
+            "ensure": "absent",
+            "uninstall_retry_max_attempts": 2,
+            "uninstall_retry_backoff_seconds": 1,
+            "uninstall_retry_jitter_seconds": 0,
+        },
+        ordinal=2,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    summary = result.item["evidence"]["uninstall_summary"]
+    assert summary["attempts_total"] == 2
+    assert summary["final_exit_code"] == 0
+
+
+def test_script_powershell_absent_retry_exhausted(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=0),  # detect: present
+            _Result(exit_code=1, stderr="busy"),  # rem attempt 1
+            _Result(exit_code=1, stderr="busy"),  # rem attempt 2
+        ]
+    )
+    monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
+    monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.script_powershell.run_ps_file",
+        lambda path, timeout_s: next(sequence),
+    )
+
+    handler = PowerShellScriptHandler()
+    result = handler.run(
+        {
+            "id": "abc",
+            "detect": "detect-script",
+            "remediate": "uninstall-script",
+            "ensure": "absent",
+            "uninstall_retry_max_attempts": 2,
+            "uninstall_retry_backoff_seconds": 1,
+            "uninstall_retry_jitter_seconds": 0,
+        },
+        ordinal=3,
+        mode="enforce",
+    )
+
+    assert result.success is False
+    assert result.item["error"]["type"] == "uninstall_retry_exhausted"

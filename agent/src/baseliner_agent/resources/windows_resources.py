@@ -6,6 +6,7 @@ from typing import Any
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import PowerShellResult, run_ps
 from baseliner_agent.reporting import truncate, utcnow_iso
+from baseliner_agent.uninstall_hardening import build_uninstall_policy, execute_with_retry
 
 
 def _parse_json_from_stdout(stdout: str) -> dict[str, Any] | None:
@@ -137,6 +138,7 @@ class _WindowsPowerShellResourceHandler:
     def _execute(
         self,
         *,
+        resource: dict[str, Any],
         rid: str,
         name: str,
         ordinal: int,
@@ -215,17 +217,59 @@ class _WindowsPowerShellResourceHandler:
             )
             return ItemResult(item=item, logs=[], success=False)
 
-        rem_result, rem_json = _run_ps_with_json(remediate_script, timeout_s=remediate_timeout_s)
+        ensure = str(((base_evidence.get("meta") or {}).get("ensure") or "present")).strip().lower()
+        if ensure not in {"present", "absent"}:
+            ensure = "present"
+        uninstall_policy = build_uninstall_policy(
+            resource,
+            fallback_timeout_seconds=remediate_timeout_s,
+        )
+        uninstall_exec = None
+        if ensure == "absent":
+            uninstall_exec = execute_with_retry(
+                operation=lambda timeout_s: _run_ps_with_json(
+                    remediate_script, timeout_s=timeout_s
+                ),
+                policy=uninstall_policy,
+                get_exit_code=lambda r: int(r[0].exit_code),
+                get_stdout=lambda r: r[0].stdout,
+                get_stderr=lambda r: r[0].stderr,
+                clean_output=truncate,
+            )
+            rem_result, rem_json = uninstall_exec.result
+            evidence["uninstall_attempts"] = uninstall_exec.attempts
+            evidence["uninstall_summary"] = {
+                "attempts_total": len(uninstall_exec.attempts),
+                "final_exit_code": uninstall_exec.final_exit_code,
+                "final_classification": uninstall_exec.final_classification,
+                "exhausted_retries": uninstall_exec.exhausted_retries,
+                "timeout_seconds": uninstall_policy.timeout_seconds,
+                "retry_max_attempts": uninstall_policy.max_attempts,
+                "hardening_enabled": uninstall_policy.enabled,
+            }
+        else:
+            rem_result, rem_json = _run_ps_with_json(
+                remediate_script, timeout_s=remediate_timeout_s
+            )
         status_remediate = "ok" if rem_result.exit_code == 0 else "fail"
         evidence["remediate"] = {
             "exit_code": rem_result.exit_code,
             "stdout": truncate(rem_result.stdout),
             "stderr": truncate(rem_result.stderr),
             "result": rem_json,
-            "timeout_seconds": remediate_timeout_s,
+            "timeout_seconds": (
+                uninstall_policy.timeout_seconds if ensure == "absent" else remediate_timeout_s
+            ),
         }
         if rem_result.exit_code != 0:
-            error_type = "timeout" if rem_result.exit_code == 124 else "remediation_failed"
+            if (
+                ensure == "absent"
+                and uninstall_exec is not None
+                and uninstall_exec.exhausted_retries
+            ):
+                error_type = "uninstall_retry_exhausted"
+            else:
+                error_type = "timeout" if rem_result.exit_code == 124 else "remediation_failed"
             item = _item(
                 resource_type=self.resource_type,
                 resource_id=rid,
@@ -390,6 +434,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -462,6 +507,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -586,6 +632,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -652,6 +699,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -759,6 +807,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -839,6 +888,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -927,6 +977,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1040,6 +1091,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1137,6 +1189,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1235,6 +1288,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1325,6 +1379,7 @@ if ($exit -eq 0) { exit 0 } else { exit $exit }
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1410,6 +1465,7 @@ exit 0
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,
@@ -1547,6 +1603,7 @@ if ($exit -eq 0) { exit 0 } else { exit $exit }
 
         detect_timeout_s, remediate_timeout_s, validate_timeout_s = self._timeouts(res)
         return self._execute(
+            resource=res,
             rid=rid,
             name=name,
             ordinal=ordinal,

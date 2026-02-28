@@ -284,6 +284,41 @@ def test_windows_local_group_handler_absent_audit_noncompliant(monkeypatch) -> N
     assert result.item["status_detect"] == "fail"
 
 
+def test_windows_local_group_handler_absent_retries_then_succeeds(monkeypatch) -> None:
+    sequence = iter(
+        [
+            _Result(exit_code=1, stdout='{"exists":true,"compliant":false}'),
+            _Result(exit_code=1, stdout='{"changed":false}', stderr="busy"),
+            _Result(exit_code=0, stdout='{"changed":true}'),
+            _Result(exit_code=0, stdout='{"exists":false,"compliant":true}'),
+        ]
+    )
+    monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
+    monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.windows_resources.run_ps",
+        lambda script, timeout_s: next(sequence),
+    )
+
+    handler = WindowsLocalGroupHandler()
+    result = handler.run(
+        {
+            "id": "group-legacy",
+            "group_name": "LegacyAdmins",
+            "ensure": "absent",
+            "uninstall_retry_max_attempts": 2,
+            "uninstall_retry_backoff_seconds": 1,
+            "uninstall_retry_jitter_seconds": 0,
+        },
+        ordinal=10,
+        mode="enforce",
+    )
+    assert result.success is True
+    summary = result.item["evidence"]["uninstall_summary"]
+    assert summary["attempts_total"] == 2
+    assert summary["final_exit_code"] == 0
+
+
 def test_windows_bitlocker_volume_handler_enforce_remediates(monkeypatch) -> None:
     sequence = iter(
         [

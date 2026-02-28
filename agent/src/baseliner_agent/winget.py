@@ -579,6 +579,9 @@ _GARBLED_BLOCK_RE = re.compile(r"(?:Γû[êÆ]){3,}", re.IGNORECASE)
 _MSSTORE_GEO_ERROR_RE = re.compile(
     r"msstore.*requires.*2-letter geographic region", re.IGNORECASE | re.DOTALL
 )
+_WINGET_UNINSTALL_OVERRIDE_UNSUPPORTED_RE = re.compile(
+    r"argument name was not recognized.*--override", re.IGNORECASE | re.DOTALL
+)
 
 _kernel32 = None
 _GetUserGeoName = None
@@ -964,9 +967,10 @@ def uninstall_package(
     package_id: str,
     *,
     source: str | None = None,
+    override: str | None = None,
     timeout_s: int = _DEFAULT_REMEDIATE_TIMEOUT_S,
 ) -> WingetResult:
-    args = [
+    base_args = [
         "winget",
         "uninstall",
         "--id",
@@ -979,9 +983,30 @@ def uninstall_package(
         "--accept-source-agreements",
     ]
     if source:
-        args.extend(["--source", source])
-    res = _run(args, timeout_s=timeout_s)
-    return _maybe_fix_msstore_geo_and_retry(res, args, timeout_s=timeout_s)
+        base_args.extend(["--source", source])
+
+    clean_override = str(override).strip() if override and str(override).strip() else None
+    if clean_override:
+        args_with_override = [*base_args, "--override", clean_override]
+        first = _run(args_with_override, timeout_s=timeout_s)
+        first = _maybe_fix_msstore_geo_and_retry(first, args_with_override, timeout_s=timeout_s)
+        combined = f"{first.stdout}\n{first.stderr}"
+        if _WINGET_UNINSTALL_OVERRIDE_UNSUPPORTED_RE.search(combined):
+            fallback = _run(base_args, timeout_s=timeout_s)
+            fallback = _maybe_fix_msstore_geo_and_retry(fallback, base_args, timeout_s=timeout_s)
+            note = "winget uninstall override unsupported; retried without override."
+            merged_stderr = note
+            if fallback.stderr:
+                merged_stderr = f"{merged_stderr}\n{fallback.stderr}"
+            return WingetResult(
+                exit_code=fallback.exit_code,
+                stdout=fallback.stdout,
+                stderr=merged_stderr,
+            )
+        return first
+
+    res = _run(base_args, timeout_s=timeout_s)
+    return _maybe_fix_msstore_geo_and_retry(res, base_args, timeout_s=timeout_s)
 
 
 def _find_id_token_and_version(stdout: str, package_id: str) -> tuple[bool, Optional[str]]:

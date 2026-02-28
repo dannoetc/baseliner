@@ -41,6 +41,7 @@ Environment variable overrides:
 - `BASELINER_WINGET_BOOTSTRAP_SHA256`
 - `BASELINER_WINGET_BOOTSTRAP_LOCAL_PATH`
 - `BASELINER_WINGET_BOOTSTRAP_ALLOW_INSECURE`
+- `BASELINER_UNINSTALL_HARDENING_ENABLED` (true/false; enables bounded uninstall retries)
 
 Tags can be supplied via `BASELINER_TAGS` using comma-separated values such as `role=workstation,team=it`.
 
@@ -66,6 +67,19 @@ python -m baseliner_agent enroll --server http://localhost:8000 --bulk-token-id 
 python -m baseliner_agent run-once --server http://localhost:8000
 ```
 
+### Tray companion (Windows user session)
+```powershell
+# Runs the tray icon + lightweight status UI (broker-backed)
+python -m baseliner_agent tray
+
+# Print the tray snapshot data as JSON (or --text)
+python -m baseliner_agent tray-status
+
+# Query the local service UI broker directly
+python -m baseliner_agent ui-broker --method Ping
+python -m baseliner_agent ui-broker --method GetSnapshot
+```
+
 ### Policy lifecycle + reporting smoketest
 Run this on your Windows dev box to exercise the admin/device contract end-to-end (policy upsert → assign → agent run → run detail diagnostics → winget assertions). It walks through the PuTTY/7-Zip/Firefox phases described in the PRD and pauses after each policy so you can trigger a single agent execution.
 
@@ -89,6 +103,11 @@ If `state.json` is corrupted, the agent renames it to `state.json.bad-<timestamp
 - When winget is missing, the agent can surface a bootstrap plan for installing
   DesktopAppInstaller. By default (`admin_approve`), it reports the plan but will not
   install until explicitly approved via configuration.
+- Uninstall hardening is opt-in behind `BASELINER_UNINSTALL_HARDENING_ENABLED=1` and
+  supports per-resource policy knobs:
+  `uninstall_retry_max_attempts`, `uninstall_retry_backoff_seconds`,
+  `uninstall_retry_backoff_multiplier`, `uninstall_retry_jitter_seconds`,
+  `uninstall_timeout_seconds`, and `uninstall_terminal_exit_codes`.
 
 **Windows Service**
 
@@ -110,6 +129,8 @@ Stop-Service -Name BaselinerAgent
 ```
 
 - **Logs**: service logs are written to `%ProgramData%\Baseliner\logs\service.log`. The agent's run-loop runner (if used) continues to write `%ProgramData%\Baseliner\logs\run-loop.log`.
+- The service also hosts a local named-pipe UI broker at `\\.\pipe\BaselinerAgent.Ui.v1` for user-session UI clients.
+- Service-side tray launch is disabled by default; tray is expected to start in user context at logon.
 
 - **Uninstall**: use `agent/packaging/Uninstall-BaselinerAgent.ps1` (run elevated). The script will stop and delete `BaselinerAgent` service and remove the legacy Scheduled Task if present. Use `-PurgeData` to remove `%ProgramData%\Baseliner`.
 
@@ -118,11 +139,28 @@ Stop-Service -Name BaselinerAgent
   - Confirm `BaselinerAgent` service exists and is set to `Automatic` and is `Running`.
   - Check `%ProgramData%\Baseliner\logs\service.log` and `%ProgramData%\Baseliner\logs\run-loop.log` for activity.
 
+**Tray companion (opt-in)**
+
+- Tray mode is a separate interactive process and does not run inside the Windows service session.
+- Installer-managed deployments register all-users startup for `baseliner-tray.exe` via `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray`.
+- Tray enforces a single-instance mutex per user session to avoid duplicate icons.
+- Tray icon uses the shared Baseliner logo artwork; it switches to a greyscale variant when the agent is offline.
+- Tray mode is broker-first: it fetches data from the service UI broker and only falls back to local snapshot reads if broker access fails.
+- Start it manually from an interactive user shell:
+
+```powershell
+baseliner-tray.exe
+```
+
+- Enable or disable per-user startup from the tray menu (`Start at Login`), which writes to `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run`.
+- Tray logs are written per-user to `%LOCALAPPDATA%\Baseliner\logs\tray.log` (fallback `%APPDATA%\Baseliner\logs\tray.log`).
+- Broker logs are written to `%ProgramData%\Baseliner\logs\broker.log`.
+
 Note: the service runs as `LocalSystem` by default; DPAPI-encrypted device token behavior remains user-scoped. To avoid DPAPI issues, run the service under a consistent account or switch to machine DPAPI in a later task.
 
 **Packaging / pywin32 notes**
 
-- Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for `win32service`, `win32serviceutil`, `win32event`, `win32evtlogutil`, `servicemanager`, and `pywintypes` to ensure the frozen bundle contains the pywin32 bits.
+- Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for service/eventlog modules and named-pipe broker modules (`win32pipe`, `win32file`, `win32security`, `win32api`) to ensure the frozen bundle contains the required pywin32 bits.
 - On the build host install `pywin32` in the build environment (e.g., `pip install pywin32`) before running the `Build-Agent.ps1` packaging script.
 
 ## Observability for MSPs

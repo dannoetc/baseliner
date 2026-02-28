@@ -48,7 +48,7 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
         state["upgrades"] = state["upgrades"] + 1
         return WingetResult(exit_code=0, stdout="upgrade ok", stderr="")
 
-    def fake_uninstall(package_id, source=None, timeout_s=None):
+    def fake_uninstall(package_id, source=None, override=None, timeout_s=None):
         state["uninstalls"] = state["uninstalls"] + 1
         state["installed"] = False
         return WingetResult(exit_code=0, stdout="uninstall ok", stderr="")
@@ -417,3 +417,96 @@ def test_orphaned_is_suppressed_when_install_location_exists(monkeypatch):
     assert detect["stale_registration_detected"] is False
     assert validate["installed"] is True
     assert validate["stale_registration_detected"] is False
+
+
+def test_uninstall_retries_and_succeeds_when_enabled(monkeypatch):
+    state = {"installed": True, "uninstalls": 0}
+
+    def fake_list(package_id, source=None, timeout_s=None):
+        if state["installed"]:
+            return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    def fake_uninstall(package_id, source=None, override=None, timeout_s=None):
+        state["uninstalls"] = state["uninstalls"] + 1
+        if state["uninstalls"] == 1:
+            return WingetResult(
+                exit_code=124,
+                stdout="",
+                stderr="timeout after 10s; killed process tree pid=1234",
+            )
+        state["installed"] = False
+        return WingetResult(exit_code=0, stdout="uninstall ok", stderr="")
+
+    monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
+    monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.uninstall_package",
+        fake_uninstall,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {
+            "id": "pkg",
+            "package_id": "Contoso.App",
+            "ensure": "absent",
+            "uninstall_retry_max_attempts": 2,
+            "uninstall_retry_backoff_seconds": 1,
+            "uninstall_retry_jitter_seconds": 0,
+        },
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert state["uninstalls"] == 2
+    summary = result.item["evidence"]["uninstall_summary"]
+    assert summary["attempts_total"] == 2
+    assert summary["final_exit_code"] == 0
+    assert summary["hardening_enabled"] is True
+
+
+def test_uninstall_retry_exhausted_sets_error_type(monkeypatch):
+    def fake_list(package_id, source=None, timeout_s=None):
+        return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
+
+    def fake_uninstall(package_id, source=None, override=None, timeout_s=None):
+        return WingetResult(exit_code=1, stdout="", stderr="installer busy")
+
+    monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
+    monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.uninstall_package",
+        fake_uninstall,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {
+            "id": "pkg",
+            "package_id": "Contoso.App",
+            "ensure": "absent",
+            "uninstall_retry_max_attempts": 2,
+            "uninstall_retry_backoff_seconds": 1,
+            "uninstall_retry_jitter_seconds": 0,
+        },
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is False
+    assert result.item["error"]["type"] == "uninstall_retry_exhausted"
+    summary = result.item["evidence"]["uninstall_summary"]
+    assert summary["attempts_total"] == 2
+    assert summary["exhausted_retries"] is True

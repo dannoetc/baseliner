@@ -19,6 +19,13 @@ try:
 except Exception:
     windows_eventlog = None  # type: ignore[assignment]
 
+try:
+    from .tray_session import launch_tray_for_active_user_session
+except Exception:
+    launch_tray_for_active_user_session = None  # type: ignore[assignment]
+
+_ServiceFrameworkBase = win32serviceutil.ServiceFramework if win32serviceutil else object
+
 
 SERVICE_NAME = "BaselinerAgent"
 SERVICE_DISPLAY = "Baseliner Agent"
@@ -26,6 +33,7 @@ SERVICE_DESC = "Baseliner device agent (Python)."
 RUN_LOOP_LOG_MAX_BYTES = 10 * 1024 * 1024
 RUN_LOOP_LOG_BACKUP_COUNT = 5
 CHILD_RESTART_MAX_BACKOFF_SECONDS = 300
+BROKER_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
 def _ensure_log_dir():
@@ -71,6 +79,29 @@ def _setup_run_loop_logger(path: str) -> logging.Logger:
     return logger
 
 
+def _broker_log_path() -> str:
+    programdata = os.environ.get("ProgramData", r"C:\ProgramData")
+    return os.path.join(programdata, "Baseliner", "logs", "broker.log")
+
+
+def _setup_broker_logger(path: str) -> logging.Logger:
+    logger = logging.getLogger("baseliner.service.ui_broker")
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    if not logger.handlers:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        handler = RotatingFileHandler(
+            path,
+            maxBytes=BROKER_LOG_MAX_BYTES,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(message)s")
+        handler.setFormatter(fmt)
+        logger.addHandler(handler)
+    return logger
+
+
 def _pump_child_output(stream, logger: logging.Logger) -> None:
     try:
         if stream is None:
@@ -90,7 +121,43 @@ def _pump_child_output(stream, logger: logging.Logger) -> None:
             pass
 
 
-class BaselinerService(win32serviceutil.ServiceFramework):
+def _tray_launch_enabled_from_env(env: dict[str, str] | None = None) -> bool:
+    source = env if env is not None else os.environ
+    raw = str(source.get("BASELINER_TRAY_LAUNCH_MODE", "") or "").strip().lower()
+    return raw in {"1", "true", "yes", "service"}
+
+
+def _maybe_launch_tray_companion(
+    *,
+    exe_path: str,
+    config_override: str,
+    state_override: str,
+    logger: logging.Logger,
+) -> None:
+    if launch_tray_for_active_user_session is None:
+        logger.info("Tray companion launch unavailable (missing Windows session APIs)")
+        return
+    try:
+        from .ui_broker import UI_BROKER_PIPE_NAME
+
+        launched = bool(
+            launch_tray_for_active_user_session(
+                exe_path=exe_path,
+                config_path=(config_override or None),
+                state_dir=(state_override or None),
+                pipe_name=UI_BROKER_PIPE_NAME,
+                logger=logger,
+            )
+        )
+        if launched:
+            logger.info("Launched tray companion for active user session")
+        else:
+            logger.info("Tray companion not launched (no interactive session or launch failed)")
+    except Exception as exc:
+        logger.warning("Tray companion launch failed: %s", exc)
+
+
+class BaselinerService(_ServiceFrameworkBase):
     _svc_name_ = SERVICE_NAME
     _svc_display_name_ = SERVICE_DISPLAY
     _svc_description_ = SERVICE_DESC
@@ -101,13 +168,21 @@ class BaselinerService(win32serviceutil.ServiceFramework):
         self.proc = None
         self.child_log = None
         self.child_output_thread: threading.Thread | None = None
+        self.ui_broker = None
         logpath = _ensure_log_dir()
         self.logger = _setup_logger(logpath)
         self.run_loop_logger = _setup_run_loop_logger(_run_loop_log_path())
+        self.broker_logger = _setup_broker_logger(_broker_log_path())
 
     def SvcStop(self):
         self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
         self.logger.info("Service stop requested")
+        try:
+            if self.ui_broker is not None:
+                self.ui_broker.stop(timeout_s=5.0)
+                self.ui_broker = None
+        except Exception:
+            pass
         try:
             if self.proc and self.proc.poll() is None:
                 self.logger.info("Terminating child process (run-loop)")
@@ -135,10 +210,41 @@ class BaselinerService(win32serviceutil.ServiceFramework):
         try:
             # Determine exe to spawn. When packaged, sys.executable points to the exe.
             exe = sys.executable
-            # Default config/state paths are handled by the child run-loop; we just ask it to run-loop.
-            cmd = [exe]
             config_override = os.environ.get("BASELINER_CONFIG", "").strip()
             state_override = os.environ.get("BASELINER_STATE_DIR", "").strip()
+
+            # Start UI broker (read-only named-pipe interface for user-mode UI stubs).
+            try:
+                from .config import default_config_path
+                from .state import default_state_dir
+                from .ui_broker import UiBrokerServer
+
+                broker_config = config_override or str(default_config_path())
+                broker_state = state_override or str(default_state_dir())
+                self.ui_broker = UiBrokerServer(
+                    state_dir=broker_state,
+                    config_path=broker_config,
+                    logger=self.broker_logger,
+                )
+                self.ui_broker.start()
+            except Exception as e:
+                self.broker_logger.warning("UI broker failed to start: %s", e)
+
+            # Optional: launch tray directly from service when explicitly enabled.
+            if _tray_launch_enabled_from_env():
+                _maybe_launch_tray_companion(
+                    exe_path=exe,
+                    config_override=config_override,
+                    state_override=state_override,
+                    logger=self.logger,
+                )
+            else:
+                self.logger.info(
+                    "Tray launch mode disabled in service; relying on user-session startup"
+                )
+
+            # Default config/state paths are handled by the child run-loop; we just ask it to run-loop.
+            cmd = [exe]
             if config_override:
                 cmd += ["--config", config_override]
             if state_override:
@@ -245,6 +351,12 @@ class BaselinerService(win32serviceutil.ServiceFramework):
             except Exception:
                 pass
         finally:
+            try:
+                if self.ui_broker is not None:
+                    self.ui_broker.stop(timeout_s=3.0)
+                    self.ui_broker = None
+            except Exception:
+                pass
             try:
                 if self.child_output_thread is not None:
                     self.child_output_thread.join(timeout=2)

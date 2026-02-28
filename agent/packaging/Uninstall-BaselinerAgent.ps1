@@ -24,6 +24,8 @@ $programData = [Environment]::GetFolderPath("CommonApplicationData")
 
 $InstallDir = Join-Path $programFiles "Baseliner"
 $DataDir = Join-Path $programData  "Baseliner"
+$trayRunKey = "HKLM:\Software\Microsoft\Windows\CurrentVersion\Run"
+$trayRunValue = "BaselinerAgentTray"
 
 Write-Host "== Baseliner Agent uninstall =="
 Write-Host "task : $TaskName"
@@ -49,6 +51,9 @@ if (Test-Path -LiteralPath $InstallDir) {
     Write-Host "== removing binaries =="
     try { Remove-Item -Recurse -Force -LiteralPath $InstallDir } catch { }
 }
+
+Write-Host "== removing tray startup registration =="
+try { Remove-ItemProperty -Path $trayRunKey -Name $trayRunValue -ErrorAction SilentlyContinue } catch { }
 
 if ($PurgeData -and (Test-Path -LiteralPath $DataDir)) {
     Write-Host "== removing data =="

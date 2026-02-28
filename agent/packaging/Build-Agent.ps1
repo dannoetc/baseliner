@@ -132,7 +132,7 @@ try {
     Invoke-Checked -Exe $venvPy -Args @("-m", "pip", "install", "--upgrade", "pywin32") -What "install pywin32"
     Invoke-Checked -Exe $venvPy -Args @("-m", "pip", "install", "-e", ".") -What "install agent"
 
-    Write-Host "[INFO] Building with PyInstaller"
+    Write-Host "[INFO] Building agent service binary with PyInstaller"
     & $venvPy -m PyInstaller --noconfirm --clean packaging/baseliner-agent.spec
     if ($LASTEXITCODE -ne 0) { throw "PyInstaller build failed (exit $LASTEXITCODE)" }
 
@@ -142,6 +142,20 @@ try {
     }
 
     Write-Host "[OK] Built: $outExe"
+
+    Write-Host "[INFO] Building tray companion binary with PyInstaller"
+    & $venvPy -m PyInstaller --noconfirm --clean packaging/baseliner-tray.spec
+    if ($LASTEXITCODE -ne 0) { throw "Tray PyInstaller build failed (exit $LASTEXITCODE)" }
+
+    $trayDir = Join-Path $agentRoot "dist\baseliner-tray"
+    $trayExe = Join-Path $trayDir "baseliner-tray.exe"
+    if (-not (Test-Path -LiteralPath $trayExe)) {
+        throw "Build succeeded but expected tray exe missing: $trayExe"
+    }
+
+    # Merge tray payload into the primary bundle consumed by installer scripts.
+    Copy-Item -Recurse -Force -Path (Join-Path $trayDir "*") -Destination (Join-Path $agentRoot "dist\baseliner-agent")
+    Write-Host "[OK] Built: $trayExe"
 
     if ($Bundle) {
         $outDir = Join-Path $agentRoot "out"

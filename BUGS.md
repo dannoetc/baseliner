@@ -51,6 +51,81 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260228-001
+
+- Status: `in_progress`
+- Severity: `S2`
+- First seen: `2026-02-28 00:00 UTC`
+- Last updated: `2026-02-28 21:08 UTC`
+- Reported by: `operator report + local apply evidence`
+- Owner: `codex`
+- Area: `agent uninstall remediation reliability`
+- Environment: `Windows endpoint (agent service context)`
+
+#### Symptoms
+- Software removal flows are fragile under real endpoint conditions.
+- A single problematic uninstall (observed on Dropbox) can repeatedly fail and block clean compliance closure for that item.
+- Uninstall behavior is not reliably silent/effective across hosts and winget versions.
+
+#### Reproduction
+1. Assign a policy/resource requiring software removal (`ensure=absent`) for Dropbox with uninstall arguments (`/S`).
+2. Trigger an apply run.
+3. Observe host-dependent uninstall behavior:
+   - older winget builds reject `--override`
+   - even with successful uninstall exit code, package may still validate as installed.
+
+#### Evidence
+- Apply run `f322fe54-7b2c-49ff-b219-0c51840a5070` (`2026-02-28T20:50:22Z`):
+  - Dropbox item failed; remediation stderr contained:
+    - `Argument name was not recognized for the current command: '--override'`
+- Post-fix apply run `a7276aae-ada5-42d7-b74b-088acdd6f793` (`2026-02-28T21:03:43Z`):
+  - Dropbox remediation returned exit `0` with stdout:
+    - `Found Dropbox ... Successfully uninstalled`
+  - Remediation note now records compatibility fallback:
+    - `winget uninstall override unsupported; retried without override.`
+  - Final item status still failed with `error.type=still_installed_after`.
+
+#### Impact
+- Endpoint remediation reliability degrades on uninstall-heavy workflows.
+- Re-validation throughput is slowed due to manual follow-up and ad-hoc removal scripts.
+- Operator confidence drops when uninstall reports success but detect/validate still show installed.
+
+#### Root Cause
+- Original uninstall path assumed `winget uninstall --override` support, which is not portable across deployed winget versions.
+- Current flow still allows false-success remediation windows where uninstall returns success but package presence remains during immediate validation.
+
+#### Resolution
+- Agent hardening implemented:
+  - Added shared uninstall hardening module with feature-flagged bounded retries/backoff/jitter and terminal-exit classification.
+  - Added per-resource policy knobs:
+    - `uninstall_retry_max_attempts`
+    - `uninstall_retry_backoff_seconds`
+    - `uninstall_retry_backoff_multiplier`
+    - `uninstall_retry_jitter_seconds`
+    - `uninstall_timeout_seconds`
+    - `uninstall_terminal_exit_codes`
+  - Integrated into uninstall-capable handlers:
+    - `winget.package` uninstall + reinstall uninstall leg
+    - `script.powershell` with `ensure=absent`
+    - `windows.*` PowerShell handlers when `ensure=absent`
+  - Added structured evidence:
+    - `uninstall_attempts`
+    - `uninstall_summary`
+    - terminal error type `uninstall_retry_exhausted` when retries are exhausted.
+- Added winget uninstall compatibility fallback:
+  - if uninstall with `--override` fails due unsupported argument, retry uninstall without `--override` and persist an explicit evidence note.
+  - code: `agent/src/baseliner_agent/winget.py`.
+  - tests: `agent/tests/test_winget_uninstall_override.py`.
+
+#### Verification
+- Automated:
+  - `ruff check agent/src/baseliner_agent/winget.py agent/tests/test_winget_uninstall_override.py` -> pass.
+  - `cd agent && pytest -q tests/test_winget_uninstall_override.py tests/test_winget_package_scripts.py` -> pass (`13 passed`).
+- Runtime:
+  - Built + reinstalled agent (`0.11.0`) and forced apply run.
+  - `--override` incompatibility is now contained (no hard failure on unsupported flag).
+  - Dropbox still ended `still_installed_after`; additional uninstall/validation hardening remains required.
+
 ### BUG-20260227-006
 
 - Status: `reported`
@@ -710,6 +785,152 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260228-003
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-02-28 01:02 UTC`
+- Last updated: `2026-02-28 01:09 UTC`
+- Reported by: `operator report`
+- Owner: `codex`
+- Area: `agent tray logging path`
+- Environment: `Windows endpoint (standard user tray context)`
+
+#### Symptoms
+- Tray logs were written under `%ProgramData%\Baseliner\logs\tray.log`.
+- Standard users could not reliably access/write that location for tray diagnostics.
+
+#### Reproduction
+1. Launch tray companion in user session.
+2. Inspect configured log path and tray "Open Logs Folder" action.
+3. Observe path targeted `%ProgramData%`-backed state logs.
+
+#### Evidence
+- `agent/src/baseliner_agent/tray_app.py` used `state_dir / "logs" / "tray.log"` for logger output and log-folder open action.
+
+#### Impact
+- User-mode troubleshooting and self-service log access for tray UI was blocked or inconsistent.
+
+#### Root Cause
+- Tray logging reused service/state log directory semantics instead of user-context writable storage.
+
+#### Resolution
+- Updated tray logging to per-user path precedence:
+  - `%LOCALAPPDATA%\Baseliner\logs\tray.log`
+  - fallback `%APPDATA%\Baseliner\logs\tray.log`
+  - final fallback `~\.baseliner\logs\tray.log`
+- Updated tray "Open Logs Folder" menu action to open this per-user path.
+- Updated docs to reflect per-user tray log location.
+- Added tests for log path selection precedence.
+- Bumped agent version to `0.9.1`.
+
+#### Verification
+- Automated:
+  - `ruff check` passed for updated tray app/tests.
+  - `pytest` targeted tray/broker suite passed (`20 passed`), including new path-precedence assertions.
+- Manual:
+  - Installed updated build and validated tray logger target under user-local appdata path.
+- Result: `pass`
+
+### BUG-20260228-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-02-28 00:32 UTC`
+- Last updated: `2026-02-28 00:56 UTC`
+- Reported by: `codex rollout verification`
+- Owner: `codex`
+- Area: `agent tray launch architecture`
+- Environment: `local Windows service host` (`BaselinerAgent` + interactive Administrator session)
+
+#### Symptoms
+- Service logged successful interactive tray launch attempts, but tray visibility was inconsistent and process lifetime was unstable across restarts.
+- Repeated testing showed short-lived tray processes and duplicate launch behavior.
+
+#### Reproduction
+1. Start/restart `BaselinerAgent` service.
+2. Observe `service.log` entries indicating launch attempts.
+3. Inspect running processes and tray visibility in user session.
+
+#### Evidence
+- `service.log` showed alternating launch success/failure messages while user-facing tray behavior remained unreliable.
+- Direct manual tray launch in user context was reliable, indicating service-to-session launch path as the unstable layer.
+
+#### Impact
+- Tray UX was not dependable when relying on service-side process injection.
+- Added complexity and brittle behavior in Session 0-to-user launch path.
+
+#### Root Cause
+- Coupling tray startup to service-side CreateProcessAsUser/session-token mechanics introduced host-specific instability and duplicate/short-lived process behavior.
+
+#### Resolution
+- Shifted to a user-context startup model:
+  - Added dedicated windowed tray binary (`baseliner-tray.exe`) built from `packaging/tray_entrypoint.py`.
+  - Added `packaging/baseliner-tray.spec` and updated build pipeline to produce and bundle tray payload with agent artifacts.
+  - Installer now registers all-users tray startup via:
+    - `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray`.
+  - Service-side direct tray launch is now disabled by default (env-gated via `BASELINER_TRAY_LAUNCH_MODE`).
+  - Uninstaller now removes tray startup registration.
+
+#### Verification
+- Automated:
+  - `ruff check` passed for updated service/tray entrypoint/tests.
+  - `pytest` targeted suite passed (`18 passed`), including new `test_tray_entrypoint.py` and updated service tray gate tests.
+- Manual:
+  - Build produced both `baseliner-agent.exe` and `baseliner-tray.exe`.
+  - Installer registered all-users Run value for tray startup.
+  - Service/broker remained healthy with tray launch mode disabled in service.
+- Result: `pass`
+
+### BUG-20260228-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-02-28 00:11 UTC`
+- Last updated: `2026-02-28 00:14 UTC`
+- Reported by: `codex rollout verification`
+- Owner: `codex`
+- Area: `agent ui-broker authz`
+- Environment: `local Windows service host` (`BaselinerAgent` service + tray/ui-broker CLI)
+
+#### Symptoms
+- `baseliner-agent.exe ui-broker --method Ping` returned:
+  - `{"ok": false, "error": {"code":"access_denied","message":"caller is not authorized"}}`
+- UI broker pipe was live, but all client requests were denied.
+
+#### Reproduction
+1. Install agent build with new named-pipe broker.
+2. Start `BaselinerAgent` service.
+3. Execute:
+   - `baseliner-agent.exe ui-broker --method Ping`
+4. Observe `access_denied` response.
+
+#### Evidence
+- Service health and version were normal (`0.7.0`), but broker responses were denied.
+- `broker.log` confirmed broker startup on `\\.\pipe\BaselinerAgent.Ui.v1`.
+
+#### Impact
+- Tray/UI stub could not consume service snapshot over broker.
+- Broker-first architecture was functionally blocked.
+
+#### Root Cause
+- Additional client token-membership gate in broker rejected valid local callers on this host, despite pipe ACL already allowing intended principals.
+
+#### Resolution
+- Code changes in `agent/src/baseliner_agent/ui_broker.py`:
+  - expanded allowed SIDs (`Administrators`, `SYSTEM`, `Interactive`, `Builtin Users`, `Authenticated Users`);
+  - if token introspection fails, allow and rely on pipe ACL as primary access control.
+- Rebuilt and reinstalled agent package.
+
+#### Verification
+- Manual:
+  - `baseliner-agent.exe ui-broker --method Ping` -> `ok: true`
+  - `baseliner-agent.exe ui-broker --method GetSnapshot` -> `ok: true`, returned live snapshot payload
+  - tray process launched and broker-backed status retrieval remained healthy.
+- Automated:
+  - targeted tests passed: `test_ui_broker.py`, `test_cli_tray.py`, `test_ui_snapshot.py`, `test_tray_startup.py`.
+- Result: `pass`
 
 ### BUG-20260227-007
 
