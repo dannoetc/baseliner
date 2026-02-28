@@ -574,7 +574,7 @@ export default function CompliancePage() {
       <Card withBorder radius="lg" padding="md">
         <Group justify="space-between" mb="sm">
           <div>
-            <Title order={2}>Compliance</Title>
+            <Title order={2} m={0} fz={18} c="gray.9">Compliance</Title>
             <Text c="dimmed" fz="sm">
               Framework-oriented control posture by baseline pack.
             </Text>

@@ -129,8 +129,7 @@ export default function ReportsPage() {
       <Card withBorder radius="lg" padding="md">
         <Group justify="space-between" align="end">
           <div>
-            <Text size="xs" c="dimmed" fw={600} tt="uppercase">Reports</Text>
-            <Title order={2} fz={22}>Compliance Reporting</Title>
+            <Title order={2} m={0} fz={18} c="gray.9">Compliance Reporting</Title>
             <Text size="sm" c="dimmed">Scorecards, trend analysis, waiver aging, and export artifacts.</Text>
           </div>
           <Group>

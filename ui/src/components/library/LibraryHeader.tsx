@@ -13,7 +13,7 @@ export default function LibraryHeader({
   return (
     <Group justify="space-between" align="flex-start">
       <div>
-        <Title order={2}>{title}</Title>
+        <Title order={2} m={0} fz={18} c="gray.9">{title}</Title>
         {subtitle ? (
           <Text c="dimmed" size="sm" mt={4}>
             {subtitle}

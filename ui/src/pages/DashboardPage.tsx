@@ -610,7 +610,6 @@ export default function DashboardPage() {
   const [runLoadError, setRunLoadError] = useState('')
   const [triageLoadError, setTriageLoadError] = useState('')
   const [pulseLoadError, setPulseLoadError] = useState('')
-  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null)
   const [pulseWindow, setPulseWindow] = useState<'24h' | '7d'>('24h')
   const [triageItems, setTriageItems] = useState<DashboardTriageIncident[]>([])
   const [triageSummary, setTriageSummary] = useState<Record<string, number>>({})
@@ -673,7 +672,6 @@ export default function DashboardPage() {
       setPulseLoadError('Unable to load pulse telemetry.')
     }
 
-    setLastUpdatedAt(new Date())
     setLoading(false)
     setRefreshing(false)
   }, [pulseWindow])
@@ -972,27 +970,6 @@ export default function DashboardPage() {
 
   return (
     <Stack gap="lg">
-      <Card bg="gray.0" radius="md" shadow="sm" withBorder>
-        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Stack gap={2}>
-            <Text fw={700} size="sm" c="gray.8">
-              Dashboard Control
-            </Text>
-            <Text size="xs" c="gray.6">
-              Last updated: {lastUpdatedAt ? lastUpdatedAt.toLocaleTimeString() : 'Not yet synced'}
-            </Text>
-          </Stack>
-          <Group gap="xs">
-            <Badge variant="light" color={refreshing ? 'blue' : 'gray'}>
-              {refreshing ? 'Auto-refreshing' : 'Auto-refresh 30s'}
-            </Badge>
-            <Button size="xs" variant="light" onClick={() => loadData(false)} loading={loading || refreshing}>
-              Refresh now
-            </Button>
-          </Group>
-        </Group>
-      </Card>
-
       <SimpleGrid
         cols={{ base: 1, sm: 2, md: 4 }}
         spacing={{ base: 'md', sm: 'lg' }}

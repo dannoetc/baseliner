@@ -80,7 +80,7 @@ function WorkstreamHeader() {
   return (
     <PolicyPanel
       className={classes.heroPanel}
-      title={<Title order={2}>Policies</Title>}
+      title={<Title order={2} m={0} fz={18} c="gray.9">Policies</Title>}
       subtitle="Build endpoint policy outcomes from one workspace: policy authoring, baseline packs, rollout plans, and assignment visibility."
       actions={
         <Badge variant="light" color="olive" size="lg">

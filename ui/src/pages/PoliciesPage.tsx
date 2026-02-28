@@ -138,7 +138,7 @@ export default function PoliciesPage() {
   if (q.isLoading) {
     return (
       <PolicyPanel
-        title={<Title order={2} m={0} fz={18}>Policies</Title>}
+        title={<Title order={2} m={0} fz={18} c="gray.9">Policies</Title>}
         subtitle="Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab."
         actions={<Skeleton h={34} w={110} radius="md" />}
       >
@@ -195,7 +195,7 @@ export default function PoliciesPage() {
             <div className={classes.tableToolbar}>
               <Group justify="space-between" align="flex-start" wrap="wrap">
                 <Stack gap={2}>
-                  <Title order={2} m={0} fz={18}>Policies</Title>
+                  <Title order={2} m={0} fz={18} c="gray.9">Policies</Title>
                   <Text size="sm" c="dimmed">
                     Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
                   </Text>

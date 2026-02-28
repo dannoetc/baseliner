@@ -356,8 +356,7 @@ export default function IncidentCenterPage() {
       <Card withBorder radius="lg" className={classes.heroCard}>
         <Group justify="space-between" align="center" wrap="wrap">
           <Stack gap={2}>
-            <Text className={classes.heroEyebrow}>Incident & Remediation Center</Text>
-            <Title order={2} className={classes.heroTitle}>Operations Command Deck</Title>
+            <Title order={2} m={0} fz={18} c="gray.9">Operations Command Deck</Title>
             <Text size="sm" c="gray.7">
               Triage incidents, approve queue actions, and launch reusable remediations from a single control surface.
             </Text>

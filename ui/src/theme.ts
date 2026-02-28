@@ -196,6 +196,13 @@ export const theme = createTheme({
           borderRadius: rem(999),
           padding: rem(4),
           backgroundColor: 'var(--mantine-color-gray-0)',
+          position: 'relative',
+          '&::before': {
+            display: 'none',
+          },
+          '&::after': {
+            display: 'none',
+          },
         },
         tab: {
           height: rem(32),
@@ -207,8 +214,8 @@ export const theme = createTheme({
           color: 'var(--mantine-color-gray-8)',
           '&[data-active]': {
             color: 'var(--mantine-color-gray-9)',
-            backgroundColor: 'var(--mantine-color-white)',
-            borderColor: 'var(--mantine-color-gray-4)',
+            backgroundColor: 'var(--mantine-color-olive-1)',
+            borderColor: 'var(--mantine-color-olive-4)',
           },
         },
       },

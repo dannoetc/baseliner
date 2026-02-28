@@ -14,18 +14,6 @@
   background: var(--ic-shell-bg);
 }
 
-.heroEyebrow {
-  text-transform: uppercase;
-  letter-spacing: 0.13em;
-  font-size: 0.66rem;
-  color: var(--mantine-color-gray-6);
-  font-weight: 700;
-}
-
-.heroTitle {
-  font-size: clamp(1.28rem, 2.1vw, 1.72rem);
-}
-
 .kpiCard {
   border-color: var(--ic-panel-border) !important;
   background: var(--ic-kpi-bg);
@@ -86,10 +74,6 @@
   --ic-kpi-bg: rgba(9, 31, 41, 0.9);
 }
 
-:global([data-mantine-color-scheme='dark']) .heroEyebrow {
-  color: rgba(226, 242, 247, 0.76);
-}
-
 :global([data-mantine-color-scheme='dark']) .errorCard {
   border-color: rgba(248, 113, 113, 0.46) !important;
   background: rgba(127, 29, 29, 0.34);
@@ -107,10 +91,4 @@
 
 :global([data-mantine-color-scheme='dark']) .streamRowActive {
   box-shadow: none;
-}
-
-@media (max-width: 48em) {
-  .heroTitle {
-    font-size: 1.2rem;
-  }
 }

@@ -2041,7 +2041,7 @@ export default function PolicyDetailPage() {
       <Paper withBorder p="lg" radius="lg">
         <Group justify="space-between" align="flex-start" wrap="wrap">
           <Stack gap={4}>
-            <Title order={2}>{isNew ? 'New policy' : 'Edit policy'}</Title>
+            <Title order={2} m={0} fz={18} c="gray.9">{isNew ? 'New policy' : 'Edit policy'}</Title>
             <Text size="sm" c="dimmed">
               Build resources, assign targets, and verify JSON for this baseline.
             </Text>
