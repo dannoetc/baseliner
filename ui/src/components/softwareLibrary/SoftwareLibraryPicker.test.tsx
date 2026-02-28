@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => ({
   listTenantSoftwareLibrary: vi.fn(),
   getSoftwareLibraryItem: vi.fn(),
   listScriptLibraryItems: vi.fn(),
-  getScriptLibraryItem: vi.fn()
+  getScriptLibraryItem: vi.fn(),
 }))
 
 vi.mock('../../lib/api', () => ({
@@ -19,31 +19,39 @@ vi.mock('../../lib/api', () => ({
     listTenantSoftwareLibrary: mocks.listTenantSoftwareLibrary,
     getSoftwareLibraryItem: mocks.getSoftwareLibraryItem,
     listScriptLibraryItems: mocks.listScriptLibraryItems,
-    getScriptLibraryItem: mocks.getScriptLibraryItem
-  }
+    getScriptLibraryItem: mocks.getScriptLibraryItem,
+  },
 }))
 
 vi.mock('../../lib/auth', () => ({
-  loadSession: () => ({ apiBaseUrl: 'http://example.com', adminKey: 'key', tenantId: 'tenant-1' })
+  loadSession: () => ({ apiBaseUrl: 'http://example.com', adminKey: 'key', tenantId: 'tenant-1' }),
 }))
 
-function renderPicker() {
+function renderPicker(overrides: Partial<React.ComponentProps<typeof SoftwareLibraryPicker>> = {}) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } }
+    defaultOptions: { queries: { retry: false } },
   })
 
-  return render(
+  const onAddSoftware = vi.fn()
+  const onAddSoftwareBatch = vi.fn()
+  const onAddScript = vi.fn()
+
+  render(
     <QueryClientProvider client={client}>
       <MantineProvider>
         <SoftwareLibraryPicker
           opened
           onClose={() => {}}
-          onAddSoftware={vi.fn()}
-          onAddScript={vi.fn()}
+          onAddSoftware={onAddSoftware}
+          onAddSoftwareBatch={onAddSoftwareBatch}
+          onAddScript={onAddScript}
+          {...overrides}
         />
       </MantineProvider>
-    </QueryClientProvider>
+    </QueryClientProvider>,
   )
+
+  return { onAddSoftware, onAddSoftwareBatch, onAddScript }
 }
 
 afterEach(() => {
@@ -71,83 +79,86 @@ const baseItem = {
   last_validation_error: null,
   active: true,
   created_at: '2024-01-01',
-  updated_at: '2024-01-02'
+  updated_at: '2024-01-02',
+}
+
+const baseScript = {
+  id: 'script-1',
+  name: 'Script One',
+  scope: 'tenant',
+  support_tier: 'local',
+  language: 'powershell',
+  sha256: 'abc123',
+  active: true,
+  updated_at: '2024-01-02',
 }
 
 describe('SoftwareLibraryPicker', () => {
-  test('selecting an item enables Add to policy', async () => {
-    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem] })
+  test('stages multiple software items and adds selected in batch', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem, { ...baseItem, id: 'item-2', name: 'App Two' }] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
-    mocks.getSoftwareLibraryItem.mockResolvedValue({
-      item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
-    })
     mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
-    renderPicker()
+    const { onAddSoftwareBatch } = renderPicker()
 
     await userEvent.click(screen.getByRole('tab', { name: /software/i }))
-    await screen.findAllByText('App One')
+    await screen.findByText('App One')
 
-    const addButton = await screen.findByTestId('add-to-policy')
-    await waitFor(() => expect(addButton).toBeEnabled())
+    const one = screen.getByLabelText('Select App One')
+    const two = screen.getByLabelText('Select App Two')
+    await userEvent.click(one)
+    await userEvent.click(two)
+
+    const add = screen.getByRole('button', { name: /Add Selected \(2\)/i })
+    await userEvent.click(add)
+
+    await waitFor(() => {
+      expect(onAddSoftwareBatch).toHaveBeenCalledWith([
+        { id: 'item-1', ensure: 'present' },
+        { id: 'item-2', ensure: 'present' },
+      ])
+    })
   })
 
-  test('ensure=absent disables CTA when uninstall missing', async () => {
+  test('supports per-item software ensure mode in staged payload', async () => {
     mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
-    mocks.getSoftwareLibraryItem.mockResolvedValue({
-      item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: '' }
-    })
     mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
 
-    renderPicker()
+    const { onAddSoftwareBatch } = renderPicker()
 
     await userEvent.click(screen.getByRole('tab', { name: /software/i }))
-    await screen.findAllByText('App One')
-    const ensureAbsent = screen.getByText(/Ensure absent/i)
-    await userEvent.click(ensureAbsent)
+    await screen.findByText('App One')
 
-    const addButton = await screen.findByTestId('add-to-policy')
-    await waitFor(() => expect(addButton).toBeDisabled())
-    await screen.findByText(/detect and uninstall scripts/i)
+    await userEvent.click(screen.getByLabelText('Select App One'))
+    await userEvent.click(screen.getByRole('radio', { name: /Remove/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Add Selected \(1\)/i }))
+
+    await waitFor(() => {
+      expect(onAddSoftwareBatch).toHaveBeenCalledWith([{ id: 'item-1', ensure: 'absent' }])
+    })
   })
 
-  test('ensure=absent enables CTA when uninstall exists', async () => {
-    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem] })
+  test('stages scripts with per-card apply mode and commits selected', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
-    mocks.getSoftwareLibraryItem.mockResolvedValue({
-      item: { ...baseItem, detect_script: 'detect', ps_script: 'install', ps_uninstall_script: 'remove' }
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [baseScript] })
+
+    const { onAddScript } = renderPicker()
+
+    await userEvent.click(screen.getByRole('tab', { name: /scripts/i }))
+    await screen.findByText('Script One')
+
+    await userEvent.click(screen.getByLabelText('Select Script One'))
+    await userEvent.click(screen.getByRole('radio', { name: /Detect/i }))
+    await userEvent.click(screen.getByRole('button', { name: /Add Selected \(1\)/i }))
+
+    await waitFor(() => {
+      expect(onAddScript).toHaveBeenCalledTimes(1)
+      expect(onAddScript.mock.calls[0][0]).toMatchObject({
+        applyMode: 'attach_detect',
+        scriptItem: expect.objectContaining({ id: 'script-1', name: 'Script One' }),
+      })
     })
-    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
-
-    renderPicker()
-
-    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
-    await screen.findAllByText('App One')
-    const ensureAbsent = screen.getByText(/Ensure absent/i)
-    await userEvent.click(ensureAbsent)
-
-    const addButton = await screen.findByTestId('add-to-policy')
-    await waitFor(() => expect(addButton).toBeEnabled())
-  })
-
-  test('ensure=absent allowed for winget items without uninstall metadata', async () => {
-    const wingetItem = { ...baseItem, id: 'winget-1', source_type: 'winget', kind: 'winget.package' }
-    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [wingetItem] })
-    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
-    mocks.getSoftwareLibraryItem.mockResolvedValue({
-      item: { ...wingetItem, detect_script: null, ps_script: null, ps_uninstall_script: null }
-    })
-    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
-
-    renderPicker()
-
-    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
-    await screen.findAllByText('winget-1')
-    const ensureAbsent = screen.getByText(/Ensure absent/i)
-    await userEvent.click(ensureAbsent)
-
-    const addButton = await screen.findByTestId('add-to-policy')
-    await waitFor(() => expect(addButton).toBeEnabled())
   })
 })
