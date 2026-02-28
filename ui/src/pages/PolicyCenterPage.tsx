@@ -199,17 +199,8 @@ function BaselinePacksPanel() {
     <PolicyPanel
       title={<Title order={4}>Baseline packs</Title>}
       subtitle="Curated policy packs mapped to framework controls and evidence workflows."
-      actions={
-        <TextInput
-          label="Export month"
-          type="month"
-          value={exportMonth}
-          onChange={(event) => setExportMonth(event.currentTarget.value)}
-          w={220}
-        />
-      }
     >
-      <Stack gap="md">
+      <Stack gap="sm">
         {q.isError ? (
           <Alert color="red" title="Failed to load baseline packs">
             {formatAdminError(q.error)}
@@ -217,117 +208,131 @@ function BaselinePacksPanel() {
         ) : null}
 
         {q.isLoading ? (
-          <>
-            <SimpleGrid cols={{ base: 2, md: 5 }}>
-              {Array.from({ length: 5 }).map((_, i) => (
-                <Card key={i} withBorder radius="lg" p="sm">
-                  <Skeleton h={10} mb={8} />
-                  <Skeleton h={20} w="50%" />
-                </Card>
-              ))}
-            </SimpleGrid>
-            <Card withBorder radius="lg" p={0} className={classes.tableShell}>
-              <Skeleton h={320} />
-            </Card>
-          </>
+          <Card withBorder radius="md" p={0} className={classes.tableShell}>
+            <div className={classes.tableToolbar}>
+              <Skeleton h={28} w={220} />
+              <SimpleGrid cols={{ base: 2, md: 5 }}>
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Skeleton key={i} h={64} radius="md" />
+                ))}
+              </SimpleGrid>
+            </div>
+            <Skeleton h={320} />
+          </Card>
         ) : (
-          <>
-            <SimpleGrid cols={{ base: 2, md: 5 }}>
-              <PolicyMetricTile label="Packs" value={summary.packs} />
-              <PolicyMetricTile label="Frameworks" value={summary.frameworks} />
-              <PolicyMetricTile label="Mapped resources" value={summary.mappedResources} tone="success" />
-              <PolicyMetricTile
-                label="Unmapped resources"
-                value={summary.unmappedResources}
-                tone={summary.unmappedResources > 0 ? 'warning' : 'default'}
-              />
-              <PolicyMetricTile
-                label="Packs with warnings"
-                value={summary.packsWithWarnings}
-                tone={summary.packsWithWarnings > 0 ? 'warning' : 'default'}
-              />
-            </SimpleGrid>
+          <Card withBorder radius="md" p={0} className={classes.tableShell}>
+            <div className={classes.tableToolbar}>
+              <Group justify="space-between" align="flex-end" wrap="wrap">
+                <Stack gap={2}>
+                  <Text fw={700}>Pack readiness console</Text>
+                  <Text size="sm" c="dimmed">Track mapped coverage, validation noise, and evidence-export readiness.</Text>
+                </Stack>
+                <TextInput
+                  label="Export month"
+                  type="month"
+                  value={exportMonth}
+                  onChange={(event) => setExportMonth(event.currentTarget.value)}
+                  w={220}
+                />
+              </Group>
+              <SimpleGrid cols={{ base: 2, md: 5 }}>
+                <PolicyMetricTile label="Packs" value={summary.packs} />
+                <PolicyMetricTile label="Frameworks" value={summary.frameworks} />
+                <PolicyMetricTile label="Mapped resources" value={summary.mappedResources} tone="success" />
+                <PolicyMetricTile
+                  label="Unmapped resources"
+                  value={summary.unmappedResources}
+                  tone={summary.unmappedResources > 0 ? 'warning' : 'default'}
+                />
+                <PolicyMetricTile
+                  label="Packs with warnings"
+                  value={summary.packsWithWarnings}
+                  tone={summary.packsWithWarnings > 0 ? 'warning' : 'default'}
+                />
+              </SimpleGrid>
+            </div>
 
             {items.length === 0 ? (
-              <Alert color="blue" title="No baseline packs found">
-                Create or update a policy with control mappings to seed your first baseline pack.
-              </Alert>
+              <Stack gap={4} py="xl" px="md" align="center">
+                <Text fw={600}>No baseline packs found</Text>
+                <Text size="sm" c="dimmed">
+                  Create or update a policy with control mappings to seed your first baseline pack.
+                </Text>
+              </Stack>
             ) : (
-              <Card withBorder radius="lg" p={0} className={classes.tableShell}>
-                <ScrollArea h={440}>
-                  <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Pack</Table.Th>
-                        <Table.Th>Frameworks</Table.Th>
-                        <Table.Th>Coverage</Table.Th>
-                        <Table.Th>Validation</Table.Th>
-                        <Table.Th />
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {items.map((item) => {
-                        const coverage = (item.baseline_pack_coverage ?? {}) as Record<string, number>
-                        const warnings = (item.baseline_pack_validation ?? []) as string[]
-                        return (
-                          <Table.Tr key={item.id}>
-                            <Table.Td>
-                              <Text fw={600}>{item.name || item.id}</Text>
-                              <Text size="xs" c="dimmed">{item.id}</Text>
-                            </Table.Td>
-                            <Table.Td>
-                              <Group gap={6}>
-                                {(item.baseline_frameworks || []).length ? (
-                                  (item.baseline_frameworks || []).map((framework: string) => (
-                                    <Badge key={framework} variant="light">{framework}</Badge>
-                                  ))
-                                ) : (
-                                  <Text size="sm" c="dimmed">none</Text>
-                                )}
-                              </Group>
-                            </Table.Td>
-                            <Table.Td>
-                              <Text size="sm">{coverage.mapped_resources ?? 0}/{coverage.total_resources ?? 0} mapped</Text>
-                              <Text size="xs" c={Number(coverage.unmapped_resources || 0) > 0 ? 'red' : 'dimmed'}>
-                                {coverage.unmapped_resources ?? 0} unmapped
-                              </Text>
-                            </Table.Td>
-                            <Table.Td>
-                              {warnings.length ? (
-                                <Stack gap={2}>
-                                  {warnings.slice(0, 2).map((warning) => (
-                                    <Text key={warning} size="xs" c="orange">{warning}</Text>
-                                  ))}
-                                </Stack>
+              <ScrollArea h={440}>
+                <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Pack</Table.Th>
+                      <Table.Th>Frameworks</Table.Th>
+                      <Table.Th>Coverage</Table.Th>
+                      <Table.Th>Validation</Table.Th>
+                      <Table.Th />
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {items.map((item) => {
+                      const coverage = (item.baseline_pack_coverage ?? {}) as Record<string, number>
+                      const warnings = (item.baseline_pack_validation ?? []) as string[]
+                      return (
+                        <Table.Tr key={item.id}>
+                          <Table.Td>
+                            <Text fw={600}>{item.name || item.id}</Text>
+                            <Text size="xs" c="dimmed">{item.id}</Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Group gap={6}>
+                              {(item.baseline_frameworks || []).length ? (
+                                (item.baseline_frameworks || []).map((framework: string) => (
+                                  <Badge key={framework} variant="light">{framework}</Badge>
+                                ))
                               ) : (
-                                <Badge color="olive" variant="light">Ready</Badge>
+                                <Text size="sm" c="dimmed">none</Text>
                               )}
-                            </Table.Td>
-                            <Table.Td>
-                              <Group justify="flex-end" gap="xs" wrap="nowrap">
-                                <Button size="xs" variant="light" onClick={() => nav(`/policies/${item.id}`)}>
-                                  Open
-                                </Button>
-                                <Button size="xs" variant="light" component={Link} to="/compliance">
-                                  Posture
-                                </Button>
-                                <Button size="xs" variant="default" loading={snapshotM.isPending} onClick={() => snapshotM.mutate(item.id)}>
-                                  Snapshot
-                                </Button>
-                                <Button size="xs" loading={exportM.isPending} onClick={() => exportM.mutate(item.id)}>
-                                  Export
-                                </Button>
-                              </Group>
-                            </Table.Td>
-                          </Table.Tr>
-                        )
-                      })}
-                    </Table.Tbody>
-                  </Table>
-                </ScrollArea>
-              </Card>
+                            </Group>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text size="sm">{coverage.mapped_resources ?? 0}/{coverage.total_resources ?? 0} mapped</Text>
+                            <Text size="xs" c={Number(coverage.unmapped_resources || 0) > 0 ? 'red' : 'dimmed'}>
+                              {coverage.unmapped_resources ?? 0} unmapped
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            {warnings.length ? (
+                              <Stack gap={2}>
+                                {warnings.slice(0, 2).map((warning) => (
+                                  <Text key={warning} size="xs" c="orange">{warning}</Text>
+                                ))}
+                              </Stack>
+                            ) : (
+                              <Badge color="olive" variant="light">Ready</Badge>
+                            )}
+                          </Table.Td>
+                          <Table.Td>
+                            <Group justify="flex-end" gap="xs" wrap="nowrap">
+                              <Button size="xs" variant="light" onClick={() => nav(`/policies/${item.id}`)}>
+                                Open
+                              </Button>
+                              <Button size="xs" variant="light" component={Link} to="/compliance">
+                                Posture
+                              </Button>
+                              <Button size="xs" variant="default" loading={snapshotM.isPending} onClick={() => snapshotM.mutate(item.id)}>
+                                Snapshot
+                              </Button>
+                              <Button size="xs" loading={exportM.isPending} onClick={() => exportM.mutate(item.id)}>
+                                Export
+                              </Button>
+                            </Group>
+                          </Table.Td>
+                        </Table.Tr>
+                      )
+                    })}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
             )}
-          </>
+          </Card>
         )}
       </Stack>
     </PolicyPanel>
@@ -388,56 +393,7 @@ function AssignmentsPanel() {
       title={<Title order={4}>Assignments</Title>}
       subtitle="Policy to target linkage with onboarding-plan matches."
     >
-      <Stack gap="md">
-        <Card className={classes.filterBar}>
-          <SimpleGrid cols={{ base: 1, md: 4 }}>
-            <TextInput
-              label="Search"
-              placeholder="Policy, device, group, or target key"
-              value={qText}
-              onChange={(event) => {
-                setQText(event.currentTarget.value)
-                setOffset(0)
-              }}
-            />
-            <Select
-              label="Policy"
-              clearable
-              searchable
-              data={policyOptions}
-              value={policyId}
-              onChange={(value) => {
-                setPolicyId(value)
-                setOffset(0)
-              }}
-            />
-            <Select
-              label="Target"
-              data={[
-                { value: 'all', label: 'All targets' },
-                { value: 'device', label: 'Device assignments' },
-                { value: 'group', label: 'Group assignments' },
-              ]}
-              value={targetType}
-              onChange={(value) => {
-                setTargetType((value as 'all' | 'device' | 'group') || 'all')
-                setOffset(0)
-              }}
-            />
-            <Select
-              label="Status"
-              data={[
-                { value: 'active', label: 'Active only' },
-                { value: 'all', label: 'Active + inactive' },
-              ]}
-              value={includeInactive}
-              onChange={(value) => {
-                setIncludeInactive((value as 'active' | 'all') || 'active')
-                setOffset(0)
-              }}
-            />
-          </SimpleGrid>
-        </Card>
+      <Stack gap="sm">
 
         {summaryQ.isError ? (
           <Alert color="red" title="Failed to load assignments">
@@ -445,21 +401,69 @@ function AssignmentsPanel() {
           </Alert>
         ) : null}
 
-        {!summaryQ.isLoading && !summaryQ.isError ? (
-          <SimpleGrid cols={{ base: 2, md: 4 }}>
-            <PolicyMetricTile label="Total assignments" value={summaryQ.data?.total_assignments ?? 0} />
-            <PolicyMetricTile label="Device assignments" value={summaryQ.data?.device_assignments ?? 0} />
-            <PolicyMetricTile label="Group assignments" value={summaryQ.data?.group_assignments ?? 0} />
-            <PolicyMetricTile label="Baseline-pack assignments" value={summaryQ.data?.baseline_pack_assignments ?? 0} />
-          </SimpleGrid>
-        ) : null}
+        <Card withBorder radius="md" p={0} className={classes.tableShell}>
+          <div className={classes.tableToolbar}>
+            <SimpleGrid cols={{ base: 1, md: 4 }}>
+              <TextInput
+                label="Search"
+                placeholder="Policy, device, group, or target key"
+                value={qText}
+                onChange={(event) => {
+                  setQText(event.currentTarget.value)
+                  setOffset(0)
+                }}
+              />
+              <Select
+                label="Policy"
+                clearable
+                searchable
+                data={policyOptions}
+                value={policyId}
+                onChange={(value) => {
+                  setPolicyId(value)
+                  setOffset(0)
+                }}
+              />
+              <Select
+                label="Target"
+                data={[
+                  { value: 'all', label: 'All targets' },
+                  { value: 'device', label: 'Device assignments' },
+                  { value: 'group', label: 'Group assignments' },
+                ]}
+                value={targetType}
+                onChange={(value) => {
+                  setTargetType((value as 'all' | 'device' | 'group') || 'all')
+                  setOffset(0)
+                }}
+              />
+              <Select
+                label="Status"
+                data={[
+                  { value: 'active', label: 'Active only' },
+                  { value: 'all', label: 'Active + inactive' },
+                ]}
+                value={includeInactive}
+                onChange={(value) => {
+                  setIncludeInactive((value as 'active' | 'all') || 'active')
+                  setOffset(0)
+                }}
+              />
+            </SimpleGrid>
 
-        {summaryQ.isLoading ? (
-          <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+            {!summaryQ.isLoading && !summaryQ.isError ? (
+              <SimpleGrid cols={{ base: 2, md: 4 }}>
+                <PolicyMetricTile label="Total assignments" value={summaryQ.data?.total_assignments ?? 0} />
+                <PolicyMetricTile label="Device assignments" value={summaryQ.data?.device_assignments ?? 0} />
+                <PolicyMetricTile label="Group assignments" value={summaryQ.data?.group_assignments ?? 0} />
+                <PolicyMetricTile label="Baseline-pack assignments" value={summaryQ.data?.baseline_pack_assignments ?? 0} />
+              </SimpleGrid>
+            ) : null}
+          </div>
+
+          {summaryQ.isLoading ? (
             <Skeleton h={360} />
-          </Card>
-        ) : (
-          <Card withBorder radius="lg" p={0} className={classes.tableShell}>
+          ) : (
             <ScrollArea h={440}>
               <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0}>
                 <Table.Thead>
@@ -529,32 +533,32 @@ function AssignmentsPanel() {
                 </Table.Tbody>
               </Table>
             </ScrollArea>
-          </Card>
-        )}
+          )}
 
-        <Group justify="space-between">
-          <Text size="sm" c="dimmed">
-            Showing {rows.length} of {summaryQ.data?.total || 0}
-          </Text>
-          <Group gap="xs">
-            <Button
-              variant="default"
-              size="xs"
-              disabled={offset === 0 || summaryQ.isLoading}
-              onClick={() => setOffset((current) => Math.max(0, current - limit))}
-            >
-              Prev
-            </Button>
-            <Button
-              variant="default"
-              size="xs"
-              disabled={summaryQ.isLoading || rows.length < limit}
-              onClick={() => setOffset((current) => current + limit)}
-            >
-              Next
-            </Button>
-          </Group>
-        </Group>
+          <div className={classes.tableFooter}>
+            <Text size="sm" c="dimmed">
+              Showing {rows.length} of {summaryQ.data?.total || 0}
+            </Text>
+            <Group gap="xs">
+              <Button
+                variant="default"
+                size="xs"
+                disabled={offset === 0 || summaryQ.isLoading}
+                onClick={() => setOffset((current) => Math.max(0, current - limit))}
+              >
+                Prev
+              </Button>
+              <Button
+                variant="default"
+                size="xs"
+                disabled={summaryQ.isLoading || rows.length < limit}
+                onClick={() => setOffset((current) => current + limit)}
+              >
+                Next
+              </Button>
+            </Group>
+          </div>
+        </Card>
       </Stack>
     </PolicyPanel>
   )
@@ -577,7 +581,6 @@ export default function PolicyCenterPage() {
       <Tabs
         value={activeTab}
         onChange={(value) => setTab(getActiveTab(value))}
-        classNames={{ list: classes.tabList, tab: classes.tab }}
       >
         <Tabs.List>
           <Tabs.Tab value="policies">Policies</Tabs.Tab>

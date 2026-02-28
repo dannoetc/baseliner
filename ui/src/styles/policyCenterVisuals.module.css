@@ -142,6 +142,7 @@
 .tableShell {
   border: 1px solid var(--policy-panel-border);
   background: rgba(255, 255, 255, 0.94);
+  overflow: hidden;
 }
 
 .tableToolbar {
@@ -151,6 +152,16 @@
   padding: 0.9rem;
   border-bottom: 1px solid var(--policy-row-border);
   background: rgba(255, 255, 255, 0.92);
+}
+
+.tableFooter {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0.9rem;
+  border-top: 1px solid var(--policy-row-border);
+  background: rgba(255, 255, 255, 0.9);
 }
 
 .tableShell :global(thead th) {
@@ -184,28 +195,6 @@
   color: var(--mantine-color-olive-6);
 }
 
-.tabList {
-  gap: 0.45rem;
-  padding: 0.28rem;
-  border: 1px solid var(--policy-panel-border);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.84);
-  width: fit-content;
-}
-
-.tab {
-  border-radius: 999px;
-  font-weight: 600;
-  color: var(--mantine-color-gray-7);
-  transition: all 130ms ease;
-}
-
-.tab[data-active] {
-  color: var(--mantine-color-olive-8);
-  background: linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(241, 243, 234, 0.95) 100%);
-  box-shadow: 0 6px 10px rgba(81, 87, 81, 0.1);
-}
-
 .confirmModal :global(.mantine-Modal-content) {
   border: 1px solid rgba(198, 63, 52, 0.34);
   border-radius: 0.85rem;
@@ -215,11 +204,6 @@
 @media (max-width: 64em) {
   .canvas {
     padding: 0.8rem;
-  }
-
-  .tabList {
-    width: 100%;
-    justify-content: space-between;
   }
 }
 
@@ -269,4 +253,8 @@
 
 :global([data-mantine-color-scheme='dark']) .tableToolbar {
   background: rgba(27, 36, 31, 0.9);
+}
+
+:global([data-mantine-color-scheme='dark']) .tableFooter {
+  background: rgba(27, 36, 31, 0.88);
 }
