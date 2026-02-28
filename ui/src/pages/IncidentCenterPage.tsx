@@ -12,9 +12,11 @@ import {
   Select,
   SimpleGrid,
   Stack,
+  Modal,
   Table,
   Tabs,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from '@mantine/core'
@@ -23,6 +25,7 @@ import {
   IconBolt,
   IconChecks,
   IconClock,
+  IconEdit,
   IconPlayerPlay,
   IconRefresh,
   IconShield,
@@ -36,6 +39,7 @@ import {
   type IncidentCenterTimelineEvent,
   type IncidentSeverity,
   type IncidentWorkflowStatus,
+  type RemediationActionSpec,
   type RemediationCatalogItem,
 } from '../lib/api'
 import classes from './IncidentCenterPage.module.css'
@@ -94,6 +98,26 @@ const confidenceTone = (score: number) => {
   return 'orange'
 }
 
+const defaultScriptAction = (): RemediationActionSpec[] => [
+  {
+    action_type: 'command',
+    title: 'Collect preflight',
+    enabled: true,
+    command_type: 'one_off',
+    command_payload: {
+      op: 'preflight_summary',
+    },
+  },
+]
+
+const actionLabel = (action: RemediationActionSpec, idx: number) => {
+  const title = String(action.title || '').trim()
+  if (title) return title
+  if (action.action_type === 'script') return `Script action ${idx + 1}`
+  if (action.action_type === 'api') return `API action ${idx + 1}`
+  return `Command action ${idx + 1}`
+}
+
 export default function IncidentCenterPage() {
   const [windowValue, setWindowValue] = useState<DashboardWindow>('24h')
   const [status, setStatus] = useState<IncidentWorkflowStatus>('all')
@@ -112,6 +136,12 @@ export default function IncidentCenterPage() {
   const [suppressHours, setSuppressHours] = useState('4')
   const [creatingResourceType, setCreatingResourceType] = useState('device.health')
   const [creatingResourceId, setCreatingResourceId] = useState('')
+  const [creatingActionsText, setCreatingActionsText] = useState(() =>
+    JSON.stringify(defaultScriptAction(), null, 2)
+  )
+  const [catalogEditorOpen, setCatalogEditorOpen] = useState(false)
+  const [editingCatalogItem, setEditingCatalogItem] = useState<RemediationCatalogItem | null>(null)
+  const [editingActionsText, setEditingActionsText] = useState('[]')
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
@@ -253,6 +283,15 @@ export default function IncidentCenterPage() {
 
   const createCatalogItem = useCallback(async () => {
     if (!creatingResourceType.trim() || !creatingResourceId.trim()) return
+    let parsedActions: RemediationActionSpec[] = []
+    try {
+      const parsed = JSON.parse(creatingActionsText || '[]')
+      if (!Array.isArray(parsed)) throw new Error('Action graph must be a JSON array')
+      parsedActions = parsed as RemediationActionSpec[]
+    } catch (err) {
+      setError('Action graph JSON is invalid.')
+      return
+    }
     setMutating(true)
     setError('')
     try {
@@ -260,9 +299,11 @@ export default function IncidentCenterPage() {
         resource_type: creatingResourceType.trim(),
         resource_id: creatingResourceId.trim(),
         enabled: true,
+        actions: parsedActions,
         fix_params_json: {},
       })
       setCreatingResourceId('')
+      setCreatingActionsText(JSON.stringify(defaultScriptAction(), null, 2))
       await loadCore()
     } catch (err) {
       console.error('Failed to create remediation catalog item', err)
@@ -270,7 +311,7 @@ export default function IncidentCenterPage() {
     } finally {
       setMutating(false)
     }
-  }, [creatingResourceType, creatingResourceId, loadCore])
+  }, [creatingActionsText, creatingResourceType, creatingResourceId, loadCore])
 
   const toggleCatalogEnabled = useCallback(async (row: RemediationCatalogItem) => {
     setMutating(true)
@@ -301,6 +342,40 @@ export default function IncidentCenterPage() {
       setMutating(false)
     }
   }, [loadCore])
+
+  const openCatalogEditor = useCallback((row: RemediationCatalogItem) => {
+    setEditingCatalogItem(row)
+    setEditingActionsText(JSON.stringify(row.actions || [], null, 2))
+    setCatalogEditorOpen(true)
+  }, [])
+
+  const saveCatalogActions = useCallback(async () => {
+    if (!editingCatalogItem) return
+    let parsedActions: RemediationActionSpec[] = []
+    try {
+      const parsed = JSON.parse(editingActionsText || '[]')
+      if (!Array.isArray(parsed)) throw new Error('Action graph must be a JSON array')
+      parsedActions = parsed as RemediationActionSpec[]
+    } catch (err) {
+      setError('Action graph JSON is invalid.')
+      return
+    }
+    setMutating(true)
+    setError('')
+    try {
+      await api.patchRemediationCatalogItem(editingCatalogItem.remediation_id, {
+        actions: parsedActions,
+      })
+      setCatalogEditorOpen(false)
+      setEditingCatalogItem(null)
+      await loadCore()
+    } catch (err) {
+      console.error('Failed to update remediation action graph', err)
+      setError('Failed to update remediation action graph.')
+    } finally {
+      setMutating(false)
+    }
+  }, [editingActionsText, editingCatalogItem, loadCore])
 
   const executeCatalogItem = useCallback(async (row: RemediationCatalogItem) => {
     if (!selectedIncident?.entity.device_id) {
@@ -766,8 +841,14 @@ export default function IncidentCenterPage() {
                               Open device
                             </Button>
                           ) : null}
-                          {row.playbook_run_id ? (
-                            <Button component={Link} to={`/logs?tab=runs&runId=${encodeURIComponent(row.playbook_run_id)}`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                          {row.remediation_run_id || row.playbook_run_id ? (
+                            <Button
+                              component={Link}
+                              to={`/logs?tab=runs&runId=${encodeURIComponent(row.remediation_run_id || row.playbook_run_id || '')}`}
+                              size="compact-xs"
+                              variant="subtle"
+                              leftSection={<IconArrowUpRight size={12} />}
+                            >
                               Open run
                             </Button>
                           ) : null}
@@ -855,6 +936,12 @@ export default function IncidentCenterPage() {
                   onChange={(event) => setCreatingResourceId(event.currentTarget.value)}
                   placeholder="resource identifier"
                 />
+                <Textarea
+                  label="Action graph (JSON)"
+                  minRows={8}
+                  value={creatingActionsText}
+                  onChange={(event) => setCreatingActionsText(event.currentTarget.value)}
+                />
                 <Button loading={mutating} onClick={createCatalogItem} leftSection={<IconBolt size={14} />}>
                   Create remediation
                 </Button>
@@ -884,17 +971,40 @@ export default function IncidentCenterPage() {
                         <Table.Td>
                           <Text size="sm" fw={600}>{row.title}</Text>
                           <Text size="xs" c="gray.6">{row.executor_type} • {row.resource_type}:{row.resource_id}</Text>
+                          <Group gap={6} mt={6} wrap="wrap">
+                            {(row.actions || []).slice(0, 3).map((action, idx) => (
+                              <Badge key={`${row.remediation_id}-action-${idx}`} size="xs" variant="light" color={action.action_type === 'script' ? 'blue' : action.action_type === 'api' ? 'violet' : 'teal'}>
+                                {action.action_type}: {actionLabel(action, idx)}
+                              </Badge>
+                            ))}
+                            {(row.actions || []).length > 3 ? (
+                              <Badge size="xs" variant="light" color="gray">
+                                +{(row.actions || []).length - 3} more
+                              </Badge>
+                            ) : null}
+                          </Group>
                         </Table.Td>
                         <Table.Td>
                           <Badge size="xs" variant="light" color={row.enabled ? 'green' : 'gray'}>
                             {row.enabled ? 'enabled' : 'disabled'}
                           </Badge>
+                          <Text size="xs" c="gray.6" mt={4}>
+                            {(row.actions || []).length} action{(row.actions || []).length === 1 ? '' : 's'}
+                          </Text>
                         </Table.Td>
                         <Table.Td>
                           <Text size="sm">{formatDateTime(row.updated_at)}</Text>
                         </Table.Td>
                         <Table.Td>
                           <Group gap={6} wrap="wrap">
+                            <Button
+                              size="compact-xs"
+                              variant="light"
+                              leftSection={<IconEdit size={12} />}
+                              onClick={() => openCatalogEditor(row)}
+                            >
+                              Edit actions
+                            </Button>
                             <Button size="compact-xs" variant="light" loading={mutating} onClick={() => toggleCatalogEnabled(row)}>
                               {row.enabled ? 'Disable' : 'Enable'}
                             </Button>
@@ -955,6 +1065,51 @@ export default function IncidentCenterPage() {
           </Card>
         </Tabs.Panel>
       </Tabs>
+
+      <Modal
+        opened={catalogEditorOpen}
+        onClose={() => {
+          if (mutating) return
+          setCatalogEditorOpen(false)
+          setEditingCatalogItem(null)
+        }}
+        title={editingCatalogItem ? `Edit action graph • ${editingCatalogItem.title}` : 'Edit action graph'}
+        size="xl"
+      >
+        <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            Define remediation actions as a JSON array. Supported action types are `script`, `api`, and `command`.
+          </Text>
+          <Textarea
+            minRows={14}
+            value={editingActionsText}
+            onChange={(event) => setEditingActionsText(event.currentTarget.value)}
+          />
+          <Group justify="space-between">
+            <Button
+              variant="default"
+              onClick={() => setEditingActionsText(JSON.stringify(defaultScriptAction(), null, 2))}
+            >
+              Use starter template
+            </Button>
+            <Group>
+              <Button
+                variant="default"
+                onClick={() => {
+                  if (mutating) return
+                  setCatalogEditorOpen(false)
+                  setEditingCatalogItem(null)
+                }}
+              >
+                Cancel
+              </Button>
+              <Button loading={mutating} onClick={saveCatalogActions}>
+                Save action graph
+              </Button>
+            </Group>
+          </Group>
+        </Stack>
+      </Modal>
     </Stack>
   )
 }

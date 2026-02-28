@@ -69,6 +69,12 @@ from baseliner_server.services.incident_center import (
     recommend_playbooks_for_incident,
 )
 from baseliner_server.services.incidents import patch_incident_state
+from baseliner_server.services.remediation_actions import (
+    actions_for_playbook,
+    extract_legacy_fix_params,
+    merge_legacy_payload,
+    primary_executor_type,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -127,16 +133,18 @@ def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenter
 
 
 def _to_catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
+    actions = actions_for_playbook(row)
     return RemediationCatalogItem(
         remediation_id=str(row.id),
         resource_type=row.resource_type,
         resource_id=row.resource_id,
         title=f"{row.resource_type}:{row.resource_id}",
         enabled=bool(row.enabled),
-        executor_type="device_script",
+        actions=actions,
+        executor_type=primary_executor_type(actions),
         risk_level="medium",
         fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
-        fix_params_json=row.fix_params_json or {},
+        fix_params_json=extract_legacy_fix_params(row.fix_params_json),
         created_by=row.created_by,
         created_at=row.created_at,
         updated_at=row.updated_at,
@@ -164,6 +172,7 @@ def _to_queue_item(
         severity=row.risk_level,
         status=row.status,
         incident_id=incident_id,
+        remediation_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         device_id=device_id,
         assignee=row.assignee,
@@ -184,6 +193,7 @@ def _to_action_record(row: IncidentAction) -> IncidentCenterActionRecord:
         note=row.note,
         payload=row.payload_json or {},
         result=row.result_json or {},
+        remediation_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         created_at=row.created_at,
     )
@@ -457,7 +467,7 @@ def post_incident_center_action(
     if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
 
-    queued_playbook_run_id: str | None = None
+    queued_remediation_run_id: str | None = None
 
     if payload.action_type == "assign":
         if not payload.assignee:
@@ -571,7 +581,7 @@ def post_incident_center_action(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except LookupError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        queued_playbook_run_id = str(playbook_run.id)
+        queued_remediation_run_id = str(playbook_run.id)
         row.state = "in_progress"
     else:
         raise HTTPException(status_code=400, detail="Unsupported action_type")
@@ -587,8 +597,10 @@ def post_incident_center_action(
         reason=payload.reason,
         note=payload.note,
         payload_json=payload.model_dump(exclude_none=True),
-        result_json={"queued_playbook_run_id": queued_playbook_run_id},
-        playbook_run_id=uuid.UUID(queued_playbook_run_id) if queued_playbook_run_id else None,
+        result_json={"queued_remediation_run_id": queued_remediation_run_id},
+        playbook_run_id=(
+            uuid.UUID(queued_remediation_run_id) if queued_remediation_run_id else None
+        ),
     )
 
     if str(row.severity).lower() == "critical" and row.state in {"new", "triaging", "in_progress"}:
@@ -615,7 +627,7 @@ def post_incident_center_action(
         target_id=str(row.id),
         data={
             "action_type": payload.action_type,
-            "queued_playbook_run_id": queued_playbook_run_id,
+            "queued_remediation_run_id": queued_remediation_run_id,
             "action_id": str(action_row.id),
         },
     )
@@ -624,8 +636,9 @@ def post_incident_center_action(
 
     return IncidentCenterActionResponse(
         incident=_to_incident(db, row),
-        queued_playbook_run_id=queued_playbook_run_id,
-        message="Remediation queued" if queued_playbook_run_id else "Action applied",
+        queued_remediation_run_id=queued_remediation_run_id,
+        queued_playbook_run_id=queued_remediation_run_id,
+        message="Remediation queued" if queued_remediation_run_id else "Action applied",
     )
 
 
@@ -827,14 +840,23 @@ def create_remediation_catalog_item(
     )
     if existing is not None:
         raise HTTPException(status_code=409, detail="Remediation entry already exists for resource")
+    normalized_resource_type = payload.resource_type.strip().lower()
+    normalized_resource_id = payload.resource_id.strip().lower()
     row = RemediationPlaybook(
         tenant_id=tenant.id,
-        resource_type=payload.resource_type.strip().lower(),
-        resource_id=payload.resource_id.strip().lower(),
-        fix_script_id=uuid.UUID(payload.fix_script_id) if payload.fix_script_id else None,
-        fix_params_json=payload.fix_params_json or {},
+        resource_type=normalized_resource_type,
+        resource_id=normalized_resource_id,
+        fix_script_id=None,
+        fix_params_json={},
         enabled=payload.enabled,
         created_by=admin_actor,
+    )
+    actions_payload = [action.model_dump(exclude_none=True) for action in payload.actions]
+    merge_legacy_payload(
+        playbook=row,
+        actions=actions_payload,
+        fix_script_id=payload.fix_script_id,
+        fix_params_json=payload.fix_params_json or {},
     )
     db.add(row)
     db.flush()
@@ -884,10 +906,17 @@ def patch_remediation_catalog_item(
     if row is None:
         raise HTTPException(status_code=404, detail="Remediation entry not found")
     patch = payload.model_dump(exclude_none=True)
-    if "fix_script_id" in patch:
-        row.fix_script_id = uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
-    if "fix_params_json" in patch:
-        row.fix_params_json = patch["fix_params_json"] or {}
+    actions_payload = (
+        [action.model_dump(exclude_none=True) for action in payload.actions]
+        if payload.actions is not None
+        else None
+    )
+    merge_legacy_payload(
+        playbook=row,
+        actions=actions_payload,
+        fix_script_id=patch.get("fix_script_id"),
+        fix_params_json=patch.get("fix_params_json"),
+    )
     if "enabled" in patch:
         row.enabled = bool(patch["enabled"])
     db.add(row)
@@ -930,10 +959,16 @@ def clone_remediation_catalog_item(
         tenant_id=tenant.id,
         resource_type=source.resource_type,
         resource_id=f"{source.resource_id}-clone",
-        fix_script_id=source.fix_script_id,
-        fix_params_json=source.fix_params_json or {},
+        fix_script_id=None,
+        fix_params_json={},
         enabled=source.enabled,
         created_by=admin_actor,
+    )
+    merge_legacy_payload(
+        playbook=clone,
+        actions=actions_for_playbook(source),
+        fix_script_id=str(source.fix_script_id) if source.fix_script_id else None,
+        fix_params_json=extract_legacy_fix_params(source.fix_params_json),
     )
     db.add(clone)
     db.flush()
@@ -1024,15 +1059,16 @@ def upsert_remediation_binding(
         row.enabled = bool(patch["enabled"])
     if "priority" in patch:
         row.priority = max(1, int(patch["priority"]))
-    if "fix_script_id" in patch or "fix_params_json" in patch:
+    if "actions" in patch or "fix_script_id" in patch or "fix_params_json" in patch:
         playbook = db.get(RemediationPlaybook, row.remediation_playbook_id)
         if playbook is not None:
-            if "fix_script_id" in patch:
-                playbook.fix_script_id = (
-                    uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
-                )
-            if "fix_params_json" in patch:
-                playbook.fix_params_json = patch["fix_params_json"] or {}
+            actions_payload = patch.get("actions")
+            merge_legacy_payload(
+                playbook=playbook,
+                actions=actions_payload,
+                fix_script_id=patch.get("fix_script_id"),
+                fix_params_json=patch.get("fix_params_json"),
+            )
             db.add(playbook)
     db.add(row)
     emit_admin_audit(
@@ -1123,7 +1159,7 @@ def execute_remediation_from_center(
             actor_id=admin_actor,
             note=payload.note,
             payload_json=payload.model_dump(exclude_none=True),
-            result_json={"playbook_run_id": str(row.id)},
+            result_json={"remediation_run_id": str(row.id)},
             playbook_run_id=row.id,
         )
         incident.state = "in_progress"
@@ -1139,13 +1175,14 @@ def execute_remediation_from_center(
         target_type="remediation",
         target_id=payload.remediation_id,
         data={
-            "playbook_run_id": str(row.id),
+            "remediation_run_id": str(row.id),
             "incident_id": payload.incident_id,
             "device_id": str(row.device_id),
         },
     )
     db.commit()
     return RemediationExecuteResponse(
+        remediation_run_id=str(row.id),
         playbook_run_id=str(row.id),
         status=row.status,
         message="Remediation execution queued",

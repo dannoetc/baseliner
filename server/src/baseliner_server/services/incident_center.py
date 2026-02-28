@@ -19,15 +19,7 @@ from baseliner_server.db.models import (
     RunItem,
 )
 from baseliner_server.services.incidents import list_incidents
-
-_PLAYBOOK_STEP_ORDER = [
-    "retry_run",
-    "run_fix_script",
-    "retry_run_validate",
-    "collect_diagnostics",
-    "emit_webhook",
-]
-
+from baseliner_server.services.remediation_actions import step_order_for_playbook
 
 def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -529,7 +521,7 @@ def queue_playbook_run(
     )
     db.add(row)
     db.flush()
-    for idx, step_type in enumerate(_PLAYBOOK_STEP_ORDER, start=1):
+    for idx, step_type in enumerate(step_order_for_playbook(playbook), start=1):
         db.add(
             RemediationPlaybookStep(
                 playbook_run_id=row.id,

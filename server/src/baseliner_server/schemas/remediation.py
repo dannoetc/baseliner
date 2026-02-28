@@ -6,6 +6,20 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
+class RemediationActionSpec(BaseModel):
+    action_id: str | None = None
+    action_type: Literal["script", "api", "command"]
+    title: str | None = None
+    enabled: bool = True
+    timeout_seconds: int | None = None
+    script_id: str | None = None
+    params: dict[str, Any] = Field(default_factory=dict)
+    api_action: str | None = None
+    api_params: dict[str, Any] = Field(default_factory=dict)
+    command_type: str | None = None
+    command_payload: dict[str, Any] = Field(default_factory=dict)
+
+
 class AutomationWindowCreate(BaseModel):
     scope_type: Literal["tenant", "device", "group"] = "tenant"
     scope_id: str | None = None
@@ -80,12 +94,14 @@ class AutomationScheduleOut(BaseModel):
 class RemediationPlaybookCreate(BaseModel):
     resource_type: str
     resource_id: str
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
 
 
 class RemediationPlaybookPatch(BaseModel):
+    actions: list[RemediationActionSpec] | None = None
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] | None = None
     enabled: bool | None = None
@@ -96,6 +112,7 @@ class RemediationPlaybookOut(BaseModel):
     tenant_id: str
     resource_type: str
     resource_id: str
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any]
     enabled: bool
@@ -120,6 +137,7 @@ class RemediationPlaybookStepOut(BaseModel):
 class RemediationPlaybookRunOut(BaseModel):
     id: str
     tenant_id: str
+    remediation_id: str | None = None
     playbook_id: str | None = None
     device_id: str
     resource_type: str

@@ -86,6 +86,11 @@ from baseliner_server.services.device_capabilities import (
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import validate_policy_script_library_refs
+from baseliner_server.services.remediation_actions import (
+    actions_for_playbook,
+    extract_legacy_fix_params,
+    merge_legacy_payload,
+)
 
 from ._common import (
     _admin_scope_for_principal,
@@ -348,6 +353,7 @@ def get_policy_operations_summary(
                 device_name = device.hostname or device.device_key
             latest_summary = PolicyOperationsPlaybookSummary(
                 id=str(latest_run.id),
+                remediation_run_id=str(latest_run.id),
                 status=latest_run.status,
                 terminal_reason=latest_run.terminal_reason,
                 human_action_required=bool(latest_run.human_action_required),
@@ -369,11 +375,13 @@ def get_policy_operations_summary(
         playbook = playbook_by_key.get(_resource_key(resource_type, resource_id))
         rule_summary: PolicyOperationsRuleSummary | None = None
         if playbook is not None:
+            actions = actions_for_playbook(playbook)
             rule_summary = PolicyOperationsRuleSummary(
                 id=str(playbook.id),
                 enabled=bool(playbook.enabled),
+                actions=actions,
                 fix_script_id=str(playbook.fix_script_id) if playbook.fix_script_id else None,
-                fix_params_json=playbook.fix_params_json or {},
+                fix_params_json=extract_legacy_fix_params(playbook.fix_params_json),
                 created_by=playbook.created_by,
                 created_at=playbook.created_at,
                 updated_at=playbook.updated_at,
@@ -439,22 +447,25 @@ def upsert_policy_operations_rule(
             RemediationPlaybook.resource_id == resource_id,
         )
     )
-    fix_script_uuid = uuid.UUID(payload.fix_script_id) if payload.fix_script_id else None
     created = row is None
     if row is None:
         row = RemediationPlaybook(
             tenant_id=tenant.id,
             resource_type=resource_type,
             resource_id=resource_id,
-            fix_script_id=fix_script_uuid,
-            fix_params_json=payload.fix_params_json or {},
+            fix_script_id=None,
+            fix_params_json={},
             enabled=bool(payload.enabled),
             created_by=admin_actor,
         )
     else:
-        row.fix_script_id = fix_script_uuid
-        row.fix_params_json = payload.fix_params_json or {}
         row.enabled = bool(payload.enabled)
+    merge_legacy_payload(
+        playbook=row,
+        actions=[action.model_dump(exclude_none=True) for action in payload.actions],
+        fix_script_id=payload.fix_script_id,
+        fix_params_json=payload.fix_params_json,
+    )
     db.add(row)
 
     emit_admin_audit(
@@ -469,16 +480,19 @@ def upsert_policy_operations_rule(
             "resource_key": normalized_key,
             "created": created,
             "enabled": bool(payload.enabled),
-            "fix_script_id": str(fix_script_uuid) if fix_script_uuid else None,
+            "fix_script_id": payload.fix_script_id or None,
+            "actions": [action.model_dump(exclude_none=True) for action in payload.actions],
         },
     )
     db.commit()
     db.refresh(row)
+    actions = actions_for_playbook(row)
     return PolicyOperationsRuleSummary(
         id=str(row.id),
         enabled=bool(row.enabled),
+        actions=actions,
         fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
-        fix_params_json=row.fix_params_json or {},
+        fix_params_json=extract_legacy_fix_params(row.fix_params_json),
         created_by=row.created_by,
         created_at=row.created_at,
         updated_at=row.updated_at,

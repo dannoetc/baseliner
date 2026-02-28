@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from baseliner_server.schemas.remediation import RemediationActionSpec
+
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True, extra="ignore")
@@ -82,6 +84,7 @@ class IncidentCenterActionRecord(ORMModel):
     note: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     result: dict[str, Any] = Field(default_factory=dict)
+    remediation_run_id: str | None = None
     playbook_run_id: str | None = None
     created_at: datetime
 
@@ -123,6 +126,7 @@ class IncidentCenterActionRequest(ORMModel):
 
 class IncidentCenterActionResponse(ORMModel):
     incident: IncidentCenterIncident
+    queued_remediation_run_id: str | None = None
     queued_playbook_run_id: str | None = None
     message: str
 
@@ -138,6 +142,7 @@ class IncidentCenterActionQueueItem(ORMModel):
     severity: str
     status: str
     incident_id: str | None = None
+    remediation_run_id: str | None = None
     playbook_run_id: str | None = None
     device_id: str | None = None
     assignee: str | None = None
@@ -166,6 +171,7 @@ class RemediationCatalogItem(ORMModel):
     resource_id: str
     title: str
     enabled: bool
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     executor_type: str = "device_script"
     risk_level: str = "medium"
     fix_script_id: str | None = None
@@ -178,12 +184,14 @@ class RemediationCatalogItem(ORMModel):
 class RemediationCatalogCreate(ORMModel):
     resource_type: str
     resource_id: str
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = True
 
 
 class RemediationCatalogPatch(ORMModel):
+    actions: list[RemediationActionSpec] | None = None
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] | None = None
     enabled: bool | None = None
@@ -208,6 +216,7 @@ class RemediationBinding(ORMModel):
 
 class RemediationBindingPatch(ORMModel):
     enabled: bool | None = None
+    actions: list[RemediationActionSpec] | None = None
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] | None = None
     priority: int | None = None
@@ -229,6 +238,7 @@ class RemediationExecuteRequest(ORMModel):
 
 
 class RemediationExecuteResponse(ORMModel):
+    remediation_run_id: str
     playbook_run_id: str
     status: str
     message: str

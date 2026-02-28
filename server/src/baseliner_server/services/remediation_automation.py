@@ -28,16 +28,10 @@ from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
+from baseliner_server.services.remediation_actions import actions_for_playbook, step_order_for_playbook
 from baseliner_server.services.webhooks import build_run_event_payload, enqueue_webhook_event
 
 _ACTIVE_PLAYBOOK_STATUSES = {"queued", "running", "paused"}
-_PLAYBOOK_STEP_ORDER = [
-    "retry_run",
-    "run_fix_script",
-    "retry_run_validate",
-    "collect_diagnostics",
-    "emit_webhook",
-]
 
 _TERMINAL_SUCCESS = {
     "resource_recovered_after_retry",
@@ -55,6 +49,8 @@ _TERMINAL_FAILURE = {
     "resource_still_non_compliant_after_fix",
     "fix_script_not_configured",
     "fix_script_failed",
+    "remediation_action_failed",
+    "remediation_api_action_failed",
     "diagnostics_failed",
 }
 
@@ -272,7 +268,15 @@ def _ensure_playbook_steps(db: Session, *, playbook_run: RemediationPlaybookRun)
     if count > 0:
         return
     now = _utcnow_naive()
-    for idx, step_type in enumerate(_PLAYBOOK_STEP_ORDER, start=1):
+    playbook = _get_playbook(db, playbook_run=playbook_run)
+    step_order = step_order_for_playbook(playbook) if playbook is not None else [
+        "retry_run",
+        "run_fix_script",
+        "retry_run_validate",
+        "collect_diagnostics",
+        "emit_webhook",
+    ]
+    for idx, step_type in enumerate(step_order, start=1):
         db.add(
             RemediationPlaybookStep(
                 playbook_run_id=playbook_run.id,
@@ -453,6 +457,163 @@ def _emit_playbook_event(db: Session, *, playbook_run: RemediationPlaybookRun) -
     )
 
 
+def _step_action_index(step_type: str) -> int | None:
+    raw = str(step_type or "").strip().lower()
+    if not raw.startswith("execute_action:"):
+        return None
+    _, _, idx_text = raw.partition(":")
+    if not idx_text:
+        return None
+    try:
+        idx = int(idx_text)
+    except ValueError:
+        return None
+    if idx < 1:
+        return None
+    return idx - 1
+
+
+def _resolve_step_action(
+    db: Session,
+    *,
+    playbook_run: RemediationPlaybookRun,
+    step: RemediationPlaybookStep,
+) -> dict[str, Any] | None:
+    idx = _step_action_index(step.step_type)
+    if idx is None:
+        return None
+    playbook = _get_playbook(db, playbook_run=playbook_run)
+    if playbook is None:
+        return None
+    actions = actions_for_playbook(playbook)
+    if idx >= len(actions):
+        return None
+    return actions[idx]
+
+
+def _enqueue_script_action(
+    db: Session,
+    *,
+    playbook_run: RemediationPlaybookRun,
+    action: dict[str, Any],
+) -> DeviceCommand:
+    script_id = str(action.get("script_id") or "").strip()
+    try:
+        script_uuid = uuid.UUID(script_id)
+    except ValueError as exc:
+        raise RuntimeError("script_id must be a UUID") from exc
+    script_item = resolve_visible_script_library_item(
+        db,
+        tenant_id=playbook_run.tenant_id,
+        item_id=script_uuid,
+        include_inactive=False,
+    )
+    if script_item is None:
+        raise RuntimeError("script_id is not visible or active")
+    _script_body, script_sha256, script_version_id = resolved_script_content(script_item)
+    payload = {
+        "script_id": str(script_uuid),
+        "script_sha256": script_sha256,
+        "script_version_id": script_version_id or str(script_item.id),
+        "params": dict(action.get("params") or {}),
+        "source": "auto_playbook",
+        "playbook_run_id": str(playbook_run.id),
+        "action_id": action.get("action_id"),
+    }
+    timeout_seconds = action.get("timeout_seconds")
+    if timeout_seconds is not None:
+        payload["timeout_seconds"] = int(timeout_seconds)
+    return _enqueue_command(
+        db,
+        tenant_id=playbook_run.tenant_id,
+        device_id=playbook_run.device_id,
+        cmd_type=DeviceCommandType.run_library_script,
+        payload=payload,
+        priority=10,
+    )
+
+
+def _enqueue_device_command_action(
+    db: Session,
+    *,
+    playbook_run: RemediationPlaybookRun,
+    action: dict[str, Any],
+) -> DeviceCommand:
+    raw_type = str(action.get("command_type") or "one_off").strip().lower()
+    payload = dict(action.get("command_payload") or {})
+    payload.setdefault("source", "auto_playbook")
+    payload.setdefault("playbook_run_id", str(playbook_run.id))
+    payload.setdefault("action_id", action.get("action_id"))
+    if raw_type == "trigger_run":
+        command_type = DeviceCommandType.trigger_run
+    elif raw_type == "run_library_script":
+        command_type = DeviceCommandType.run_library_script
+    else:
+        command_type = DeviceCommandType.one_off
+    return _enqueue_command(
+        db,
+        tenant_id=playbook_run.tenant_id,
+        device_id=playbook_run.device_id,
+        cmd_type=command_type,
+        payload=payload,
+        priority=10,
+    )
+
+
+def _execute_internal_api_action(
+    db: Session,
+    *,
+    playbook_run: RemediationPlaybookRun,
+    action: dict[str, Any],
+) -> tuple[bool, dict[str, Any], dict[str, Any]]:
+    api_action = str(action.get("api_action") or "").strip().lower()
+    params = dict(action.get("api_params") or {})
+
+    if api_action == "device.tag_upsert":
+        device = db.get(Device, playbook_run.device_id)
+        if device is None:
+            return False, {}, {"message": "device not found"}
+        updates = params.get("tags")
+        if not isinstance(updates, dict):
+            return False, {}, {"message": "api_params.tags must be an object"}
+        tags = dict(device.tags or {})
+        tags.update({str(k): v for k, v in updates.items()})
+        device.tags = tags
+        db.add(device)
+        return True, {"updated_tag_keys": sorted(str(k) for k in updates.keys())}, {}
+
+    if api_action == "device.request_run":
+        cmd = _enqueue_command(
+            db,
+            tenant_id=playbook_run.tenant_id,
+            device_id=playbook_run.device_id,
+            cmd_type=DeviceCommandType.trigger_run,
+            payload={
+                "source": "auto_playbook",
+                "playbook_run_id": str(playbook_run.id),
+                "action_id": action.get("action_id"),
+                "api_params": params,
+            },
+            priority=10,
+        )
+        return True, {"queued_command_id": str(cmd.id)}, {}
+
+    if api_action == "incident.annotate":
+        meta = dict(playbook_run.diagnostic_meta_json or {})
+        notes = meta.get("api_notes")
+        if not isinstance(notes, list):
+            notes = []
+        note = str(params.get("note") or "").strip()
+        if note:
+            notes.append(note)
+        meta["api_notes"] = notes[-20:]
+        playbook_run.diagnostic_meta_json = meta
+        db.add(playbook_run)
+        return True, {"notes": len(meta["api_notes"])}, {}
+
+    return False, {}, {"message": f"unsupported api_action {api_action!r}"}
+
+
 def _process_step(
     db: Session, *, playbook_run: RemediationPlaybookRun, step: RemediationPlaybookStep
 ) -> None:
@@ -477,6 +638,115 @@ def _process_step(
                 priority=10,
             )
             step.command_id = cmd.id
+            db.add(step)
+            return
+        action_idx = _step_action_index(step.step_type)
+        if action_idx is not None:
+            if (playbook_run.terminal_reason or "") in _TERMINAL_SUCCESS:
+                _mark_step_terminal(
+                    step,
+                    status="skipped",
+                    result_json={"skipped_reason": "resource_already_recovered"},
+                )
+                db.add(step)
+                return
+            action = _resolve_step_action(db, playbook_run=playbook_run, step=step)
+            if action is None:
+                _mark_step_terminal(
+                    step,
+                    status="failed",
+                    error_json={"message": "remediation action is not configured"},
+                )
+                _set_terminal_outcome(
+                    playbook_run,
+                    reason="fix_script_not_configured",
+                    human_action_required=True,
+                    human_action_hint=(
+                        "Associate remediation actions with this resource or remediate manually."
+                    ),
+                )
+                db.add(step)
+                return
+            if not bool(action.get("enabled", True)):
+                _mark_step_terminal(
+                    step,
+                    status="skipped",
+                    result_json={"skipped_reason": "action_disabled"},
+                )
+                db.add(step)
+                return
+            action_type = str(action.get("action_type") or "").strip().lower()
+            if action_type == "script":
+                try:
+                    cmd = _enqueue_script_action(db, playbook_run=playbook_run, action=action)
+                except Exception as exc:
+                    _mark_step_terminal(
+                        step,
+                        status="failed",
+                        error_json={"message": str(exc)},
+                    )
+                    _set_terminal_outcome(
+                        playbook_run,
+                        reason="fix_script_not_configured",
+                        human_action_required=True,
+                        human_action_hint=(
+                            "Script action is invalid or unavailable. Review remediation action config."
+                        ),
+                    )
+                    db.add(step)
+                    return
+                step.command_id = cmd.id
+                db.add(step)
+                return
+            if action_type == "command":
+                try:
+                    cmd = _enqueue_device_command_action(db, playbook_run=playbook_run, action=action)
+                except Exception as exc:
+                    _mark_step_terminal(
+                        step,
+                        status="failed",
+                        error_json={"message": str(exc)},
+                    )
+                    _set_terminal_outcome(
+                        playbook_run,
+                        reason="remediation_action_failed",
+                        human_action_required=True,
+                        human_action_hint="Command action failed to enqueue. Inspect command payload.",
+                    )
+                    db.add(step)
+                    return
+                step.command_id = cmd.id
+                db.add(step)
+                return
+            if action_type == "api":
+                ok, result_json, error_json = _execute_internal_api_action(
+                    db, playbook_run=playbook_run, action=action
+                )
+                if ok:
+                    _mark_step_terminal(step, status="succeeded", result_json=result_json)
+                else:
+                    _mark_step_terminal(step, status="failed", error_json=error_json)
+                    _set_terminal_outcome(
+                        playbook_run,
+                        reason="remediation_api_action_failed",
+                        human_action_required=True,
+                        human_action_hint=(
+                            "Internal API action failed. Validate action configuration and retry."
+                        ),
+                    )
+                db.add(step)
+                return
+            _mark_step_terminal(
+                step,
+                status="failed",
+                error_json={"message": f"unsupported action_type {action_type!r}"},
+            )
+            _set_terminal_outcome(
+                playbook_run,
+                reason="remediation_action_failed",
+                human_action_required=True,
+                human_action_hint="Unsupported remediation action type.",
+            )
             db.add(step)
             return
         if step.step_type == "run_fix_script":
@@ -694,6 +964,51 @@ def _process_step(
                 human_action_required=True,
                 human_action_hint="Automatic remediation exhausted. Manual intervention is required.",
             )
+        db.add(step)
+        return
+
+    if _step_action_index(step.step_type) is not None:
+        action = _resolve_step_action(db, playbook_run=playbook_run, step=step) or {}
+        action_type = str(action.get("action_type") or "").strip().lower()
+        if cmd is None:
+            _mark_step_terminal(
+                step,
+                status="failed",
+                error_json={"message": "command not found"},
+            )
+            _set_terminal_outcome(
+                playbook_run,
+                reason="command_not_found",
+                human_action_required=True,
+                human_action_hint="Action command missing. Inspect command queue and retry remediation.",
+            )
+            db.add(step)
+            return
+        if cmd_status in {"pending", "leased"} and not timed_out:
+            return
+        if cmd_status == "succeeded":
+            _mark_step_terminal(
+                step,
+                status="succeeded",
+                result_json={"command_status": cmd_status, "action_type": action_type},
+            )
+            db.add(step)
+            playbook_run.last_error = None
+            playbook_run.updated_at = _utcnow_naive()
+            return
+        _mark_step_terminal(
+            step,
+            status="failed",
+            error_json={"command_status": cmd_status or "unknown", "action_type": action_type},
+        )
+        _set_terminal_outcome(
+            playbook_run,
+            reason="remediation_action_failed",
+            human_action_required=True,
+            human_action_hint=(
+                "Remediation action failed. Inspect command output or action payload and retry."
+            ),
+        )
         db.add(step)
         return
 

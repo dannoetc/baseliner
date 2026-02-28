@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from baseliner_server.schemas.remediation import RemediationActionSpec
+
 
 class UpsertPolicyRequest(BaseModel):
     name: str = Field(..., min_length=3, max_length=200)
@@ -73,12 +75,14 @@ class PolicyComplianceValidationResponse(BaseModel):
 
 class PolicyOperationsRuleUpsertRequest(BaseModel):
     enabled: bool = True
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class PolicyOperationsPlaybookSummary(BaseModel):
     id: str
+    remediation_run_id: str | None = None
     status: str
     terminal_reason: str | None = None
     human_action_required: bool = False
@@ -94,6 +98,7 @@ class PolicyOperationsPlaybookSummary(BaseModel):
 class PolicyOperationsRuleSummary(BaseModel):
     id: str
     enabled: bool
+    actions: list[RemediationActionSpec] = Field(default_factory=list)
     fix_script_id: str | None = None
     fix_params_json: dict[str, Any] = Field(default_factory=dict)
     created_by: str | None = None

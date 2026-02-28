@@ -37,6 +37,12 @@ from baseliner_server.schemas.remediation import (
     RemediationPlaybookStepOut,
 )
 from baseliner_server.services.audit import emit_admin_audit
+from baseliner_server.services.remediation_actions import (
+    actions_for_playbook,
+    extract_legacy_fix_params,
+    merge_legacy_payload,
+    step_order_for_playbook,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -71,6 +77,7 @@ def _as_run_out(db: TenantScopedSession, row: RemediationPlaybookRun) -> Remedia
     return RemediationPlaybookRunOut(
         id=str(row.id),
         tenant_id=str(row.tenant_id),
+        remediation_id=str(row.playbook_id) if row.playbook_id else None,
         playbook_id=str(row.playbook_id) if row.playbook_id else None,
         device_id=str(row.device_id),
         resource_type=row.resource_type,
@@ -454,13 +461,15 @@ def list_playbooks(
         )
     )
     return [
+        # `fix_script_id`/`fix_params_json` remain for one-release compatibility.
         RemediationPlaybookOut(
             id=str(row.id),
             tenant_id=str(row.tenant_id),
             resource_type=row.resource_type,
             resource_id=row.resource_id,
+            actions=actions_for_playbook(row),
             fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
-            fix_params_json=row.fix_params_json or {},
+            fix_params_json=extract_legacy_fix_params(row.fix_params_json),
             enabled=bool(row.enabled),
             created_by=row.created_by,
             created_at=row.created_at,
@@ -479,15 +488,20 @@ def create_playbook(
     admin_actor: str = Depends(require_admin_actor),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> RemediationPlaybookOut:
-    fix_script_id = uuid.UUID(payload.fix_script_id) if payload.fix_script_id else None
     row = RemediationPlaybook(
         tenant_id=tenant.id,
         resource_type=payload.resource_type.strip().lower(),
         resource_id=payload.resource_id.strip().lower(),
-        fix_script_id=fix_script_id,
-        fix_params_json=payload.fix_params_json or {},
+        fix_script_id=None,
+        fix_params_json={},
         enabled=payload.enabled,
         created_by=admin_actor,
+    )
+    merge_legacy_payload(
+        playbook=row,
+        actions=[action.model_dump(exclude_none=True) for action in payload.actions],
+        fix_script_id=payload.fix_script_id,
+        fix_params_json=payload.fix_params_json,
     )
     db.add(row)
     emit_admin_audit(
@@ -507,8 +521,9 @@ def create_playbook(
         tenant_id=str(row.tenant_id),
         resource_type=row.resource_type,
         resource_id=row.resource_id,
+        actions=actions_for_playbook(row),
         fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
-        fix_params_json=row.fix_params_json or {},
+        fix_params_json=extract_legacy_fix_params(row.fix_params_json),
         enabled=bool(row.enabled),
         created_by=row.created_by,
         created_at=row.created_at,
@@ -534,9 +549,16 @@ def update_playbook(
     if not row:
         raise HTTPException(status_code=404, detail="Remediation playbook not found")
     patch = payload.model_dump(exclude_none=True)
-    if "fix_script_id" in patch:
-        row.fix_script_id = uuid.UUID(patch["fix_script_id"]) if patch["fix_script_id"] else None
-        del patch["fix_script_id"]
+    if "actions" in patch or "fix_script_id" in patch or "fix_params_json" in patch:
+        merge_legacy_payload(
+            playbook=row,
+            actions=patch.get("actions"),
+            fix_script_id=patch.get("fix_script_id"),
+            fix_params_json=patch.get("fix_params_json"),
+        )
+        patch.pop("actions", None)
+        patch.pop("fix_script_id", None)
+        patch.pop("fix_params_json", None)
     for key, value in patch.items():
         setattr(row, key, value)
     db.add(row)
@@ -557,8 +579,9 @@ def update_playbook(
         tenant_id=str(row.tenant_id),
         resource_type=row.resource_type,
         resource_id=row.resource_id,
+        actions=actions_for_playbook(row),
         fix_script_id=str(row.fix_script_id) if row.fix_script_id else None,
-        fix_params_json=row.fix_params_json or {},
+        fix_params_json=extract_legacy_fix_params(row.fix_params_json),
         enabled=bool(row.enabled),
         created_by=row.created_by,
         created_at=row.created_at,
@@ -765,16 +788,15 @@ def retry_playbook_run(
     )
     db.add(clone)
     db.flush()
-    for idx, step_type in enumerate(
-        [
-            "retry_run",
-            "run_fix_script",
-            "retry_run_validate",
-            "collect_diagnostics",
-            "emit_webhook",
-        ],
-        start=1,
-    ):
+    playbook = db.get(RemediationPlaybook, clone.playbook_id) if clone.playbook_id else None
+    step_order = step_order_for_playbook(playbook) if playbook else [
+        "retry_run",
+        "run_fix_script",
+        "retry_run_validate",
+        "collect_diagnostics",
+        "emit_webhook",
+    ]
+    for idx, step_type in enumerate(step_order, start=1):
         db.add(
             RemediationPlaybookStep(
                 playbook_run_id=clone.id,

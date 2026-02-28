@@ -34,6 +34,7 @@ import {
   SoftwareLibraryListItem,
   PolicyOperationsResourceSummary,
   PolicyOperationsRuleSummary,
+  RemediationActionSpec,
   RemediationPlaybookRunOut,
 } from '../lib/api'
 import { usePinnedIds } from '../lib/pins'
@@ -115,6 +116,26 @@ function deriveCommandState(
     return { label: 'Queued', color: 'yellow', detail: commandStep.step_type }
   }
   return { label: shortId(normalized) || 'Unknown', color: 'gray', detail: commandStep.step_type }
+}
+
+function defaultOpsActions(
+  rule: PolicyOperationsRuleSummary | null | undefined
+): RemediationActionSpec[] {
+  if (Array.isArray(rule?.actions) && rule.actions.length > 0) {
+    return rule.actions
+  }
+  if (rule?.fix_script_id) {
+    return [
+      {
+        action_type: 'script',
+        title: 'Script remediation',
+        enabled: true,
+        script_id: rule.fix_script_id,
+        params: rule.fix_params_json || {},
+      },
+    ]
+  }
+  return []
 }
 
 function normalizeResources(raw: any[]): any[] {
@@ -825,10 +846,9 @@ export default function PolicyDetailPage() {
   const [isMetaCollapsed, setIsMetaCollapsed] = useState(true)
   const [isPolicyFlowOpen, setIsPolicyFlowOpen] = useState(false)
   const [selectedOpsResourceKey, setSelectedOpsResourceKey] = useState<string | null>(null)
-  const [opsFixScriptId, setOpsFixScriptId] = useState<string | null>(null)
   const [opsRuleEnabled, setOpsRuleEnabled] = useState(true)
-  const [opsFixParamsText, setOpsFixParamsText] = useState('{}')
-  const [opsFixParamsError, setOpsFixParamsError] = useState<string | null>(null)
+  const [opsActionsText, setOpsActionsText] = useState('[]')
+  const [opsActionsError, setOpsActionsError] = useState<string | null>(null)
   const [opsRunStatusFilter, setOpsRunStatusFilter] = useState<string>('all')
   const resourceCounter = useRef(1)
 
@@ -1918,15 +1938,13 @@ export default function PolicyDetailPage() {
     const rule: PolicyOperationsRuleSummary | null | undefined = selectedOpsResource?.rule
     if (!selectedOpsResource) {
       setOpsRuleEnabled(true)
-      setOpsFixScriptId(null)
-      setOpsFixParamsText('{}')
-      setOpsFixParamsError(null)
+      setOpsActionsText('[]')
+      setOpsActionsError(null)
       return
     }
     setOpsRuleEnabled(rule?.enabled ?? true)
-    setOpsFixScriptId(rule?.fix_script_id || null)
-    setOpsFixParamsText(pretty(rule?.fix_params_json || {}))
-    setOpsFixParamsError(null)
+    setOpsActionsText(pretty(defaultOpsActions(rule)))
+    setOpsActionsError(null)
   }, [selectedOpsResource])
 
   const opsRunsQuery = useQuery({
@@ -1951,22 +1969,20 @@ export default function PolicyDetailPage() {
   const saveOpsRule = useMutation({
     mutationFn: async () => {
       if (!policyId || !selectedOpsResource) throw new Error('Select a resource first')
-      let parsedParams: Record<string, unknown> = {}
+      let parsedActions: RemediationActionSpec[] = []
       try {
-        parsedParams = JSON.parse(opsFixParamsText || '{}')
-        if (!parsedParams || typeof parsedParams !== 'object' || Array.isArray(parsedParams)) {
-          throw new Error('Fix params must be a JSON object')
-        }
+        const parsed = JSON.parse(opsActionsText || '[]')
+        if (!Array.isArray(parsed)) throw new Error('Actions must be a JSON array')
+        parsedActions = parsed as RemediationActionSpec[]
       } catch (error: any) {
         const message = error?.message || 'Invalid JSON'
-        setOpsFixParamsError(message)
+        setOpsActionsError(message)
         throw new Error(message)
       }
-      setOpsFixParamsError(null)
+      setOpsActionsError(null)
       return api.upsertPolicyOperationsRule(policyId, selectedOpsResource.resource_key, {
         enabled: opsRuleEnabled,
-        fix_script_id: opsFixScriptId || null,
-        fix_params_json: parsedParams,
+        actions: parsedActions,
       })
     },
     onSuccess: async () => {
@@ -1991,7 +2007,7 @@ export default function PolicyDetailPage() {
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['policy-operations-runs'] })
       await qc.invalidateQueries({ queryKey: ['policy-operations', policyId] })
-      setStatusMessage('Playbook action submitted')
+      setStatusMessage('Remediation run action submitted')
     },
     onError: (error: any) => {
       setStatusMessage(String(error?.message || error))
@@ -2411,7 +2427,7 @@ export default function PolicyDetailPage() {
                   <Stack gap={2}>
                     <Title order={4}>Policy operations</Title>
                     <Text size="sm" c="dimmed">
-                      Manage auto-remediation behavior and inspect playbook history for resources in this policy.
+                      Manage auto-remediation action graphs and inspect remediation run history for resources in this policy.
                     </Text>
                   </Stack>
                   <Group gap="xs">
@@ -2525,27 +2541,77 @@ export default function PolicyDetailPage() {
                             checked={opsRuleEnabled}
                             onChange={(e) => setOpsRuleEnabled(e.currentTarget.checked)}
                           />
-                          <Select
-                            label="Fix script"
-                            placeholder={scriptOptions.length ? 'Select script (optional)' : 'No scripts available'}
-                            data={scriptOptions}
-                            searchable
-                            clearable
-                            value={opsFixScriptId}
-                            onChange={(value) => setOpsFixScriptId(value || null)}
-                          />
                           <Textarea
-                            label="Fix parameters (JSON)"
-                            minRows={4}
-                            value={opsFixParamsText}
+                            label="Remediation actions (JSON array)"
+                            minRows={8}
+                            value={opsActionsText}
                             onChange={(e) => {
-                              setOpsFixParamsText(e.currentTarget.value)
-                              setOpsFixParamsError(null)
+                              setOpsActionsText(e.currentTarget.value)
+                              setOpsActionsError(null)
                             }}
                           />
-                          {opsFixParamsError ? (
+                          <Group gap="xs">
+                            <Button
+                              size="xs"
+                              variant="light"
+                              onClick={() =>
+                                setOpsActionsText(
+                                  pretty([
+                                    {
+                                      action_type: 'script',
+                                      title: 'Script remediation',
+                                      enabled: true,
+                                      script_id: '',
+                                      params: {},
+                                    },
+                                  ])
+                                )
+                              }
+                            >
+                              Script template
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="light"
+                              onClick={() =>
+                                setOpsActionsText(
+                                  pretty([
+                                    {
+                                      action_type: 'api',
+                                      title: 'Tag device',
+                                      enabled: true,
+                                      api_action: 'device.tag_upsert',
+                                      api_params: { tags: { 'ops.remediation': 'pending' } },
+                                    },
+                                  ])
+                                )
+                              }
+                            >
+                              API template
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="light"
+                              onClick={() =>
+                                setOpsActionsText(
+                                  pretty([
+                                    {
+                                      action_type: 'command',
+                                      title: 'Preflight summary',
+                                      enabled: true,
+                                      command_type: 'one_off',
+                                      command_payload: { op: 'preflight_summary' },
+                                    },
+                                  ])
+                                )
+                              }
+                            >
+                              Command template
+                            </Button>
+                          </Group>
+                          {opsActionsError ? (
                             <Text size="sm" c="red">
-                              {opsFixParamsError}
+                              {opsActionsError}
                             </Text>
                           ) : null}
                           <Group justify="flex-end">
@@ -2564,7 +2630,7 @@ export default function PolicyDetailPage() {
 
                           <Paper withBorder p="sm" radius="md">
                             <Group justify="space-between" align="center">
-                              <Text fw={600}>Playbook runs</Text>
+                              <Text fw={600}>Remediation runs</Text>
                               <Select
                                 size="xs"
                                 w={140}
@@ -2693,7 +2759,7 @@ export default function PolicyDetailPage() {
                         </>
                       ) : (
                         <Text size="sm" c="dimmed">
-                          Select a resource to manage remediation and playbook operations.
+                          Select a resource to manage remediation rules and run operations.
                         </Text>
                       )}
                     </Stack>

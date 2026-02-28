@@ -200,6 +200,20 @@ export type IncidentCenterRemediationRecommendation = {
   confidence: number
 }
 
+export type RemediationActionSpec = {
+  action_id?: string | null
+  action_type: 'script' | 'api' | 'command'
+  title?: string | null
+  enabled?: boolean
+  timeout_seconds?: number | null
+  script_id?: string | null
+  params?: Record<string, unknown>
+  api_action?: string | null
+  api_params?: Record<string, unknown>
+  command_type?: string | null
+  command_payload?: Record<string, unknown>
+}
+
 export type IncidentCenterActionRecord = {
   action_id: string
   incident_id: string
@@ -210,6 +224,7 @@ export type IncidentCenterActionRecord = {
   note?: string | null
   payload: Record<string, unknown>
   result: Record<string, unknown>
+  remediation_run_id?: string | null
   playbook_run_id?: string | null
   created_at: string
 }
@@ -262,6 +277,7 @@ export type IncidentCenterActionRequest = {
 
 export type IncidentCenterActionResponse = {
   incident: IncidentCenterIncident
+  queued_remediation_run_id?: string | null
   queued_playbook_run_id?: string | null
   message: string
 }
@@ -273,6 +289,7 @@ export type IncidentCenterActionQueueItem = {
   severity: string
   status: string
   incident_id?: string | null
+  remediation_run_id?: string | null
   playbook_run_id?: string | null
   device_id?: string | null
   assignee?: string | null
@@ -315,6 +332,7 @@ export type RemediationCatalogItem = {
   resource_id: string
   title: string
   enabled: boolean
+  actions: RemediationActionSpec[]
   executor_type: string
   risk_level: string
   fix_script_id?: string | null
@@ -332,12 +350,14 @@ export type RemediationCatalogListResponse = {
 export type RemediationCatalogCreate = {
   resource_type: string
   resource_id: string
+  actions?: RemediationActionSpec[]
   fix_script_id?: string | null
   fix_params_json?: Record<string, unknown>
   enabled?: boolean
 }
 
 export type RemediationCatalogPatch = {
+  actions?: RemediationActionSpec[]
   fix_script_id?: string | null
   fix_params_json?: Record<string, unknown>
   enabled?: boolean
@@ -362,6 +382,7 @@ export type RemediationBindingListResponse = {
 
 export type RemediationBindingPatch = {
   enabled?: boolean
+  actions?: RemediationActionSpec[]
   fix_script_id?: string | null
   fix_params_json?: Record<string, unknown>
   priority?: number
@@ -378,6 +399,7 @@ export type RemediationExecuteRequest = {
 }
 
 export type RemediationExecuteResponse = {
+  remediation_run_id: string
   playbook_run_id: string
   status: string
   message: string
@@ -622,6 +644,7 @@ export type RunLogEvent = {
 export type PolicyOperationsRuleSummary = {
   id: string
   enabled: boolean
+  actions: RemediationActionSpec[]
   fix_script_id?: string | null
   fix_params_json: Record<string, unknown>
   created_by?: string | null
@@ -631,6 +654,7 @@ export type PolicyOperationsRuleSummary = {
 
 export type PolicyOperationsPlaybookSummary = {
   id: string
+  remediation_run_id?: string | null
   status: string
   terminal_reason?: string | null
   human_action_required?: boolean
@@ -668,6 +692,7 @@ export type PolicyOperationsSummaryResponse = {
 
 export type PolicyOperationsRuleUpsertRequest = {
   enabled: boolean
+  actions?: RemediationActionSpec[]
   fix_script_id?: string | null
   fix_params_json?: Record<string, unknown>
 }
@@ -688,6 +713,7 @@ export type RemediationPlaybookStepOut = {
 export type RemediationPlaybookRunOut = {
   id: string
   tenant_id: string
+  remediation_id?: string | null
   playbook_id?: string | null
   device_id: string
   resource_type: string
