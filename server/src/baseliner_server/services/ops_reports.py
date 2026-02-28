@@ -1,17 +1,36 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
 
 from sqlalchemy import and_, desc, distinct, func, or_, select
 from sqlalchemy.orm import Session
 
-from baseliner_server.db.models import Device, Run, RunItem, RunStatus, StepStatus
+from baseliner_server.db.models import (
+    Device,
+    Run,
+    RunItem,
+    RunStatus,
+    StepStatus,
+    TenantIntegrationAsset,
+)
 from baseliner_server.schemas.ops_reports import (
+    EndpointIssueItem,
+    EndpointIssueReportResponse,
+    InventoryCoverageDistributionItem,
+    InventoryCoverageResponse,
     OpsDriftHotspotItem,
     OpsDriftHotspotReportResponse,
+    OpsDriftTrendPoint,
+    OpsDriftTrendResponse,
     OpsEndpointInstabilityItem,
     OpsEndpointInstabilityReportResponse,
+    OpsEndpointInstabilityTimelinePoint,
+    OpsEndpointInstabilityTimelineResponse,
+    OpsSoftwareFailureDetailItem,
+    OpsSoftwareFailureDetailResponse,
+    OpsSoftwareFailureErrorBucket,
     OpsSoftwareFailureItem,
     OpsSoftwareFailureReportResponse,
 )
@@ -41,6 +60,42 @@ def _drift_condition():
         RunItem.status_detect == StepStatus.fail,
         RunItem.status_validate == StepStatus.fail,
     )
+
+
+def _failed_step(item: RunItem) -> str:
+    if item.status_validate == StepStatus.fail:
+        return "validate"
+    if item.status_remediate == StepStatus.fail:
+        return "remediate"
+    if item.status_detect == StepStatus.fail:
+        return "detect"
+    return "unknown"
+
+
+def _error_signature(item: RunItem) -> str:
+    payload = item.error if isinstance(item.error, dict) else {}
+    for key in ("message", "detail", "error", "stderr", "reason"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:220]
+    if payload:
+        rendered = str(payload)
+        if rendered:
+            return rendered[:220]
+    return f"{_failed_step(item)} step failed"
+
+
+def _paginate[T](items: list[T], *, limit: int, offset: int) -> list[T]:
+    page_size = max(1, min(int(limit), 500))
+    start = max(0, int(offset))
+    return items[start : start + page_size]
+
+
+def _serialize_bucket_start(ts: datetime, bucket: str) -> str:
+    if bucket == "week":
+        start = ts.date() - timedelta(days=ts.weekday())
+        return start.isoformat()
+    return ts.date().isoformat()
 
 
 def build_software_failures_report(
@@ -97,6 +152,72 @@ def build_software_failures_report(
     )
 
 
+def build_software_failure_details_report(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    resource_type: str,
+    resource_id: str,
+    window_days: int = 30,
+    limit: int = 50,
+    offset: int = 0,
+) -> OpsSoftwareFailureDetailResponse:
+    start = _window_start(window_days)
+    rows = list(
+        db.execute(
+            select(Run, RunItem, Device)
+            .join(RunItem, and_(RunItem.run_id == Run.id, RunItem.tenant_id == tenant_id))
+            .join(Device, and_(Device.id == Run.device_id, Device.tenant_id == tenant_id))
+            .where(
+                Run.tenant_id == tenant_id,
+                Run.started_at >= start,
+                RunItem.resource_type == resource_type,
+                RunItem.resource_id == resource_id,
+                _failure_condition(),
+            )
+            .order_by(Run.started_at.desc())
+        ).all()
+    )
+
+    buckets: dict[str, int] = defaultdict(int)
+    items: list[OpsSoftwareFailureDetailItem] = []
+    for run, item, device in rows:
+        signature = _error_signature(item)
+        buckets[signature] += 1
+        items.append(
+            OpsSoftwareFailureDetailItem(
+                run_id=str(run.id),
+                device_id=str(device.id),
+                hostname=device.hostname,
+                resource_type=item.resource_type,
+                resource_id=item.resource_id,
+                failed_step=_failed_step(item),
+                error_signature=signature,
+                started_at=run.started_at,
+            )
+        )
+
+    top_errors = sorted(
+        (
+            OpsSoftwareFailureErrorBucket(error_signature=signature, count=count)
+            for signature, count in buckets.items()
+        ),
+        key=lambda row: row.count,
+        reverse=True,
+    )[:8]
+
+    paged = _paginate(items, limit=limit, offset=offset)
+    return OpsSoftwareFailureDetailResponse(
+        generated_at=_utc_now(),
+        window_days=max(1, int(window_days)),
+        resource_type=resource_type,
+        resource_id=resource_id,
+        total=len(items),
+        top_errors=top_errors,
+        items=paged,
+    )
+
+
 def build_drift_hotspots_report(
     db: Session,
     *,
@@ -149,14 +270,87 @@ def build_drift_hotspots_report(
     )
 
 
-def build_endpoint_instability_report(
+def build_drift_hotspot_trend_report(
     db: Session,
     *,
     tenant_id: uuid.UUID,
+    resource_type: str,
+    resource_id: str,
     window_days: int = 30,
-    limit: int = 50,
-    offset: int = 0,
-) -> OpsEndpointInstabilityReportResponse:
+) -> OpsDriftTrendResponse:
+    start = _window_start(window_days)
+    rows = list(
+        db.execute(
+            select(Run, RunItem)
+            .join(RunItem, and_(RunItem.run_id == Run.id, RunItem.tenant_id == tenant_id))
+            .where(
+                Run.tenant_id == tenant_id,
+                Run.started_at >= start,
+                RunItem.resource_type == resource_type,
+                RunItem.resource_id == resource_id,
+                _drift_condition(),
+            )
+            .order_by(Run.started_at.asc())
+        ).all()
+    )
+
+    by_day: dict[str, dict[str, int | set[str]]] = {}
+    for run, item in rows:
+        if run.started_at is None:
+            continue
+        key = run.started_at.astimezone(UTC).date().isoformat()
+        entry = by_day.setdefault(
+            key,
+            {
+                "drift_events": 0,
+                "remediation_failures": 0,
+                "validation_failures": 0,
+                "device_ids": set(),
+            },
+        )
+        entry["drift_events"] = int(entry["drift_events"]) + 1
+        if item.status_remediate == StepStatus.fail:
+            entry["remediation_failures"] = int(entry["remediation_failures"]) + 1
+        if item.status_validate == StepStatus.fail:
+            entry["validation_failures"] = int(entry["validation_failures"]) + 1
+        cast_device_ids = entry["device_ids"]
+        assert isinstance(cast_device_ids, set)
+        cast_device_ids.add(str(run.device_id))
+
+    points: list[OpsDriftTrendPoint] = []
+    cursor = start.date()
+    today = _utc_now().date()
+    while cursor <= today:
+        key = cursor.isoformat()
+        entry = by_day.get(key)
+        points.append(
+            OpsDriftTrendPoint(
+                date=key,
+                drift_events=int(entry["drift_events"]) if entry else 0,
+                remediation_failures=int(entry["remediation_failures"]) if entry else 0,
+                validation_failures=int(entry["validation_failures"]) if entry else 0,
+                affected_devices=(
+                    len(entry["device_ids"]) if entry and isinstance(entry.get("device_ids"), set) else 0
+                ),
+            )
+        )
+        cursor += timedelta(days=1)
+
+    return OpsDriftTrendResponse(
+        generated_at=_utc_now(),
+        window_days=max(1, int(window_days)),
+        resource_type=resource_type,
+        resource_id=resource_id,
+        points=points,
+    )
+
+
+def _collect_endpoint_instability_items(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    window_days: int,
+) -> list[OpsEndpointInstabilityItem]:
     start = _window_start(window_days)
     failed_runs_rows = list(
         db.execute(
@@ -231,12 +425,7 @@ def build_endpoint_instability_report(
         current["remediation_failures"] = int(row.remediation_failures or 0)
 
     if not by_device:
-        return OpsEndpointInstabilityReportResponse(
-            generated_at=_utc_now(),
-            window_days=max(1, int(window_days)),
-            total=0,
-            items=[],
-        )
+        return []
 
     device_ids = list(by_device.keys())
     device_rows = list(
@@ -283,13 +472,251 @@ def build_endpoint_instability_report(
         ),
         reverse=True,
     )
-    total = len(items)
-    start_offset = max(0, int(offset))
-    page_size = max(1, min(int(limit), 500))
-    page = items[start_offset : start_offset + page_size]
+    return items
+
+
+def build_endpoint_instability_report(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    window_days: int = 30,
+    limit: int = 50,
+    offset: int = 0,
+) -> OpsEndpointInstabilityReportResponse:
+    items = _collect_endpoint_instability_items(
+        db,
+        tenant_id=tenant_id,
+        window_days=window_days,
+    )
+    page = _paginate(items, limit=limit, offset=offset)
     return OpsEndpointInstabilityReportResponse(
         generated_at=_utc_now(),
         window_days=max(1, int(window_days)),
-        total=total,
+        total=len(items),
+        items=page,
+    )
+
+
+def build_endpoint_instability_timeline_report(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID,
+    window_days: int = 30,
+    bucket: str = "day",
+) -> OpsEndpointInstabilityTimelineResponse:
+    normalized_bucket = "week" if str(bucket).lower() == "week" else "day"
+    start = _window_start(window_days)
+
+    device = db.scalar(select(Device).where(Device.id == device_id, Device.tenant_id == tenant_id))
+    hostname = device.hostname if device else None
+
+    run_rows = list(
+        db.execute(
+            select(Run)
+            .where(
+                Run.tenant_id == tenant_id,
+                Run.device_id == device_id,
+                Run.started_at >= start,
+            )
+            .order_by(Run.started_at.asc())
+        ).scalars()
+    )
+
+    run_items = list(
+        db.execute(
+            select(Run, RunItem)
+            .join(RunItem, and_(RunItem.run_id == Run.id, RunItem.tenant_id == tenant_id))
+            .where(
+                Run.tenant_id == tenant_id,
+                Run.device_id == device_id,
+                Run.started_at >= start,
+            )
+            .order_by(Run.started_at.asc())
+        ).all()
+    )
+
+    by_period: dict[str, dict[str, int | set[str]]] = {}
+
+    for run in run_rows:
+        if run.started_at is None:
+            continue
+        key = _serialize_bucket_start(run.started_at.astimezone(UTC), normalized_bucket)
+        entry = by_period.setdefault(
+            key,
+            {
+                "failed_runs": 0,
+                "drift_events": 0,
+                "remediation_failures": 0,
+                "seen_run_ids": set(),
+            },
+        )
+        if run.status in (RunStatus.failed, RunStatus.partial):
+            cast_seen = entry["seen_run_ids"]
+            assert isinstance(cast_seen, set)
+            run_key = str(run.id)
+            if run_key not in cast_seen:
+                entry["failed_runs"] = int(entry["failed_runs"]) + 1
+                cast_seen.add(run_key)
+
+    for run, item in run_items:
+        if run.started_at is None:
+            continue
+        key = _serialize_bucket_start(run.started_at.astimezone(UTC), normalized_bucket)
+        entry = by_period.setdefault(
+            key,
+            {
+                "failed_runs": 0,
+                "drift_events": 0,
+                "remediation_failures": 0,
+                "seen_run_ids": set(),
+            },
+        )
+        if (
+            item.compliant_after is False
+            or item.status_detect == StepStatus.fail
+            or item.status_validate == StepStatus.fail
+        ):
+            entry["drift_events"] = int(entry["drift_events"]) + 1
+        if item.status_remediate == StepStatus.fail:
+            entry["remediation_failures"] = int(entry["remediation_failures"]) + 1
+
+    points: list[OpsEndpointInstabilityTimelinePoint] = []
+    for period_start in sorted(by_period.keys()):
+        entry = by_period[period_start]
+        failed_runs = int(entry["failed_runs"])
+        drift_events = int(entry["drift_events"])
+        remediation_failures = int(entry["remediation_failures"])
+        points.append(
+            OpsEndpointInstabilityTimelinePoint(
+                period_start=period_start,
+                failed_runs=failed_runs,
+                drift_events=drift_events,
+                remediation_failures=remediation_failures,
+                instability_score=failed_runs * 5 + drift_events * 2 + remediation_failures * 3,
+            )
+        )
+
+    return OpsEndpointInstabilityTimelineResponse(
+        generated_at=_utc_now(),
+        window_days=max(1, int(window_days)),
+        bucket=normalized_bucket,
+        device_id=str(device_id),
+        hostname=hostname,
+        points=points,
+    )
+
+
+def build_inventory_coverage_report(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    window_days: int = 30,
+) -> InventoryCoverageResponse:
+    stale_cutoff = _utc_now() - timedelta(days=7)
+
+    managed_devices = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Device)
+            .where(Device.tenant_id == tenant_id)
+        )
+        or 0
+    )
+    stale_devices = int(
+        db.scalar(
+            select(func.count())
+            .select_from(Device)
+            .where(
+                Device.tenant_id == tenant_id,
+                or_(Device.last_seen_at.is_(None), Device.last_seen_at < stale_cutoff),
+            )
+        )
+        or 0
+    )
+
+    external_device_assets = int(
+        db.scalar(
+            select(func.count())
+            .select_from(TenantIntegrationAsset)
+            .where(
+                TenantIntegrationAsset.tenant_id == tenant_id,
+                or_(
+                    func.lower(TenantIntegrationAsset.asset_type).like("%device%"),
+                    func.lower(TenantIntegrationAsset.asset_type).like("%endpoint%"),
+                ),
+            )
+        )
+        or 0
+    )
+
+    os_rows = list(
+        db.execute(
+            select(Device.os, func.count(Device.id).label("count"))
+            .where(Device.tenant_id == tenant_id)
+            .group_by(Device.os)
+            .order_by(desc(func.count(Device.id)))
+        ).all()
+    )
+    agent_rows = list(
+        db.execute(
+            select(Device.agent_version, func.count(Device.id).label("count"))
+            .where(Device.tenant_id == tenant_id)
+            .group_by(Device.agent_version)
+            .order_by(desc(func.count(Device.id)))
+        ).all()
+    )
+
+    return InventoryCoverageResponse(
+        generated_at=_utc_now(),
+        window_days=max(1, int(window_days)),
+        managed_devices=managed_devices,
+        stale_devices=stale_devices,
+        external_device_assets=external_device_assets,
+        unmanaged_estimate=max(external_device_assets - managed_devices, 0),
+        by_os=[
+            InventoryCoverageDistributionItem(key=str(row.os or "unknown"), count=int(row.count or 0))
+            for row in os_rows
+        ],
+        by_agent_version=[
+            InventoryCoverageDistributionItem(
+                key=str(row.agent_version or "unknown"),
+                count=int(row.count or 0),
+            )
+            for row in agent_rows
+        ],
+    )
+
+
+def build_endpoints_with_issues_report(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    window_days: int = 30,
+    limit: int = 50,
+    offset: int = 0,
+) -> EndpointIssueReportResponse:
+    items = _collect_endpoint_instability_items(
+        db,
+        tenant_id=tenant_id,
+        window_days=window_days,
+    )
+    issue_items = [
+        EndpointIssueItem(
+            device_id=item.device_id,
+            hostname=item.hostname,
+            failed_runs=item.failed_runs,
+            drift_events=item.drift_events,
+            remediation_failures=item.remediation_failures,
+            issue_score=item.instability_score,
+            last_seen_at=item.last_seen_at,
+        )
+        for item in items
+    ]
+    page = _paginate(issue_items, limit=limit, offset=offset)
+    return EndpointIssueReportResponse(
+        generated_at=_utc_now(),
+        window_days=max(1, int(window_days)),
+        total=len(issue_items),
         items=page,
     )

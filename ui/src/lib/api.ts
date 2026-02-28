@@ -616,6 +616,7 @@ export type ComplianceReportExport = {
   file_size_bytes?: number | null
   checksum_sha256?: string | null
   expires_at?: string | null
+  filters_json?: Record<string, unknown>
 }
 
 export type ComplianceReportExportListItem = {
@@ -631,6 +632,7 @@ export type ComplianceReportExportListItem = {
   file_size_bytes?: number | null
   checksum_sha256?: string | null
   expires_at?: string | null
+  filters_json?: Record<string, unknown>
 }
 
 export type ComplianceReportExportListResponse = {
@@ -686,6 +688,115 @@ export type OpsEndpointInstabilityReportResponse = {
   window_days: number
   total: number
   items: OpsEndpointInstabilityReportItem[]
+}
+
+export type OpsSoftwareFailureErrorBucket = {
+  error_signature: string
+  count: number
+}
+
+export type OpsSoftwareFailureDetailItem = {
+  run_id: string
+  device_id: string
+  hostname?: string | null
+  resource_type: string
+  resource_id: string
+  failed_step: string
+  error_signature: string
+  started_at?: string | null
+}
+
+export type OpsSoftwareFailureDetailResponse = {
+  generated_at: string
+  window_days: number
+  resource_type: string
+  resource_id: string
+  total: number
+  top_errors: OpsSoftwareFailureErrorBucket[]
+  items: OpsSoftwareFailureDetailItem[]
+}
+
+export type OpsDriftTrendPoint = {
+  date: string
+  drift_events: number
+  remediation_failures: number
+  validation_failures: number
+  affected_devices: number
+}
+
+export type OpsDriftTrendResponse = {
+  generated_at: string
+  window_days: number
+  resource_type: string
+  resource_id: string
+  points: OpsDriftTrendPoint[]
+}
+
+export type OpsEndpointInstabilityTimelinePoint = {
+  period_start: string
+  failed_runs: number
+  drift_events: number
+  remediation_failures: number
+  instability_score: number
+}
+
+export type OpsEndpointInstabilityTimelineResponse = {
+  generated_at: string
+  window_days: number
+  bucket: 'day' | 'week' | string
+  device_id: string
+  hostname?: string | null
+  points: OpsEndpointInstabilityTimelinePoint[]
+}
+
+export type InventoryCoverageDistributionItem = {
+  key: string
+  count: number
+}
+
+export type InventoryCoverageResponse = {
+  generated_at: string
+  window_days: number
+  managed_devices: number
+  stale_devices: number
+  external_device_assets: number
+  unmanaged_estimate: number
+  by_os: InventoryCoverageDistributionItem[]
+  by_agent_version: InventoryCoverageDistributionItem[]
+}
+
+export type EndpointIssueItem = {
+  device_id: string
+  hostname?: string | null
+  failed_runs: number
+  drift_events: number
+  remediation_failures: number
+  issue_score: number
+  last_seen_at?: string | null
+}
+
+export type EndpointIssueReportResponse = {
+  generated_at: string
+  window_days: number
+  total: number
+  items: EndpointIssueItem[]
+}
+
+export type ReportPreset = {
+  preset_id: string
+  name: string
+  report_slug: string
+  filters_json: Record<string, unknown>
+  is_default: boolean
+  created_by: string
+  updated_by: string
+  created_at: string
+  updated_at: string
+}
+
+export type ReportPresetListResponse = {
+  items: ReportPreset[]
+  total: number
 }
 
 export type RunLogEvent = {
@@ -1772,6 +1883,25 @@ export const api = {
         offset: params.offset,
       })}`
     ),
+  getOpsSoftwareFailureDetailsReport: (
+    tenantId: string,
+    params: {
+      resource_type: string
+      resource_id: string
+      window_days?: number
+      limit?: number
+      offset?: number
+    }
+  ) =>
+    apiFetch<OpsSoftwareFailureDetailResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/software-failures/details${buildQueryString({
+        resource_type: params.resource_type,
+        resource_id: params.resource_id,
+        window_days: params.window_days,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
   getOpsDriftHotspotsReport: (
     tenantId: string,
     params: { window_days?: number; limit?: number; offset?: number } = {}
@@ -1781,6 +1911,17 @@ export const api = {
         window_days: params.window_days,
         limit: params.limit,
         offset: params.offset,
+      })}`
+    ),
+  getOpsDriftHotspotTrendReport: (
+    tenantId: string,
+    params: { resource_type: string; resource_id: string; window_days?: number }
+  ) =>
+    apiFetch<OpsDriftTrendResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/drift-hotspots/trend${buildQueryString({
+        resource_type: params.resource_type,
+        resource_id: params.resource_id,
+        window_days: params.window_days,
       })}`
     ),
   getOpsEndpointInstabilityReport: (
@@ -1794,14 +1935,77 @@ export const api = {
         offset: params.offset,
       })}`
     ),
+  getOpsEndpointInstabilityTimelineReport: (
+    tenantId: string,
+    params: { device_id: string; window_days?: number; bucket?: 'day' | 'week' }
+  ) =>
+    apiFetch<OpsEndpointInstabilityTimelineResponse>(
+      `/api/v1/tenants/${tenantId}/reports/ops/endpoint-instability/timeline${buildQueryString({
+        device_id: params.device_id,
+        window_days: params.window_days,
+        bucket: params.bucket,
+      })}`
+    ),
+  getInventoryCoverageReport: (tenantId: string, params: { window_days?: number } = {}) =>
+    apiFetch<InventoryCoverageResponse>(
+      `/api/v1/tenants/${tenantId}/reports/inventory/coverage${buildQueryString({
+        window_days: params.window_days,
+      })}`
+    ),
+  getEndpointsWithIssuesReport: (
+    tenantId: string,
+    params: { window_days?: number; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<EndpointIssueReportResponse>(
+      `/api/v1/tenants/${tenantId}/reports/inventory/endpoints-with-issues${buildQueryString({
+        window_days: params.window_days,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  listReportPresets: (tenantId: string) =>
+    apiFetch<ReportPresetListResponse>(`/api/v1/tenants/${tenantId}/reports/presets`),
+  createReportPreset: (
+    tenantId: string,
+    payload: {
+      name: string
+      report_slug: string
+      filters_json?: Record<string, unknown>
+      is_default?: boolean
+    }
+  ) =>
+    apiFetch<ReportPreset>(`/api/v1/tenants/${tenantId}/reports/presets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateReportPreset: (
+    tenantId: string,
+    presetId: string,
+    payload: {
+      name?: string
+      report_slug?: string
+      filters_json?: Record<string, unknown>
+      is_default?: boolean
+    }
+  ) =>
+    apiFetch<ReportPreset>(`/api/v1/tenants/${tenantId}/reports/presets/${presetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteReportPreset: (tenantId: string, presetId: string) =>
+    apiFetch<void>(`/api/v1/tenants/${tenantId}/reports/presets/${presetId}`, {
+      method: 'DELETE',
+    }),
   createComplianceReportExport: (
     tenantId: string,
     payload: {
       baseline_pack_id: string
       window_days?: number
+      report_slug?: string
       framework?: string
       severity?: string
       include_exceptions?: boolean
+      filters_json?: Record<string, unknown>
     }
   ) =>
     apiFetch<ComplianceReportExport>(

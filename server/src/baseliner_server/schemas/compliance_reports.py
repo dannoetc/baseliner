@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -70,9 +71,11 @@ class ComplianceWaiverAgingResponse(BaseModel):
 class ComplianceReportExportCreateRequest(BaseModel):
     baseline_pack_id: str
     window_days: int = Field(default=30, ge=1, le=365)
+    report_slug: str = "compliance-posture"
     framework: str | None = None
     severity: str | None = None
     include_exceptions: bool = True
+    filters_json: dict[str, Any] | None = None
 
 
 class ComplianceReportExportResponse(BaseModel):
@@ -83,6 +86,7 @@ class ComplianceReportExportResponse(BaseModel):
     file_size_bytes: int | None = None
     checksum_sha256: str | None = None
     expires_at: datetime | None = None
+    filters_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class ComplianceReportExportListItem(BaseModel):
@@ -98,6 +102,7 @@ class ComplianceReportExportListItem(BaseModel):
     file_size_bytes: int | None = None
     checksum_sha256: str | None = None
     expires_at: datetime | None = None
+    filters_json: dict[str, Any] = Field(default_factory=dict)
 
 
 class ComplianceReportExportListResponse(BaseModel):

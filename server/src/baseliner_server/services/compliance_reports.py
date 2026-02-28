@@ -435,9 +435,11 @@ def create_compliance_report_export(
     tenant_id: uuid.UUID,
     baseline_pack_id: uuid.UUID,
     window_days: int,
+    report_slug: str = "compliance-posture",
     framework: str | None = None,
     severity: str | None = None,
     include_exceptions: bool = True,
+    filters_json: dict[str, Any] | None = None,
 ) -> ComplianceReportExportResponse:
     scorecard = build_compliance_scorecard(
         db,
@@ -472,6 +474,17 @@ def create_compliance_report_export(
         status=EvidenceExportStatus.running,
         requested_by="reports",
         expires_at=_utc_now() + timedelta(days=settings.report_export_retention_days),
+        filters_json=(
+            dict(filters_json)
+            if filters_json is not None
+            else {
+                "report_slug": report_slug,
+                "window_days": window_days,
+                "framework": framework,
+                "severity": severity,
+                "include_exceptions": include_exceptions,
+            }
+        ),
     )
     db.add(export)
     db.commit()
@@ -596,6 +609,7 @@ def create_compliance_report_export(
         file_size_bytes=export.file_size_bytes,
         checksum_sha256=export.checksum_sha256,
         expires_at=export.expires_at,
+        filters_json=dict(export.filters_json or {}),
     )
 
 
@@ -631,6 +645,7 @@ def list_compliance_report_exports(
             file_size_bytes=row.file_size_bytes,
             checksum_sha256=row.checksum_sha256,
             expires_at=row.expires_at,
+            filters_json=dict(row.filters_json or {}),
         )
         for row in page_rows
     ]

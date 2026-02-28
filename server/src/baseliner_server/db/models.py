@@ -288,6 +288,7 @@ class Tenant(Base):
         back_populates="tenant"
     )
     remediation_bindings: Mapped[list["RemediationBinding"]] = relationship(back_populates="tenant")
+    report_presets: Mapped[list["ReportPreset"]] = relationship(back_populates="tenant")
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -2424,6 +2425,7 @@ class EvidenceExport(Base):
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checksum_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    filters_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -2433,6 +2435,38 @@ class EvidenceExport(Base):
 
     __table_args__ = (
         Index("ix_evidence_exports_lookup", "tenant_id", "baseline_pack_id", "month_start"),
+    )
+
+
+class ReportPreset(Base):
+    __tablename__ = "report_presets"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    report_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    filters_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    is_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    updated_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="report_presets")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_report_presets_tenant_name"),
+        Index("ix_report_presets_tenant_slug", "tenant_id", "report_slug"),
+        Index("ix_report_presets_tenant_default", "tenant_id", "is_default"),
     )
 
 

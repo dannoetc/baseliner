@@ -51,9 +51,20 @@ from baseliner_server.schemas.compliance_reports import (
     ComplianceWaiverAgingResponse,
 )
 from baseliner_server.schemas.ops_reports import (
+    EndpointIssueReportResponse,
+    InventoryCoverageResponse,
     OpsDriftHotspotReportResponse,
+    OpsDriftTrendResponse,
     OpsEndpointInstabilityReportResponse,
+    OpsEndpointInstabilityTimelineResponse,
+    OpsSoftwareFailureDetailResponse,
     OpsSoftwareFailureReportResponse,
+)
+from baseliner_server.schemas.report_presets import (
+    ReportPresetCreateRequest,
+    ReportPresetListResponse,
+    ReportPresetResponse,
+    ReportPresetUpdateRequest,
 )
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance import (
@@ -76,9 +87,20 @@ from baseliner_server.services.compliance_reports import (
     list_compliance_report_exports,
 )
 from baseliner_server.services.ops_reports import (
+    build_drift_hotspot_trend_report,
+    build_endpoint_instability_timeline_report,
+    build_endpoints_with_issues_report,
+    build_inventory_coverage_report,
     build_drift_hotspots_report,
+    build_software_failure_details_report,
     build_endpoint_instability_report,
     build_software_failures_report,
+)
+from baseliner_server.services.report_presets import (
+    create_report_preset,
+    delete_report_preset,
+    list_report_presets,
+    update_report_preset,
 )
 from baseliner_server.services.report_export_storage import get_report_export_storage
 
@@ -778,6 +800,121 @@ def get_ops_endpoint_instability_report(
     )
 
 
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/software-failures/details",
+    response_model=OpsSoftwareFailureDetailResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_software_failure_details_report(
+    tenant_id: uuid.UUID,
+    resource_type: str = Query(..., min_length=1, max_length=120),
+    resource_id: str = Query(..., min_length=1, max_length=255),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> OpsSoftwareFailureDetailResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_software_failure_details_report(
+        db,
+        tenant_id=tenant.id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        window_days=window_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/drift-hotspots/trend",
+    response_model=OpsDriftTrendResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_drift_hotspot_trend_report(
+    tenant_id: uuid.UUID,
+    resource_type: str = Query(..., min_length=1, max_length=120),
+    resource_id: str = Query(..., min_length=1, max_length=255),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+) -> OpsDriftTrendResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_drift_hotspot_trend_report(
+        db,
+        tenant_id=tenant.id,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        window_days=window_days,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/ops/endpoint-instability/timeline",
+    response_model=OpsEndpointInstabilityTimelineResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_ops_endpoint_instability_timeline_report(
+    tenant_id: uuid.UUID,
+    device_id: uuid.UUID = Query(...),
+    bucket: str = Query(default="day", pattern="^(day|week)$"),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+) -> OpsEndpointInstabilityTimelineResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_endpoint_instability_timeline_report(
+        db,
+        tenant_id=tenant.id,
+        device_id=device_id,
+        window_days=window_days,
+        bucket=bucket,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/inventory/coverage",
+    response_model=InventoryCoverageResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_inventory_coverage_report(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+) -> InventoryCoverageResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_inventory_coverage_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/inventory/endpoints-with-issues",
+    response_model=EndpointIssueReportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_endpoints_with_issues_report(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    window_days: int = Query(default=30, ge=1, le=365),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> EndpointIssueReportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return build_endpoints_with_issues_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.post(
     "/tenants/{tenant_id}/reports/compliance/exports",
     response_model=ComplianceReportExportResponse,
@@ -797,9 +934,11 @@ def create_compliance_reports_export(
             tenant_id=tenant.id,
             baseline_pack_id=uuid.UUID(payload.baseline_pack_id),
             window_days=payload.window_days,
+            report_slug=payload.report_slug,
             framework=payload.framework,
             severity=payload.severity,
             include_exceptions=payload.include_exceptions,
+            filters_json=payload.filters_json,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -856,7 +995,102 @@ def get_compliance_reports_export(
         file_size_bytes=export.file_size_bytes,
         checksum_sha256=export.checksum_sha256,
         expires_at=export.expires_at,
+        filters_json=dict(export.filters_json or {}),
     )
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/presets",
+    response_model=ReportPresetListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_reports_presets(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ReportPresetListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return list_report_presets(db, tenant_id=tenant.id)
+
+
+@router.post(
+    "/tenants/{tenant_id}/reports/presets",
+    response_model=ReportPresetResponse,
+)
+def create_reports_preset(
+    tenant_id: uuid.UUID,
+    payload: ReportPresetCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ReportPresetResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return create_report_preset(
+            db,
+            tenant_id=tenant.id,
+            actor=admin_actor,
+            payload=payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Unable to create preset: {exc}") from exc
+
+
+@router.patch(
+    "/tenants/{tenant_id}/reports/presets/{preset_id}",
+    response_model=ReportPresetResponse,
+)
+def patch_reports_preset(
+    tenant_id: uuid.UUID,
+    preset_id: uuid.UUID,
+    payload: ReportPresetUpdateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ReportPresetResponse:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        return update_report_preset(
+            db,
+            tenant_id=tenant.id,
+            preset_id=preset_id,
+            actor=admin_actor,
+            payload=payload,
+        )
+    except ValueError as exc:
+        detail = str(exc)
+        status = 404 if "not found" in detail else 400
+        raise HTTPException(status_code=status, detail=detail) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=409, detail=f"Unable to update preset: {exc}") from exc
+
+
+@router.delete(
+    "/tenants/{tenant_id}/reports/presets/{preset_id}",
+    status_code=204,
+)
+def remove_reports_preset(
+    tenant_id: uuid.UUID,
+    preset_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    _admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> Response:
+    _require_tenant_match(tenant_id, tenant)
+    try:
+        delete_report_preset(
+            db,
+            tenant_id=tenant.id,
+            preset_id=preset_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(status_code=204)
 
 
 @router.get(

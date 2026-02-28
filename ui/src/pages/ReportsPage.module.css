@@ -1,0 +1,273 @@
+.pageWrap {
+  --reports-shell-bg: var(--mantine-color-gray-0);
+  --reports-shell-border: rgba(164, 163, 160, 0.34);
+  --reports-panel-bg: var(--mantine-color-white);
+  --reports-panel-border: rgba(164, 163, 160, 0.28);
+  --reports-row-hover: rgba(212, 216, 183, 0.2);
+  --reports-row-active: rgba(212, 216, 183, 0.32);
+  --reports-muted: var(--mantine-color-gray-7);
+}
+
+.heroCard {
+  border-color: var(--reports-shell-border) !important;
+  background: var(--reports-shell-bg);
+}
+
+.heroEyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font-size: 0.66rem;
+  font-weight: 700;
+  color: var(--reports-muted);
+}
+
+.filterGrid {
+  margin-top: 0.8rem;
+}
+
+.deckGrid {
+  display: grid;
+  grid-template-columns: 15.5rem minmax(0, 1fr) 18rem;
+  gap: 0.9rem;
+  align-items: start;
+}
+
+.navCard,
+.canvasCard,
+.railCard,
+.panelCard,
+.metricTile,
+.detailsCard,
+.actionCard,
+.presetCard {
+  border-color: var(--reports-panel-border) !important;
+  background: var(--reports-panel-bg) !important;
+}
+
+.navCard {
+  position: sticky;
+  top: 0.75rem;
+}
+
+.navStack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.navButton {
+  border: 1px solid var(--reports-panel-border);
+  border-radius: 0.8rem;
+  background: var(--mantine-color-white);
+  padding: 0.58rem 0.65rem;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.navButton:hover {
+  border-color: var(--mantine-color-olive-4);
+  background: var(--reports-row-hover);
+}
+
+.navButtonActive {
+  border-color: var(--mantine-color-olive-4);
+  background: var(--reports-row-active);
+}
+
+.navLabel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.canvasCard {
+  min-height: 70vh;
+}
+
+.panelCard {
+  overflow: hidden;
+}
+
+.panelHeader {
+  border-bottom: 1px solid var(--reports-panel-border);
+  margin: -1rem -1rem 0;
+  padding: 0.85rem 1rem;
+  background: var(--mantine-color-gray-0);
+}
+
+.panelBody {
+  padding-top: 0.8rem;
+}
+
+.metricGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.metricTile {
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 0.75rem;
+  padding: 0.6rem;
+}
+
+.metricValue {
+  font-size: 1.3rem;
+  line-height: 1.1;
+  font-weight: 800;
+}
+
+.selectableRow {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.selectableRow:hover {
+  background: var(--reports-row-hover);
+}
+
+.selectableRowActive {
+  background: var(--reports-row-active) !important;
+}
+
+.errorCard {
+  border: 1px solid rgba(198, 63, 52, 0.35);
+  border-radius: 0.75rem;
+  background: rgba(255, 240, 239, 0.84);
+  padding: 0.6rem 0.7rem;
+}
+
+.detailsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.miniTrend {
+  display: grid;
+  gap: 0.32rem;
+}
+
+.miniTrendRow {
+  display: grid;
+  grid-template-columns: 5.5rem minmax(0, 1fr) 2.5rem;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.miniTrack {
+  position: relative;
+  height: 0.42rem;
+  border-radius: 999px;
+  background: var(--mantine-color-gray-2);
+  overflow: hidden;
+}
+
+.miniFill {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--mantine-color-olive-5);
+  transform-origin: left center;
+}
+
+.railCard {
+  position: sticky;
+  top: 0.75rem;
+}
+
+.actionCard {
+  border: 1px solid var(--reports-panel-border);
+  border-radius: 0.75rem;
+  padding: 0.6rem;
+  display: grid;
+  gap: 0.48rem;
+}
+
+.actionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.55rem;
+}
+
+.actionButtonGroup {
+  display: grid;
+  gap: 0.4rem;
+}
+
+.presetCard {
+  border: 1px solid var(--reports-panel-border);
+  border-radius: 0.75rem;
+  padding: 0.62rem;
+  margin-top: 0.75rem;
+}
+
+.filterText {
+  font-size: 0.72rem;
+  color: var(--reports-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 15rem;
+}
+
+@media (max-width: 88em) {
+  .deckGrid {
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
+
+  .railCard {
+    grid-column: 1 / -1;
+    position: static;
+  }
+}
+
+@media (max-width: 64em) {
+  .deckGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .navCard,
+  .railCard {
+    position: static;
+  }
+
+  .navStack {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .metricGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detailsGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+:global([data-mantine-color-scheme='dark']) .pageWrap {
+  --reports-shell-bg: rgba(21, 28, 24, 0.95);
+  --reports-shell-border: rgba(148, 163, 184, 0.24);
+  --reports-panel-bg: rgba(27, 36, 31, 0.9);
+  --reports-panel-border: rgba(148, 163, 184, 0.22);
+  --reports-row-hover: rgba(116, 129, 92, 0.22);
+  --reports-row-active: rgba(116, 129, 92, 0.34);
+  --reports-muted: rgba(216, 224, 218, 0.7);
+}
+
+:global([data-mantine-color-scheme='dark']) .panelHeader,
+:global([data-mantine-color-scheme='dark']) .navButton {
+  background: rgba(27, 36, 31, 0.92);
+}
+
+:global([data-mantine-color-scheme='dark']) .miniTrack {
+  background: rgba(148, 163, 184, 0.24);
+}
+
+:global([data-mantine-color-scheme='dark']) .errorCard {
+  background: rgba(127, 29, 29, 0.28);
+  border-color: rgba(248, 113, 113, 0.45);
+}
