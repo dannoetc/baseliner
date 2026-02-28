@@ -4,10 +4,10 @@ import { Link, useNavigate } from 'react-router-dom'
 import {
   Badge,
   Button,
-  Card,
   Checkbox,
   Group,
   Modal,
+  Paper,
   ScrollArea,
   Select,
   Skeleton,
@@ -199,7 +199,8 @@ export default function PoliciesPage() {
         }
       >
         <Stack gap="md">
-          <Card className={classes.filterBar}>
+          <Paper withBorder radius="md" p={0} className={classes.tableShell}>
+            <div className={classes.tableToolbar}>
             <Group align="end" wrap="wrap">
               <TextInput
                 label="Search"
@@ -226,31 +227,28 @@ export default function PoliciesPage() {
                 w={250}
               />
             </Group>
-          </Card>
-
-          {selectedIds.length ? (
-            <PolicyActionStrip
-              label={`${selectedIds.length} selected`}
-              actions={
-                <>
-                  <Button size="xs" variant="light" onClick={() => runBulkAction('activate')}>
-                    Activate
-                  </Button>
-                  <Button size="xs" variant="light" color="gray" onClick={() => runBulkAction('deactivate')}>
-                    Deactivate
-                  </Button>
-                  <Button size="xs" color="red" variant="light" onClick={() => setDeleteConfirmOpen(true)}>
-                    Delete
-                  </Button>
-                  <Button size="xs" variant="subtle" color="gray" onClick={() => setSelectedIds([])}>
-                    Clear
-                  </Button>
-                </>
-              }
-            />
-          ) : null}
-
-          <Card withBorder radius="md" p={0} className={classes.tableShell}>
+              {selectedIds.length ? (
+                <PolicyActionStrip
+                  label={`${selectedIds.length} selected`}
+                  actions={
+                    <>
+                      <Button size="xs" variant="light" onClick={() => runBulkAction('activate')}>
+                        Activate
+                      </Button>
+                      <Button size="xs" variant="light" color="gray" onClick={() => runBulkAction('deactivate')}>
+                        Deactivate
+                      </Button>
+                      <Button size="xs" color="red" variant="light" onClick={() => setDeleteConfirmOpen(true)}>
+                        Delete
+                      </Button>
+                      <Button size="xs" variant="subtle" color="gray" onClick={() => setSelectedIds([])}>
+                        Clear
+                      </Button>
+                    </>
+                  }
+                />
+              ) : null}
+            </div>
             <ScrollArea h={480}>
               <Table withTableBorder stickyHeader stickyHeaderOffset={0} highlightOnHover verticalSpacing="sm" horizontalSpacing="sm">
                 <Table.Thead>
@@ -321,7 +319,7 @@ export default function PoliciesPage() {
                 </Table.Tbody>
               </Table>
             </ScrollArea>
-          </Card>
+          </Paper>
         </Stack>
       </PolicyPanel>
     </>

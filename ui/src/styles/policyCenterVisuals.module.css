@@ -51,9 +51,11 @@
 }
 
 .heroPanel {
-  background:
-    radial-gradient(130% 180% at 0% 0%, rgba(116, 129, 92, 0.12) 0%, rgba(116, 129, 92, 0) 64%),
-    linear-gradient(162deg, rgba(255, 255, 255, 0.97) 0%, rgba(248, 249, 246, 0.94) 100%);
+  background: rgba(255, 255, 255, 0.96);
+}
+
+.heroPanel .panelHeader {
+  background: rgba(255, 255, 255, 0.96);
 }
 
 .eyebrow {
@@ -140,6 +142,15 @@
 .tableShell {
   border: 1px solid var(--policy-panel-border);
   background: rgba(255, 255, 255, 0.94);
+}
+
+.tableToolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border-bottom: 1px solid var(--policy-row-border);
+  background: rgba(255, 255, 255, 0.92);
 }
 
 .tableShell :global(thead th) {
@@ -246,4 +257,16 @@
   --policy-table-hover: rgba(116, 129, 92, 0.25);
   --policy-table-selected: rgba(116, 129, 92, 0.34);
   --policy-row-border: rgba(148, 163, 184, 0.22);
+}
+
+:global([data-mantine-color-scheme='dark']) .heroPanel {
+  background: rgba(27, 36, 31, 0.9);
+}
+
+:global([data-mantine-color-scheme='dark']) .heroPanel .panelHeader {
+  background: rgba(27, 36, 31, 0.9);
+}
+
+:global([data-mantine-color-scheme='dark']) .tableToolbar {
+  background: rgba(27, 36, 31, 0.9);
 }
