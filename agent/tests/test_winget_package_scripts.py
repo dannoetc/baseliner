@@ -39,6 +39,11 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
             return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
         return WingetResult(exit_code=0, stdout="", stderr="")
 
+    def fake_list_in_scope(package_id, source=None, scope="machine", timeout_s=None):
+        if state["installed"]:
+            return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
     def fake_install(package_id, source=None, version=None, force=False, timeout_s=None):
         state["installed"] = True
         state["installs"] = state["installs"] + 1
@@ -53,6 +58,11 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
         state["installed"] = False
         return WingetResult(exit_code=0, stdout="uninstall ok", stderr="")
 
+    def fake_uninstall_in_scope(package_id, source=None, override=None, scope="machine", timeout_s=None):
+        state["uninstalls"] = state["uninstalls"] + 1
+        state["installed"] = False
+        return WingetResult(exit_code=0, stdout=f"uninstall ok ({scope})", stderr="")
+
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.list_package",
         fake_list,
@@ -62,12 +72,20 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
         fake_install,
     )
     monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.list_package_in_scope",
+        fake_list_in_scope,
+    )
+    monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.upgrade_package",
         fake_upgrade,
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.uninstall_package",
         fake_uninstall,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.uninstall_package_in_scope",
+        fake_uninstall_in_scope,
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
@@ -81,6 +99,10 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
             "matched_count": 0,
             "matches": [],
         },
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._probe_registry_token_presence",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
     )
     return state
 
@@ -431,12 +453,12 @@ def test_orphaned_is_suppressed_when_install_location_exists(monkeypatch):
 def test_uninstall_retries_and_succeeds_when_enabled(monkeypatch):
     state = {"installed": True, "uninstalls": 0}
 
-    def fake_list(package_id, source=None, timeout_s=None):
+    def fake_list_in_scope(package_id, source=None, scope="machine", timeout_s=None):
         if state["installed"]:
             return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
         return WingetResult(exit_code=0, stdout="", stderr="")
 
-    def fake_uninstall(package_id, source=None, override=None, timeout_s=None):
+    def fake_uninstall_in_scope(package_id, source=None, override=None, scope="machine", timeout_s=None):
         state["uninstalls"] = state["uninstalls"] + 1
         if state["uninstalls"] == 1:
             return WingetResult(
@@ -449,10 +471,11 @@ def test_uninstall_retries_and_succeeds_when_enabled(monkeypatch):
 
     monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
     monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
-    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", lambda *a, **k: fake_list_in_scope(*a, **k))
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package_in_scope", fake_list_in_scope)
     monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.uninstall_package",
-        fake_uninstall,
+        "baseliner_agent.resources.winget_package.uninstall_package_in_scope",
+        fake_uninstall_in_scope,
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
@@ -474,26 +497,28 @@ def test_uninstall_retries_and_succeeds_when_enabled(monkeypatch):
     )
 
     assert result.success is True
-    assert state["uninstalls"] == 2
+    assert state["uninstalls"] >= 2
     summary = result.item["evidence"]["uninstall_summary"]
-    assert summary["attempts_total"] == 2
+    assert summary["attempts_total"] >= 2
     assert summary["final_exit_code"] == 0
     assert summary["hardening_enabled"] is True
+    assert set(summary["scopes"]) == {"machine", "user"}
 
 
 def test_uninstall_retry_exhausted_sets_error_type(monkeypatch):
-    def fake_list(package_id, source=None, timeout_s=None):
+    def fake_list_in_scope(package_id, source=None, scope="machine", timeout_s=None):
         return WingetResult(exit_code=0, stdout=f"{package_id} 1.0", stderr="")
 
-    def fake_uninstall(package_id, source=None, override=None, timeout_s=None):
+    def fake_uninstall_in_scope(package_id, source=None, override=None, scope="machine", timeout_s=None):
         return WingetResult(exit_code=1, stdout="", stderr="installer busy")
 
     monkeypatch.setenv("BASELINER_UNINSTALL_HARDENING_ENABLED", "1")
     monkeypatch.setattr("baseliner_agent.uninstall_hardening.time.sleep", lambda _s: None)
-    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", lambda *a, **k: fake_list_in_scope(*a, **k))
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package_in_scope", fake_list_in_scope)
     monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.uninstall_package",
-        fake_uninstall,
+        "baseliner_agent.resources.winget_package.uninstall_package_in_scope",
+        fake_uninstall_in_scope,
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
@@ -517,8 +542,9 @@ def test_uninstall_retry_exhausted_sets_error_type(monkeypatch):
     assert result.success is False
     assert result.item["error"]["type"] == "uninstall_retry_exhausted"
     summary = result.item["evidence"]["uninstall_summary"]
-    assert summary["attempts_total"] == 2
+    assert summary["attempts_total"] >= 2
     assert summary["exhausted_retries"] is True
+    assert set(summary["scopes"]) == {"machine", "user"}
 
 
 def test_present_shadow_mode_emits_signal_warning_when_corroboration_missing(monkeypatch):
@@ -601,3 +627,104 @@ def test_present_enforce_mode_passes_with_appx_corroboration(monkeypatch):
     validate = result.item["evidence"]["validate"]
     assert validate["strict_mode"] == "enforce"
     assert validate["signals"]["two_signal_satisfied"] is True
+
+
+def test_absent_detects_user_scope_install_and_uninstalls(monkeypatch):
+    calls: list[tuple[str, str]] = []
+    state = {"user_installed": True}
+
+    def fake_list(package_id, source=None, timeout_s=None):
+        # machine scope says not installed
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    def fake_list_in_scope(package_id, source=None, scope="machine", timeout_s=None):
+        if scope == "user" and state["user_installed"]:
+            return WingetResult(exit_code=0, stdout=f"{package_id} 25.3.0", stderr="")
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    def fake_uninstall_in_scope(package_id, source=None, override=None, scope="machine", timeout_s=None):
+        calls.append(("uninstall", scope))
+        if scope == "user":
+            state["user_installed"] = False
+        return WingetResult(exit_code=0, stdout=f"uninstall ok ({scope})", stderr="")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.list_package_in_scope",
+        fake_list_in_scope,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.uninstall_package_in_scope",
+        fake_uninstall_in_scope,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._run_appx_probe",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._probe_registry_token_presence",
+        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0},
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {
+            "id": "dbeaver.dbeaver.community",
+            "package_id": "DBeaver.DBeaver.Community",
+            "ensure": "absent",
+        },
+        ordinal=1,
+        mode="enforce",
+    )
+
+    assert result.success is True
+    assert ("uninstall", "user") in calls
+    detect_scopes = result.item["evidence"]["detect"]["scopes"]
+    assert any(s.get("scope") == "user" and s.get("installed") is True for s in detect_scopes)
+
+
+def test_absent_uses_registry_token_fallback_when_scope_checks_miss(monkeypatch):
+    def fake_list(package_id, source=None, timeout_s=None):
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    def fake_list_in_scope(package_id, source=None, scope="machine", timeout_s=None):
+        return WingetResult(exit_code=0, stdout="", stderr="")
+
+    monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.list_package_in_scope",
+        fake_list_in_scope,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package._probe_registry_token_presence",
+        lambda package_id, display_name: {
+            "status": "ok",
+            "installed": True,
+            "matched_count": 1,
+            "tokens": ["DBeaver"],
+            "matches": [{"display_name": "DBeaver 25.3.0 (current user)"}],
+        },
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.package_id_exists_ex",
+        lambda package_id: (True, "winget", None),
+    )
+
+    handler = WingetPackageHandler()
+    result = handler.run(
+        {
+            "id": "dbeaver.dbeaver.community",
+            "package_id": "DBeaver.DBeaver.Community",
+            "ensure": "absent",
+        },
+        ordinal=1,
+        mode="audit",
+    )
+
+    assert result.success is False
+    detect_scopes = result.item["evidence"]["detect"]["scopes"]
+    assert any(s.get("scope") == "registry_token" and s.get("installed") is True for s in detect_scopes)

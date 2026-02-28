@@ -14,10 +14,12 @@ from baseliner_agent.winget import (
     WingetResult,
     install_package,
     list_package,
+    list_package_in_scope,
     package_id_exists_ex,
     parse_list_entry_output,
     parse_version_from_list_output,
     uninstall_package,
+    uninstall_package_in_scope,
     upgrade_package,
     winget_resolution_actionable_message,
     winget_resolution_summary,
@@ -195,6 +197,75 @@ foreach ($p in $pkgs) {
     matched_count = @($matches).Count
     installed = (@($matches).Count -gt 0)
     matches = @($matches)
+} | ConvertTo-Json -Depth 8 -Compress
+"""
+
+_REGISTRY_TOKEN_PRESENCE_PROBE_SCRIPT = r"""
+$ErrorActionPreference = 'Continue'
+$raw = $env:BASELINER_PACKAGE_TOKENS
+if (-not $raw) {
+    @{ status = 'skipped'; reason = 'missing_tokens' } | ConvertTo-Json -Depth 8 -Compress
+    return
+}
+$tokens = @($raw -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+if (@($tokens).Count -eq 0) {
+    @{ status = 'skipped'; reason = 'empty_tokens' } | ConvertTo-Json -Depth 8 -Compress
+    return
+}
+
+$roots = @(
+    'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+    'HKCU:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'
+)
+
+try {
+    $userHives = Get-ChildItem Registry::HKEY_USERS -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSChildName -match '^S-\d-\d+-(\d+-){1,}\d+$' } |
+        Select-Object -ExpandProperty PSChildName
+    foreach ($sid in $userHives) {
+        $roots += "Registry::HKEY_USERS\$sid\Software\Microsoft\Windows\CurrentVersion\Uninstall\*"
+        $roots += "Registry::HKEY_USERS\$sid\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    }
+} catch { }
+
+$matches = New-Object System.Collections.Generic.List[object]
+$matchDisplayNames = New-Object System.Collections.Generic.List[string]
+foreach ($root in ($roots | Select-Object -Unique)) {
+    try {
+        $entries = Get-ItemProperty -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName }
+        foreach ($entry in $entries) {
+            $display = [string]$entry.DisplayName
+            $matchToken = $null
+            foreach ($token in $tokens) {
+                if ($display -match [regex]::Escape($token)) {
+                    $matchToken = $token
+                    break
+                }
+            }
+            if ($matchToken) {
+                $matches.Add([pscustomobject]@{
+                    root = $root
+                    display_name = $display
+                    display_version = [string]$entry.DisplayVersion
+                    publisher = [string]$entry.Publisher
+                    uninstall_string = [string]$entry.UninstallString
+                    quiet_uninstall_string = [string]$entry.QuietUninstallString
+                    token = $matchToken
+                })
+                $matchDisplayNames.Add($display)
+            }
+        }
+    } catch { }
+}
+
+[pscustomobject]@{
+    status = 'ok'
+    tokens = @($tokens | ForEach-Object { [string]$_ })
+    matched_count = @($matches).Count
+    installed = (@($matches).Count -gt 0)
+    match_display_names = @($matchDisplayNames | Select-Object -First 25 | ForEach-Object { [string]$_ })
 } | ConvertTo-Json -Depth 8 -Compress
 """
 
@@ -450,6 +521,74 @@ def _appx_has_local_signal(appx: dict[str, Any] | None) -> bool:
     return True
 
 
+def _package_tokens(package_id: str, display_name: str | None) -> list[str]:
+    tokens: list[str] = []
+    for part in re.split(r"[.\-_ ]+", package_id or ""):
+        p = part.strip()
+        if len(p) >= 4 and p.lower() not in {"community", "package", "installer", "software"}:
+            tokens.append(p)
+    for part in re.split(r"[.\-_ ]+", display_name or ""):
+        p = part.strip()
+        if len(p) >= 4 and p.lower() not in {"community", "package", "installer", "software"}:
+            tokens.append(p)
+    seen: set[str] = set()
+    out: list[str] = []
+    for tok in tokens:
+        key = tok.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(tok)
+    return out[:8]
+
+
+def _probe_registry_token_presence(package_id: str, display_name: str | None) -> dict[str, Any] | None:
+    tokens = _package_tokens(package_id, display_name)
+    if not tokens:
+        return None
+
+    old_tokens = os.environ.get("BASELINER_PACKAGE_TOKENS")
+    os.environ["BASELINER_PACKAGE_TOKENS"] = ",".join(tokens)
+    try:
+        ps = run_ps(_REGISTRY_TOKEN_PRESENCE_PROBE_SCRIPT, timeout_s=45)
+    finally:
+        if old_tokens is None:
+            os.environ.pop("BASELINER_PACKAGE_TOKENS", None)
+        else:
+            os.environ["BASELINER_PACKAGE_TOKENS"] = old_tokens
+
+    if ps.exit_code != 0:
+        return {
+            "status": "error",
+            "tokens": tokens,
+            "error": f"powershell_exit_{ps.exit_code}",
+            "stderr": truncate(ps.stderr),
+        }
+    out = (ps.stdout or "").strip()
+    if not out:
+        return {
+            "status": "error",
+            "tokens": tokens,
+            "error": "no_output",
+        }
+    try:
+        payload = json.loads(out)
+    except Exception as e:
+        return {
+            "status": "error",
+            "tokens": tokens,
+            "error": f"json_parse_error: {e}",
+            "stdout": truncate(out),
+        }
+    if not isinstance(payload, dict):
+        return {
+            "status": "error",
+            "tokens": tokens,
+            "error": "invalid_payload_type",
+        }
+    return payload
+
+
 def _build_presence_signals(
     *,
     winget_installed: bool,
@@ -636,6 +775,9 @@ class WingetPackageHandler:
         ensure = (res.get("ensure") or "present").lower().strip()
         if ensure not in ("present", "absent"):
             ensure = "present"
+        resource_scope = str(res.get("scope") or "").strip().lower()
+        if resource_scope not in {"machine", "user", "any"}:
+            resource_scope = "any" if ensure == "absent" else "machine"
 
         allow_upgrade = bool(res.get("allowUpgrade") or res.get("allow_upgrade") or False)
         min_version = res.get("minVersion") or res.get("min_version")
@@ -675,8 +817,31 @@ class WingetPackageHandler:
         uninstall_policy = build_uninstall_policy(res, fallback_timeout_seconds=remediate_timeout_s)
         detect_timeout_s = min(120, remediate_timeout_s)
         validate_timeout_s = detect_timeout_s
+        absent_scopes = ["machine", "user"] if resource_scope == "any" else [resource_scope]
+        present_scope = resource_scope if resource_scope in {"machine", "user"} else "machine"
 
-        detect = list_package(package_id, source=source, timeout_s=detect_timeout_s)
+        detect_scope_results: list[dict[str, Any]] = []
+        if ensure == "absent":
+            for sc in absent_scopes:
+                r = list_package_in_scope(
+                    package_id,
+                    source=source,
+                    scope=sc,
+                    timeout_s=detect_timeout_s,
+                )
+                detect_scope_results.append({"scope": sc, "result": r})
+        else:
+            detect_scope_results.append(
+                {
+                    "scope": present_scope,
+                    "result": list_package(
+                        package_id,
+                        source=source,
+                        timeout_s=detect_timeout_s,
+                    ),
+                }
+            )
+        detect = detect_scope_results[0]["result"]
 
         detect_list_entry = parse_list_entry_output(detect.stdout, package_id) or {}
         detect_display_name = detect_list_entry.get("name")
@@ -707,6 +872,91 @@ class WingetPackageHandler:
         if detect_orphaned:
             installed = False
 
+        installed_scopes_detect: list[str] = []
+        if ensure == "absent":
+            installed = False
+            installed_ver = None
+            detect_display_name = None
+            detect_orphaned = False
+            detect_footprint = None
+            detect_appx = None
+            for entry in detect_scope_results:
+                scope_name = str(entry.get("scope"))
+                res_scope = entry.get("result")
+                if not isinstance(res_scope, WingetResult):
+                    continue
+                scope_list_entry = parse_list_entry_output(res_scope.stdout, package_id) or {}
+                scope_display = scope_list_entry.get("name")
+                scope_version = parse_version_from_list_output(res_scope.stdout, package_id)
+                scope_installed = bool(scope_version) and res_scope.exit_code == 0
+                if not scope_installed and res_scope.exit_code == 0:
+                    pid = package_id.strip().lower()
+                    scope_installed = any(
+                        pid == (tok.lower())
+                        for ln in (res_scope.stdout or "").splitlines()
+                        for tok in ln.split()
+                    )
+                scope_footprint = _probe_local_install_footprint(scope_display) if scope_installed else None
+                scope_orphaned = bool(
+                    isinstance(scope_footprint, dict)
+                    and scope_footprint.get("status") == "ok"
+                    and scope_footprint.get("orphaned") is True
+                )
+                if scope_orphaned:
+                    scope_installed = False
+                if scope_installed:
+                    installed_scopes_detect.append(scope_name)
+                    installed = True
+                    if installed_ver is None:
+                        installed_ver = scope_version
+                    if detect_display_name is None:
+                        detect_display_name = scope_display
+                    if detect_footprint is None:
+                        detect_footprint = scope_footprint
+                    if detect_appx is None:
+                        detect_appx = _run_appx_probe(package_id, scope_display)
+                detect_scope_payload = {
+                    "scope": scope_name,
+                    "exit_code": res_scope.exit_code,
+                    "stdout": truncate(res_scope.stdout),
+                    "stderr": truncate(res_scope.stderr),
+                    "installed": bool(scope_installed),
+                    "version": scope_version,
+                    "display_name": scope_display,
+                    "stale_registration_detected": scope_orphaned,
+                }
+                if scope_footprint is not None:
+                    detect_scope_payload["local_install_footprint"] = scope_footprint
+                entry["evidence"] = detect_scope_payload
+                detect_orphaned = detect_orphaned or scope_orphaned
+            detect_registry_token_probe = None
+            if not installed:
+                detect_registry_token_probe = _probe_registry_token_presence(package_id, name)
+                if (
+                    isinstance(detect_registry_token_probe, dict)
+                    and detect_registry_token_probe.get("status") == "ok"
+                    and bool(detect_registry_token_probe.get("installed"))
+                ):
+                    installed = True
+                    installed_scopes_detect.append("registry_token")
+                    detect_scope_results.append(
+                        {
+                            "scope": "registry_token",
+                            "evidence": {
+                                "scope": "registry_token",
+                                "exit_code": 0,
+                                "stdout": "",
+                                "stderr": "",
+                                "installed": True,
+                                "version": None,
+                                "display_name": None,
+                                "stale_registration_detected": False,
+                                "registry_token_probe": detect_registry_token_probe,
+                            },
+                        }
+                    )
+            winget_detect_installed = installed
+
         detect_signals, detect_confidence = _build_presence_signals(
             winget_installed=winget_detect_installed,
             winget_version=installed_ver,
@@ -736,6 +986,7 @@ class WingetPackageHandler:
             "detect": {
                 "requested_package_id": package_id,
                 "source": source,
+                "scope": resource_scope,
                 "exit_code": detect.exit_code,
                 "stdout": truncate(detect.stdout),
                 "stderr": truncate(detect.stderr),
@@ -751,13 +1002,32 @@ class WingetPackageHandler:
                 "confidence": detect_confidence,
             },
         }
+        if ensure == "absent":
+            evidence["detect"]["scopes"] = [
+                entry.get("evidence")
+                for entry in detect_scope_results
+                if isinstance(entry.get("evidence"), dict)
+            ]
+            if "detect_registry_token_probe" in locals() and detect_registry_token_probe is not None:
+                evidence["detect"]["registry_token_probe"] = detect_registry_token_probe
         if detect_footprint is not None:
             evidence["detect"]["local_install_footprint"] = detect_footprint
             evidence["detect"]["stale_registration_detected"] = detect_orphaned
         if detect_appx is not None:
             evidence["detect"]["appx"] = detect_appx
 
-        status_detect = "ok" if detect.exit_code == 0 else "fail"
+        if ensure == "absent":
+            status_detect = (
+                "ok"
+                if all(
+                    isinstance(entry.get("result"), WingetResult)
+                    and int(entry["result"].exit_code) == 0
+                    for entry in detect_scope_results
+                )
+                else "fail"
+            )
+        else:
+            status_detect = "ok" if detect.exit_code == 0 else "fail"
         status_remediate = "skipped"
         status_validate = "skipped"
         changed = False
@@ -1044,29 +1314,83 @@ class WingetPackageHandler:
                         )
 
                     elif action == "uninstall":
-                        uninstall_exec = execute_with_retry(
-                            operation=lambda timeout_s: uninstall_package(
-                                package_id,
-                                source=source,
-                                override=uninstall_override,
-                                timeout_s=timeout_s,
-                            ),
-                            policy=uninstall_policy,
-                            get_exit_code=lambda r: r.exit_code,
-                            get_stdout=lambda r: r.stdout,
-                            get_stderr=lambda r: r.stderr,
-                            clean_output=truncate,
+                        target_scopes = installed_scopes_detect or (
+                            absent_scopes if ensure == "absent" else ["machine"]
                         )
-                        rem = uninstall_exec.result
-                        evidence["uninstall_attempts"] = uninstall_exec.attempts
+                        per_scope_results: list[dict[str, Any]] = []
+                        all_attempts: list[dict[str, Any]] = []
+                        exhausted_any = False
+                        final_codes: list[int] = []
+                        final_classifications: list[str] = []
+                        for target_scope in target_scopes:
+                            uninstall_exec_scope = execute_with_retry(
+                                operation=lambda timeout_s, s=target_scope: uninstall_package_in_scope(
+                                    package_id,
+                                    source=source,
+                                    override=uninstall_override,
+                                    scope=s,
+                                    timeout_s=timeout_s,
+                                ),
+                                policy=uninstall_policy,
+                                get_exit_code=lambda r: r.exit_code,
+                                get_stdout=lambda r: r.stdout,
+                                get_stderr=lambda r: r.stderr,
+                                clean_output=truncate,
+                            )
+                            scope_result = uninstall_exec_scope.result
+                            per_scope_results.append(
+                                {
+                                    "scope": target_scope,
+                                    "exit_code": scope_result.exit_code,
+                                    "stdout": truncate(scope_result.stdout),
+                                    "stderr": truncate(scope_result.stderr),
+                                    "classification": uninstall_exec_scope.final_classification,
+                                    "exhausted_retries": uninstall_exec_scope.exhausted_retries,
+                                }
+                            )
+                            final_codes.append(int(uninstall_exec_scope.final_exit_code))
+                            final_classifications.append(
+                                str(uninstall_exec_scope.final_classification or "unknown")
+                            )
+                            exhausted_any = exhausted_any or uninstall_exec_scope.exhausted_retries
+                            for attempt in uninstall_exec_scope.attempts:
+                                enriched = dict(attempt)
+                                enriched["scope"] = target_scope
+                                all_attempts.append(enriched)
+                        overall_exit = 0 if all(code == 0 for code in final_codes) else (
+                            next((code for code in final_codes if code != 0), 1)
+                        )
+                        rem = WingetResult(
+                            exit_code=overall_exit,
+                            stdout="\n---\n".join(
+                                f"[scope={r['scope']}] {r['stdout']}" for r in per_scope_results
+                            ),
+                            stderr="\n---\n".join(
+                                f"[scope={r['scope']}] {r['stderr']}" for r in per_scope_results
+                            ),
+                        )
+                        uninstall_exec = type(
+                            "ScopedUninstallExec",
+                            (),
+                            {
+                                "attempts": all_attempts,
+                                "final_exit_code": overall_exit,
+                                "final_classification": ",".join(final_classifications),
+                                "exhausted_retries": exhausted_any,
+                                "result": rem,
+                            },
+                        )()
+                        evidence["uninstall_attempts"] = all_attempts
+                        evidence["remediate_scopes"] = per_scope_results
                         evidence["uninstall_summary"] = {
-                            "attempts_total": len(uninstall_exec.attempts),
-                            "final_exit_code": uninstall_exec.final_exit_code,
-                            "final_classification": uninstall_exec.final_classification,
-                            "exhausted_retries": uninstall_exec.exhausted_retries,
+                            "attempts_total": len(all_attempts),
+                            "final_exit_code": overall_exit,
+                            "final_classification": ",".join(final_classifications),
+                            "exhausted_retries": exhausted_any,
                             "timeout_seconds": uninstall_policy.timeout_seconds,
                             "retry_max_attempts": uninstall_policy.max_attempts,
                             "hardening_enabled": uninstall_policy.enabled,
+                            "scopes": target_scopes,
                         }
 
                     else:
@@ -1185,7 +1509,19 @@ class WingetPackageHandler:
             evidence["post_install_script"] = post_script_evidence
 
         # Validate (re-list)
-        val = list_package(package_id, source=source, timeout_s=validate_timeout_s)
+        validate_scope_results: list[dict[str, Any]] = []
+        if ensure == "absent":
+            for sc in absent_scopes:
+                vr = list_package_in_scope(
+                    package_id,
+                    source=source,
+                    scope=sc,
+                    timeout_s=validate_timeout_s,
+                )
+                validate_scope_results.append({"scope": sc, "result": vr})
+            val = validate_scope_results[0]["result"]
+        else:
+            val = list_package(package_id, source=source, timeout_s=validate_timeout_s)
         val_list_entry = parse_list_entry_output(val.stdout, package_id) or {}
         val_display_name = val_list_entry.get("name")
         ver_after = parse_version_from_list_output(val.stdout, package_id)
@@ -1210,6 +1546,87 @@ class WingetPackageHandler:
         installed_after = bool(winget_validate_installed)
         if validate_orphaned:
             installed_after = False
+
+        if ensure == "absent":
+            installed_after = False
+            ver_after = None
+            val_display_name = None
+            validate_orphaned = False
+            validate_footprint = None
+            validate_appx = None
+            for entry in validate_scope_results:
+                scope_name = str(entry.get("scope"))
+                res_scope = entry.get("result")
+                if not isinstance(res_scope, WingetResult):
+                    continue
+                scope_list_entry = parse_list_entry_output(res_scope.stdout, package_id) or {}
+                scope_display = scope_list_entry.get("name")
+                scope_version = parse_version_from_list_output(res_scope.stdout, package_id)
+                scope_installed = bool(scope_version) and res_scope.exit_code == 0
+                if not scope_installed and res_scope.exit_code == 0:
+                    pid = package_id.strip().lower()
+                    scope_installed = any(
+                        pid == (tok.lower())
+                        for ln in (res_scope.stdout or "").splitlines()
+                        for tok in ln.split()
+                    )
+                scope_footprint = _probe_local_install_footprint(scope_display) if scope_installed else None
+                scope_orphaned = bool(
+                    isinstance(scope_footprint, dict)
+                    and scope_footprint.get("status") == "ok"
+                    and scope_footprint.get("orphaned") is True
+                )
+                if scope_orphaned:
+                    scope_installed = False
+                if scope_installed:
+                    installed_after = True
+                    if ver_after is None:
+                        ver_after = scope_version
+                    if val_display_name is None:
+                        val_display_name = scope_display
+                    if validate_footprint is None:
+                        validate_footprint = scope_footprint
+                    if validate_appx is None:
+                        validate_appx = _run_appx_probe(package_id, scope_display)
+                entry["evidence"] = {
+                    "scope": scope_name,
+                    "exit_code": res_scope.exit_code,
+                    "stdout": truncate(res_scope.stdout),
+                    "stderr": truncate(res_scope.stderr),
+                    "installed": bool(scope_installed),
+                    "version": scope_version,
+                    "display_name": scope_display,
+                    "stale_registration_detected": scope_orphaned,
+                }
+                if scope_footprint is not None:
+                    entry["evidence"]["local_install_footprint"] = scope_footprint
+                validate_orphaned = validate_orphaned or scope_orphaned
+            validate_registry_token_probe = None
+            if not installed_after:
+                validate_registry_token_probe = _probe_registry_token_presence(package_id, name)
+                if (
+                    isinstance(validate_registry_token_probe, dict)
+                    and validate_registry_token_probe.get("status") == "ok"
+                    and bool(validate_registry_token_probe.get("installed"))
+                ):
+                    installed_after = True
+                    validate_scope_results.append(
+                        {
+                            "scope": "registry_token",
+                            "evidence": {
+                                "scope": "registry_token",
+                                "exit_code": 0,
+                                "stdout": "",
+                                "stderr": "",
+                                "installed": True,
+                                "version": None,
+                                "display_name": None,
+                                "stale_registration_detected": False,
+                                "registry_token_probe": validate_registry_token_probe,
+                            },
+                        }
+                    )
+            winget_validate_installed = installed_after
 
         validate_signals, validate_confidence = _build_presence_signals(
             winget_installed=winget_validate_installed,
@@ -1240,7 +1657,18 @@ class WingetPackageHandler:
         else:
             compliant_after = not bool(installed_after)
 
-        status_validate = "ok" if val.exit_code == 0 else "fail"
+        if ensure == "absent":
+            status_validate = (
+                "ok"
+                if all(
+                    isinstance(entry.get("result"), WingetResult)
+                    and int(entry["result"].exit_code) == 0
+                    for entry in validate_scope_results
+                )
+                else "fail"
+            )
+        else:
+            status_validate = "ok" if val.exit_code == 0 else "fail"
         evidence["validate"] = {
             "requested_package_id": package_id,
             "source": source,
@@ -1258,6 +1686,14 @@ class WingetPackageHandler:
             "confidence": validate_confidence,
             "strict_mode": strict_mode,
         }
+        if ensure == "absent":
+            evidence["validate"]["scopes"] = [
+                entry.get("evidence")
+                for entry in validate_scope_results
+                if isinstance(entry.get("evidence"), dict)
+            ]
+            if "validate_registry_token_probe" in locals() and validate_registry_token_probe is not None:
+                evidence["validate"]["registry_token_probe"] = validate_registry_token_probe
         if validate_footprint is not None:
             evidence["validate"]["local_install_footprint"] = validate_footprint
             evidence["validate"]["stale_registration_detected"] = validate_orphaned

@@ -56,7 +56,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-02-28 00:00 UTC`
-- Last updated: `2026-02-28 21:42 UTC`
+- Last updated: `2026-02-28 23:05 UTC`
 - Reported by: `operator report + local apply evidence`
 - Owner: `codex`
 - Area: `agent uninstall remediation reliability`
@@ -67,6 +67,7 @@ Purpose:
 - A single problematic uninstall (observed on Dropbox) can repeatedly fail and block clean compliance closure for that item.
 - Uninstall behavior is not reliably silent/effective across hosts and winget versions.
 - Install state signaling can be ambiguous: package-manager detect may mark software compliant without clear corroborating local signals.
+- User-scope installs (for example DBeaver installed for current user) can be missed from service-context detect/validate and incorrectly reported compliant for `ensure=absent`.
 
 #### Reproduction
 1. Assign a policy/resource requiring software removal (`ensure=absent`) for Dropbox with uninstall arguments (`/S`).
@@ -88,6 +89,12 @@ Purpose:
 - Apply run `9805ea62-874f-4780-9d6c-ab65967c76e6` (`2026-02-28T21:13:19Z`):
   - `microsoft.teams` reported `compliant_after=true` from `winget list`.
   - Prior evidence lacked explicit confidence/transition signaling to explain whether this represented true install state or stale registration.
+- Local reproduction (`2026-02-28`):
+  - `winget list --scope machine` did not show DBeaver.
+  - `winget list --scope user` showed `DBeaver 25.3.0 (current user)`.
+  - apply run `32c15879-b4ed-4eaa-8322-11cdbdf91810` still reported DBeaver compliant/absent.
+  - registry token fallback probe errored with PowerShell JSON serialization failure:
+    - `ConvertTo-Json ... The type 'System.Collections.Hashtable' is not supported ... Keys must be strings.`
 
 #### Impact
 - Endpoint remediation reliability degrades on uninstall-heavy workflows.
@@ -98,6 +105,8 @@ Purpose:
 - Original uninstall path assumed `winget uninstall --override` support, which is not portable across deployed winget versions.
 - Current flow still allows false-success remediation windows where uninstall returns success but package presence remains during immediate validation.
 - Detection model lacked confidence scoring and cross-run transition signals, so operators could not easily distinguish durable state changes from weak single-source detections.
+- `ensure=absent` detection/remediation path was machine-scope biased; user-scope package presence was not consistently incorporated.
+- Registry token fallback probe emitted a payload shape that failed PowerShell JSON serialization, preventing fallback evidence from being used.
 
 #### Resolution
 - Agent hardening implemented:
@@ -121,6 +130,15 @@ Purpose:
   - if uninstall with `--override` fails due unsupported argument, retry uninstall without `--override` and persist an explicit evidence note.
   - code: `agent/src/baseliner_agent/winget.py`.
   - tests: `agent/tests/test_winget_uninstall_override.py`.
+- Added scope-aware absent handling for winget packages:
+  - added `list_package_in_scope(...)` and `uninstall_package_in_scope(...)` and wired `ensure=absent` detect/validate/remediate to evaluate detected scopes.
+  - default absent scope behavior now checks `any` (machine + user).
+  - added remediation evidence for per-scope uninstall attempts and summary.
+  - code: `agent/src/baseliner_agent/winget.py`, `agent/src/baseliner_agent/resources/winget_package.py`.
+  - tests: `agent/tests/test_winget_package_scripts.py` (`test_absent_detects_user_scope_install_and_uninstalls`).
+- Fixed registry token fallback probe failure:
+  - updated PowerShell probe output to JSON-serializable shape and returned bounded token/presence fields without throwing `ConvertTo-Json` errors.
+  - code: `agent/src/baseliner_agent/resources/winget_package.py`.
 - Added detection and signaling hardening (shadow rollout):
   - `winget.package` now emits structured install signals (`winget`, `appx`, footprint), confidence (`score`, `level`, `reasons`), and strictness mode.
   - Added `BASELINER_DETECT_STRICT_MODE` (`shadow` default, `enforce` optional).
@@ -146,6 +164,9 @@ Purpose:
     - `validate.confidence` (`level=high`, reasons include `winget_reports_installed`, `appx_match_found`)
     - `validate.strict_mode=shadow`
     - `transition` payload (cross-run state signaling).
+  - Built + reinstalled agent (`0.13.0`) with scope-aware absent handling.
+  - Local probe verification:
+    - `_probe_registry_token_presence('DBeaver.DBeaver.Community', 'DBeaver Community')` now returns `status=ok`, `installed=true` (no PowerShell serialization failure).
 
 ### BUG-20260227-006
 

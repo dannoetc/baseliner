@@ -830,6 +830,21 @@ def list_package(
     source: str | None = "winget",
     timeout_s: int = _DEFAULT_LIST_TIMEOUT_S,
 ) -> WingetResult:
+    return list_package_in_scope(
+        package_id,
+        source=source,
+        scope="machine",
+        timeout_s=timeout_s,
+    )
+
+
+def list_package_in_scope(
+    package_id: str,
+    *,
+    source: str | None = "winget",
+    scope: str | None = "machine",
+    timeout_s: int = _DEFAULT_LIST_TIMEOUT_S,
+) -> WingetResult:
     """
     Detect installed packages.
 
@@ -842,11 +857,12 @@ def list_package(
         "--id",
         package_id,
         "--exact",
-        "--scope",
-        "machine",
         "--accept-source-agreements",
         "--disable-interactivity",
     ]
+    scope_norm = (scope or "").strip().lower()
+    if scope_norm in {"machine", "user"}:
+        args.extend(["--scope", scope_norm])
     if source:
         args.extend(["--source", source])
 
@@ -970,6 +986,23 @@ def uninstall_package(
     override: str | None = None,
     timeout_s: int = _DEFAULT_REMEDIATE_TIMEOUT_S,
 ) -> WingetResult:
+    return uninstall_package_in_scope(
+        package_id,
+        source=source,
+        override=override,
+        scope="machine",
+        timeout_s=timeout_s,
+    )
+
+
+def uninstall_package_in_scope(
+    package_id: str,
+    *,
+    source: str | None = None,
+    override: str | None = None,
+    scope: str | None = "machine",
+    timeout_s: int = _DEFAULT_REMEDIATE_TIMEOUT_S,
+) -> WingetResult:
     base_args = [
         "winget",
         "uninstall",
@@ -978,10 +1011,11 @@ def uninstall_package(
         "--exact",
         "--silent",
         "--disable-interactivity",
-        "--scope",
-        "machine",
         "--accept-source-agreements",
     ]
+    scope_norm = (scope or "").strip().lower()
+    if scope_norm in {"machine", "user"}:
+        base_args.extend(["--scope", scope_norm])
     if source:
         base_args.extend(["--source", source])
 
