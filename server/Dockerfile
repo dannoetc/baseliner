@@ -14,6 +14,8 @@ RUN apt-get update \
 
 # Copy server source
 COPY server/ /app/server/
+# Include agent packaging scripts used when assembling tenant installer bundles.
+COPY agent/packaging/ /app/agent/packaging/
 # Include default installer payload bundle assets expected by
 # AGENT_INSTALLER_PAYLOAD_DIR=tmp/intune-src.
 COPY tmp/intune-src/ /app/tmp/intune-src/

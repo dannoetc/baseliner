@@ -180,13 +180,21 @@ def _compute_enroll_token_expires_at(
 
 def _load_installer_script() -> str:
     repo_root = FilePath(__file__).resolve().parents[6]
-    installer_path = repo_root / "agent" / "packaging" / "Install-BaselinerAgent.ps1"
-    if not installer_path.is_file():
-        raise HTTPException(
-            status_code=500,
-            detail="Installer script not found on server filesystem",
-        )
-    return installer_path.read_text(encoding="utf-8")
+    candidate_paths = [
+        repo_root / "agent" / "packaging" / "Install-BaselinerAgent.ps1",
+        repo_root / "tmp" / "intune-src" / "Install-BaselinerAgent.ps1",
+    ]
+    for installer_path in candidate_paths:
+        if installer_path.is_file():
+            return installer_path.read_text(encoding="utf-8")
+
+    raise HTTPException(
+        status_code=500,
+        detail=(
+            "Installer script not found on server filesystem. "
+            f"Checked: {', '.join(str(path) for path in candidate_paths)}"
+        ),
+    )
 
 
 def _resolve_installer_payload_dir() -> FilePath:
