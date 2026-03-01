@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import {
   Badge,
@@ -37,6 +37,9 @@ export default function PoliciesPage() {
   const [sortBy, setSortBy] = useState<SortValue>('updated_desc')
   const [selectedIds, setSelectedIds] = useState<string[]>([])
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(false)
+  const [createName, setCreateName] = useState('')
+  const [createRevision, setCreateRevision] = useState<string | null>(null)
 
   const q = useQuery({
     queryKey: ['policies'],
@@ -44,6 +47,60 @@ export default function PoliciesPage() {
   })
 
   const items: Record<string, any>[] = q.data?.items || []
+  const revisionOptions = useMemo(() => {
+    const values = new Set<string>()
+    values.add('1.0')
+    for (const item of items) {
+      const raw = String(item?.schema_version || '').trim()
+      if (raw) values.add(raw)
+    }
+    return Array.from(values)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true, sensitivity: 'base' }))
+      .map((value) => ({ value, label: value }))
+  }, [items])
+  const singleRevision = revisionOptions.length === 1
+  const effectiveCreateRevision = createRevision || revisionOptions[0]?.value || '1.0'
+
+  useEffect(() => {
+    if (!createOpen) return
+    if (!createRevision) setCreateRevision(revisionOptions[0]?.value || '1.0')
+  }, [createOpen, createRevision, revisionOptions])
+
+  const createPolicy = useMutation({
+    mutationFn: async () => {
+      const name = createName.trim()
+      if (!name) throw new Error('Policy name is required')
+      return api.upsertPolicy({
+        name,
+        description: null,
+        schema_version: effectiveCreateRevision,
+        is_active: true,
+        document: { resources: [] },
+      })
+    },
+    onSuccess: async (result) => {
+      const createdId = String(result?.policy_id || result?.policy?.id || '').trim()
+      await qc.invalidateQueries({ queryKey: ['policies'] })
+      notifications.show({
+        title: 'Policy created',
+        message: 'Opening policy editor…',
+        color: 'olive',
+      })
+      setCreateOpen(false)
+      setCreateName('')
+      setCreateRevision(null)
+      if (createdId) {
+        nav(`/policies/${createdId}`)
+      }
+    },
+    onError: (err: any) => {
+      notifications.show({
+        title: 'Create failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    },
+  })
 
   const filteredItems = useMemo(() => {
     const term = search.trim().toLowerCase()
@@ -188,6 +245,50 @@ export default function PoliciesPage() {
           </Button>
         </Group>
       </Modal>
+      <Modal
+        opened={createOpen}
+        onClose={() => {
+          if (createPolicy.isPending) return
+          setCreateOpen(false)
+        }}
+        title="Create policy"
+        centered
+      >
+        <Stack gap="sm">
+          <TextInput
+            label="Name"
+            placeholder="e.g. Endpoint Baseline - Workstations"
+            value={createName}
+            onChange={(event) => setCreateName(event.currentTarget.value)}
+            required
+          />
+          {!singleRevision ? (
+            <Select
+              label="Revision"
+              data={revisionOptions}
+              value={effectiveCreateRevision}
+              onChange={(value) => setCreateRevision(value)}
+              allowDeselect={false}
+            />
+          ) : null}
+          <Group justify="flex-end">
+            <Button
+              variant="default"
+              onClick={() => setCreateOpen(false)}
+              disabled={createPolicy.isPending}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => createPolicy.mutate()}
+              loading={createPolicy.isPending}
+              disabled={!createName.trim()}
+            >
+              Save
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
 
       <PolicyPanel>
         <Stack gap="sm">
@@ -200,7 +301,7 @@ export default function PoliciesPage() {
                     Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
                   </Text>
                 </Stack>
-                <Button color="olive" onClick={() => nav('/policies/new')}>
+                <Button color="olive" onClick={() => setCreateOpen(true)}>
                   New policy
                 </Button>
               </Group>
