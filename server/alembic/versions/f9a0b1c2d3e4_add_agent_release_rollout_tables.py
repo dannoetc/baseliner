@@ -21,6 +21,7 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+    uuid_type = sa.UUID().with_variant(sa.String(36), "sqlite")
     if bind.dialect.name == "postgresql":
         op.execute(
             """
@@ -41,8 +42,8 @@ def upgrade() -> None:
 
     op.create_table(
         "agent_releases",
-        sa.Column("id", sa.CHAR(length=36), nullable=False),
-        sa.Column("tenant_id", sa.CHAR(length=36), nullable=False),
+        sa.Column("id", uuid_type, nullable=False),
+        sa.Column("tenant_id", uuid_type, nullable=False),
         sa.Column("version", sa.String(length=64), nullable=False),
         sa.Column("channel", sa.String(length=32), nullable=False),
         sa.Column("artifact_storage_key", sa.Text(), nullable=False),
@@ -73,9 +74,9 @@ def upgrade() -> None:
 
     op.create_table(
         "agent_release_rollouts",
-        sa.Column("id", sa.CHAR(length=36), nullable=False),
-        sa.Column("tenant_id", sa.CHAR(length=36), nullable=False),
-        sa.Column("release_id", sa.CHAR(length=36), nullable=False),
+        sa.Column("id", uuid_type, nullable=False),
+        sa.Column("tenant_id", uuid_type, nullable=False),
+        sa.Column("release_id", uuid_type, nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
         sa.Column("strategy_json", sa.JSON(), nullable=False),
         sa.Column("summary_json", sa.JSON(), nullable=False),
@@ -105,13 +106,13 @@ def upgrade() -> None:
 
     op.create_table(
         "agent_release_rollout_targets",
-        sa.Column("id", sa.CHAR(length=36), nullable=False),
-        sa.Column("tenant_id", sa.CHAR(length=36), nullable=False),
-        sa.Column("rollout_id", sa.CHAR(length=36), nullable=False),
-        sa.Column("device_id", sa.CHAR(length=36), nullable=False),
+        sa.Column("id", uuid_type, nullable=False),
+        sa.Column("tenant_id", uuid_type, nullable=False),
+        sa.Column("rollout_id", uuid_type, nullable=False),
+        sa.Column("device_id", uuid_type, nullable=False),
         sa.Column("wave", sa.Integer(), nullable=False),
         sa.Column("status", sa.String(length=32), nullable=False),
-        sa.Column("command_id", sa.CHAR(length=36), nullable=True),
+        sa.Column("command_id", uuid_type, nullable=True),
         sa.Column("attempts", sa.Integer(), nullable=False),
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
@@ -178,4 +179,3 @@ def downgrade() -> None:
     op.drop_index("ix_agent_releases_tenant_active", table_name="agent_releases")
     op.drop_table("agent_releases")
     # PostgreSQL enum value downgrade intentionally no-op.
-
