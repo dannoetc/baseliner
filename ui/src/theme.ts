@@ -198,8 +198,8 @@ export const theme = createTheme({
           borderRadius: rem(999),
           padding: rem(4),
           border: `${rem(1)} solid rgba(164, 163, 160, 0.42)`,
-          backgroundColor: 'rgba(246, 247, 242, 0.92)',
-          boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.7)`,
+          backgroundColor: 'var(--mantine-color-gray-1)',
+          boxShadow: 'none',
           position: 'relative',
           '&::before': {
             display: 'none',
