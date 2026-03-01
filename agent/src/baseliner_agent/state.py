@@ -272,6 +272,12 @@ class AgentState:
     command_poll_interval_seconds: int | None = None
     jitter_seconds: int | None = None
     allow_run_library_script_commands: bool | None = None
+    service_runtime_mode: str | None = None
+    service_run_loop_thread_alive: bool | None = None
+    service_last_loop_tick_at: str | None = None
+    service_loop_exception_count_rolling: int = 0
+    service_restart_backoff_seconds_current: int | None = None
+    service_degraded_mode: bool | None = None
 
     # Last effective settings materialized from policy.agent_settings.
     policy_agent_settings: dict[str, object] = field(default_factory=dict)
@@ -291,7 +297,7 @@ class AgentState:
     state_file_last_error: str | None = None
     state_file_last_corrupt_path: str | None = None
 
-    agent_version: str = "0.13.1"
+    agent_version: str = "0.14.0"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":
@@ -394,6 +400,25 @@ class AgentState:
             st.allow_run_library_script_commands = allow_run_library
         else:
             st.allow_run_library_script_commands = None
+        runtime_mode = data.get("service_runtime_mode")
+        st.service_runtime_mode = str(runtime_mode).strip() if runtime_mode is not None else None
+        loop_alive = data.get("service_run_loop_thread_alive")
+        st.service_run_loop_thread_alive = (
+            bool(loop_alive) if isinstance(loop_alive, bool) else None
+        )
+        st.service_last_loop_tick_at = data.get("service_last_loop_tick_at")
+        try:
+            v = data.get("service_loop_exception_count_rolling")
+            st.service_loop_exception_count_rolling = int(v) if v is not None else 0
+        except Exception:
+            st.service_loop_exception_count_rolling = 0
+        try:
+            v = data.get("service_restart_backoff_seconds_current")
+            st.service_restart_backoff_seconds_current = int(v) if v is not None else None
+        except Exception:
+            st.service_restart_backoff_seconds_current = None
+        degraded_mode = data.get("service_degraded_mode")
+        st.service_degraded_mode = bool(degraded_mode) if isinstance(degraded_mode, bool) else None
         settings_map = data.get("policy_agent_settings")
         st.policy_agent_settings = settings_map if isinstance(settings_map, dict) else {}
 

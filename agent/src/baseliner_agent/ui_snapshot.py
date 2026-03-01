@@ -70,6 +70,8 @@ def _classify(
     queue_depth: int,
     poll_interval_seconds: int,
     health_file_error: str | None,
+    service_runtime_mode: str | None,
+    service_run_loop_thread_alive: bool | None,
 ) -> tuple[str, list[str]]:
     issues: list[str] = []
 
@@ -82,6 +84,11 @@ def _classify(
         issues.append("service_missing")
     elif service_state_upper != "RUNNING":
         issues.append("service_not_running")
+    elif (
+        str(service_runtime_mode or "").lower() == "inproc"
+        and service_run_loop_thread_alive is False
+    ):
+        issues.append("service_loop_not_running")
 
     if not enrolled:
         issues.append("not_enrolled")
@@ -121,6 +128,7 @@ def _classify(
         for key in (
             "service_missing",
             "service_not_running",
+            "service_loop_not_running",
             "not_enrolled",
             "consecutive_failures_high",
             "http_stale_critical",
@@ -150,6 +158,7 @@ def collect_ui_snapshot(
     health, health_err = _read_json_file(sd / "health.json")
 
     run_health = _as_dict(health.get("run"))
+    service_runtime_health = _as_dict(health.get("service_runtime"))
     queue_health = _as_dict(health.get("queue"))
 
     last_http_ok_at = run_health.get("last_http_ok_at") or state.last_http_ok_at
@@ -177,6 +186,16 @@ def collect_ui_snapshot(
         queue_depth=queue_depth,
         poll_interval_seconds=poll_interval_seconds,
         health_file_error=health_err,
+        service_runtime_mode=(
+            service_runtime_health.get("mode")
+            or getattr(state, "service_runtime_mode", None)
+            or None
+        ),
+        service_run_loop_thread_alive=(
+            service_runtime_health.get("run_loop_thread_alive")
+            if isinstance(service_runtime_health.get("run_loop_thread_alive"), bool)
+            else getattr(state, "service_run_loop_thread_alive", None)
+        ),
     )
 
     return {
@@ -223,6 +242,25 @@ def collect_ui_snapshot(
             "heartbeat_interval_seconds": state.heartbeat_interval_seconds,
             "next_apply_due_at": state.next_apply_due_at,
             "next_heartbeat_due_at": state.next_heartbeat_due_at,
+            "service_runtime_mode": service_runtime_health.get("mode")
+            or getattr(state, "service_runtime_mode", None),
+            "service_run_loop_thread_alive": (
+                service_runtime_health.get("run_loop_thread_alive")
+                if isinstance(service_runtime_health.get("run_loop_thread_alive"), bool)
+                else getattr(state, "service_run_loop_thread_alive", None)
+            ),
+            "service_last_loop_tick_at": service_runtime_health.get("last_loop_tick_at")
+            or getattr(state, "service_last_loop_tick_at", None),
+            "service_loop_exception_count_rolling": (
+                service_runtime_health.get("loop_exception_count_rolling")
+                if service_runtime_health.get("loop_exception_count_rolling") is not None
+                else getattr(state, "service_loop_exception_count_rolling", 0)
+            ),
+            "service_degraded_mode": (
+                service_runtime_health.get("degraded_mode")
+                if isinstance(service_runtime_health.get("degraded_mode"), bool)
+                else getattr(state, "service_degraded_mode", None)
+            ),
         },
         "paths": status_data.get("paths") or {},
         "health_file_error": health_err,

@@ -114,6 +114,14 @@ def build_health(state_dir: str | Path, state: AgentState | None = None) -> dict
             "last_run_exit": st.last_run_exit,
             "last_http_ok_at": _to_utc_iso(st.last_http_ok_at),
         },
+        "service_runtime": {
+            "mode": st.service_runtime_mode,
+            "run_loop_thread_alive": st.service_run_loop_thread_alive,
+            "last_loop_tick_at": _to_utc_iso(st.service_last_loop_tick_at),
+            "loop_exception_count_rolling": int(st.service_loop_exception_count_rolling or 0),
+            "restart_backoff_seconds_current": st.service_restart_backoff_seconds_current,
+            "degraded_mode": st.service_degraded_mode,
+        },
         "policy": {
             "last_applied_policy_hash": st.last_applied_policy_hash,
             "last_reported_policy_hash": st.last_reported_policy_hash,

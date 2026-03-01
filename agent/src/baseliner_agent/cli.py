@@ -4,10 +4,11 @@ import os
 import random
 import socket
 import sys
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .ca_bundle import ensure_ca_bundle
 from .config import default_config_path, load_config, merge_tags
@@ -529,6 +530,8 @@ def _run_loop(
     jitter: int,
     force: bool,
     allow_run_library_script_commands: bool,
+    stop_event: threading.Event | None = None,
+    on_tick: Callable[[dict[str, Any]], None] | None = None,
 ) -> None:
     from .reporting import configure_queue_warnings
 
@@ -563,6 +566,8 @@ def _run_loop(
     apply_failures = 0
 
     while True:
+        if stop_event is not None and stop_event.is_set():
+            return
         st = AgentState.load(state_dir)
         runtime = _resolve_policy_runtime_settings(
             policy_settings=st.policy_agent_settings
@@ -673,7 +678,23 @@ def _run_loop(
             next_due = min(next_due, next_hb)
         next_due = min(next_due, next_cmd)
         sleep_s = max(1, int(next_due - time.time()))
-        time.sleep(sleep_s)
+        if on_tick is not None:
+            try:
+                on_tick(
+                    {
+                        "ts": datetime.now(timezone.utc).isoformat(),
+                        "next_apply_due_at": st.next_apply_due_at,
+                        "next_heartbeat_due_at": st.next_heartbeat_due_at,
+                        "next_command_poll_due_at": st.next_command_poll_due_at,
+                    }
+                )
+            except Exception:
+                pass
+
+        if stop_event is None:
+            time.sleep(sleep_s)
+        else:
+            stop_event.wait(timeout=sleep_s)
 
 
 def _auto_enroll_if_needed(*, server: str, state_dir: str, cfg) -> None:

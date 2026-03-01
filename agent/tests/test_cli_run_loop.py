@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -105,3 +106,26 @@ def test_resolve_policy_runtime_settings_overrides_base_values() -> None:
     assert resolved["allow_run_library_script_commands"] is True
     assert resolved["queue_warn_depth"] == 200
     assert resolved["queue_warn_oldest_seconds"] == 1000
+
+
+def test_run_loop_returns_immediately_when_stop_event_is_set(monkeypatch) -> None:
+    stop_event = threading.Event()
+    stop_event.set()
+
+    monkeypatch.setattr(
+        cli_module.AgentState,
+        "load",
+        lambda _state_dir: (_ for _ in ()).throw(RuntimeError("should not load state")),
+    )
+
+    cli_module._run_loop(
+        server="https://example.test",
+        state_dir="C:\\ProgramData\\Baseliner",
+        apply_interval=60,
+        heartbeat_interval=0,
+        command_poll_interval=10,
+        jitter=0,
+        force=False,
+        allow_run_library_script_commands=False,
+        stop_event=stop_event,
+    )

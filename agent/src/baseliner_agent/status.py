@@ -141,6 +141,12 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
             "consecutive_failures": state.consecutive_failures,
             "last_run_status": state.last_run_status,
             "last_run_exit": state.last_run_exit,
+            "service_runtime_mode": state.service_runtime_mode,
+            "service_run_loop_thread_alive": state.service_run_loop_thread_alive,
+            "service_last_loop_tick_at": state.service_last_loop_tick_at,
+            "service_loop_exception_count_rolling": state.service_loop_exception_count_rolling,
+            "service_restart_backoff_seconds_current": state.service_restart_backoff_seconds_current,
+            "service_degraded_mode": state.service_degraded_mode,
         },
         "queue": {
             "queued_reports": queued_count,
