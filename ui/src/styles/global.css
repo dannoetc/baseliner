@@ -32,3 +32,32 @@ kbd,
 samp {
     font-family: var(--mantine-font-family-monospace);
 }
+
+.mantine-Tabs-list {
+    border-bottom: 0 !important;
+}
+
+.mantine-Tabs-list::before,
+.mantine-Tabs-list::after {
+    display: none !important;
+    content: none !important;
+}
+
+.mantine-Tabs-tab {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--mantine-color-gray-7);
+}
+
+.mantine-Tabs-tab:hover {
+    background: rgba(230, 232, 223, 0.84);
+    color: var(--mantine-color-gray-9);
+}
+
+.mantine-Tabs-tab[data-active='true'],
+.mantine-Tabs-tab[aria-selected='true'] {
+    border-color: rgba(122, 134, 96, 0.52);
+    background: var(--mantine-color-white);
+    color: var(--mantine-color-olive-9);
+    box-shadow: 0 1px 3px rgba(80, 93, 66, 0.16);
+}

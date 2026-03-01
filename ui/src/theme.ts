@@ -189,13 +189,17 @@ export const theme = createTheme({
     },
 
     Tabs: {
+      defaultProps: {
+        variant: 'unstyled',
+      },
       styles: {
         list: {
-          gap: rem(6),
-          border: `${rem(1)} solid var(--mantine-color-gray-4)`,
+          gap: rem(7),
           borderRadius: rem(999),
           padding: rem(4),
-          backgroundColor: 'var(--mantine-color-gray-0)',
+          border: `${rem(1)} solid rgba(164, 163, 160, 0.42)`,
+          backgroundColor: 'rgba(246, 247, 242, 0.92)',
+          boxShadow: `inset 0 1px 0 rgba(255, 255, 255, 0.7)`,
           position: 'relative',
           '&::before': {
             display: 'none',
@@ -205,18 +209,12 @@ export const theme = createTheme({
           },
         },
         tab: {
-          height: rem(32),
+          height: rem(34),
           borderRadius: rem(999),
-          border: `${rem(1)} solid transparent`,
-          paddingInline: rem(14),
+          paddingInline: rem(15),
           fontSize: rem(13),
           fontWeight: 600,
-          color: 'var(--mantine-color-gray-8)',
-          '&[data-active]': {
-            color: 'var(--mantine-color-gray-9)',
-            backgroundColor: 'var(--mantine-color-olive-1)',
-            borderColor: 'var(--mantine-color-olive-4)',
-          },
+          transition: 'background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease',
         },
       },
     },
