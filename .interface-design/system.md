@@ -72,3 +72,39 @@
   - primary: one clear button per area
   - secondary: light/default variants
   - destructive: red light/filled only when needed
+
+---
+
+## BaselinerOps Marketing Site (baselinerops-site)
+
+### Direction and Feel
+- Audience-first marketing for MSP operators, not product-admin workflows.
+- Dark, editorial tone with restrained olive highlights and operational language.
+- Signature motif: subtle contour/baseline line atmosphere to imply drift-to-closure.
+
+### Depth Strategy
+- Primary strategy: layered surfaces + low-contrast borders.
+- Avoid heavy card shadows; preserve dark-surface hierarchy via tint shifts and border opacity.
+- Elevated hero uses one premium soft shadow for entry emphasis only.
+
+### Spacing System
+- Base unit: `8px`.
+- Large section rhythm for storytelling:
+  - `16px` local control spacing
+  - `24px` card/group spacing
+  - `48px+` section gaps between narrative blocks
+
+### Key Component Patterns
+- Sticky rounded top nav with compact action links and one dominant CTA path.
+- Asymmetric hero with value copy left and operational signal rail right.
+- Outcome metrics in high-contrast numeric cards (single accent family, no multicolor noise).
+- Documentation callout band as a dedicated conversion midpoint.
+- In-page lead form with:
+  - required-field validation
+  - first-error focus handoff
+  - explicit success/error/unconfigured states
+  - accessible live status messaging
+
+### Brand and Typography Rules
+- Preserve Baseliner mark and wordmark artwork; use explicit light wordmark asset on dark surfaces.
+- Avoid generic default UI typography; use distinctive display type for headlines and readable body family for long-form marketing copy.
