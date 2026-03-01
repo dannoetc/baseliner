@@ -789,13 +789,17 @@ def retry_playbook_run(
     db.add(clone)
     db.flush()
     playbook = db.get(RemediationPlaybook, clone.playbook_id) if clone.playbook_id else None
-    step_order = step_order_for_playbook(playbook) if playbook else [
-        "retry_run",
-        "run_fix_script",
-        "retry_run_validate",
-        "collect_diagnostics",
-        "emit_webhook",
-    ]
+    step_order = (
+        step_order_for_playbook(playbook)
+        if playbook
+        else [
+            "retry_run",
+            "run_fix_script",
+            "retry_run_validate",
+            "collect_diagnostics",
+            "emit_webhook",
+        ]
+    )
     for idx, step_type in enumerate(step_order, start=1):
         db.add(
             RemediationPlaybookStep(

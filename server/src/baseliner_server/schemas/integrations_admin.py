@@ -136,6 +136,45 @@ class IntegrationAssetListResponse(BaseModel):
     offset: int
 
 
+class IntegrationDirectoryGroupSummary(BaseModel):
+    group_id: str
+    provider: IntegrationProvider
+    external_id: str
+    name: str
+    active: bool
+    synced_member_count: int
+    unmatched_member_count: int
+    assigned_policies: int
+    last_synced_at: datetime | None = None
+    integration_metadata: dict = Field(default_factory=dict)
+
+
+class IntegrationDirectoryGroupListResponse(BaseModel):
+    items: list[IntegrationDirectoryGroupSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
+class IntegrationDirectoryGroupMemberSummary(BaseModel):
+    matched: bool
+    match_strategy: str | None = None
+    member_external_id: str | None = None
+    member_display_name: str | None = None
+    device_id: str | None = None
+    device_key: str | None = None
+    hostname: str | None = None
+    reason: dict = Field(default_factory=dict)
+
+
+class IntegrationDirectoryGroupMembersResponse(BaseModel):
+    group_id: str
+    items: list[IntegrationDirectoryGroupMemberSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
 class IntegrationFindingSummary(BaseModel):
     id: str
     tenant_id: str

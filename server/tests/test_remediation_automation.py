@@ -365,3 +365,79 @@ def test_terminal_reason_forces_consistent_failed_status(db, monkeypatch):
     assert step.status == "failed"
     assert run.terminal_reason == "fix_script_failed"
     assert run.status == "failed"
+
+
+def test_execute_command_action_agent_update_enqueues_device_command(db, monkeypatch):
+    monkeypatch.setattr(settings, "remediation_worker_enabled", False)
+    device = _create_device(db, token="agent-update-action-token")
+
+    playbook = RemediationPlaybook(
+        tenant_id=DEFAULT_TENANT_ID,
+        resource_type="device.health",
+        resource_id="stale-agent",
+        enabled=True,
+        created_by="test",
+        fix_params_json={
+            "action_graph_version": 1,
+            "actions": [
+                {
+                    "action_id": "agent-update-1",
+                    "action_type": "command",
+                    "title": "Upgrade agent",
+                    "enabled": True,
+                    "command_type": "agent_update",
+                    "command_payload": {
+                        "version": "1.2.3",
+                        "download_url": "https://example.com/agent-1.2.3.ps1",
+                        "sha256": "a" * 64,
+                        "installer_kind": "powershell_installer",
+                        "install_args": ["-Quiet"],
+                        "timeout_seconds": 900,
+                    },
+                }
+            ],
+            "legacy_fix_params": {},
+        },
+    )
+    db.add(playbook)
+    db.flush()
+
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        playbook_id=playbook.id,
+        device_id=device.id,
+        resource_type="device.health",
+        resource_id="stale-agent",
+        trigger_reason="manual_retry",
+        status="running",
+    )
+    db.add(run)
+    db.flush()
+    db.add(
+        RemediationPlaybookStep(
+            playbook_run_id=run.id,
+            step_ordinal=1,
+            step_type="execute_action:1",
+            status="pending",
+        )
+    )
+    db.commit()
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+    db.commit()
+    assert processed == 1
+
+    cmd = db.scalar(
+        select(DeviceCommand)
+        .where(
+            DeviceCommand.tenant_id == DEFAULT_TENANT_ID,
+            DeviceCommand.device_id == device.id,
+            DeviceCommand.type == DeviceCommandType.agent_update,
+        )
+        .order_by(DeviceCommand.created_at.desc())
+        .limit(1)
+    )
+    assert cmd is not None
+    assert cmd.payload["version"] == "1.2.3"
+    assert cmd.payload["sha256"] == "a" * 64
+    assert cmd.payload["source"] == "auto_playbook"

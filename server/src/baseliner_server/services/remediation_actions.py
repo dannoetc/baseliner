@@ -82,7 +82,9 @@ def _normalize_action(raw: Any, *, idx: int) -> RemediationAction:
         normalized["api_params"] = _coerce_dict(raw.get("api_params") or raw.get("params"))
         return normalized
 
-    normalized["command_type"] = str(raw.get("command_type") or "one_off").strip().lower() or "one_off"
+    normalized["command_type"] = (
+        str(raw.get("command_type") or "one_off").strip().lower() or "one_off"
+    )
     normalized["command_payload"] = _coerce_dict(raw.get("command_payload") or raw.get("payload"))
     return normalized
 
@@ -207,7 +209,11 @@ def merge_legacy_payload(
         return normalized_actions
 
     current_actions = actions_for_playbook(playbook)
-    if fix_params_json is not None and len(current_actions) == 1 and current_actions[0].get("action_type") == "script":
+    if (
+        fix_params_json is not None
+        and len(current_actions) == 1
+        and current_actions[0].get("action_type") == "script"
+    ):
         current_actions[0]["params"] = legacy_params
         write_actions_to_playbook(
             playbook,

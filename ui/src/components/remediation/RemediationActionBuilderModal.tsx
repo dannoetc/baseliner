@@ -50,6 +50,14 @@ type Props = {
   description?: string
   initialActions?: RemediationActionSpec[]
   scriptOptions?: Option[]
+  agentReleaseOptions?: Array<{
+    id: string
+    version: string
+    channel: string
+    installer_kind: string
+    artifact_storage_key: string
+    sha256: string
+  }>
   saving?: boolean
   onClose: () => void
   onSave: (actions: RemediationActionSpec[]) => void | Promise<void>
@@ -65,6 +73,7 @@ const COMMAND_TYPE_OPTIONS: Option[] = [
   { value: 'one_off', label: 'one_off' },
   { value: 'trigger_run', label: 'trigger_run' },
   { value: 'run_library_script', label: 'run_library_script' },
+  { value: 'agent_update', label: 'agent_update' },
 ]
 
 function uid(prefix: string): string {
@@ -282,6 +291,7 @@ export default function RemediationActionBuilderModal({
   description,
   initialActions = [],
   scriptOptions = [],
+  agentReleaseOptions = [],
   saving = false,
   onClose,
   onSave,
@@ -304,6 +314,23 @@ export default function RemediationActionBuilderModal({
     () => actions.find((item) => item.id === selectedId) || actions[0] || null,
     [actions, selectedId]
   )
+
+  const updateCommandPayloadValue = (key: string, value: string) => {
+    if (!selectedAction || selectedAction.action_type !== 'command') return
+    const rows = selectedAction.command_payload || []
+    const existing = rows.find((row) => row.key.trim() === key)
+    if (existing) {
+      updateSelected({
+        command_payload: rows.map((row) =>
+          row.id === existing.id ? { ...row, value } : row
+        ),
+      })
+      return
+    }
+    updateSelected({
+      command_payload: [...rows, { id: uid('kv'), key, value }],
+    })
+  }
 
   const updateSelected = (patch: Partial<ActionDraft>) => {
     if (!selectedAction) return
@@ -571,6 +598,37 @@ export default function RemediationActionBuilderModal({
                       value={selectedAction.command_type || 'one_off'}
                       onChange={(value) => updateSelected({ command_type: value || 'one_off' })}
                     />
+                    {(selectedAction.command_type || 'one_off') === 'agent_update' ? (
+                      <Stack gap="xs">
+                        <Text size="sm" fw={600}>Agent update payload</Text>
+                        <Text size="xs" c="dimmed">
+                          Choose a release to auto-fill version, download URL, and SHA256.
+                        </Text>
+                        <Select
+                          label="Release"
+                          placeholder={
+                            agentReleaseOptions.length
+                              ? 'Select release'
+                              : 'No releases available'
+                          }
+                          data={agentReleaseOptions.map((release) => ({
+                            value: release.id,
+                            label: `${release.version} • ${release.channel} • ${release.installer_kind}`,
+                          }))}
+                          onChange={(value) => {
+                            const release = agentReleaseOptions.find((row) => row.id === value)
+                            if (!release) return
+                            updateCommandPayloadValue('version', release.version)
+                            updateCommandPayloadValue('download_url', release.artifact_storage_key)
+                            updateCommandPayloadValue('sha256', release.sha256)
+                            updateCommandPayloadValue('installer_kind', release.installer_kind)
+                            updateCommandPayloadValue('install_args', '[]')
+                            updateCommandPayloadValue('timeout_seconds', '900')
+                          }}
+                          searchable
+                        />
+                      </Stack>
+                    ) : null}
                     <KeyValueEditor
                       label="Command payload"
                       rows={selectedAction.command_payload}

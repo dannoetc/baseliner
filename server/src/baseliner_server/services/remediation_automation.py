@@ -24,11 +24,14 @@ from baseliner_server.db.models import (
     Run,
     RunItem,
 )
+from baseliner_server.services.remediation_actions import (
+    actions_for_playbook,
+    step_order_for_playbook,
+)
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
-from baseliner_server.services.remediation_actions import actions_for_playbook, step_order_for_playbook
 from baseliner_server.services.webhooks import build_run_event_payload, enqueue_webhook_event
 
 _ACTIVE_PLAYBOOK_STATUSES = {"queued", "running", "paused"}
@@ -269,13 +272,17 @@ def _ensure_playbook_steps(db: Session, *, playbook_run: RemediationPlaybookRun)
         return
     now = _utcnow_naive()
     playbook = _get_playbook(db, playbook_run=playbook_run)
-    step_order = step_order_for_playbook(playbook) if playbook is not None else [
-        "retry_run",
-        "run_fix_script",
-        "retry_run_validate",
-        "collect_diagnostics",
-        "emit_webhook",
-    ]
+    step_order = (
+        step_order_for_playbook(playbook)
+        if playbook is not None
+        else [
+            "retry_run",
+            "run_fix_script",
+            "retry_run_validate",
+            "collect_diagnostics",
+            "emit_webhook",
+        ]
+    )
     for idx, step_type in enumerate(step_order, start=1):
         db.add(
             RemediationPlaybookStep(
@@ -548,6 +555,40 @@ def _enqueue_device_command_action(
         command_type = DeviceCommandType.trigger_run
     elif raw_type == "run_library_script":
         command_type = DeviceCommandType.run_library_script
+    elif raw_type == "agent_update":
+        version = str(payload.get("version") or "").strip()
+        download_url = str(payload.get("download_url") or "").strip()
+        sha256 = str(payload.get("sha256") or "").strip().lower()
+        installer_kind = str(payload.get("installer_kind") or "powershell_installer").strip()
+        if not version:
+            raise ValueError("agent_update command payload requires version")
+        if not download_url:
+            raise ValueError("agent_update command payload requires download_url")
+        if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+            raise ValueError("agent_update command payload requires a valid sha256")
+        if installer_kind not in {"powershell_installer", "msi", "exe"}:
+            raise ValueError("agent_update installer_kind must be powershell_installer|msi|exe")
+        install_args = payload.get("install_args")
+        if install_args is None:
+            install_args = []
+        if not isinstance(install_args, list) or any(
+            not isinstance(item, str) for item in install_args
+        ):
+            raise ValueError("agent_update install_args must be an array of strings")
+        timeout_seconds = payload.get("timeout_seconds", 900)
+        try:
+            timeout_seconds = int(timeout_seconds)
+        except Exception as exc:
+            raise ValueError("agent_update timeout_seconds must be an integer") from exc
+        if timeout_seconds < 30 or timeout_seconds > 7200:
+            raise ValueError("agent_update timeout_seconds must be between 30 and 7200")
+        payload["version"] = version
+        payload["download_url"] = download_url
+        payload["sha256"] = sha256
+        payload["installer_kind"] = installer_kind
+        payload["install_args"] = install_args
+        payload["timeout_seconds"] = timeout_seconds
+        command_type = DeviceCommandType.agent_update
     else:
         command_type = DeviceCommandType.one_off
     return _enqueue_command(
@@ -700,7 +741,9 @@ def _process_step(
                 return
             if action_type == "command":
                 try:
-                    cmd = _enqueue_device_command_action(db, playbook_run=playbook_run, action=action)
+                    cmd = _enqueue_device_command_action(
+                        db, playbook_run=playbook_run, action=action
+                    )
                 except Exception as exc:
                     _mark_step_terminal(
                         step,

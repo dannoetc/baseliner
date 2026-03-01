@@ -10,7 +10,6 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-
 # revision identifiers, used by Alembic.
 revision = "c7d8e9f0a1b2"
 down_revision = "b1c2d3e4f5a6"

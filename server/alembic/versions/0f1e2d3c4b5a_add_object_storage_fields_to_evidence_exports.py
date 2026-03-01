@@ -20,7 +20,9 @@ depends_on = None
 def upgrade() -> None:
     op.add_column(
         "evidence_exports",
-        sa.Column("storage_backend", sa.String(length=32), nullable=False, server_default="filesystem"),
+        sa.Column(
+            "storage_backend", sa.String(length=32), nullable=False, server_default="filesystem"
+        ),
     )
     op.add_column(
         "evidence_exports",

@@ -18,6 +18,8 @@ import { notifications } from '@mantine/notifications'
 import { dynamicGroupsApi, type DynamicGroupSummary } from '../../lib/dynamicGroupsApi'
 import DynamicGroupEditor from './DynamicGroupEditor'
 import DynamicGroupMembershipTable from './DynamicGroupMembershipTable'
+import * as adminApi from '../../lib/adminApi'
+import { loadSession } from '../../lib/auth'
 
 export type DynamicGroupListProps = {
     onGroupSelected?: (group: DynamicGroupSummary) => void
@@ -25,15 +27,39 @@ export type DynamicGroupListProps = {
 
 export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListProps) {
     const qc = useQueryClient()
+    const session = loadSession()
+    const tenantId = session?.tenantId || null
     const [editorOpen, setEditorOpen] = useState(false)
     const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null)
     const [membershipModalOpen, setMembershipModalOpen] = useState(false)
     const [membershipGroupId, setMembershipGroupId] = useState<string | null>(null)
     const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null)
+    const [entraMembershipModalOpen, setEntraMembershipModalOpen] = useState(false)
+    const [entraMembershipGroupId, setEntraMembershipGroupId] = useState<string | null>(null)
 
     const groupsQuery = useQuery({
         queryKey: ['dynamic-groups'],
         queryFn: () => dynamicGroupsApi.listGroups({ limit: 100, membership_mode: 'dynamic' }),
+    })
+    const entraGroupsQuery = useQuery({
+        queryKey: ['entra-groups', tenantId],
+        enabled: !!tenantId,
+        queryFn: () =>
+            adminApi.listIntegrationDirectoryGroups(tenantId as string, {
+                provider: 'microsoft365',
+                limit: 100,
+                offset: 0,
+            }),
+    })
+    const entraMembershipsQuery = useQuery({
+        queryKey: ['entra-group-memberships', tenantId, entraMembershipGroupId],
+        enabled: !!tenantId && !!entraMembershipGroupId && entraMembershipModalOpen,
+        queryFn: () =>
+            adminApi.listIntegrationDirectoryGroupMemberships(tenantId as string, entraMembershipGroupId!, {
+                include_unmatched: true,
+                limit: 200,
+                offset: 0,
+            }),
     })
 
     const recomputeMutation = useMutation({
@@ -90,6 +116,11 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
         setMembershipModalOpen(true)
     }
 
+    const handleViewEntraMemberships = (groupId: string) => {
+        setEntraMembershipGroupId(groupId)
+        setEntraMembershipModalOpen(true)
+    }
+
     const handleDelete = (groupId: string) => {
         setDeleteConfirmId(groupId)
     }
@@ -114,24 +145,36 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
             </Alert>
         )
     }
+    if (entraGroupsQuery.isError) {
+        return (
+            <Alert color="red" title="Error" icon={<IconAlertCircle size={16} />}>
+                {(entraGroupsQuery.error as any)?.detail?.detail ||
+                    (entraGroupsQuery.error as any)?.detail ||
+                    (entraGroupsQuery.error as any)?.message ||
+                    'Failed to load Entra groups'}
+            </Alert>
+        )
+    }
 
-    const groups = groupsQuery.data?.groups || []
+    const dynamicGroups = groupsQuery.data?.groups || []
+    const entraGroups = entraGroupsQuery.data?.items || []
 
     return (
         <>
             <Stack gap="md">
                 <Group justify="space-between">
                     <Text size="sm" c="dimmed">
-                        {groups.length} group{groups.length === 1 ? '' : 's'}
+                        {dynamicGroups.length} dynamic group{dynamicGroups.length === 1 ? '' : 's'} •{' '}
+                        {entraGroups.length} Entra group{entraGroups.length === 1 ? '' : 's'}
                     </Text>
                     <Button size="xs" onClick={handleCreate}>
                         Create Group
                     </Button>
                 </Group>
 
-                {groups.length === 0 ? (
+                {dynamicGroups.length === 0 ? (
                     <Alert color="gray" title="No groups">
-                        No groups have been created yet.
+                        No dynamic groups have been created yet.
                     </Alert>
                 ) : (
                     <Table highlightOnHover>
@@ -146,7 +189,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                             </Table.Tr>
                         </Table.Thead>
                         <Table.Tbody>
-                            {groups.map((group) => (
+                            {dynamicGroups.map((group) => (
                                 <Table.Tr key={group.id}>
                                     <Table.Td>
                                         <Text fw={500}>{group.name}</Text>
@@ -207,6 +250,74 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                         </Table.Tbody>
                     </Table>
                 )}
+
+                <Stack gap="xs">
+                    <Text fw={600}>Entra Synced Groups</Text>
+                    {entraGroupsQuery.isLoading ? (
+                        <Loader size="sm" />
+                    ) : entraGroups.length === 0 ? (
+                        <Alert color="gray" title="No Entra groups">
+                            No Microsoft Entra groups are currently synced for this tenant.
+                        </Alert>
+                    ) : (
+                        <Table highlightOnHover>
+                            <Table.Thead>
+                                <Table.Tr>
+                                    <Table.Th>Name</Table.Th>
+                                    <Table.Th>Synced members</Table.Th>
+                                    <Table.Th>Unmatched</Table.Th>
+                                    <Table.Th>Assigned policies</Table.Th>
+                                    <Table.Th>Last synced</Table.Th>
+                                    <Table.Th>Actions</Table.Th>
+                                </Table.Tr>
+                            </Table.Thead>
+                            <Table.Tbody>
+                                {entraGroups.map((group) => (
+                                    <Table.Tr key={group.group_id}>
+                                        <Table.Td>
+                                            <Group gap="xs">
+                                                <Text fw={500}>{group.name}</Text>
+                                                <Badge color="blue" variant="light">
+                                                    Entra
+                                                </Badge>
+                                            </Group>
+                                        </Table.Td>
+                                        <Table.Td>{group.synced_member_count}</Table.Td>
+                                        <Table.Td>
+                                            <Badge
+                                                size="sm"
+                                                color={group.unmatched_member_count > 0 ? 'yellow' : 'green'}
+                                                variant="light"
+                                            >
+                                                {group.unmatched_member_count}
+                                            </Badge>
+                                        </Table.Td>
+                                        <Table.Td>{group.assigned_policies}</Table.Td>
+                                        <Table.Td>
+                                            <Text size="xs" c="dimmed">
+                                                {group.last_synced_at
+                                                    ? new Date(group.last_synced_at).toLocaleString()
+                                                    : 'Never'}
+                                            </Text>
+                                        </Table.Td>
+                                        <Table.Td>
+                                            <Tooltip label="View memberships">
+                                                <ActionIcon
+                                                    size="sm"
+                                                    variant="subtle"
+                                                    color="blue"
+                                                    onClick={() => handleViewEntraMemberships(group.group_id)}
+                                                >
+                                                    <IconEye size={16} />
+                                                </ActionIcon>
+                                            </Tooltip>
+                                        </Table.Td>
+                                    </Table.Tr>
+                                ))}
+                            </Table.Tbody>
+                        </Table>
+                    )}
+                </Stack>
             </Stack>
 
             <DynamicGroupEditor
@@ -228,6 +339,73 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                 size="xl"
             >
                 {membershipGroupId && <DynamicGroupMembershipTable groupId={membershipGroupId} />}
+            </Modal>
+
+            <Modal
+                opened={entraMembershipModalOpen}
+                onClose={() => setEntraMembershipModalOpen(false)}
+                title="Entra Group Memberships"
+                size="xl"
+            >
+                {entraMembershipsQuery.isLoading ? (
+                    <Loader size="sm" />
+                ) : entraMembershipsQuery.isError ? (
+                    <Alert color="red" title="Error" icon={<IconAlertCircle size={16} />}>
+                        {(entraMembershipsQuery.error as any)?.detail?.detail ||
+                            (entraMembershipsQuery.error as any)?.detail ||
+                            (entraMembershipsQuery.error as any)?.message ||
+                            'Failed to load memberships'}
+                    </Alert>
+                ) : !(entraMembershipsQuery.data?.items?.length ?? 0) ? (
+                    <Alert color="gray" title="No memberships">
+                        No memberships found for this Entra group.
+                    </Alert>
+                ) : (
+                    <Table highlightOnHover>
+                        <Table.Thead>
+                            <Table.Tr>
+                                <Table.Th>Status</Table.Th>
+                                <Table.Th>Member</Table.Th>
+                                <Table.Th>Mapped device</Table.Th>
+                                <Table.Th>Match strategy</Table.Th>
+                            </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                            {(entraMembershipsQuery.data?.items ?? []).map((membership, idx) => (
+                                <Table.Tr key={`${membership.member_external_id || 'member'}:${idx}`}>
+                                    <Table.Td>
+                                        <Badge color={membership.matched ? 'green' : 'yellow'} variant="light">
+                                            {membership.matched ? 'Matched' : 'Unmatched'}
+                                        </Badge>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        <Stack gap={2}>
+                                            <Text size="sm">{membership.member_display_name || 'Unknown member'}</Text>
+                                            <Text size="xs" c="dimmed">
+                                                {membership.member_external_id || 'No external ID'}
+                                            </Text>
+                                        </Stack>
+                                    </Table.Td>
+                                    <Table.Td>
+                                        {membership.hostname || membership.device_key ? (
+                                            <Stack gap={2}>
+                                                <Text size="sm">{membership.hostname || 'Unknown host'}</Text>
+                                                <Text size="xs" c="dimmed">
+                                                    {membership.device_key || membership.device_id || 'No device key'}
+                                                </Text>
+                                            </Stack>
+                                        ) : (
+                                            <Text size="sm" c="dimmed">
+                                                Not mapped
+                                            </Text>
+                                        )}
+                                    </Table.Td>
+                                    <Table.Td>{membership.match_strategy || 'none'}</Table.Td>
+                                </Table.Tr>
+                            ))}
+                        </Table.Tbody>
+                    </Table>
+                )}
             </Modal>
 
             <Modal

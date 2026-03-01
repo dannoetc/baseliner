@@ -27,6 +27,10 @@ from .resources import default_handlers
 from .state import AgentState
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _supported_resource_types() -> list[str]:
     return sorted(default_handlers().keys())
 
@@ -249,13 +253,15 @@ def _presence_label(installed: Any) -> str:
 
 def _winget_resource_key(item: dict[str, Any]) -> str:
     rid = str(item.get("resource_id") or "").strip().lower()
-    ev = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
-    detect = ev.get("detect") if isinstance(ev, dict) and isinstance(ev.get("detect"), dict) else {}
+    ev = _as_dict(item.get("evidence"))
+    detect = _as_dict(ev.get("detect"))
     package_id = str(detect.get("requested_package_id") or "").strip().lower()
     return f"winget.package:{rid}:{package_id}"
 
 
-def _compute_transition(from_presence: str, to_presence: str, from_version: str, to_version: str) -> str:
+def _compute_transition(
+    from_presence: str, to_presence: str, from_version: str, to_version: str
+) -> str:
     if from_presence == "unknown":
         return "no_change"
     if from_presence == "absent" and to_presence == "present":
@@ -296,10 +302,10 @@ def _apply_resource_transitions(
         if str(item.get("resource_type") or "").strip() != "winget.package":
             continue
 
-        evidence = item.get("evidence") if isinstance(item.get("evidence"), dict) else {}
-        detect = evidence.get("detect") if isinstance(evidence.get("detect"), dict) else {}
-        validate = evidence.get("validate") if isinstance(evidence.get("validate"), dict) else {}
-        confidence = validate.get("confidence") if isinstance(validate.get("confidence"), dict) else {}
+        evidence = _as_dict(item.get("evidence"))
+        detect = _as_dict(evidence.get("detect"))
+        validate = _as_dict(evidence.get("validate"))
+        confidence = _as_dict(validate.get("confidence"))
 
         key = _winget_resource_key(item)
         if key == "winget.package::":
@@ -310,7 +316,7 @@ def _apply_resource_transitions(
         confidence_level = str(confidence.get("level") or "unknown")
         to_fingerprint = _state_fingerprint(to_presence, to_version, confidence_level)
 
-        previous = index.get(key) if isinstance(index.get(key), dict) else {}
+        previous = _as_dict(index.get(key))
         from_presence = str(previous.get("presence") or "unknown")
         from_version = str(previous.get("version") or "")
 
@@ -326,7 +332,9 @@ def _apply_resource_transitions(
             "from_version": from_version,
             "to_version": to_version,
             "changed_by_agent": changed_by_agent,
-            "reason_codes": confidence.get("reasons") if isinstance(confidence.get("reasons"), list) else [],
+            "reason_codes": confidence.get("reasons")
+            if isinstance(confidence.get("reasons"), list)
+            else [],
         }
         evidence["transition"] = transition
         item["evidence"] = evidence
@@ -1295,6 +1303,8 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     if not isinstance(doc, dict):
         doc = {}
     resources = doc.get("resources") or []
+    policy_agent_settings = _as_dict(pol_data.get("agent_settings"))
+    state.policy_agent_settings = dict(policy_agent_settings)
 
     # Resolve PowerShell script references (software library) into inline scripts.
     if isinstance(resources, list) and resources:
@@ -1327,6 +1337,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "effective_policy_hash": effective_hash,
             "run_kind": "apply",
             "resources_count": len(resources),
+            "agent_settings_count": len(policy_agent_settings),
             "no_policy_assigned": bool(no_policy_assigned),
             "policy_id": pol_data.get("policy_id"),
             "policy_name": pol_data.get("policy_name"),

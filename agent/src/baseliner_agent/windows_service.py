@@ -157,7 +157,7 @@ def _maybe_launch_tray_companion(
         logger.warning("Tray companion launch failed: %s", exc)
 
 
-class BaselinerService(_ServiceFrameworkBase):
+class BaselinerService(_ServiceFrameworkBase):  # type: ignore[misc,valid-type]
     _svc_name_ = SERVICE_NAME
     _svc_display_name_ = SERVICE_DISPLAY
     _svc_description_ = SERVICE_DESC

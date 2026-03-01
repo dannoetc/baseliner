@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timezone
 from hashlib import sha1
@@ -11,6 +12,11 @@ from sqlalchemy.orm import Session
 from baseliner_server.core.config import settings
 from baseliner_server.core.integration_secrets import decrypt_secret
 from baseliner_server.db.models import (
+    Device,
+    DeviceGroup,
+    DeviceGroupMembership,
+    DeviceGroupMembershipMode,
+    DeviceStatus,
     TenantIntegrationAsset,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
@@ -491,6 +497,19 @@ def _synthetic_inventory() -> dict[str, list[dict[str, Any]]]:
                 "securityEnabled": True,
             }
         ],
+        "entra_group_memberships": [
+            {
+                "group_id": "stub-group-1",
+                "group_display_name": "Stub Devices Group",
+                "members": [
+                    {
+                        "id": "stub-device-1",
+                        "deviceId": "stub-device-1",
+                        "displayName": "STUB-DEVICE-01",
+                    }
+                ],
+            }
+        ],
         "entra_devices": [
             {
                 "id": "stub-device-1",
@@ -631,6 +650,382 @@ def _inventory_to_findings(
     return findings
 
 
+def _normalize_hostname(value: str | None) -> str:
+    raw = (value or "").strip().lower()
+    if not raw:
+        return ""
+    host = raw.split(".", 1)[0]
+    host = re.sub(r"[^a-z0-9_-]+", "", host)
+    return host
+
+
+def _normalize_identity(value: str | None) -> str:
+    return (value or "").strip().lower()
+
+
+def _device_identity_candidates(device: Device) -> set[str]:
+    attrs = device.device_attributes if isinstance(device.device_attributes, dict) else {}
+    candidates: set[str] = set()
+    for key in (
+        "azure_ad_device_id",
+        "azureAdDeviceId",
+        "entra_device_id",
+        "aad_device_id",
+        "entraDeviceId",
+        "device_id",
+        "deviceId",
+    ):
+        value = attrs.get(key)
+        if isinstance(value, str):
+            normalized = _normalize_identity(value)
+            if normalized:
+                candidates.add(normalized)
+    for key, value in attrs.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            continue
+        key_lc = key.lower()
+        if "entra" in key_lc or "azure" in key_lc or "aad" in key_lc:
+            normalized = _normalize_identity(value)
+            if normalized:
+                candidates.add(normalized)
+    return candidates
+
+
+def _member_identity_candidates(member: dict[str, Any]) -> list[str]:
+    candidates: list[str] = []
+    for key in ("deviceId", "azureADDeviceId", "id"):
+        value = member.get(key)
+        if isinstance(value, str):
+            normalized = _normalize_identity(value)
+            if normalized:
+                candidates.append(normalized)
+    return candidates
+
+
+def _next_managed_group_name(base_name: str, used_names: set[str]) -> str:
+    name = (base_name or "").strip() or "Entra group"
+    if name not in used_names:
+        used_names.add(name)
+        return name
+    candidate = f"{name} (Entra)"
+    if candidate not in used_names:
+        used_names.add(candidate)
+        return candidate
+    idx = 2
+    while True:
+        candidate = f"{name} (Entra {idx})"
+        if candidate not in used_names:
+            used_names.add(candidate)
+            return candidate
+        idx += 1
+
+
+def _invalidate_devices(db: Session, *, tenant_id: uuid.UUID, device_ids: set[uuid.UUID]) -> None:
+    if not device_ids:
+        return
+    now = _utcnow()
+    db.execute(
+        update(Device)
+        .where(
+            Device.tenant_id == tenant_id,
+            Device.id.in_(list(device_ids)),
+        )
+        .values(policy_invalidated_at=now)
+    )
+
+
+def _sync_group_memberships(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    group: DeviceGroup,
+    target_members: dict[uuid.UUID, dict[str, Any]],
+) -> tuple[dict[str, int], set[uuid.UUID]]:
+    now = _utcnow()
+    current_rows = db.scalars(
+        select(DeviceGroupMembership).where(
+            DeviceGroupMembership.tenant_id == tenant_id,
+            DeviceGroupMembership.group_id == group.id,
+        )
+    ).all()
+    current_by_device: dict[uuid.UUID, DeviceGroupMembership] = {
+        row.device_id: row for row in current_rows
+    }
+    stats = {
+        "matched_total": len(target_members),
+        "added": 0,
+        "removed": 0,
+    }
+    changed_device_ids: set[uuid.UUID] = set()
+
+    for device_id, membership in current_by_device.items():
+        target = target_members.get(device_id)
+        if target is None:
+            if membership.matched:
+                stats["removed"] += 1
+                changed_device_ids.add(device_id)
+            membership.matched = False
+            membership.matched_at = None
+            membership.reason = {
+                "source": "entra_sync",
+                "state": "not_in_source",
+                "group_external_id": group.integration_external_id,
+            }
+            membership.group_expression_version = group.expression_version
+            db.add(membership)
+            continue
+
+        was_matched = bool(membership.matched)
+        membership.matched = True
+        membership.matched_at = now
+        membership.reason = target
+        membership.group_expression_version = group.expression_version
+        db.add(membership)
+        if not was_matched:
+            stats["added"] += 1
+            changed_device_ids.add(device_id)
+
+    for device_id, target in target_members.items():
+        if device_id in current_by_device:
+            continue
+        db.add(
+            DeviceGroupMembership(
+                tenant_id=tenant_id,
+                group_id=group.id,
+                device_id=device_id,
+                matched=True,
+                matched_at=now,
+                reason=target,
+                group_expression_version=group.expression_version,
+            )
+        )
+        stats["added"] += 1
+        changed_device_ids.add(device_id)
+
+    return stats, changed_device_ids
+
+
+def _sync_microsoft365_groups(
+    db: Session,
+    *,
+    job: TenantIntegrationSyncRun,
+    connection: TenantIntegrationConnection,
+    inventory: dict[str, list[dict[str, Any]]],
+) -> dict[str, int]:
+    now = _utcnow()
+    groups = [row for row in inventory.get("entra_groups", []) if isinstance(row, dict)]
+    membership_rows = [
+        row for row in inventory.get("entra_group_memberships", []) if isinstance(row, dict)
+    ]
+    memberships_by_group_id: dict[str, list[dict[str, Any]]] = {}
+    for row in membership_rows:
+        group_id = _normalize_identity(str(row.get("group_id") or ""))
+        if not group_id:
+            continue
+        members = row.get("members")
+        if isinstance(members, list):
+            memberships_by_group_id[group_id] = [
+                member for member in members if isinstance(member, dict)
+            ]
+
+    devices = db.scalars(
+        select(Device).where(
+            Device.tenant_id == job.tenant_id,
+            Device.status != DeviceStatus.deleted,
+        )
+    ).all()
+    device_by_guid: dict[str, list[Device]] = {}
+    device_by_hostname: dict[str, list[Device]] = {}
+    for device in devices:
+        for candidate in _device_identity_candidates(device):
+            device_by_guid.setdefault(candidate, []).append(device)
+        normalized_hostname = _normalize_hostname(device.hostname)
+        if normalized_hostname:
+            device_by_hostname.setdefault(normalized_hostname, []).append(device)
+
+    existing_managed = db.scalars(
+        select(DeviceGroup).where(
+            DeviceGroup.tenant_id == job.tenant_id,
+            DeviceGroup.integration_managed.is_(True),
+            DeviceGroup.integration_provider == connection.provider,
+        )
+    ).all()
+    by_external_id: dict[str, DeviceGroup] = {
+        _normalize_identity(group.integration_external_id or ""): group
+        for group in existing_managed
+        if group.integration_external_id
+    }
+
+    all_names = set(
+        db.scalars(select(DeviceGroup.name).where(DeviceGroup.tenant_id == job.tenant_id)).all()
+    )
+    seen_external_ids: set[str] = set()
+    changed_device_ids: set[uuid.UUID] = set()
+    unmatched_total = 0
+    matched_total = 0
+    membership_added = 0
+    membership_removed = 0
+    groups_created = 0
+    groups_updated = 0
+    groups_missing_in_source = 0
+
+    for row in groups:
+        external_id = _normalize_identity(str(row.get("id") or ""))
+        if not external_id:
+            continue
+        seen_external_ids.add(external_id)
+        source_name = str(row.get("displayName") or row.get("id") or "Entra group")
+
+        group = by_external_id.get(external_id)
+        if group is None:
+            group = DeviceGroup(
+                tenant_id=job.tenant_id,
+                name=_next_managed_group_name(source_name, all_names),
+                description="Synced from Microsoft Entra ID",
+                membership_mode=DeviceGroupMembershipMode.static,
+                owner="integration:microsoft365",
+                active=True,
+                integration_managed=True,
+                integration_provider=connection.provider,
+                integration_external_id=external_id,
+                integration_metadata={},
+                integration_last_synced_at=now,
+            )
+            db.add(group)
+            db.flush()
+            groups_created += 1
+            by_external_id[external_id] = group
+        else:
+            if group.name != source_name and source_name not in all_names:
+                all_names.discard(group.name)
+                group.name = source_name
+                all_names.add(source_name)
+            group.integration_managed = True
+            group.integration_provider = connection.provider
+            group.integration_external_id = external_id
+            group.membership_mode = DeviceGroupMembershipMode.static
+            group.active = True
+            group.integration_last_synced_at = now
+            db.add(group)
+            groups_updated += 1
+
+        members = memberships_by_group_id.get(external_id, [])
+        target_members: dict[uuid.UUID, dict[str, Any]] = {}
+        unmatched_sample: list[dict[str, Any]] = []
+        for member in members:
+            matched_device: Device | None = None
+            match_strategy: str | None = None
+            for candidate in _member_identity_candidates(member):
+                matches = device_by_guid.get(candidate, [])
+                if len(matches) == 1:
+                    matched_device = matches[0]
+                    match_strategy = "guid"
+                    break
+            if matched_device is None:
+                host_candidate = _normalize_hostname(str(member.get("displayName") or ""))
+                if host_candidate:
+                    matches = device_by_hostname.get(host_candidate, [])
+                    if len(matches) == 1:
+                        matched_device = matches[0]
+                        match_strategy = "hostname"
+
+            member_external_id = _normalize_identity(str(member.get("id") or ""))
+            member_display_name = str(member.get("displayName") or "")
+            if matched_device is None:
+                unmatched_total += 1
+                if len(unmatched_sample) < 10:
+                    unmatched_sample.append(
+                        {
+                            "member_external_id": member_external_id or None,
+                            "member_display_name": member_display_name or None,
+                            "match_strategy": "none",
+                        }
+                    )
+                continue
+            target_members[matched_device.id] = {
+                "source": "entra_sync",
+                "group_external_id": external_id,
+                "member_external_id": member_external_id or None,
+                "member_display_name": member_display_name or None,
+                "match_strategy": match_strategy,
+            }
+
+        membership_stats, membership_changed_ids = _sync_group_memberships(
+            db,
+            tenant_id=job.tenant_id,
+            group=group,
+            target_members=target_members,
+        )
+        matched_total += membership_stats["matched_total"]
+        membership_added += membership_stats["added"]
+        membership_removed += membership_stats["removed"]
+        changed_device_ids.update(membership_changed_ids)
+
+        group.integration_metadata = {
+            "source": "microsoft365",
+            "group_external_id": external_id,
+            "group_display_name": source_name,
+            "member_total": len(members),
+            "matched_count": membership_stats["matched_total"],
+            "unmatched_count": len(members) - membership_stats["matched_total"],
+            "unmatched_sample": unmatched_sample,
+            "sync_job_id": str(job.id),
+        }
+        db.add(group)
+
+    for group in existing_managed:
+        external_id = _normalize_identity(group.integration_external_id or "")
+        if not external_id or external_id in seen_external_ids:
+            continue
+        groups_missing_in_source += 1
+        matched_ids = set(
+            db.scalars(
+                select(DeviceGroupMembership.device_id).where(
+                    DeviceGroupMembership.tenant_id == job.tenant_id,
+                    DeviceGroupMembership.group_id == group.id,
+                    DeviceGroupMembership.matched.is_(True),
+                )
+            ).all()
+        )
+        if matched_ids:
+            changed_device_ids.update(matched_ids)
+            membership_removed += len(matched_ids)
+        db.execute(
+            update(DeviceGroupMembership)
+            .where(
+                DeviceGroupMembership.tenant_id == job.tenant_id,
+                DeviceGroupMembership.group_id == group.id,
+            )
+            .values(
+                matched=False,
+                matched_at=None,
+                reason={"source": "entra_sync", "state": "missing_in_source"},
+                group_expression_version=group.expression_version,
+            )
+        )
+        group.active = False
+        group.integration_last_synced_at = now
+        group.integration_metadata = {
+            **dict(group.integration_metadata or {}),
+            "source": "microsoft365",
+            "state": "missing_in_source",
+            "sync_job_id": str(job.id),
+        }
+        db.add(group)
+
+    _invalidate_devices(db, tenant_id=job.tenant_id, device_ids=changed_device_ids)
+    return {
+        "groups_synced": len(seen_external_ids),
+        "groups_created": groups_created,
+        "groups_updated": groups_updated,
+        "groups_missing_in_source": groups_missing_in_source,
+        "group_memberships_matched": matched_total,
+        "group_memberships_unmatched": unmatched_total,
+        "group_memberships_added": membership_added,
+        "group_memberships_removed": membership_removed,
+    }
+
+
 def process_claimed_sync_job(
     db: Session, *, job: TenantIntegrationSyncRun
 ) -> TenantIntegrationSyncRun:
@@ -653,7 +1048,7 @@ def process_claimed_sync_job(
         db.commit()
         db.refresh(job)
         record_integration_sync_job(
-            outcome="completed",
+            outcome="failed",
             provider=job.provider,
             trigger=job.trigger,
         )
@@ -742,6 +1137,16 @@ def process_claimed_sync_job(
             else:
                 stats["findings_updated"] += 1
 
+        if connection.provider == "microsoft365":
+            stats.update(
+                _sync_microsoft365_groups(
+                    db,
+                    job=job,
+                    connection=connection,
+                    inventory=inventory,
+                )
+            )
+
         now = _utcnow()
         connection.status = "connected"
         connection.last_sync_at = now
@@ -760,7 +1165,7 @@ def process_claimed_sync_job(
         db.commit()
         db.refresh(job)
         record_integration_sync_job(
-            outcome="failed",
+            outcome="completed",
             provider=job.provider,
             trigger=job.trigger,
         )
@@ -817,6 +1222,11 @@ def process_claimed_sync_job(
         db.add(job)
         db.commit()
         db.refresh(job)
+        record_integration_sync_job(
+            outcome="failed",
+            provider=job.provider,
+            trigger=job.trigger,
+        )
         return job
 
 

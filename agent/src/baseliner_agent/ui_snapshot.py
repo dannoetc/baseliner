@@ -54,6 +54,10 @@ def _read_json_file(path: Path) -> tuple[dict[str, Any], str | None]:
         return {}, str(exc)
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
 def _classify(
     *,
     service_exists: bool,
@@ -145,8 +149,8 @@ def collect_ui_snapshot(
     state = AgentState.load(sd)
     health, health_err = _read_json_file(sd / "health.json")
 
-    run_health = health.get("run") if isinstance(health.get("run"), dict) else {}
-    queue_health = health.get("queue") if isinstance(health.get("queue"), dict) else {}
+    run_health = _as_dict(health.get("run"))
+    queue_health = _as_dict(health.get("queue"))
 
     last_http_ok_at = run_health.get("last_http_ok_at") or state.last_http_ok_at
     last_run_at = state.last_run_at or run_health.get("last_run_at")

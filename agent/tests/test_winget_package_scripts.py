@@ -75,7 +75,12 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package._run_appx_probe",
-        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+        lambda package_id, display_name: {
+            "status": "ok",
+            "installed": False,
+            "matched_count": 0,
+            "matches": [],
+        },
     )
     return state
 
@@ -521,7 +526,12 @@ def test_present_shadow_mode_emits_signal_warning_when_corroboration_missing(mon
     monkeypatch.delenv("BASELINER_DETECT_STRICT_MODE", raising=False)
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package._run_appx_probe",
-        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+        lambda package_id, display_name: {
+            "status": "ok",
+            "installed": False,
+            "matched_count": 0,
+            "matches": [],
+        },
     )
 
     handler = WingetPackageHandler()
@@ -544,7 +554,12 @@ def test_present_enforce_mode_fails_when_corroboration_missing(monkeypatch):
     monkeypatch.setenv("BASELINER_DETECT_STRICT_MODE", "enforce")
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package._run_appx_probe",
-        lambda package_id, display_name: {"status": "ok", "installed": False, "matched_count": 0, "matches": []},
+        lambda package_id, display_name: {
+            "status": "ok",
+            "installed": False,
+            "matched_count": 0,
+            "matches": [],
+        },
     )
 
     handler = WingetPackageHandler()

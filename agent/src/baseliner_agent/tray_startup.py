@@ -4,13 +4,17 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 _IS_WINDOWS = os.name == "nt"
+_winreg: Any
 
 try:
-    import winreg  # type: ignore[attr-defined]
+    import winreg as _winreg  # type: ignore[attr-defined]
 except Exception:  # pragma: no cover - non-Windows hosts
-    winreg = None  # type: ignore[assignment]
+    _winreg = None
+
+winreg: Any = _winreg
 
 
 RUN_KEY_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"

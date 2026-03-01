@@ -18,6 +18,19 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.services.software_library_resolution import expand_software_library_resource
 
+AGENT_SETTINGS_RESOURCE_TYPE = "baseliner.agent.settings"
+AGENT_SETTINGS_ALLOWED_KEYS: set[str] = {
+    "poll_interval_seconds",
+    "heartbeat_interval_seconds",
+    "command_poll_interval_seconds",
+    "command_burst_repoll_limit",
+    "command_burst_repoll_delay_seconds",
+    "jitter_seconds",
+    "allow_run_library_script_commands",
+    "queue_warn_depth",
+    "queue_warn_oldest_seconds",
+}
+
 
 @dataclass(frozen=True)
 class PolicySnapshot:
@@ -166,6 +179,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     if not rows:
         policy_doc: dict[str, Any] = {"resources": []}
         assignment_sources: list[dict[str, Any]] = []
+        agent_settings: dict[str, Any] = {}
         mode = "enforce"
         effective_hash = compute_effective_policy_hash(
             policy_id=None,
@@ -174,6 +188,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             mode=mode,
             document=policy_doc,
             sources=assignment_sources,
+            agent_settings=agent_settings,
         )
         return PolicySnapshot(
             mode=mode,
@@ -184,6 +199,8 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 "assignments": 0,
                 "sources": assignment_sources,
                 "effective_hash": effective_hash,
+                "agent_settings": agent_settings,
+                "agent_settings_meta": {"sources": [], "conflicts": []},
                 "compile": {
                     "merge": {
                         "priority": "higher numeric priority wins (processed first)",
@@ -212,6 +229,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     # Merge resources (first-wins by deterministic assignment ordering)
     merged: list[dict[str, Any]] = []
     seen: set[tuple[str, str]] = set()
+    agent_settings = {}
 
     sources: list[dict[str, Any]] = []
     compile_assignments: list[dict[str, Any]] = []
@@ -222,6 +240,8 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
     compile_conflicts: list[dict[str, Any]] = []
     compile_expansions: list[dict[str, Any]] = []
     compile_errors: list[dict[str, Any]] = []
+    agent_settings_sources: list[dict[str, Any]] = []
+    agent_settings_conflicts: list[dict[str, Any]] = []
 
     def _key_str(key: tuple[str, str]) -> str:
         # Human-friendly canonical key used by compile metadata.
@@ -266,6 +286,41 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
                 compile_errors.append({"source": src, "resource": res, "errors": expansion_errors})
 
             for effective_res in expanded_resources:
+                if (
+                    str(effective_res.get("type") or "").strip().lower()
+                    == AGENT_SETTINGS_RESOURCE_TYPE
+                ):
+                    settings_payload = effective_res.get("settings")
+                    if not isinstance(settings_payload, dict):
+                        settings_payload = {}
+                    for raw_key, value in settings_payload.items():
+                        key_name = str(raw_key or "").strip()
+                        if not key_name or key_name not in AGENT_SETTINGS_ALLOWED_KEYS:
+                            continue
+                        if key_name in agent_settings:
+                            kept_source = next(
+                                (
+                                    item.get("source")
+                                    for item in agent_settings_sources
+                                    if item.get("key") == key_name
+                                ),
+                                None,
+                            )
+                            agent_settings_conflicts.append(
+                                {
+                                    "key": key_name,
+                                    "kept_source": kept_source,
+                                    "dropped_source": src,
+                                    "reason": "first-wins (assignment precedence)",
+                                }
+                            )
+                            continue
+                        agent_settings[key_name] = value
+                        agent_settings_sources.append(
+                            {"key": key_name, "value": value, "source": src}
+                        )
+                    continue
+
                 key = _resource_key(effective_res)
                 if key is None:
                     # Keep "weird" resources rather than silently dropping them.
@@ -319,6 +374,7 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
         mode=mode,
         document=policy_doc,
         sources=sources,
+        agent_settings=agent_settings,
     )
 
     return PolicySnapshot(
@@ -330,6 +386,11 @@ def compile_effective_policy(db: Session, device: Device | str | uuid.UUID) -> P
             "assignments": len(rows),
             "sources": sources,
             "effective_hash": effective_hash,
+            "agent_settings": agent_settings,
+            "agent_settings_meta": {
+                "sources": agent_settings_sources,
+                "conflicts": agent_settings_conflicts,
+            },
             "compile": {
                 "merge": {
                     "priority": "higher numeric priority wins (processed first)",

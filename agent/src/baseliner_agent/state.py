@@ -268,6 +268,13 @@ class AgentState:
     heartbeat_interval_seconds: int | None = None
     next_apply_due_at: str | None = None
     next_heartbeat_due_at: str | None = None
+    next_command_poll_due_at: str | None = None
+    command_poll_interval_seconds: int | None = None
+    jitter_seconds: int | None = None
+    allow_run_library_script_commands: bool | None = None
+
+    # Last effective settings materialized from policy.agent_settings.
+    policy_agent_settings: dict[str, object] = field(default_factory=dict)
 
     # Legacy field kept for backwards compatibility with older agent builds.
     # New code should prefer last_applied_policy_hash / last_reported_policy_hash.
@@ -371,6 +378,24 @@ class AgentState:
             st.heartbeat_interval_seconds = None
         st.next_apply_due_at = data.get("next_apply_due_at")
         st.next_heartbeat_due_at = data.get("next_heartbeat_due_at")
+        st.next_command_poll_due_at = data.get("next_command_poll_due_at")
+        try:
+            v = data.get("command_poll_interval_seconds")
+            st.command_poll_interval_seconds = int(v) if v is not None else None
+        except Exception:
+            st.command_poll_interval_seconds = None
+        try:
+            v = data.get("jitter_seconds")
+            st.jitter_seconds = int(v) if v is not None else None
+        except Exception:
+            st.jitter_seconds = None
+        allow_run_library = data.get("allow_run_library_script_commands")
+        if isinstance(allow_run_library, bool):
+            st.allow_run_library_script_commands = allow_run_library
+        else:
+            st.allow_run_library_script_commands = None
+        settings_map = data.get("policy_agent_settings")
+        st.policy_agent_settings = settings_map if isinstance(settings_map, dict) else {}
 
         # Legacy field
         st.last_policy_hash = data.get("last_policy_hash")

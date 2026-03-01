@@ -18,7 +18,9 @@ from baseliner_server.middleware.rate_limit import (
 from baseliner_server.middleware.request_id import RequestIdMiddleware
 from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware, RequestSizeLimits
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
+from baseliner_server.services.agent_rollout_worker import AgentRolloutWorker
 from baseliner_server.services.compliance_worker import ComplianceJobWorker
+from baseliner_server.services.dynamic_group_worker import DynamicGroupRecomputeWorker
 from baseliner_server.services.integration_worker import IntegrationSyncWorker
 from baseliner_server.services.remediation_worker import RemediationAutomationWorker
 from baseliner_server.services.webhooks import WebhookWorker
@@ -50,6 +52,8 @@ async def lifespan(_: FastAPI):
     compliance_worker: ComplianceJobWorker | None = None
     integration_worker: IntegrationSyncWorker | None = None
     remediation_worker: RemediationAutomationWorker | None = None
+    dynamic_group_worker: DynamicGroupRecomputeWorker | None = None
+    agent_rollout_worker: AgentRolloutWorker | None = None
     if settings.webhook_worker_enabled:
         worker = WebhookWorker()
         await worker.start()
@@ -62,6 +66,12 @@ async def lifespan(_: FastAPI):
     if settings.remediation_worker_enabled:
         remediation_worker = RemediationAutomationWorker()
         await remediation_worker.start()
+    if settings.dynamic_group_recompute_worker_enabled:
+        dynamic_group_worker = DynamicGroupRecomputeWorker()
+        await dynamic_group_worker.start()
+    if settings.agent_rollout_worker_enabled:
+        agent_rollout_worker = AgentRolloutWorker()
+        await agent_rollout_worker.start()
 
     try:
         yield
@@ -74,6 +84,10 @@ async def lifespan(_: FastAPI):
             await integration_worker.stop()
         if remediation_worker is not None:
             await remediation_worker.stop()
+        if dynamic_group_worker is not None:
+            await dynamic_group_worker.stop()
+        if agent_rollout_worker is not None:
+            await agent_rollout_worker.stop()
 
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)

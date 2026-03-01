@@ -41,11 +41,11 @@ TRAY_ICON_ASSET_INTERNAL_RELATIVE = Path("_internal") / TRAY_ICON_ASSET_RELATIVE
 def _tray_logs_dir() -> Path:
     local_appdata = str(os.environ.get("LOCALAPPDATA", "") or "").strip()
     if local_appdata:
-        return Path(local_appdata) / "Baseliner" / "logs"
+        return Path(f"{local_appdata}\\Baseliner\\logs")
 
     appdata = str(os.environ.get("APPDATA", "") or "").strip()
     if appdata:
-        return Path(appdata) / "Baseliner" / "logs"
+        return Path(f"{appdata}\\Baseliner\\logs")
 
     return Path.home() / ".baseliner" / "logs"
 
@@ -143,14 +143,14 @@ def _snapshot_is_offline(snapshot: dict[str, Any]) -> bool:
     ):
         return True
 
-    agent = snapshot.get("agent") if isinstance(snapshot.get("agent"), dict) else {}
+    raw_agent = snapshot.get("agent")
+    agent = raw_agent if isinstance(raw_agent, dict) else {}
     service_state = str(agent.get("service_state") or "").upper()
     if service_state and service_state != "RUNNING":
         return True
 
-    connection = (
-        snapshot.get("connection") if isinstance(snapshot.get("connection"), dict) else {}
-    )
+    raw_connection = snapshot.get("connection")
+    connection = raw_connection if isinstance(raw_connection, dict) else {}
     if not connection.get("last_http_ok_at"):
         return True
     return False
@@ -170,7 +170,7 @@ def _open_path(path: Path) -> None:
 
 
 def _acquire_single_instance_lock() -> tuple[object | None, bool]:
-    if os.name != "nt" or win32event is None or win32api is None:
+    if win32event is None or win32api is None:
         return None, False
     try:
         handle = win32event.CreateMutex(None, True, SINGLE_INSTANCE_MUTEX_NAME)
@@ -217,11 +217,11 @@ class _TrayApp:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._window_open = False
-        self._single_instance_mutex = None
+        self._single_instance_mutex: object | None = None
 
         self._snapshot = self._load_snapshot()
         self._startup_enabled = False
-        self._icon = None
+        self._icon: Any | None = None
         loaded_icon, icon_path = _load_logo_icon(TRAY_ICON_SIZE)
         self._color_icon = loaded_icon or _build_fallback_icon("healthy")
         self._gray_icon = _grayscale_icon(self._color_icon)

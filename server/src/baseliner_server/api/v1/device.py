@@ -309,6 +309,8 @@ def get_effective_policy(
         effective_policy_hash=policy_hash,
         sources=snap.meta.get("sources") or [],
         compile=snap.meta.get("compile") or {},
+        agent_settings=snap.meta.get("agent_settings") or {},
+        agent_settings_meta=snap.meta.get("agent_settings_meta") or {},
         policy_invalidated_at=device.policy_invalidated_at,
     )
 
@@ -323,6 +325,8 @@ def get_effective_policy(
         effective_policy_hash=eff.effective_policy_hash,
         sources=eff.sources,
         compile=eff.compile,
+        agent_settings=eff.agent_settings,
+        agent_settings_meta=eff.agent_settings_meta,
         policy_invalidated_at=eff.policy_invalidated_at,
     )
 

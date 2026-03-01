@@ -43,8 +43,7 @@ class ReportExportStorage(Protocol):
         payload: bytes,
         filename: str,
         content_type: str = "application/zip",
-    ) -> ExportStoreResult:
-        ...
+    ) -> ExportStoreResult: ...
 
     def download_url(
         self,
@@ -53,11 +52,9 @@ class ReportExportStorage(Protocol):
         filename: str,
         content_type: str = "application/zip",
         ttl_seconds: int | None = None,
-    ) -> str:
-        ...
+    ) -> str: ...
 
-    def delete_export(self, *, object_key: str) -> None:
-        ...
+    def delete_export(self, *, object_key: str) -> None: ...
 
 
 class FilesystemReportExportStorage:
@@ -122,9 +119,7 @@ class S3ReportExportStorage:
         try:
             import boto3  # type: ignore[import-not-found]
         except Exception as exc:  # pragma: no cover - import error guard
-            raise RuntimeError(
-                "boto3 is required when REPORT_EXPORT_STORAGE_BACKEND=s3"
-            ) from exc
+            raise RuntimeError("boto3 is required when REPORT_EXPORT_STORAGE_BACKEND=s3") from exc
 
         session = boto3.session.Session()
         self._client = session.client(

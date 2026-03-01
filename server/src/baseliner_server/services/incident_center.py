@@ -21,6 +21,7 @@ from baseliner_server.db.models import (
 from baseliner_server.services.incidents import list_incidents
 from baseliner_server.services.remediation_actions import step_order_for_playbook
 
+
 def _utcnow_naive() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 

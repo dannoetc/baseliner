@@ -187,9 +187,28 @@ class MicrosoftGraphClient:
             "deviceManagement/deviceCompliancePolicies?$select=id,displayName,lastModifiedDateTime",
             top=page_limit,
         )
+        group_memberships: list[dict[str, Any]] = []
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            group_id = str(group.get("id") or "").strip()
+            if not group_id:
+                continue
+            members = self._get_paginated(
+                f"groups/{group_id}/transitiveMembers/microsoft.graph.device?$select=id,deviceId,displayName",
+                top=page_limit,
+            )
+            group_memberships.append(
+                {
+                    "group_id": group_id,
+                    "group_display_name": group.get("displayName"),
+                    "members": members,
+                }
+            )
         return {
             "entra_users": users,
             "entra_groups": groups,
+            "entra_group_memberships": group_memberships,
             "entra_devices": devices,
             "intune_managed_devices": managed_devices,
             "intune_device_configurations": device_configurations,

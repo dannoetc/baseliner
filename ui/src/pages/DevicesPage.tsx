@@ -119,8 +119,14 @@ export default function DevicesPage() {
   const [moveGroupOpen, setMoveGroupOpen] = useState(false)
   const [addDeviceOpen, setAddDeviceOpen] = useState(false)
   const [runScriptOpen, setRunScriptOpen] = useState(false)
+  const [agentUpgradeOpen, setAgentUpgradeOpen] = useState(false)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null)
   const [confirmText, setConfirmText] = useState('')
+  const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(null)
+  const [rolloutParallel, setRolloutParallel] = useState<number>(25)
+  const [newReleaseVersion, setNewReleaseVersion] = useState('')
+  const [newReleaseUrl, setNewReleaseUrl] = useState('')
+  const [newReleaseSha, setNewReleaseSha] = useState('')
 
   const [policyId, setPolicyId] = useState<string | null>(null)
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null)
@@ -207,6 +213,19 @@ export default function DevicesPage() {
     enabled: !!tenantId,
   })
 
+  const agentReleasesQuery = useQuery({
+    queryKey: ['agent-releases', tenantId],
+    queryFn: () => adminApi.listAgentReleases(tenantId, { limit: 200, offset: 0 }),
+    enabled: !!tenantId,
+  })
+
+  const agentRolloutsQuery = useQuery({
+    queryKey: ['agent-rollouts', tenantId],
+    queryFn: () => adminApi.listAgentRollouts(tenantId, { limit: 10, offset: 0 }),
+    enabled: !!tenantId && agentUpgradeOpen,
+    refetchInterval: 10000,
+  })
+
   useEffect(() => {
     setOffset(0)
   }, [debouncedQ, deviceGroupId, statusFilter, sortKey, activeOnly])
@@ -229,6 +248,13 @@ export default function DevicesPage() {
   useEffect(() => {
     if (!addDeviceOpen) setCreatedToken(null)
   }, [addDeviceOpen])
+
+  useEffect(() => {
+    if (!agentUpgradeOpen) return
+    if (selectedReleaseId) return
+    const first = agentReleasesQuery.data?.items?.[0]?.id
+    if (first) setSelectedReleaseId(first)
+  }, [agentUpgradeOpen, selectedReleaseId, agentReleasesQuery.data?.items])
 
   const selectedDevice = useMemo(
     () => visibleItems.find((item) => item.id === selectedDeviceId) ?? null,
@@ -402,6 +428,74 @@ export default function DevicesPage() {
       `Script queued for ${selectedIds.length} device(s).`
     )
     setRunScriptOpen(false)
+  }
+
+  const handleLaunchAgentUpgrade = async () => {
+    if (!tenantId) {
+      notifications.show({ title: 'Tenant required', message: 'Select a tenant first.' })
+      return
+    }
+    if (!selectedReleaseId) {
+      notifications.show({ title: 'Release required', message: 'Select an agent release first.' })
+      return
+    }
+    if (!selectedIds.length) {
+      notifications.show({ title: 'No devices selected', message: 'Select at least one device.' })
+      return
+    }
+    try {
+      await adminApi.createAgentRollout(tenantId, {
+        release_id: selectedReleaseId,
+        device_ids: selectedIds,
+        max_parallel: Math.max(1, Number(rolloutParallel || 1)),
+      })
+      notifications.show({
+        title: 'Agent rollout started',
+        message: `Upgrade rollout queued for ${selectedIds.length} device(s).`,
+      })
+      setAgentUpgradeOpen(false)
+      await agentRolloutsQuery.refetch()
+    } catch (err: any) {
+      notifications.show({
+        title: 'Upgrade failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    }
+  }
+
+  const handleCreateRelease = async () => {
+    if (!tenantId) return
+    if (!newReleaseVersion.trim() || !newReleaseUrl.trim() || !newReleaseSha.trim()) {
+      notifications.show({
+        title: 'Missing release fields',
+        message: 'Version, download URL, and SHA256 are required.',
+        color: 'red',
+      })
+      return
+    }
+    try {
+      const created = await adminApi.createAgentRelease(tenantId, {
+        version: newReleaseVersion.trim(),
+        channel: 'stable',
+        artifact_storage_key: newReleaseUrl.trim(),
+        sha256: newReleaseSha.trim().toLowerCase(),
+        installer_kind: 'powershell_installer',
+        active: true,
+      })
+      notifications.show({ title: 'Release created', message: `Added ${created.release.version}.` })
+      setNewReleaseVersion('')
+      setNewReleaseUrl('')
+      setNewReleaseSha('')
+      await agentReleasesQuery.refetch()
+      setSelectedReleaseId(created.release.id)
+    } catch (err: any) {
+      notifications.show({
+        title: 'Create release failed',
+        message: String(err?.detail || err?.message || err),
+        color: 'red',
+      })
+    }
   }
 
   const handleConfirmedAction = async () => {
@@ -777,6 +871,100 @@ export default function DevicesPage() {
         deviceCount={selectedIds.length}
       />
 
+      <Modal
+        opened={agentUpgradeOpen}
+        onClose={() => setAgentUpgradeOpen(false)}
+        title="Upgrade Baseliner Agent"
+        size="lg"
+        centered
+      >
+        <Stack>
+          <Text size="sm" c="dimmed">
+            Launch a tracked rollout using a release artifact and verification hash.
+          </Text>
+          <Select
+            label="Release"
+            placeholder="Select agent release"
+            value={selectedReleaseId}
+            onChange={setSelectedReleaseId}
+            data={(agentReleasesQuery.data?.items ?? []).map((release) => ({
+              value: release.id,
+              label: `${release.version} • ${release.channel} • ${release.installer_kind}`,
+            }))}
+            searchable
+            nothingFoundMessage="No releases found"
+          />
+          <Paper withBorder radius="md" p="sm">
+            <Stack gap="xs">
+              <Text size="sm" fw={600}>Quick add release</Text>
+              <TextInput
+                label="Version"
+                placeholder="1.2.3"
+                value={newReleaseVersion}
+                onChange={(e) => setNewReleaseVersion(e.currentTarget.value)}
+              />
+              <TextInput
+                label="Download URL"
+                placeholder="https://storage.../baseliner-agent-1.2.3.ps1"
+                value={newReleaseUrl}
+                onChange={(e) => setNewReleaseUrl(e.currentTarget.value)}
+              />
+              <TextInput
+                label="SHA256"
+                placeholder="64-char hex digest"
+                value={newReleaseSha}
+                onChange={(e) => setNewReleaseSha(e.currentTarget.value)}
+              />
+              <Group justify="flex-end">
+                <Button size="xs" variant="light" onClick={handleCreateRelease}>
+                  Create release
+                </Button>
+              </Group>
+            </Stack>
+          </Paper>
+          <NumberInput
+            label="Max parallel devices"
+            min={1}
+            max={500}
+            value={rolloutParallel}
+            onChange={(value) => setRolloutParallel(Number(value) || 1)}
+          />
+          <Paper withBorder radius="md" p="sm">
+            <Text size="xs" c="dimmed">Selected devices</Text>
+            <Text fw={700}>{selectedIds.length}</Text>
+          </Paper>
+          <Divider />
+          <Stack gap={6}>
+            <Text fw={600} size="sm">Recent rollouts</Text>
+            {(agentRolloutsQuery.data?.items ?? []).slice(0, 3).map((row) => (
+              <Paper key={row.id} withBorder radius="md" p="xs">
+                <Group justify="space-between">
+                  <Text size="sm" fw={600}>{row.status.toUpperCase()}</Text>
+                  <Text size="xs" c="dimmed">{new Date(row.created_at).toLocaleString()}</Text>
+                </Group>
+                <Text size="xs" c="dimmed">
+                  {row.summary_json?.succeeded ?? 0} succeeded • {row.summary_json?.failed ?? 0} failed • {row.summary_json?.pending ?? 0} pending
+                </Text>
+              </Paper>
+            ))}
+            {(agentRolloutsQuery.data?.items ?? []).length === 0 ? (
+              <Text size="sm" c="dimmed">No rollouts yet.</Text>
+            ) : null}
+          </Stack>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setAgentUpgradeOpen(false)}>Cancel</Button>
+            <Button
+              color="olive"
+              leftSection={<IconRocket size={15} />}
+              disabled={!selectedReleaseId || selectedIds.length === 0}
+              onClick={handleLaunchAgentUpgrade}
+            >
+              Start rollout
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+
       <Card withBorder radius="lg" padding="md">
         <Group justify="space-between" align="flex-start" wrap="wrap" mb="sm">
           <Box>
@@ -865,6 +1053,9 @@ export default function DevicesPage() {
                   Move group
                 </Button>
                 <Button size="xs" variant="light" onClick={() => setRunScriptOpen(true)}>Run script</Button>
+                <Button size="xs" variant="light" color="teal" onClick={() => setAgentUpgradeOpen(true)}>
+                  Upgrade agent
+                </Button>
                 <Button size="xs" variant="light" color="orange" onClick={() => setConfirmAction('revoke')}>
                   Revoke token
                 </Button>

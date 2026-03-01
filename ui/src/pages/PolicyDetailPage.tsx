@@ -281,6 +281,22 @@ type SoftwareLibraryResource = {
   version?: string
 }
 
+type AgentSettingsResource = {
+  type: 'baseliner.agent.settings'
+  resource_id: string
+  settings: {
+    poll_interval_seconds?: number
+    heartbeat_interval_seconds?: number
+    command_poll_interval_seconds?: number
+    command_burst_repoll_limit?: number
+    command_burst_repoll_delay_seconds?: number
+    jitter_seconds?: number
+    allow_run_library_script_commands?: boolean
+    queue_warn_depth?: number
+    queue_warn_oldest_seconds?: number
+  }
+}
+
 type PolicyDocument = {
   resources?: (
     | WingetResource
@@ -292,6 +308,7 @@ type PolicyDocument = {
     | WindowsAuditPolicyResource
     | UserRightsAssignmentResource
     | SoftwareLibraryResource
+    | AgentSettingsResource
   )[]
   [key: string]: any
 }
@@ -985,6 +1002,7 @@ export default function PolicyDetailPage() {
       | 'windows.defender.preference'
       | 'windows.audit_policy'
       | 'windows.user_rights_assignment'
+      | 'baseliner.agent.settings'
   ) => {
     const resourceId = nextResourceId(resourceType)
     let resource:
@@ -996,6 +1014,7 @@ export default function PolicyDetailPage() {
       | WindowsDefenderPreferenceResource
       | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
+      | AgentSettingsResource
 
     if (resourceType === 'winget.package') {
       resource = {
@@ -1056,6 +1075,22 @@ export default function PolicyDetailPage() {
         principals: [],
         ensure: 'present',
       }
+    } else if (resourceType === 'baseliner.agent.settings') {
+      resource = {
+        type: 'baseliner.agent.settings',
+        resource_id: resourceId,
+        settings: {
+          poll_interval_seconds: 900,
+          heartbeat_interval_seconds: 0,
+          command_poll_interval_seconds: 10,
+          command_burst_repoll_limit: 2,
+          command_burst_repoll_delay_seconds: 1,
+          jitter_seconds: 0,
+          allow_run_library_script_commands: false,
+          queue_warn_depth: 100,
+          queue_warn_oldest_seconds: 7200,
+        },
+      }
     } else {
       resource = {
         type: 'script.powershell',
@@ -1103,6 +1138,7 @@ export default function PolicyDetailPage() {
       | Partial<WindowsAuditPolicyResource>
       | Partial<UserRightsAssignmentResource>
       | Partial<SoftwareLibraryResource>
+      | Partial<AgentSettingsResource>
   ) => {
     const nextSelectedId =
       resourceId === selectedResourceId && 'resource_id' in updates && updates.resource_id
@@ -1791,6 +1827,145 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
+  const renderAgentSettings = (resource: AgentSettingsResource) => (
+    <Stack>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <Text size="sm" c="dimmed">
+        These settings override local agent runtime defaults for devices targeted by this policy.
+      </Text>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+        <NumberInput
+          label="Policy poll interval (seconds)"
+          min={1}
+          max={86400}
+          value={resource.settings?.poll_interval_seconds ?? 900}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                poll_interval_seconds: Number(value) || 900,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Heartbeat interval (seconds)"
+          min={0}
+          max={86400}
+          value={resource.settings?.heartbeat_interval_seconds ?? 0}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                heartbeat_interval_seconds: Number(value) || 0,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Command poll interval (seconds)"
+          min={1}
+          max={3600}
+          value={resource.settings?.command_poll_interval_seconds ?? 10}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                command_poll_interval_seconds: Number(value) || 10,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Jitter (seconds)"
+          min={0}
+          max={300}
+          value={resource.settings?.jitter_seconds ?? 0}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                jitter_seconds: Number(value) || 0,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Burst repoll limit"
+          min={0}
+          max={20}
+          value={resource.settings?.command_burst_repoll_limit ?? 2}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                command_burst_repoll_limit: Number(value) || 0,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Burst repoll delay (seconds)"
+          min={0}
+          max={120}
+          value={resource.settings?.command_burst_repoll_delay_seconds ?? 1}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                command_burst_repoll_delay_seconds: Number(value) || 0,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Queue warning depth"
+          min={1}
+          max={50000}
+          value={resource.settings?.queue_warn_depth ?? 100}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                queue_warn_depth: Number(value) || 100,
+              },
+            })
+          }
+        />
+        <NumberInput
+          label="Queue warning oldest age (seconds)"
+          min={60}
+          max={604800}
+          value={resource.settings?.queue_warn_oldest_seconds ?? 7200}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                queue_warn_oldest_seconds: Number(value) || 7200,
+              },
+            })
+          }
+        />
+      </SimpleGrid>
+      <Switch
+        label="Allow remote script execution commands (run_library_script)"
+        checked={!!resource.settings?.allow_run_library_script_commands}
+        onChange={(e) =>
+          updateResource(resource.resource_id, {
+            settings: {
+              ...(resource.settings || {}),
+              allow_run_library_script_commands: e.currentTarget.checked,
+            },
+          })
+        }
+      />
+    </Stack>
+  )
+
   const resourceSubtitle = (
     resource:
       | WingetResource
@@ -1802,6 +1977,7 @@ export default function PolicyDetailPage() {
       | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
       | SoftwareLibraryResource
+      | AgentSettingsResource
   ) => {
     if (resource.type === 'winget.package') {
       const bits = [resource.package_id || 'Package ID not set', resource.ensure || 'present']
@@ -1841,6 +2017,14 @@ export default function PolicyDetailPage() {
       if (resource.version) bits.push(`v${resource.version}`)
       return bits.join(' • ')
     }
+    if (resource.type === 'baseliner.agent.settings') {
+      const settings = resource.settings || {}
+      return [
+        `poll ${settings.poll_interval_seconds ?? 900}s`,
+        `cmd ${settings.command_poll_interval_seconds ?? 10}s`,
+        settings.allow_run_library_script_commands ? 'scripts enabled' : 'scripts blocked',
+      ].join(' • ')
+    }
     return resource.name || resource.resource_id || 'PowerShell script'
   }
 
@@ -1860,6 +2044,7 @@ export default function PolicyDetailPage() {
       | WindowsAuditPolicyResource
       | UserRightsAssignmentResource
       | SoftwareLibraryResource
+      | AgentSettingsResource
   ) => {
     if (resource.type === 'winget.package') return renderWinget(resource as WingetResource)
     if (resource.type === 'registry.dword') return renderRegistry(resource as RegistryResource)
@@ -1873,6 +2058,8 @@ export default function PolicyDetailPage() {
     if (resource.type === 'windows.user_rights_assignment')
       return renderUserRightsAssignment(resource as UserRightsAssignmentResource)
     if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
+    if (resource.type === 'baseliner.agent.settings')
+      return renderAgentSettings(resource as AgentSettingsResource)
     return renderScript(resource as ScriptResource)
   }
 
@@ -2149,7 +2336,12 @@ export default function PolicyDetailPage() {
                       Build resources here, then configure each item in the details panel.
                     </Text>
                   </Stack>
-                  <Button onClick={() => setLibraryPickerOpen(true)}>Add item</Button>
+                  <Group gap="xs">
+                    <Button variant="light" onClick={() => addResource('baseliner.agent.settings')}>
+                      Add agent settings
+                    </Button>
+                    <Button onClick={() => setLibraryPickerOpen(true)}>Add item</Button>
+                  </Group>
                 </Group>
               </Paper>
 
@@ -2274,6 +2466,9 @@ export default function PolicyDetailPage() {
                         <Stack gap="xs">
                           <Text c="dimmed">No resources added yet.</Text>
                           <Group>
+                            <Button size="xs" variant="light" onClick={() => addResource('baseliner.agent.settings')}>
+                              Add agent settings
+                            </Button>
                             <Button size="xs" onClick={() => setLibraryPickerOpen(true)}>
                               Add item
                             </Button>

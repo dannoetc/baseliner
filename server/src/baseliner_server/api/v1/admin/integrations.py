@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from sqlalchemy import desc, func, select
+from sqlalchemy import and_, case, desc, func, select
 from starlette.requests import Request
 
 from baseliner_server.api.deps import (
@@ -23,9 +23,12 @@ from baseliner_server.db.models import (
     AssignmentMode,
     Control,
     Device,
+    DeviceGroup,
+    DeviceGroupMembership,
     DeviceStatus,
     Policy,
     PolicyAssignment,
+    PolicyGroupAssignment,
     PolicyResourceControl,
     TenantIntegrationAsset,
     TenantIntegrationConnection,
@@ -37,6 +40,10 @@ from baseliner_server.schemas.integrations_admin import (
     IntegrationAssetSummary,
     IntegrationControlMappingListResponse,
     IntegrationControlMappingSummary,
+    IntegrationDirectoryGroupListResponse,
+    IntegrationDirectoryGroupMembersResponse,
+    IntegrationDirectoryGroupMemberSummary,
+    IntegrationDirectoryGroupSummary,
     IntegrationFindingListResponse,
     IntegrationFindingSummary,
     IntegrationProviderField,
@@ -689,6 +696,13 @@ def test_integration_connection(
     )
 
 
+def _group_provider_or_400(provider: str | None) -> str:
+    value = (provider or "microsoft365").strip().lower()
+    if value not in _PROVIDER_CATALOG:
+        raise HTTPException(status_code=400, detail="Unsupported provider")
+    return value
+
+
 @router.get(
     "/admin/integrations/sync-runs",
     response_model=IntegrationSyncRunListResponse,
@@ -738,6 +752,179 @@ def list_integration_assets(
     rows = db.scalars(stmt.limit(limit).offset(offset)).all()
     return IntegrationAssetListResponse(
         items=[_asset_summary(row) for row in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/admin/integrations/groups",
+    response_model=IntegrationDirectoryGroupListResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def list_integration_directory_groups(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    provider: str | None = Query(default="microsoft365"),
+    include_inactive: bool = Query(default=False),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> IntegrationDirectoryGroupListResponse:
+    provider_name = _group_provider_or_400(provider)
+    stmt = select(DeviceGroup).where(
+        DeviceGroup.tenant_id == tenant.id,
+        DeviceGroup.integration_managed.is_(True),
+        DeviceGroup.integration_provider == provider_name,
+    )
+    if not include_inactive:
+        stmt = stmt.where(DeviceGroup.active.is_(True))
+    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
+    groups = db.scalars(stmt.order_by(DeviceGroup.name.asc()).limit(limit).offset(offset)).all()
+    group_ids = [group.id for group in groups]
+
+    member_counts: dict[uuid.UUID, tuple[int, int]] = {}
+    assignment_counts: dict[uuid.UUID, int] = {}
+    if group_ids:
+        rows = db.execute(
+            select(
+                DeviceGroupMembership.group_id,
+                func.sum(case((DeviceGroupMembership.matched.is_(True), 1), else_=0)),
+                func.sum(case((DeviceGroupMembership.matched.is_(False), 1), else_=0)),
+            )
+            .where(
+                DeviceGroupMembership.tenant_id == tenant.id,
+                DeviceGroupMembership.group_id.in_(group_ids),
+            )
+            .group_by(DeviceGroupMembership.group_id)
+        ).all()
+        member_counts = {
+            group_id: (int(matched or 0), int(unmatched or 0))
+            for group_id, matched, unmatched in rows
+        }
+        rows = db.execute(
+            select(PolicyGroupAssignment.group_id, func.count())
+            .where(
+                PolicyGroupAssignment.tenant_id == tenant.id,
+                PolicyGroupAssignment.group_id.in_(group_ids),
+                PolicyGroupAssignment.active.is_(True),
+            )
+            .group_by(PolicyGroupAssignment.group_id)
+        ).all()
+        assignment_counts = {group_id: int(count or 0) for group_id, count in rows}
+
+    items: list[IntegrationDirectoryGroupSummary] = []
+    for group in groups:
+        matched_count, unmatched_count = member_counts.get(group.id, (0, 0))
+        items.append(
+            IntegrationDirectoryGroupSummary(
+                group_id=str(group.id),
+                provider=provider_name,  # type: ignore[arg-type]
+                external_id=str(group.integration_external_id or ""),
+                name=group.name,
+                active=bool(group.active),
+                synced_member_count=matched_count,
+                unmatched_member_count=unmatched_count,
+                assigned_policies=int(assignment_counts.get(group.id, 0)),
+                last_synced_at=group.integration_last_synced_at,
+                integration_metadata=dict(group.integration_metadata or {}),
+            )
+        )
+    return IntegrationDirectoryGroupListResponse(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/admin/integrations/groups/{group_id}/memberships",
+    response_model=IntegrationDirectoryGroupMembersResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def list_integration_directory_group_memberships(
+    group_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    include_unmatched: bool = Query(default=True),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> IntegrationDirectoryGroupMembersResponse:
+    try:
+        group_uuid = uuid.UUID(group_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid group ID") from exc
+    group = db.scalar(
+        select(DeviceGroup).where(
+            DeviceGroup.id == group_uuid,
+            DeviceGroup.tenant_id == tenant.id,
+            DeviceGroup.integration_managed.is_(True),
+        )
+    )
+    if group is None:
+        raise HTTPException(status_code=404, detail="Integration-managed group not found")
+
+    memberships_stmt = (
+        select(DeviceGroupMembership, Device)
+        .outerjoin(
+            Device,
+            and_(
+                Device.id == DeviceGroupMembership.device_id,
+                Device.tenant_id == tenant.id,
+            ),
+        )
+        .where(
+            DeviceGroupMembership.tenant_id == tenant.id,
+            DeviceGroupMembership.group_id == group.id,
+        )
+        .order_by(desc(DeviceGroupMembership.matched), DeviceGroupMembership.created_at.desc())
+    )
+    if not include_unmatched:
+        memberships_stmt = memberships_stmt.where(DeviceGroupMembership.matched.is_(True))
+    total = int(db.scalar(select(func.count()).select_from(memberships_stmt.subquery())) or 0)
+    rows = db.execute(memberships_stmt.limit(limit).offset(offset)).all()
+
+    items: list[IntegrationDirectoryGroupMemberSummary] = []
+    for membership, device in rows:
+        reason = dict(membership.reason or {})
+        items.append(
+            IntegrationDirectoryGroupMemberSummary(
+                matched=bool(membership.matched),
+                match_strategy=reason.get("match_strategy"),
+                member_external_id=reason.get("member_external_id"),
+                member_display_name=reason.get("member_display_name"),
+                device_id=str(membership.device_id) if membership.device_id else None,
+                device_key=(device.device_key if device is not None else None),
+                hostname=(device.hostname if device is not None else None),
+                reason=reason,
+            )
+        )
+
+    if include_unmatched and offset == 0:
+        metadata = dict(group.integration_metadata or {})
+        unmatched_sample = metadata.get("unmatched_sample")
+        if isinstance(unmatched_sample, list):
+            for sample in unmatched_sample:
+                if not isinstance(sample, dict):
+                    continue
+                if len(items) >= limit:
+                    break
+                items.append(
+                    IntegrationDirectoryGroupMemberSummary(
+                        matched=False,
+                        match_strategy=sample.get("match_strategy"),
+                        member_external_id=sample.get("member_external_id"),
+                        member_display_name=sample.get("member_display_name"),
+                        device_id=None,
+                        device_key=None,
+                        hostname=None,
+                        reason=sample,
+                    )
+                )
+    return IntegrationDirectoryGroupMembersResponse(
+        group_id=str(group.id),
+        items=items,
         total=total,
         limit=limit,
         offset=offset,

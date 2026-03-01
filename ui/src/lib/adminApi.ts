@@ -321,6 +321,51 @@ export interface DeviceCommandListResponse {
   total: number;
 }
 
+export interface AgentReleaseSummary {
+  id: string;
+  tenant_id: string;
+  version: string;
+  channel: string;
+  artifact_storage_key: string;
+  sha256: string;
+  size_bytes: number;
+  installer_kind: string;
+  metadata: Record<string, any>;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+  created_by?: string | null;
+}
+
+export interface AgentReleaseRolloutSummary {
+  id: string;
+  tenant_id: string;
+  release_id: string;
+  status: string;
+  strategy_json: Record<string, any>;
+  summary_json: Record<string, any>;
+  current_wave: number;
+  next_wave_at?: string | null;
+  pause_reason?: string | null;
+  created_at: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+  created_by?: string | null;
+}
+
+export interface AgentReleaseRolloutTargetSummary {
+  id: string;
+  rollout_id: string;
+  device_id: string;
+  wave: number;
+  status: string;
+  command_id?: string | null;
+  attempts: number;
+  last_error?: string | null;
+  updated_at: string;
+  created_at: string;
+}
+
 export interface DeviceGroupSummary {
   id: string
   tenant_id: string
@@ -406,6 +451,30 @@ export interface IntegrationAssetSummary {
   status?: string | null;
   discovered_at: string;
   last_seen_at: string;
+}
+
+export interface IntegrationDirectoryGroupSummary {
+  group_id: string;
+  provider: string;
+  external_id: string;
+  name: string;
+  active: boolean;
+  synced_member_count: number;
+  unmatched_member_count: number;
+  assigned_policies: number;
+  last_synced_at?: string | null;
+  integration_metadata: Record<string, unknown>;
+}
+
+export interface IntegrationDirectoryGroupMemberSummary {
+  matched: boolean;
+  match_strategy?: string | null;
+  member_external_id?: string | null;
+  member_display_name?: string | null;
+  device_id?: string | null;
+  device_key?: string | null;
+  hostname?: string | null;
+  reason: Record<string, unknown>;
 }
 
 export interface IntegrationFindingSummary {
@@ -1009,6 +1078,114 @@ export async function enqueueRunLibraryScript(
   );
 }
 
+export async function listAgentReleases(
+  tenantId: string,
+  params: { limit?: number; offset?: number } = {}
+): Promise<{ items: AgentReleaseSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/agent-releases${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function createAgentRelease(
+  tenantId: string,
+  payload: {
+    version: string;
+    channel?: string;
+    artifact_storage_key: string;
+    sha256: string;
+    size_bytes?: number;
+    installer_kind?: string;
+    metadata?: Record<string, any>;
+    active?: boolean;
+  }
+): Promise<{ release: AgentReleaseSummary }> {
+  return apiFetch(
+    `/api/v1/admin/agent-releases`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  );
+}
+
+export async function createAgentRollout(
+  tenantId: string,
+  payload: {
+    release_id: string;
+    device_ids?: string[];
+    group_ids?: string[];
+    max_parallel?: number;
+    max_attempts?: number;
+    wave_delay_seconds?: number;
+  }
+): Promise<{ rollout: AgentReleaseRolloutSummary }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload ?? {}),
+      },
+      tenantId
+    )
+  );
+}
+
+export async function listAgentRollouts(
+  tenantId: string,
+  params: { limit?: number; offset?: number } = {}
+): Promise<{ items: AgentReleaseRolloutSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function getAgentRollout(
+  tenantId: string,
+  rolloutId: string
+): Promise<{ rollout: AgentReleaseRolloutSummary; targets: AgentReleaseRolloutTargetSummary[] }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts/${encodeURIComponent(rolloutId)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function pauseAgentRollout(
+  tenantId: string,
+  rolloutId: string
+): Promise<{ rollout: AgentReleaseRolloutSummary; changed: boolean }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts/${encodeURIComponent(rolloutId)}/pause`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function resumeAgentRollout(
+  tenantId: string,
+  rolloutId: string
+): Promise<{ rollout: AgentReleaseRolloutSummary; changed: boolean }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts/${encodeURIComponent(rolloutId)}/resume`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function cancelAgentRollout(
+  tenantId: string,
+  rolloutId: string
+): Promise<{ rollout: AgentReleaseRolloutSummary; changed: boolean }> {
+  return apiFetch(
+    `/api/v1/admin/agent-rollouts/${encodeURIComponent(rolloutId)}/cancel`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
 export async function listIntegrationProviders(): Promise<IntegrationProviderSummary[]> {
   const res = (await apiFetch(`/api/v1/admin/integrations/providers`)) as {
     items?: IntegrationProviderSummary[];
@@ -1222,6 +1399,36 @@ export async function listIntegrationFindings(
 ): Promise<{ items: IntegrationFindingSummary[]; total: number; limit: number; offset: number }> {
   return apiFetch(
     `/api/v1/admin/integrations/findings${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationDirectoryGroups(
+  tenantId: string,
+  params: {
+    provider?: string;
+    include_inactive?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<{ items: IntegrationDirectoryGroupSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/groups${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listIntegrationDirectoryGroupMemberships(
+  tenantId: string,
+  groupId: string,
+  params: {
+    include_unmatched?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<{ group_id: string; items: IntegrationDirectoryGroupMemberSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/groups/${encodeURIComponent(groupId)}/memberships${buildQueryString(params)}`,
     withTenant(undefined, tenantId)
   );
 }

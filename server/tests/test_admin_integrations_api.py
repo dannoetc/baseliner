@@ -6,7 +6,11 @@ from baseliner_server.core.config import settings
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     Device,
+    DeviceGroup,
+    DeviceGroupMembership,
+    DeviceGroupMembershipMode,
     Policy,
+    PolicyGroupAssignment,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
 )
@@ -202,3 +206,121 @@ def test_finding_remediation_assigns_policy(client, db):
     body = remediate.json()
     assert body["assigned_count"] == 1
     assert body["targeted_device_count"] == 1
+
+
+def test_integration_directory_groups_and_memberships(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection_id = uuid.uuid4()
+    connection = TenantIntegrationConnection(
+        id=connection_id,
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    device = Device(
+        tenant_id=tenant_uuid,
+        device_key="DESKTOP-GROUPSYNC",
+        hostname="DESKTOP-GROUPSYNC",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={},
+        enrolled_at=utcnow(),
+    )
+    group = DeviceGroup(
+        tenant_id=tenant_uuid,
+        name="Entra Security Group",
+        description="Synced from Entra",
+        membership_mode=DeviceGroupMembershipMode.static,
+        expression_version=1,
+        active=True,
+        integration_managed=True,
+        integration_provider="microsoft365",
+        integration_external_id="entra-group-123",
+        integration_metadata={
+            "unmatched_sample": [
+                {
+                    "member_external_id": "member-unmatched-1",
+                    "member_display_name": "Unmatched Host",
+                    "match_strategy": "none",
+                }
+            ]
+        },
+        integration_last_synced_at=utcnow(),
+    )
+    policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Linked policy",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={"resources": []},
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add_all([connection, device, group, policy])
+    db.flush()
+    db.add(
+        DeviceGroupMembership(
+            tenant_id=tenant_uuid,
+            group_id=group.id,
+            device_id=device.id,
+            matched=True,
+            matched_at=utcnow(),
+            reason={
+                "member_external_id": "member-1",
+                "member_display_name": "DESKTOP-GROUPSYNC",
+                "match_strategy": "hostname",
+            },
+            group_expression_version=group.expression_version,
+        )
+    )
+    db.add(
+        PolicyGroupAssignment(
+            tenant_id=tenant_uuid,
+            policy_id=policy.id,
+            group_id=group.id,
+            mode="enforce",
+            priority=100,
+            active=True,
+        )
+    )
+    db.commit()
+
+    groups_resp = client.get("/api/v1/admin/integrations/groups", headers=headers)
+    assert groups_resp.status_code == 200, groups_resp.text
+    payload = groups_resp.json()
+    assert payload["total"] == 1
+    item = payload["items"][0]
+    assert item["group_id"] == str(group.id)
+    assert item["synced_member_count"] == 1
+    assert item["unmatched_member_count"] == 0
+    assert item["assigned_policies"] == 1
+
+    members_resp = client.get(
+        f"/api/v1/admin/integrations/groups/{group.id}/memberships",
+        headers=headers,
+    )
+    assert members_resp.status_code == 200, members_resp.text
+    members = members_resp.json()["items"]
+    assert len(members) == 2
+    assert any(
+        member["matched"] is True and member["hostname"] == "DESKTOP-GROUPSYNC"
+        for member in members
+    )
+    assert any(
+        member["matched"] is False and member["member_external_id"] == "member-unmatched-1"
+        for member in members
+    )

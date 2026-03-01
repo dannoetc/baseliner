@@ -11,6 +11,7 @@ def compute_effective_policy_hash(
     mode: str | None,
     document: dict[str, Any] | None,
     sources: list[dict[str, Any]] | None,
+    agent_settings: dict[str, Any] | None = None,
 ) -> str:
     payload = {
         "policy_id": policy_id,
@@ -19,6 +20,7 @@ def compute_effective_policy_hash(
         "mode": mode,
         "document": document or {},
         "sources": sources or [],
+        "agent_settings": agent_settings or {},
     }
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

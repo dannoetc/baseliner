@@ -45,9 +45,15 @@ def test_maybe_launch_tray_companion_calls_launcher(monkeypatch) -> None:
 
 def test_tray_launch_enabled_from_env() -> None:
     assert windows_service_module._tray_launch_enabled_from_env({}) is False
-    assert windows_service_module._tray_launch_enabled_from_env(
-        {"BASELINER_TRAY_LAUNCH_MODE": "disabled"}
-    ) is False
-    assert windows_service_module._tray_launch_enabled_from_env(
-        {"BASELINER_TRAY_LAUNCH_MODE": "service"}
-    ) is True
+    assert (
+        windows_service_module._tray_launch_enabled_from_env(
+            {"BASELINER_TRAY_LAUNCH_MODE": "disabled"}
+        )
+        is False
+    )
+    assert (
+        windows_service_module._tray_launch_enabled_from_env(
+            {"BASELINER_TRAY_LAUNCH_MODE": "service"}
+        )
+        is True
+    )

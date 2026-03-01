@@ -246,6 +246,11 @@ class DeviceGroupOut(BaseModel):
     last_evaluated_at: datetime | None = None
     owner: str | None = None
     priority: int
+    integration_managed: bool = False
+    integration_provider: str | None = None
+    integration_external_id: str | None = None
+    integration_last_synced_at: datetime | None = None
+    integration_metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
 
@@ -277,6 +282,13 @@ class DeviceGroupPreviewRequest(BaseModel):
 class DeviceGroupPreviewResponse(BaseModel):
     count: int
     device_ids: list[str]
+
+
+class DeviceGroupRecomputeStatusOut(BaseModel):
+    total_dynamic: int
+    stale_dynamic: int
+    oldest_last_evaluated_at: datetime | None = None
+    recompute_interval_seconds: int
 
 
 class DeviceGroupDeviceEventRequest(BaseModel):
@@ -453,6 +465,7 @@ __all__ = [
     "DeviceGroupMembershipOut",
     "DeviceGroupPreviewRequest",
     "DeviceGroupPreviewResponse",
+    "DeviceGroupRecomputeStatusOut",
     "DeviceGroupDeviceEventRequest",
     "PolicyTargetsResponse",
     "PolicyGroupTargetsRequest",

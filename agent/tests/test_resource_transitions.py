@@ -66,7 +66,9 @@ def test_resource_transition_records_upgrade() -> None:
     state = AgentState()
     logs: list[dict] = []
 
-    _apply_resource_transitions(state=state, items=[_winget_item(installed=True, version="1.0.0")], logs=logs)
+    _apply_resource_transitions(
+        state=state, items=[_winget_item(installed=True, version="1.0.0")], logs=logs
+    )
     logs = []
     upgrade = _winget_item(installed=True, version="1.1.0")
     counts = _apply_resource_transitions(state=state, items=[upgrade], logs=logs)

@@ -48,6 +48,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   const [activeProvider, setActiveProvider] = useState<string | null>(null);
   const [telemetryTab, setTelemetryTab] = useState<string | null>("runs");
   const [assetFocusRunId, setAssetFocusRunId] = useState<string | null>(null);
+  const [selectedDirectoryGroupId, setSelectedDirectoryGroupId] = useState<string | null>(null);
   const [inspectedAsset, setInspectedAsset] = useState<adminApi.IntegrationAssetSummary | null>(null);
   const [remediationFinding, setRemediationFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
   const [remediationPolicyId, setRemediationPolicyId] = useState<string | null>(null);
@@ -209,12 +210,45 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId && !!providerFilter,
     staleTime: 20_000,
   });
+  const directoryGroupsQ = useQuery({
+    queryKey: ["admin", "integrations", "directory-groups", tenantId, providerFilter],
+    queryFn: () =>
+      adminApi.listIntegrationDirectoryGroups(tenantId!, {
+        provider: providerFilter,
+        limit: 100,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 20_000,
+  });
+  const directoryMembershipsQ = useQuery({
+    queryKey: ["admin", "integrations", "directory-group-memberships", tenantId, selectedDirectoryGroupId],
+    queryFn: () =>
+      adminApi.listIntegrationDirectoryGroupMemberships(tenantId!, selectedDirectoryGroupId!, {
+        include_unmatched: true,
+        limit: 200,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!selectedDirectoryGroupId,
+    staleTime: 20_000,
+  });
   const workerStatusQ = useQuery({
     queryKey: ["admin", "integrations", "worker-status", tenantId],
     queryFn: () => adminApi.getIntegrationWorkerStatus(tenantId!),
     enabled: !!tenantId,
     staleTime: 10_000,
   });
+
+  useEffect(() => {
+    const items = directoryGroupsQ.data?.items ?? [];
+    if (!items.length) {
+      setSelectedDirectoryGroupId(null);
+      return;
+    }
+    if (!selectedDirectoryGroupId || !items.some((item) => item.group_id === selectedDirectoryGroupId)) {
+      setSelectedDirectoryGroupId(items[0].group_id);
+    }
+  }, [directoryGroupsQ.data?.items, selectedDirectoryGroupId]);
 
   useEffect(() => {
     const runs = syncRunsQ.data?.items ?? [];
@@ -557,7 +591,12 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           <Title order={5}>Integration telemetry</Title>
           <Group gap="xs">
             <Badge variant="light">{activeProvider ?? "no provider selected"}</Badge>
-            {(syncRunsQ.isFetching || assetsQ.isFetching || findingsQ.isFetching || mappingsQ.isFetching) && (
+            {(syncRunsQ.isFetching ||
+              assetsQ.isFetching ||
+              findingsQ.isFetching ||
+              mappingsQ.isFetching ||
+              directoryGroupsQ.isFetching ||
+              directoryMembershipsQ.isFetching) && (
               <Loader size="xs" />
             )}
           </Group>
@@ -600,6 +639,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             <Tabs.List>
               <Tabs.Tab value="runs">Sync runs</Tabs.Tab>
               <Tabs.Tab value="assets">Assets</Tabs.Tab>
+              <Tabs.Tab value="groups">Directory groups</Tabs.Tab>
               <Tabs.Tab value="findings">Findings</Tabs.Tab>
               <Tabs.Tab value="mappings">Control mappings</Tabs.Tab>
             </Tabs.List>
@@ -751,6 +791,143 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                   </Table.Tbody>
                 </Table>
               </ScrollArea>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="groups" pt="sm">
+              <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+                <Paper withBorder p="xs">
+                  <Group justify="space-between" mb="xs">
+                    <Text fw={700} size="sm">
+                      Synced groups
+                    </Text>
+                    <Badge variant="light">{directoryGroupsQ.data?.total ?? 0}</Badge>
+                  </Group>
+                  <ScrollArea type="auto" h={280}>
+                    <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Group</Table.Th>
+                          <Table.Th>Members</Table.Th>
+                          <Table.Th>Unmatched</Table.Th>
+                          <Table.Th>Policies</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {(directoryGroupsQ.data?.items ?? []).map((item) => (
+                          <Table.Tr
+                            key={item.group_id}
+                            onClick={() => setSelectedDirectoryGroupId(item.group_id)}
+                            style={{
+                              cursor: "pointer",
+                              background:
+                                selectedDirectoryGroupId === item.group_id ? "var(--mantine-color-gray-0)" : undefined,
+                            }}
+                          >
+                            <Table.Td>
+                              <Stack gap={2}>
+                                <Text size="sm" fw={600}>
+                                  {item.name}
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  {item.last_synced_at
+                                    ? `Synced ${new Date(item.last_synced_at).toLocaleString()}`
+                                    : "Never synced"}
+                                </Text>
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>{item.synced_member_count}</Table.Td>
+                            <Table.Td>
+                              <Badge color={item.unmatched_member_count > 0 ? "yellow" : "green"} variant="light">
+                                {item.unmatched_member_count}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>{item.assigned_policies}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                        {!(directoryGroupsQ.data?.items.length ?? 0) && (
+                          <Table.Tr>
+                            <Table.Td colSpan={4}>
+                              <Text size="sm" c="dimmed">
+                                No integration-managed groups found for this provider.
+                              </Text>
+                            </Table.Td>
+                          </Table.Tr>
+                        )}
+                      </Table.Tbody>
+                    </Table>
+                  </ScrollArea>
+                </Paper>
+
+                <Paper withBorder p="xs">
+                  <Group justify="space-between" mb="xs">
+                    <Text fw={700} size="sm">
+                      Group membership mapping
+                    </Text>
+                    <Badge variant="light">{directoryMembershipsQ.data?.items.length ?? 0}</Badge>
+                  </Group>
+                  {!selectedDirectoryGroupId ? (
+                    <Text size="sm" c="dimmed">
+                      Select a synced group to inspect how Entra members mapped to Baseliner devices.
+                    </Text>
+                  ) : (
+                    <ScrollArea type="auto" h={280}>
+                      <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                        <Table.Thead>
+                          <Table.Tr>
+                            <Table.Th>Status</Table.Th>
+                            <Table.Th>Member</Table.Th>
+                            <Table.Th>Mapped device</Table.Th>
+                            <Table.Th>Match</Table.Th>
+                          </Table.Tr>
+                        </Table.Thead>
+                        <Table.Tbody>
+                          {(directoryMembershipsQ.data?.items ?? []).map((member, index) => (
+                            <Table.Tr key={`${member.member_external_id ?? "unknown"}:${index}`}>
+                              <Table.Td>
+                                <Badge color={member.matched ? "green" : "yellow"} variant="light">
+                                  {member.matched ? "Matched" : "Unmatched"}
+                                </Badge>
+                              </Table.Td>
+                              <Table.Td>
+                                <Stack gap={2}>
+                                  <Text size="sm">{member.member_display_name ?? "Unknown member"}</Text>
+                                  <Text size="xs" c="dimmed">
+                                    {member.member_external_id ?? "No external ID"}
+                                  </Text>
+                                </Stack>
+                              </Table.Td>
+                              <Table.Td>
+                                {member.hostname || member.device_key ? (
+                                  <Stack gap={2}>
+                                    <Text size="sm">{member.hostname ?? "Unknown host"}</Text>
+                                    <Text size="xs" c="dimmed">
+                                      {member.device_key ?? member.device_id ?? "No device key"}
+                                    </Text>
+                                  </Stack>
+                                ) : (
+                                  <Text size="sm" c="dimmed">
+                                    Not mapped
+                                  </Text>
+                                )}
+                              </Table.Td>
+                              <Table.Td>{member.match_strategy ?? "none"}</Table.Td>
+                            </Table.Tr>
+                          ))}
+                          {!(directoryMembershipsQ.data?.items.length ?? 0) && (
+                            <Table.Tr>
+                              <Table.Td colSpan={4}>
+                                <Text size="sm" c="dimmed">
+                                  No membership rows available for this group yet.
+                                </Text>
+                              </Table.Td>
+                            </Table.Tr>
+                          )}
+                        </Table.Tbody>
+                      </Table>
+                    </ScrollArea>
+                  )}
+                </Paper>
+              </SimpleGrid>
             </Tabs.Panel>
 
             <Tabs.Panel value="findings" pt="sm">

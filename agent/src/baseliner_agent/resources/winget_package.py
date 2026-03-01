@@ -364,7 +364,15 @@ def _run_appx_probe(package_id: str, display_name: str | None) -> dict[str, Any]
     else:
         os.environ.pop("BASELINER_WINGET_DISPLAY_NAME", None)
     try:
-        ps = run_ps(_APPX_PRESENCE_PROBE_SCRIPT, timeout_s=30)
+        try:
+            ps = run_ps(_APPX_PRESENCE_PROBE_SCRIPT, timeout_s=30)
+        except RuntimeError as exc:
+            return {
+                "status": "error",
+                "package_id": package_id,
+                "display_name": display_name,
+                "error": str(exc),
+            }
     finally:
         if old_package_id is None:
             os.environ.pop("BASELINER_WINGET_PACKAGE_ID", None)

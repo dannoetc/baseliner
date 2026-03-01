@@ -580,3 +580,128 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
     if "installed_software" in out:
         assert out["installed_software"]["truncated"] is True
         assert out["installed_software"]["returned"] < 2000
+
+
+def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.3.0"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "77777777-7777-7777-7777-777777777777"
+    payload = {
+        "version": "1.2.3",
+        "download_url": "https://example.com/agent-1.2.3.ps1",
+        "sha256": "a" * 64,
+        "installer_kind": "powershell_installer",
+        "install_args": ["-Quiet"],
+        "timeout_seconds": 1800,
+    }
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={"id": cmd_id, "type": "agent_update", "payload": payload},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "succeeded"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._download_file",
+        lambda url, dest, timeout_s: 1024,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._sha256_file",
+        lambda path: "a" * 64,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._run_agent_update_installer",
+        lambda **kwargs: {
+            "exit_code": 0,
+            "stdout": "ok",
+            "stderr": "",
+            "engine": "pwsh",
+            "reboot_required": False,
+            "succeeded": True,
+        },
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "succeeded"
+    out = json.loads(body["output"])
+    assert out["version"] == "1.2.3"
+    assert out["exit_code"] == 0
+
+
+def test_process_device_commands_agent_update_hash_mismatch(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.3.0"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "88888888-8888-8888-8888-888888888888"
+    payload = {
+        "version": "1.2.3",
+        "download_url": "https://example.com/agent-1.2.3.ps1",
+        "sha256": "a" * 64,
+        "installer_kind": "powershell_installer",
+    }
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={"id": cmd_id, "type": "agent_update", "payload": payload},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._download_file",
+        lambda url, dest, timeout_s: 1024,
+    )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._sha256_file",
+        lambda path: "b" * 64,
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "failed"
+    assert "sha256 mismatch" in body.get("error", "")

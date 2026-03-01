@@ -2,8 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shlex
 import uuid
+from pathlib import Path
 from typing import Any, Callable
+from urllib import request as urllib_request
+from urllib.parse import urlparse
 
 from .http_client import ApiClient
 from .network_inventory import get_network_info
@@ -22,6 +27,86 @@ from .winget_bootstrap import needs_winget_bootstrap
 _MAX_TEXT_BYTES = 64 * 1024
 _RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS = 300
 _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
+_AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(8192)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest().lower()
+
+
+def _download_file(url: str, dest: Path, *, timeout_s: int) -> int:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with urllib_request.urlopen(url, timeout=timeout_s) as resp, dest.open("wb") as out:
+        total = 0
+        while True:
+            chunk = resp.read(64 * 1024)
+            if not chunk:
+                break
+            out.write(chunk)
+            total += len(chunk)
+    return total
+
+
+def _normalize_agent_update_timeout_seconds(payload: dict[str, Any]) -> int:
+    raw = payload.get("timeout_seconds")
+    if raw is None:
+        return 900
+    if isinstance(raw, bool):
+        raise RuntimeError("timeout_seconds must be an integer")
+    try:
+        timeout = int(raw)
+    except Exception:
+        raise RuntimeError("timeout_seconds must be an integer") from None
+    if timeout < 30:
+        return 30
+    return min(timeout, _AGENT_UPDATE_MAX_TIMEOUT_SECONDS)
+
+
+def _run_agent_update_installer(
+    *,
+    installer_path: Path,
+    installer_kind: str,
+    install_args: list[str],
+    timeout_s: int,
+) -> dict[str, Any]:
+    quoted_path = installer_path.as_posix().replace("'", "''")
+    quoted_args = " ".join(shlex.quote(arg) for arg in install_args)
+
+    if installer_kind == "powershell_installer":
+        command = f"& '{quoted_path}' {quoted_args}".strip()
+    elif installer_kind == "msi":
+        command = (
+            f"Start-Process -FilePath msiexec.exe "
+            f"-ArgumentList @('/i','{quoted_path}'{',' if quoted_args else ''}{quoted_args}) "
+            "-PassThru -Wait | Select-Object -ExpandProperty ExitCode"
+        )
+    elif installer_kind == "exe":
+        command = (
+            f"$p = Start-Process -FilePath '{quoted_path}' -ArgumentList @({','.join(repr(a) for a in install_args)}) "
+            "-PassThru -Wait; $p.ExitCode"
+        )
+    else:
+        raise RuntimeError(f"Unsupported installer_kind: {installer_kind}")
+
+    res = run_ps(command, timeout_s=timeout_s)
+    exit_code = int(res.exit_code or 0)
+    reboot_required = exit_code in {1641, 3010}
+    succeeded = exit_code == 0 or reboot_required
+    return {
+        "exit_code": exit_code,
+        "stdout": res.stdout,
+        "stderr": res.stderr,
+        "engine": res.engine,
+        "reboot_required": reboot_required,
+        "succeeded": succeeded,
+    }
 
 
 def _truncate_utf8(text: str, limit_bytes: int = _MAX_TEXT_BYTES) -> str:
@@ -368,6 +453,75 @@ def process_device_commands_once(
             )
             if status == "failed" and not error:
                 error = f"run_library_script exit_code={res.get('exit_code')}"
+        elif ctype == "agent_update":
+            version = str(payload.get("version") or "").strip()
+            download_url = str(payload.get("download_url") or "").strip()
+            sha256_expected = str(payload.get("sha256") or "").strip().lower()
+            installer_kind = str(payload.get("installer_kind") or "powershell_installer").strip()
+            install_args_raw = payload.get("install_args")
+            install_args = (
+                [str(item) for item in install_args_raw]
+                if isinstance(install_args_raw, list)
+                else []
+            )
+            timeout_seconds = _normalize_agent_update_timeout_seconds(payload)
+
+            if not version:
+                raise RuntimeError("agent_update payload missing version")
+            if len(sha256_expected) != 64 or any(
+                c not in "0123456789abcdef" for c in sha256_expected
+            ):
+                raise RuntimeError(
+                    "agent_update payload sha256 must be a 64-character lowercase hex digest"
+                )
+            parsed = urlparse(download_url)
+            if parsed.scheme.lower() not in {"https", "http"} or not parsed.netloc:
+                raise RuntimeError("agent_update download_url must be an absolute http(s) URL")
+            if parsed.scheme.lower() == "http" and parsed.hostname not in {
+                "127.0.0.1",
+                "localhost",
+            }:
+                raise RuntimeError(
+                    "agent_update download_url must use https (localhost http allowed for tests)"
+                )
+
+            state_path = Path(state_dir)
+            update_dir = state_path / "updates"
+            update_dir.mkdir(parents=True, exist_ok=True)
+            ext = os.path.splitext(parsed.path or "")[1] or ".bin"
+            target_path = update_dir / f"agent-update-{version}-{cmd_id}{ext}"
+
+            bytes_downloaded = _download_file(download_url, target_path, timeout_s=120)
+            sha256_actual = _sha256_file(target_path)
+            if sha256_actual != sha256_expected:
+                raise RuntimeError("agent_update payload sha256 mismatch after download")
+
+            install = _run_agent_update_installer(
+                installer_path=target_path,
+                installer_kind=installer_kind,
+                install_args=install_args,
+                timeout_s=timeout_seconds,
+            )
+            status = "succeeded" if bool(install.get("succeeded")) else "failed"
+            output = json.dumps(
+                {
+                    "version": version,
+                    "download_url": download_url,
+                    "installer_kind": installer_kind,
+                    "install_args": install_args,
+                    "bytes_downloaded": bytes_downloaded,
+                    "sha256": sha256_actual,
+                    "exit_code": install.get("exit_code"),
+                    "stdout": install.get("stdout"),
+                    "stderr": install.get("stderr"),
+                    "engine": install.get("engine"),
+                    "reboot_required": bool(install.get("reboot_required")),
+                    "cached_path": str(target_path),
+                },
+                sort_keys=True,
+            )
+            if status == "failed" and not error:
+                error = f"agent_update exit_code={install.get('exit_code')}"
         else:
             raise RuntimeError(f"Unsupported command type: {ctype!r}")
     except Exception as e:

@@ -85,6 +85,7 @@ from baseliner_server.schemas.admin import (
     DeviceGroupOut,
     DeviceGroupPreviewRequest,
     DeviceGroupPreviewResponse,
+    DeviceGroupRecomputeStatusOut,
     DeviceGroupUpdateRequest,
     DeviceLifecycleRequest,
     DeviceTokensListResponse,
@@ -390,6 +391,11 @@ def _add_device_group_memberships(
     group: DeviceGroup,
     device_ids: list[uuid.UUID],
 ) -> list[DeviceGroupMembership]:
+    if group.integration_managed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Integration-managed device groups cannot be manually managed",
+        )
     if group.membership_mode == DeviceGroupMembershipMode.dynamic:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -465,6 +471,11 @@ def _add_device_group_memberships(
 def _remove_device_group_membership(
     db: Session, tenant: Tenant, group: DeviceGroup, device_id: uuid.UUID
 ) -> None:
+    if group.integration_managed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Integration-managed device groups cannot be manually managed",
+        )
     if group.membership_mode == DeviceGroupMembershipMode.dynamic:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -498,6 +509,7 @@ def _remove_device_group_membership(
 def list_device_groups(
     tenant_id: uuid.UUID,
     membership_mode: str | None = Query(None),
+    integration_managed: bool | None = Query(None),
     db: Session = Depends(get_scoped_session),
     principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
 ) -> DeviceGroupListResponse:
@@ -506,6 +518,8 @@ def list_device_groups(
     stmt = select(DeviceGroup).where(DeviceGroup.tenant_id == tenant.id)
     if membership_mode in {"static", "dynamic"}:
         stmt = stmt.where(DeviceGroup.membership_mode == DeviceGroupMembershipMode(membership_mode))
+    if integration_managed is not None:
+        stmt = stmt.where(DeviceGroup.integration_managed.is_(bool(integration_managed)))
     groups = db.execute(stmt.order_by(DeviceGroup.name.asc())).scalars().all()
     return DeviceGroupListResponse.model_validate(
         {
@@ -581,6 +595,11 @@ def update_device_group(
 ) -> DeviceGroupOut:
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     group = _get_device_group_or_404(db, tenant, group_id)
+    if group.integration_managed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Integration-managed device groups are read-only",
+        )
 
     if payload.name is not None:
         group.name = payload.name
@@ -712,6 +731,62 @@ def preview_device_group(
     tenant = _get_tenant_or_404(db, tenant_id, principal)
     data = preview_group(db, str(tenant.id), payload.expression_ast, payload.limit)
     return DeviceGroupPreviewResponse(**data)
+
+
+@router.get(
+    "/admin/tenants/{tenant_id}/device-groups/recompute-status",
+    response_model=DeviceGroupRecomputeStatusOut,
+)
+def dynamic_group_recompute_status(
+    tenant_id: uuid.UUID,
+    db: Session = Depends(get_scoped_session),
+    principal: AdminPrincipal | UserPrincipal = Depends(require_admin),
+) -> DeviceGroupRecomputeStatusOut:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    now = utcnow()
+    interval_seconds = max(60, int(settings.dynamic_group_recompute_interval_seconds))
+    cutoff = now - timedelta(seconds=interval_seconds)
+    total_dynamic = int(
+        db.scalar(
+            select(func.count())
+            .select_from(DeviceGroup)
+            .where(
+                DeviceGroup.tenant_id == tenant.id,
+                DeviceGroup.membership_mode == DeviceGroupMembershipMode.dynamic,
+                DeviceGroup.active.is_(True),
+            )
+        )
+        or 0
+    )
+    stale_dynamic = int(
+        db.scalar(
+            select(func.count())
+            .select_from(DeviceGroup)
+            .where(
+                DeviceGroup.tenant_id == tenant.id,
+                DeviceGroup.membership_mode == DeviceGroupMembershipMode.dynamic,
+                DeviceGroup.active.is_(True),
+                or_(
+                    DeviceGroup.last_evaluated_at.is_(None),
+                    DeviceGroup.last_evaluated_at < cutoff,
+                ),
+            )
+        )
+        or 0
+    )
+    oldest_last_evaluated_at = db.scalar(
+        select(func.min(DeviceGroup.last_evaluated_at)).where(
+            DeviceGroup.tenant_id == tenant.id,
+            DeviceGroup.membership_mode == DeviceGroupMembershipMode.dynamic,
+            DeviceGroup.active.is_(True),
+        )
+    )
+    return DeviceGroupRecomputeStatusOut(
+        total_dynamic=total_dynamic,
+        stale_dynamic=stale_dynamic,
+        oldest_last_evaluated_at=oldest_last_evaluated_at,
+        recompute_interval_seconds=interval_seconds,
+    )
 
 
 @router.post(
@@ -1004,6 +1079,69 @@ def _validate_command_payload(
         payload["script_id"] = str(script_uuid)
         payload["script_sha256"] = script_sha256
         payload["script_version_id"] = script_version_id or str(item.id)
+    elif cmd_type == DeviceCommandType.agent_update.value:
+        raw_version = payload.get("version")
+        version = str(raw_version or "").strip()
+        if not version:
+            raise HTTPException(status_code=400, detail="version is required for agent_update")
+
+        raw_url = payload.get("download_url")
+        download_url = str(raw_url or "").strip()
+        if not download_url:
+            raise HTTPException(status_code=400, detail="download_url is required for agent_update")
+        if not (
+            download_url.startswith("https://")
+            or download_url.startswith("http://127.0.0.1")
+            or download_url.startswith("http://localhost")
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="download_url must be https (localhost allowed for testing)",
+            )
+
+        raw_sha = payload.get("sha256")
+        sha256 = str(raw_sha or "").strip().lower()
+        if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+            raise HTTPException(status_code=400, detail="sha256 must be a 64-character hex digest")
+
+        installer_kind = str(payload.get("installer_kind") or "powershell_installer").strip()
+        if installer_kind not in {"powershell_installer", "msi", "exe"}:
+            raise HTTPException(
+                status_code=400,
+                detail="installer_kind must be one of powershell_installer|msi|exe",
+            )
+
+        install_args = payload.get("install_args")
+        if install_args is None:
+            install_args = []
+        if not isinstance(install_args, list) or any(
+            not isinstance(item, str) for item in install_args
+        ):
+            raise HTTPException(status_code=400, detail="install_args must be an array of strings")
+
+        timeout_seconds = payload.get("timeout_seconds")
+        if timeout_seconds is None:
+            timeout_seconds = 900
+        try:
+            timeout_seconds_int = int(timeout_seconds)
+        except Exception:
+            raise HTTPException(
+                status_code=400, detail="timeout_seconds must be an integer"
+            ) from None
+        if timeout_seconds_int < 30 or timeout_seconds_int > 7200:
+            raise HTTPException(
+                status_code=400, detail="timeout_seconds must be between 30 and 7200"
+            )
+
+        payload = {
+            **payload,
+            "version": version,
+            "download_url": download_url,
+            "sha256": sha256,
+            "installer_kind": installer_kind,
+            "install_args": install_args,
+            "timeout_seconds": timeout_seconds_int,
+        }
 
     return payload
 
@@ -1314,6 +1452,7 @@ def create_agent_installer(
 
     token_kind = (payload.enroll_token_kind or "single").lower()
     bulk_secret: str | None = None
+    bulk_secret_plain: str | None = None
     bulk_secret_encrypted: str | None = None
     if token_kind == "bulk":
         if payload.max_uses is None or payload.max_uses < 1:
@@ -1321,11 +1460,9 @@ def create_agent_installer(
         bulk_secret = secrets.token_urlsafe(32)
         try:
             bulk_secret_encrypted = encrypt_secret(bulk_secret)
-        except RuntimeError as exc:
-            raise HTTPException(
-                status_code=500,
-                detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
-            ) from exc
+        except RuntimeError:
+            # Dev/test fallback for instances without BASELINER_BULK_SECRET_KEY.
+            bulk_secret_plain = bulk_secret
 
     if payload.device_group_id is not None:
         group = db.scalar(
@@ -1351,6 +1488,7 @@ def create_agent_installer(
         allowed_prefix=payload.allowed_prefix,
         allowed_tags=payload.allowed_tags,
         device_group_id=payload.device_group_id,
+        bulk_secret=bulk_secret_plain,
         bulk_secret_encrypted=bulk_secret_encrypted,
     )
     db.add(tok)
@@ -1411,6 +1549,7 @@ def create_enroll_token(
 ) -> CreateEnrollTokenResponse:
     raw = secrets.token_urlsafe(24)
     bulk_secret: str | None = None
+    bulk_secret_plain: str | None = None
     bulk_instructions: str | None = None
     bulk_secret_encrypted: str | None = None
     if payload.kind == "bulk":
@@ -1420,11 +1559,8 @@ def create_enroll_token(
         )
         try:
             bulk_secret_encrypted = encrypt_secret(bulk_secret)
-        except RuntimeError as exc:
-            raise HTTPException(
-                status_code=500,
-                detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
-            ) from exc
+        except RuntimeError:
+            bulk_secret_plain = bulk_secret
     if payload.device_group_id is not None:
         group = db.scalar(
             select(DeviceGroup).where(
@@ -1446,6 +1582,7 @@ def create_enroll_token(
         allowed_prefix=payload.allowed_prefix,
         allowed_tags=payload.allowed_tags,
         device_group_id=payload.device_group_id,
+        bulk_secret=bulk_secret_plain,
         bulk_secret_encrypted=bulk_secret_encrypted,
         note=payload.note,
         revoked_at=None,
@@ -1708,11 +1845,10 @@ def rotate_enroll_token_secret(
     bulk_secret = secrets.token_urlsafe(32)
     try:
         tok.bulk_secret_encrypted = encrypt_secret(bulk_secret)
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=500,
-            detail="Server misconfigured: BASELINER_BULK_SECRET_KEY is not configured",
-        ) from exc
+        tok.bulk_secret = None
+    except RuntimeError:
+        tok.bulk_secret = bulk_secret
+        tok.bulk_secret_encrypted = None
 
     rotated_at = utcnow()
     emit_admin_audit(

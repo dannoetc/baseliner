@@ -18,6 +18,11 @@ class _LoopState:
         self.heartbeat_interval_seconds = None
         self.next_apply_due_at = None
         self.next_heartbeat_due_at = None
+        self.next_command_poll_due_at = None
+        self.command_poll_interval_seconds = None
+        self.jitter_seconds = None
+        self.allow_run_library_script_commands = None
+        self.policy_agent_settings: dict[str, object] = {}
 
     def save(self, _state_dir: str) -> None:
         return
@@ -70,3 +75,33 @@ def test_run_loop_continues_after_run_once_exception(monkeypatch) -> None:
 
     # If exception containment failed, _run_loop would have terminated after the first call.
     assert run_once_calls["n"] >= 2
+
+
+def test_resolve_policy_runtime_settings_overrides_base_values() -> None:
+    resolved = cli_module._resolve_policy_runtime_settings(
+        policy_settings={
+            "poll_interval_seconds": 120,
+            "heartbeat_interval_seconds": 30,
+            "command_poll_interval_seconds": 5,
+            "jitter_seconds": 2,
+            "allow_run_library_script_commands": True,
+            "queue_warn_depth": 200,
+            "queue_warn_oldest_seconds": 1000,
+        },
+        apply_interval=900,
+        heartbeat_interval=0,
+        command_poll_interval=10,
+        jitter_seconds=0,
+        allow_run_library_script_commands=False,
+        command_burst_repoll_limit=2,
+        command_burst_repoll_delay_seconds=1,
+        queue_warn_depth=100,
+        queue_warn_oldest_seconds=7200,
+    )
+    assert resolved["apply_interval_seconds"] == 120
+    assert resolved["heartbeat_interval_seconds"] == 30
+    assert resolved["command_poll_interval_seconds"] == 5
+    assert resolved["jitter_seconds"] == 2
+    assert resolved["allow_run_library_script_commands"] is True
+    assert resolved["queue_warn_depth"] == 200
+    assert resolved["queue_warn_oldest_seconds"] == 1000

@@ -41,6 +41,8 @@ import {
   type RemediationCatalogItem,
   type ScriptLibraryListItem,
 } from '../lib/api'
+import * as adminApi from '../lib/adminApi'
+import { loadSession } from '../lib/auth'
 import RemediationActionBuilderModal from '../components/remediation/RemediationActionBuilderModal'
 import classes from './IncidentCenterPage.module.css'
 
@@ -119,6 +121,7 @@ const actionLabel = (action: RemediationActionSpec, idx: number) => {
 }
 
 export default function IncidentCenterPage() {
+  const tenantId = loadSession()?.tenantId ?? ''
   const [windowValue, setWindowValue] = useState<DashboardWindow>('24h')
   const [status, setStatus] = useState<IncidentWorkflowStatus>('all')
   const [severity, setSeverity] = useState<IncidentSeverity>('all')
@@ -143,6 +146,16 @@ export default function IncidentCenterPage() {
     defaultScriptAction()
   )
   const [scriptOptions, setScriptOptions] = useState<Array<{ value: string; label: string }>>([])
+  const [agentReleaseOptions, setAgentReleaseOptions] = useState<
+    Array<{
+      id: string
+      version: string
+      channel: string
+      installer_kind: string
+      artifact_storage_key: string
+      sha256: string
+    }>
+  >([])
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
@@ -151,7 +164,7 @@ export default function IncidentCenterPage() {
     setLoading(true)
     setError('')
     try {
-      const [incidentsResp, queueResp, catalogResp, scriptsResp] = await Promise.all([
+      const [incidentsResp, queueResp, catalogResp, scriptsResp, releasesResp] = await Promise.all([
         api.listIncidentCenterIncidents({
           window: windowValue,
           status,
@@ -169,6 +182,9 @@ export default function IncidentCenterPage() {
             include_inactive: false,
           })
           .catch(() => ({ items: [] as ScriptLibraryListItem[] })),
+        adminApi
+          .listAgentReleases(tenantId, { limit: 200, offset: 0 })
+          .catch(() => ({ items: [] as adminApi.AgentReleaseSummary[] })),
       ])
       setItems(incidentsResp.items || [])
       setSummary(incidentsResp.summary || {})
@@ -182,6 +198,18 @@ export default function IncidentCenterPage() {
         }))
         .sort((a, b) => a.label.localeCompare(b.label))
       setScriptOptions(nextScriptOptions)
+      setAgentReleaseOptions(
+        ((releasesResp.items || []) as adminApi.AgentReleaseSummary[])
+          .filter((row) => !!row.active)
+          .map((row) => ({
+            id: row.id,
+            version: row.version,
+            channel: row.channel,
+            installer_kind: row.installer_kind,
+            artifact_storage_key: row.artifact_storage_key,
+            sha256: row.sha256,
+          }))
+      )
       if ((incidentsResp.items || []).length) {
         setSelectedIncidentId((current) =>
           incidentsResp.items.some((row) => row.incident_id === current)
@@ -198,11 +226,12 @@ export default function IncidentCenterPage() {
       setQueueItems([])
       setCatalogItems([])
       setScriptOptions([])
+      setAgentReleaseOptions([])
       setError('Unable to load Incident Center.')
     } finally {
       setLoading(false)
     }
-  }, [windowValue, status, severity, search])
+  }, [windowValue, status, severity, search, tenantId])
 
   useEffect(() => {
     loadCore()
@@ -1068,6 +1097,7 @@ export default function IncidentCenterPage() {
         description="Compose remediation actions visually and apply them as an ordered execution path."
         initialActions={builderInitialActions}
         scriptOptions={scriptOptions}
+        agentReleaseOptions={agentReleaseOptions}
         saving={mutating}
         onClose={() => {
           if (mutating) return

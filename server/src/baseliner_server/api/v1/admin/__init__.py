@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from . import (
+    agent_releases,
     dashboard,
     devices,
     incident_center,
@@ -19,6 +20,7 @@ from . import (
 )
 
 router = APIRouter()
+router.include_router(agent_releases.router)
 router.include_router(oidc.router)
 router.include_router(tenants.router)
 router.include_router(dashboard.router)

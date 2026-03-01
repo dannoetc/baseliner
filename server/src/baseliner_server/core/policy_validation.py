@@ -730,6 +730,95 @@ def validate_and_normalize_document(document: Any) -> dict[str, Any]:
                         "is required for windows.user_rights_assignment when ensure='present'",
                     )
                 )
+        elif rtype == "baseliner.agent.settings":
+            settings_obj = nr.get("settings")
+            if not isinstance(settings_obj, dict):
+                errors.append(
+                    PolicyDocError(
+                        f"{pfx}.settings",
+                        "is required and must be an object for baseliner.agent.settings",
+                    )
+                )
+                out_resources.append(nr)
+                continue
+
+            allowed_keys = {
+                "poll_interval_seconds",
+                "heartbeat_interval_seconds",
+                "command_poll_interval_seconds",
+                "command_burst_repoll_limit",
+                "command_burst_repoll_delay_seconds",
+                "jitter_seconds",
+                "allow_run_library_script_commands",
+                "queue_warn_depth",
+                "queue_warn_oldest_seconds",
+            }
+            int_ranges: dict[str, tuple[int, int]] = {
+                "poll_interval_seconds": (1, 86400),
+                "heartbeat_interval_seconds": (0, 86400),
+                "command_poll_interval_seconds": (1, 3600),
+                "command_burst_repoll_limit": (0, 20),
+                "command_burst_repoll_delay_seconds": (0, 120),
+                "jitter_seconds": (0, 300),
+                "queue_warn_depth": (1, 50000),
+                "queue_warn_oldest_seconds": (60, 604800),
+            }
+
+            out_settings: dict[str, Any] = {}
+            for key, value in settings_obj.items():
+                skey = str(key or "").strip()
+                if not skey:
+                    continue
+                if skey not in allowed_keys:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.settings.{skey}",
+                            "is not a supported baseliner.agent.settings key",
+                        )
+                    )
+                    continue
+                if skey == "allow_run_library_script_commands":
+                    if not isinstance(value, bool):
+                        errors.append(
+                            PolicyDocError(
+                                f"{pfx}.settings.{skey}",
+                                "must be boolean",
+                            )
+                        )
+                        continue
+                    out_settings[skey] = value
+                    continue
+
+                lo, hi = int_ranges[skey]
+                if isinstance(value, bool):
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.settings.{skey}",
+                            f"must be an integer between {lo} and {hi}",
+                        )
+                    )
+                    continue
+                try:
+                    iv = int(value)
+                except Exception:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.settings.{skey}",
+                            f"must be an integer between {lo} and {hi}",
+                        )
+                    )
+                    continue
+                if iv < lo or iv > hi:
+                    errors.append(
+                        PolicyDocError(
+                            f"{pfx}.settings.{skey}",
+                            f"must be an integer between {lo} and {hi}",
+                        )
+                    )
+                    continue
+                out_settings[skey] = iv
+
+            nr["settings"] = out_settings
 
         # Unknown types: keep as-is (MVP), only require type/id.
         out_resources.append(nr)

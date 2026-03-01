@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
+from typing import Any, TypeVar
 
 from sqlalchemy import and_, desc, distinct, func, or_, select
 from sqlalchemy.orm import Session
@@ -36,6 +37,7 @@ from baseliner_server.schemas.ops_reports import (
 )
 
 SOFTWARE_RESOURCE_TYPES = ("winget.package", "software.library_item")
+T = TypeVar("T")
 
 
 def _utc_now() -> datetime:
@@ -85,7 +87,7 @@ def _error_signature(item: RunItem) -> str:
     return f"{_failed_step(item)} step failed"
 
 
-def _paginate[T](items: list[T], *, limit: int, offset: int) -> list[T]:
+def _paginate(items: list[T], *, limit: int, offset: int) -> list[T]:
     page_size = max(1, min(int(limit), 500))
     start = max(0, int(offset))
     return items[start : start + page_size]
@@ -294,7 +296,7 @@ def build_drift_hotspot_trend_report(
         ).all()
     )
 
-    by_day: dict[str, dict[str, int | set[str]]] = {}
+    by_day: dict[str, dict[str, Any]] = {}
     for run, item in rows:
         if run.started_at is None:
             continue
@@ -322,15 +324,17 @@ def build_drift_hotspot_trend_report(
     today = _utc_now().date()
     while cursor <= today:
         key = cursor.isoformat()
-        entry = by_day.get(key)
+        day_entry = by_day.get(key)
         points.append(
             OpsDriftTrendPoint(
                 date=key,
-                drift_events=int(entry["drift_events"]) if entry else 0,
-                remediation_failures=int(entry["remediation_failures"]) if entry else 0,
-                validation_failures=int(entry["validation_failures"]) if entry else 0,
+                drift_events=int(day_entry["drift_events"]) if day_entry else 0,
+                remediation_failures=int(day_entry["remediation_failures"]) if day_entry else 0,
+                validation_failures=int(day_entry["validation_failures"]) if day_entry else 0,
                 affected_devices=(
-                    len(entry["device_ids"]) if entry and isinstance(entry.get("device_ids"), set) else 0
+                    len(day_entry["device_ids"])
+                    if day_entry and isinstance(day_entry.get("device_ids"), set)
+                    else 0
                 ),
             )
         )
@@ -403,7 +407,7 @@ def _collect_endpoint_instability_items(
             .group_by(Run.device_id)
         ).all()
     )
-    by_device: dict[uuid.UUID, dict[str, int | datetime | None]] = {}
+    by_device: dict[uuid.UUID, dict[str, Any]] = {}
     for row in failed_runs_rows:
         by_device[row.device_id] = {
             "failed_runs": int(row.failed_runs or 0),
@@ -449,9 +453,7 @@ def _collect_endpoint_instability_items(
             continue
         meta = device_meta.get(device_id, {})
         last_seen = stats.get("last_seen_at")
-        if meta.get("last_seen_at") and (
-            last_seen is None or meta["last_seen_at"] > last_seen
-        ):
+        if meta.get("last_seen_at") and (last_seen is None or meta["last_seen_at"] > last_seen):
             last_seen = meta["last_seen_at"]
         items.append(
             OpsEndpointInstabilityItem(
@@ -536,7 +538,7 @@ def build_endpoint_instability_timeline_report(
         ).all()
     )
 
-    by_period: dict[str, dict[str, int | set[str]]] = {}
+    by_period: dict[str, dict[str, Any]] = {}
 
     for run in run_rows:
         if run.started_at is None:
@@ -616,11 +618,7 @@ def build_inventory_coverage_report(
     stale_cutoff = _utc_now() - timedelta(days=7)
 
     managed_devices = int(
-        db.scalar(
-            select(func.count())
-            .select_from(Device)
-            .where(Device.tenant_id == tenant_id)
-        )
+        db.scalar(select(func.count()).select_from(Device).where(Device.tenant_id == tenant_id))
         or 0
     )
     stale_devices = int(
@@ -675,7 +673,9 @@ def build_inventory_coverage_report(
         external_device_assets=external_device_assets,
         unmanaged_estimate=max(external_device_assets - managed_devices, 0),
         by_os=[
-            InventoryCoverageDistributionItem(key=str(row.os or "unknown"), count=int(row.count or 0))
+            InventoryCoverageDistributionItem(
+                key=str(row.os or "unknown"), count=int(row.count or 0)
+            )
             for row in os_rows
         ],
         by_agent_version=[

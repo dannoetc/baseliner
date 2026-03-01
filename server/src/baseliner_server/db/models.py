@@ -6,9 +6,9 @@ from datetime import datetime, timezone
 
 import sqlalchemy as sa
 from sqlalchemy import (
-    BigInteger,
     CHAR,
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -177,6 +177,7 @@ class DeviceCommandType(str, enum.Enum):
     trigger_run = "trigger_run"
     one_off = "one_off"
     run_library_script = "run_library_script"
+    agent_update = "agent_update"
 
 
 class DeviceCommandStatus(str, enum.Enum):
@@ -514,6 +515,132 @@ class TenantIntegrationFinding(Base):
     )
 
 
+class AgentRelease(Base):
+    __tablename__ = "agent_releases"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="stable")
+    artifact_storage_key: Mapped[str] = mapped_column(Text, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    installer_kind: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="powershell_installer"
+    )
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON_COL, nullable=False, default=dict)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "version", name="uq_agent_releases_tenant_version"),
+        Index("ix_agent_releases_tenant_channel", "tenant_id", "channel"),
+        Index("ix_agent_releases_tenant_active", "tenant_id", "active"),
+    )
+
+
+class AgentReleaseRollout(Base):
+    __tablename__ = "agent_release_rollouts"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    release_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("agent_releases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    strategy_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    summary_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    current_wave: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_wave_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    pause_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+
+    __table_args__ = (
+        Index("ix_agent_release_rollouts_tenant_status", "tenant_id", "status"),
+        Index("ix_agent_release_rollouts_release_created", "release_id", "created_at"),
+    )
+
+
+class AgentReleaseRolloutTarget(Base):
+    __tablename__ = "agent_release_rollout_targets"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    rollout_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("agent_release_rollouts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("devices.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    wave: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    command_id: Mapped[uuid.UUID | None] = mapped_column(
+        GUID(),
+        ForeignKey("device_commands.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "rollout_id",
+            "device_id",
+            name="uq_agent_release_rollout_targets_rollout_device",
+        ),
+        Index("ix_agent_release_rollout_targets_rollout_wave", "rollout_id", "wave"),
+        Index(
+            "ix_agent_release_rollout_targets_rollout_wave_status",
+            "rollout_id",
+            "wave",
+            "status",
+        ),
+        Index(
+            "ix_agent_release_rollout_targets_device_rollout",
+            "device_id",
+            "rollout_id",
+        ),
+    )
+
+
 class Device(Base):
     __tablename__ = "devices"
 
@@ -661,6 +788,18 @@ class DeviceGroup(Base):
         default=True,
         server_default=sa.text("true"),
     )
+    integration_managed: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=sa.text("false"),
+    )
+    integration_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    integration_external_id: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    integration_last_synced_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    integration_metadata: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
@@ -678,7 +817,21 @@ class DeviceGroup(Base):
         back_populates="group", cascade="all, delete-orphan"
     )
 
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "name", name="uq_device_groups_tenant_name"),
+        UniqueConstraint(
+            "tenant_id",
+            "integration_provider",
+            "integration_external_id",
+            name="uq_device_groups_tenant_integration_external",
+        ),
+        Index(
+            "ix_device_groups_tenant_integration_managed_provider",
+            "tenant_id",
+            "integration_managed",
+            "integration_provider",
+        ),
+    )
 
     # Backwards compatibility alias used by API payloads
     active = synonym("is_active")
@@ -2421,7 +2574,9 @@ class EvidenceExport(Base):
     storage_backend: Mapped[str] = mapped_column(String(32), nullable=False, default="filesystem")
     object_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     file_path: Mapped[str | None] = mapped_column(Text, nullable=True)
-    content_type: Mapped[str] = mapped_column(String(128), nullable=False, default="application/zip")
+    content_type: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="application/zip"
+    )
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     checksum_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

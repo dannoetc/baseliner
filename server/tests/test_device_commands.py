@@ -400,6 +400,48 @@ def test_enqueue_run_library_script_populates_hash_and_version(client: TestClien
     assert payload["script_version_id"] == str(version.id)
 
 
+def test_enqueue_agent_update_validates_payload(client: TestClient, db):
+    token = "cmd-token-update"
+    device = _create_device(db, token=token)
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+
+    bad = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={
+            "type": "agent_update",
+            "payload": {
+                "version": "1.2.3",
+                "download_url": "http://example.com/agent.ps1",
+                "sha256": "deadbeef",
+            },
+        },
+    )
+    assert bad.status_code == 400, bad.text
+    assert "download_url must be https" in bad.text or "sha256" in bad.text
+
+    good = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={
+            "type": "agent_update",
+            "payload": {
+                "version": "1.2.3",
+                "download_url": "https://example.com/agent.ps1",
+                "sha256": "a" * 64,
+                "installer_kind": "powershell_installer",
+                "install_args": ["-Quiet"],
+                "timeout_seconds": 1200,
+            },
+        },
+    )
+    assert good.status_code == 200, good.text
+    payload = good.json()["payload"]
+    assert payload["version"] == "1.2.3"
+    assert payload["installer_kind"] == "powershell_installer"
+    assert payload["timeout_seconds"] == 1200
+
+
 def test_command_output_truncated(client: TestClient, db):
     token = "big-output"
     device = _create_device(db, token=token)

@@ -22,6 +22,8 @@ except Exception:  # pragma: no cover - non-Windows hosts or missing pywin32 mod
 
 
 def _normalize_session_id(value: object) -> int | None:
+    if not isinstance(value, (int, str, bytes, bytearray)):
+        return None
     try:
         sid = int(value)
     except Exception:
@@ -55,10 +57,8 @@ def _candidate_session_ids() -> list[int]:
         sid = _normalize_session_id(sid_raw)
         if sid is None:
             continue
-        try:
-            state_ok = int(state_raw) == active_state
-        except Exception:
-            state_ok = False
+        normalized_state = _normalize_session_id(state_raw)
+        state_ok = normalized_state == active_state
         if state_ok and sid not in seen:
             seen.add(sid)
             session_ids.append(sid)

@@ -107,7 +107,9 @@ def update_report_preset(
     payload: ReportPresetUpdateRequest,
 ) -> ReportPresetResponse:
     row = db.scalar(
-        select(ReportPreset).where(ReportPreset.id == preset_id, ReportPreset.tenant_id == tenant_id)
+        select(ReportPreset).where(
+            ReportPreset.id == preset_id, ReportPreset.tenant_id == tenant_id
+        )
     )
     if row is None:
         raise ValueError("preset not found")
@@ -144,7 +146,9 @@ def delete_report_preset(
     preset_id: uuid.UUID,
 ) -> None:
     row = db.scalar(
-        select(ReportPreset).where(ReportPreset.id == preset_id, ReportPreset.tenant_id == tenant_id)
+        select(ReportPreset).where(
+            ReportPreset.id == preset_id, ReportPreset.tenant_id == tenant_id
+        )
     )
     if row is None:
         raise ValueError("preset not found")

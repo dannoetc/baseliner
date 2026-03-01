@@ -358,3 +358,58 @@ def test_policy_upsert_normalizes_legacy_registry_dword_alias(client):
     assert item["value_name"] == "AllowTelemetry"
     assert item["value_type"] == "DWord"
     assert item["data"] == 0
+
+
+def test_policy_upsert_accepts_baseliner_agent_settings_resource(client):
+    payload = {
+        "name": "test-agent-settings-resource-valid",
+        "description": "agent settings policy resource",
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "resources": [
+                {
+                    "type": "baseliner.agent.settings",
+                    "id": "agent-settings-default",
+                    "settings": {
+                        "poll_interval_seconds": 120,
+                        "heartbeat_interval_seconds": 30,
+                        "command_poll_interval_seconds": 5,
+                        "allow_run_library_script_commands": True,
+                        "queue_warn_depth": 250,
+                    },
+                }
+            ]
+        },
+    }
+    r = client.post("/api/v1/admin/policies", json=payload)
+    assert r.status_code == 200, r.text
+
+
+def test_policy_upsert_rejects_invalid_baseliner_agent_settings_resource(client):
+    payload = {
+        "name": "test-agent-settings-resource-invalid",
+        "description": "agent settings policy resource invalid",
+        "schema_version": "1.0",
+        "is_active": True,
+        "document": {
+            "resources": [
+                {
+                    "type": "baseliner.agent.settings",
+                    "id": "agent-settings-default",
+                    "settings": {
+                        "poll_interval_seconds": -5,
+                        "allow_run_library_script_commands": "yes",
+                        "unknown_key": 1,
+                    },
+                }
+            ]
+        },
+    }
+    r = client.post("/api/v1/admin/policies", json=payload)
+    assert r.status_code == 400, r.text
+    errs = r.json()["detail"]["errors"]
+    paths = {err["path"] for err in errs}
+    assert "document.resources[0].settings.poll_interval_seconds" in paths
+    assert "document.resources[0].settings.allow_run_library_script_commands" in paths
+    assert "document.resources[0].settings.unknown_key" in paths

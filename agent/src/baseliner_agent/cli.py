@@ -478,36 +478,68 @@ def _run_loop(
     force: bool,
     allow_run_library_script_commands: bool,
 ) -> None:
-    apply_interval = max(1, int(apply_interval))
-    heartbeat_interval = max(0, int(heartbeat_interval))
-    command_poll_interval = max(1, int(command_poll_interval))
+    base_apply_interval = max(1, int(apply_interval))
+    base_heartbeat_interval = max(0, int(heartbeat_interval))
+    base_command_poll_interval = max(1, int(command_poll_interval))
     command_burst_repoll_limit = max(0, int(command_burst_repoll_limit))
     command_burst_repoll_delay_seconds = max(0, int(command_burst_repoll_delay_seconds))
-    jitter = max(0, int(jitter))
+    base_jitter = max(0, int(jitter))
+    base_allow_run_library_script_commands = bool(allow_run_library_script_commands)
 
     print(
-        f"[baseliner-agent] run-loop: apply_interval={apply_interval}s "
-        f"heartbeat_interval={heartbeat_interval}s "
-        f"command_poll_interval={command_poll_interval}s "
+        f"[baseliner-agent] run-loop: apply_interval={base_apply_interval}s "
+        f"heartbeat_interval={base_heartbeat_interval}s "
+        f"command_poll_interval={base_command_poll_interval}s "
         f"command_burst_repoll_limit={command_burst_repoll_limit} "
         f"command_burst_repoll_delay={command_burst_repoll_delay_seconds}s "
-        f"jitter={jitter}s server={server}"
+        f"jitter={base_jitter}s server={server}"
     )
 
     # One-time startup jitter (helps avoid thundering herd at boot)
-    if jitter > 0:
-        startup = random.randint(0, jitter)
+    if base_jitter > 0:
+        startup = random.randint(0, base_jitter)
         if startup > 0:
             print(f"[baseliner-agent] run-loop: startup_jitter_sleep={startup}s")
             time.sleep(startup)
 
     next_apply = time.time()
-    next_hb: float | None = time.time() if heartbeat_interval > 0 else None
+    next_hb: float | None = time.time() if base_heartbeat_interval > 0 else None
     next_cmd: float = time.time()
     command_burst_used = 0
     apply_failures = 0
 
     while True:
+        st = AgentState.load(state_dir)
+        runtime = _resolve_policy_runtime_settings(
+            policy_settings=st.policy_agent_settings
+            if isinstance(st.policy_agent_settings, dict)
+            else {},
+            apply_interval=base_apply_interval,
+            heartbeat_interval=base_heartbeat_interval,
+            command_poll_interval=base_command_poll_interval,
+            jitter_seconds=base_jitter,
+            allow_run_library_script_commands=base_allow_run_library_script_commands,
+            command_burst_repoll_limit=command_burst_repoll_limit,
+            command_burst_repoll_delay_seconds=command_burst_repoll_delay_seconds,
+            queue_warn_depth=int(
+                getattr(st, "policy_agent_settings", {}).get("queue_warn_depth") or 100
+            ),
+            queue_warn_oldest_seconds=int(
+                getattr(st, "policy_agent_settings", {}).get("queue_warn_oldest_seconds") or 7200
+            ),
+        )
+        apply_interval_eff = int(runtime["apply_interval_seconds"])
+        heartbeat_interval_eff = int(runtime["heartbeat_interval_seconds"])
+        command_poll_interval_eff = int(runtime["command_poll_interval_seconds"])
+        jitter_eff = int(runtime["jitter_seconds"])
+        allow_run_script_eff = bool(runtime["allow_run_library_script_commands"])
+        command_burst_repoll_limit_eff = int(runtime["command_burst_repoll_limit"])
+        command_burst_repoll_delay_seconds_eff = int(runtime["command_burst_repoll_delay_seconds"])
+        configure_queue_warnings(
+            warn_depth=int(runtime["queue_warn_depth"]),
+            warn_oldest_seconds=int(runtime["queue_warn_oldest_seconds"]),
+        )
+
         now = time.time()
 
         # Device command queue polling (remote triggers / one-off tasks).
@@ -518,24 +550,31 @@ def _run_loop(
                 processed_command = process_device_commands_once(
                     server=server,
                     state_dir=state_dir,
-                    allow_run_library_script_commands=allow_run_library_script_commands,
+                    allow_run_library_script_commands=allow_run_script_eff,
                 )
-                if processed_command and command_burst_used < command_burst_repoll_limit:
+                if processed_command and command_burst_used < command_burst_repoll_limit_eff:
                     command_burst_used += 1
-                    next_cmd = time.time() + command_burst_repoll_delay_seconds
+                    next_cmd = time.time() + command_burst_repoll_delay_seconds_eff
                 else:
                     command_burst_used = 0
-                    next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
+                    next_cmd = time.time() + _sleep_with_jitter(
+                        command_poll_interval_eff, jitter_eff
+                    )
             except Exception:
                 command_burst_used = 0
-                next_cmd = time.time() + _sleep_with_jitter(command_poll_interval, jitter)
+                next_cmd = time.time() + _sleep_with_jitter(command_poll_interval_eff, jitter_eff)
 
         # Heartbeat: keeps server last_seen fresh and can trigger an immediate apply.
+        if heartbeat_interval_eff <= 0:
+            next_hb = None
+        elif next_hb is None:
+            next_hb = now
+
         if next_hb is not None and now >= next_hb:
             res = heartbeat_once(server=server, state_dir=state_dir, log_console=True)
             if bool(res.get("policy_changed")):
                 next_apply = min(next_apply, time.time())
-            next_hb = time.time() + _sleep_with_jitter(heartbeat_interval, jitter)
+            next_hb = time.time() + _sleep_with_jitter(heartbeat_interval_eff, jitter_eff)
 
         now = time.time()
 
@@ -543,7 +582,7 @@ def _run_loop(
             try:
                 run_once(server=server, state_dir=state_dir, force=force)
                 apply_failures = 0
-                next_apply = time.time() + _sleep_with_jitter(apply_interval, jitter)
+                next_apply = time.time() + _sleep_with_jitter(apply_interval_eff, jitter_eff)
             except Exception as e:
                 apply_failures += 1
                 backoff = min(300, 5 * (2 ** min(apply_failures - 1, 5)))
@@ -555,14 +594,17 @@ def _run_loop(
                 next_apply = time.time() + backoff
 
         # Update scheduler metadata for local visibility (health.json, support bundles, etc.)
-        st = AgentState.load(state_dir)
-        st.apply_interval_seconds = apply_interval
-        st.heartbeat_interval_seconds = heartbeat_interval
+        st.apply_interval_seconds = apply_interval_eff
+        st.heartbeat_interval_seconds = heartbeat_interval_eff
+        st.command_poll_interval_seconds = command_poll_interval_eff
+        st.jitter_seconds = jitter_eff
+        st.allow_run_library_script_commands = allow_run_script_eff
         st.next_apply_due_at = datetime.fromtimestamp(next_apply, tz=timezone.utc).isoformat()
         if next_hb is not None:
             st.next_heartbeat_due_at = datetime.fromtimestamp(next_hb, tz=timezone.utc).isoformat()
         else:
             st.next_heartbeat_due_at = None
+        st.next_command_poll_due_at = datetime.fromtimestamp(next_cmd, tz=timezone.utc).isoformat()
 
         # Persist state first (so health references stable values), then write health.json.
         st.save(state_dir)
@@ -728,3 +770,85 @@ def _sleep_with_jitter(base_seconds: int, jitter_seconds: int) -> int:
     if jitter_seconds <= 0:
         return base_seconds
     return base_seconds + random.randint(0, jitter_seconds)
+
+
+def _runtime_int(value: Any, *, default: int, min_value: int, max_value: int) -> int:
+    try:
+        parsed = int(value)
+    except Exception:
+        return default
+    if parsed < min_value:
+        return min_value
+    if parsed > max_value:
+        return max_value
+    return parsed
+
+
+def _resolve_policy_runtime_settings(
+    *,
+    policy_settings: dict[str, Any],
+    apply_interval: int,
+    heartbeat_interval: int,
+    command_poll_interval: int,
+    jitter_seconds: int,
+    allow_run_library_script_commands: bool,
+    command_burst_repoll_limit: int,
+    command_burst_repoll_delay_seconds: int,
+    queue_warn_depth: int,
+    queue_warn_oldest_seconds: int,
+) -> dict[str, Any]:
+    policy_settings = policy_settings or {}
+    allow_run = allow_run_library_script_commands
+    if isinstance(policy_settings.get("allow_run_library_script_commands"), bool):
+        allow_run = bool(policy_settings["allow_run_library_script_commands"])
+    return {
+        "apply_interval_seconds": _runtime_int(
+            policy_settings.get("poll_interval_seconds"),
+            default=apply_interval,
+            min_value=1,
+            max_value=86400,
+        ),
+        "heartbeat_interval_seconds": _runtime_int(
+            policy_settings.get("heartbeat_interval_seconds"),
+            default=heartbeat_interval,
+            min_value=0,
+            max_value=86400,
+        ),
+        "command_poll_interval_seconds": _runtime_int(
+            policy_settings.get("command_poll_interval_seconds"),
+            default=command_poll_interval,
+            min_value=1,
+            max_value=3600,
+        ),
+        "command_burst_repoll_limit": _runtime_int(
+            policy_settings.get("command_burst_repoll_limit"),
+            default=command_burst_repoll_limit,
+            min_value=0,
+            max_value=20,
+        ),
+        "command_burst_repoll_delay_seconds": _runtime_int(
+            policy_settings.get("command_burst_repoll_delay_seconds"),
+            default=command_burst_repoll_delay_seconds,
+            min_value=0,
+            max_value=120,
+        ),
+        "jitter_seconds": _runtime_int(
+            policy_settings.get("jitter_seconds"),
+            default=jitter_seconds,
+            min_value=0,
+            max_value=300,
+        ),
+        "allow_run_library_script_commands": allow_run,
+        "queue_warn_depth": _runtime_int(
+            policy_settings.get("queue_warn_depth"),
+            default=max(1, int(queue_warn_depth)),
+            min_value=1,
+            max_value=50000,
+        ),
+        "queue_warn_oldest_seconds": _runtime_int(
+            policy_settings.get("queue_warn_oldest_seconds"),
+            default=max(60, int(queue_warn_oldest_seconds)),
+            min_value=60,
+            max_value=604800,
+        ),
+    }

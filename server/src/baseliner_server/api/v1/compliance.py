@@ -88,21 +88,21 @@ from baseliner_server.services.compliance_reports import (
 )
 from baseliner_server.services.ops_reports import (
     build_drift_hotspot_trend_report,
+    build_drift_hotspots_report,
+    build_endpoint_instability_report,
     build_endpoint_instability_timeline_report,
     build_endpoints_with_issues_report,
     build_inventory_coverage_report,
-    build_drift_hotspots_report,
     build_software_failure_details_report,
-    build_endpoint_instability_report,
     build_software_failures_report,
 )
+from baseliner_server.services.report_export_storage import get_report_export_storage
 from baseliner_server.services.report_presets import (
     create_report_preset,
     delete_report_preset,
     list_report_presets,
     update_report_preset,
 )
-from baseliner_server.services.report_export_storage import get_report_export_storage
 
 router = APIRouter(tags=["compliance"])
 
@@ -1111,9 +1111,7 @@ def download_compliance_reports_export(
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")
-    return _build_export_download_response(
-        export, filename=f"compliance-report-{export.id}.zip"
-    )
+    return _build_export_download_response(export, filename=f"compliance-report-{export.id}.zip")
 
 
 @router.get(
@@ -1159,6 +1157,4 @@ def download_export(
     )
     if export is None:
         raise HTTPException(status_code=404, detail="Export not found")
-    return _build_export_download_response(
-        export, filename=f"monthly-audit-pack-{export.id}.zip"
-    )
+    return _build_export_download_response(export, filename=f"monthly-audit-pack-{export.id}.zip")
