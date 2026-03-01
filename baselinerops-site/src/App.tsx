@@ -1,6 +1,7 @@
 import { FormEvent, useMemo, useRef, useState } from 'react'
 import brandMark from './assets/brand-mark.svg'
-import wordmarkLight from './assets/wordmark-light.svg'
+import wordmarkDark from './assets/wordmark-dark.svg'
+import dashboardPreview from './assets/dashboard-preview.png'
 
 type LeadFormState = 'idle' | 'submitting' | 'success' | 'error' | 'unconfigured'
 
@@ -211,7 +212,7 @@ export default function App() {
             />
             <img
               className="brand-wordmark"
-              src={wordmarkLight}
+              src={wordmarkDark}
               alt="Baseliner"
               width={174}
               height={44}
@@ -236,7 +237,7 @@ export default function App() {
           <section className="hero" id="top">
             <div className="hero-main">
               <p className="eyebrow">Baselines For Teams That Run Hot</p>
-              <h1>Keep Every Endpoint Baseline Tight, Observable, and Audit-Ready.</h1>
+              <h1>Keep Endpoint Baselines Tight and Audit-Ready.</h1>
               <p className="hero-copy">
                 Baseliner gives MSP operators one continuous control loop from policy intent to remediation and evidence closure,
                 without waiting for incidents to define your posture.
@@ -274,6 +275,26 @@ export default function App() {
             <p>Automated remediation</p>
             <p>Multi-tenant operations</p>
             <p>Evidence closure exports</p>
+          </section>
+
+          <section className="dashboard-shot" aria-label="Seeded dashboard preview">
+            <div className="dashboard-shot-copy">
+              <p className="eyebrow">Seeded Preview</p>
+              <h2>Live Dashboard Snapshot, Seeded for Demo Conversations.</h2>
+              <p>
+                Captured with Playwright from seeded dummy operations data so prospects see the Baseliner control
+                posture at a glance.
+              </p>
+            </div>
+            <figure>
+              <img
+                src={dashboardPreview}
+                alt="Baseliner control dashboard preview with endpoint metrics, drift status, and action timeline."
+                width={1600}
+                height={980}
+                loading="lazy"
+              />
+            </figure>
           </section>
 
           <section id="product" className="section section-product">
