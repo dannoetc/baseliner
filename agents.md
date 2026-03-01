@@ -18,6 +18,12 @@ This file is the “how we work” contract. As we discover sharp edges (CI fail
 - If a bug is reported or discovered, track it in `BUGS.md` before or alongside the fix.
 - If you hit a common dev/CI issue, add it to **Known Issues / Fixes** below.
 - For software library items in production validation/publish workflows, use real customer-facing software names; reserve placeholder names for explicit local test seeds only.
+- When introducing a new user flow, ship documentation in the same change set before marking work complete.
+  Minimum required coverage:
+  - UI path and entry point(s)
+  - End-to-end workflow steps
+  - Expected API/backend behavior
+  - Validation/verification checklist (what to check in UI/logs/API)
 
 ## UI Guidance
 
