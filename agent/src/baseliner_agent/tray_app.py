@@ -28,8 +28,7 @@ except Exception:  # pragma: no cover - non-Windows hosts or missing pywin32
     win32api = None  # type: ignore[assignment]
     win32event = None  # type: ignore[assignment]
 
-from .ui_broker import UI_BROKER_PIPE_NAME, get_snapshot_from_broker
-from .ui_snapshot import collect_ui_snapshot, format_snapshot_text
+from .ui_broker_client import UI_BROKER_PIPE_NAME, get_snapshot_from_broker
 
 SINGLE_INSTANCE_MUTEX_NAME = "Local\\BaselinerAgentTraySingleton.v1"
 ERROR_ALREADY_EXISTS = 183
@@ -235,6 +234,8 @@ class _TrayApp:
             )
         except Exception as exc:
             # Broker-first: show degraded local snapshot when broker is unavailable.
+            from .ui_snapshot import collect_ui_snapshot
+
             snap = collect_ui_snapshot(state_dir=self.state_dir, config_path=self.config_path)
             issues = [str(x) for x in (snap.get("issues") or [])]
             if "ui_broker_unavailable" not in issues:
@@ -435,6 +436,8 @@ class _TrayApp:
         try:
             import tkinter as tk
             from tkinter import ttk
+
+            from .ui_snapshot import format_snapshot_text
 
             root = tk.Tk()
             root.title("Baseliner Agent Status")

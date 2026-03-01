@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
-from baseliner_agent.config import default_config_path, load_config
-from baseliner_agent.state import default_state_dir
-from baseliner_agent.tray_app import run_tray
-from baseliner_agent.ui_broker import UI_BROKER_PIPE_NAME
+run_tray = None
 
 
 def main(argv: list[str] | None = None) -> int:
+    from baseliner_agent.config import default_config_path
+    from baseliner_agent.ui_broker_client import UI_BROKER_PIPE_NAME
+
     parser = argparse.ArgumentParser(
         prog="baseliner-tray",
         description="Baseliner tray companion (windowed user-session app)",
@@ -44,12 +45,20 @@ def main(argv: list[str] | None = None) -> int:
         state_dir = state_dir_raw
     else:
         try:
+            from baseliner_agent.config import load_config
+            from baseliner_agent.state import default_state_dir
+
             cfg = load_config(config_path)
             state_dir = str(cfg.state_dir or default_state_dir())
         except Exception:
-            state_dir = str(default_state_dir())
+            programdata = os.environ.get("ProgramData") or r"C:\ProgramData"
+            state_dir = str(Path(programdata) / "Baseliner")
 
-    return run_tray(
+    run_tray_fn = run_tray
+    if run_tray_fn is None:
+        from baseliner_agent.tray_app import run_tray as run_tray_fn
+
+    return run_tray_fn(
         state_dir=state_dir,
         config_path=config_path,
         refresh_seconds=max(2, int(args.refresh_seconds)),

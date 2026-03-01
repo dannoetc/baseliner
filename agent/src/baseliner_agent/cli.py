@@ -9,16 +9,59 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .agent import enroll_device, heartbeat_once, run_once
-from .agent_health import build_health, write_health
 from .ca_bundle import ensure_ca_bundle
 from .config import default_config_path, load_config, merge_tags
 from .enroll_utils import derive_bulk_enroll_token
-from .reporting import configure_queue_warnings
-from .state import AgentState, default_state_dir
-from .support_bundle import create_support_bundle, default_bundle_path
-from .winget import configure_winget, configure_winget_diagnostics
-from .winget_bootstrap import WingetBootstrapConfig, configure_winget_bootstrap
+
+
+class _AgentStateShim:
+    @staticmethod
+    def load(state_dir: str):
+        from .state import AgentState as _AgentState
+
+        return _AgentState.load(state_dir)
+
+
+def run_once(*, server: str, state_dir: str, force: bool) -> None:
+    from .agent import run_once as _run_once
+
+    _run_once(server=server, state_dir=state_dir, force=force)
+
+
+def heartbeat_once(*, server: str, state_dir: str, log_console: bool = True) -> dict[str, Any]:
+    from .agent import heartbeat_once as _heartbeat_once
+
+    return _heartbeat_once(server=server, state_dir=state_dir, log_console=log_console)
+
+
+def enroll_device(
+    *,
+    server: str,
+    enroll_token: str,
+    device_key: str,
+    tags: dict[str, Any],
+    state_dir: str,
+    tenant_id: str | None = None,
+) -> None:
+    from .agent import enroll_device as _enroll_device
+
+    _enroll_device(
+        server=server,
+        enroll_token=enroll_token,
+        device_key=device_key,
+        tags=tags,
+        state_dir=state_dir,
+        tenant_id=tenant_id,
+    )
+
+
+def write_health(state_dir: str, *, state, path: str | None = None):
+    from .agent_health import write_health as _write_health
+
+    return _write_health(state_dir, state=state, path=path)
+
+
+AgentState = _AgentStateShim
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +92,10 @@ def main(argv: list[str] | None = None) -> int:
 
     exit_on_ca_failure = os.environ.get("BASELINER_CA_BUNDLE_EXIT_ON_FAILURE", "").strip()
     ensure_ca_bundle(exit_on_failure=exit_on_ca_failure in {"1", "true", "TRUE", "yes", "YES"})
+
+    from .reporting import configure_queue_warnings
+    from .winget import configure_winget, configure_winget_diagnostics
+    from .winget_bootstrap import WingetBootstrapConfig, configure_winget_bootstrap
 
     # Apply winget config ASAP so agent run uses SYSTEM-safe winget path if configured.
     configure_winget(getattr(cfg, "winget_path", None))
@@ -92,7 +139,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--state-dir",
-        default=str(cfg.state_dir or default_state_dir()),
+        default=str(cfg.state_dir or _default_state_dir_fallback()),
         help="State directory (default: %%ProgramData%%\\Baseliner)",
     )
 
@@ -293,13 +340,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "config" and args.config_cmd == "show":
             cfg2 = load_config(Path(args.config).expanduser())
             if not cfg2.state_dir:
-                cfg2.state_dir = str(default_state_dir())
+                cfg2.state_dir = str(_default_state_dir_fallback())
             configure_winget(getattr(cfg2, "winget_path", None))
             configure_winget_diagnostics(getattr(cfg2, "winget_diagnostics_verbose", False))
             print(json.dumps(_redact_config_for_print(cfg2), indent=2, sort_keys=True))
             return 0
 
         if args.cmd == "health":
+            from .agent_health import build_health, write_health
+            from .state import AgentState
+
             st = AgentState.load(state_dir)
             if args.health_cmd == "show":
                 print(json.dumps(build_health(state_dir, state=st), indent=2, sort_keys=True))
@@ -319,7 +369,7 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "tray":
             from .tray_app import run_tray
-            from .ui_broker import UI_BROKER_PIPE_NAME
+            from .ui_broker_client import UI_BROKER_PIPE_NAME
 
             return run_tray(
                 state_dir=state_dir,
@@ -342,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "ui-broker":
-            from .ui_broker import UI_BROKER_PIPE_NAME, request_ui_broker
+            from .ui_broker_client import UI_BROKER_PIPE_NAME, request_ui_broker
 
             response = request_ui_broker(
                 method=str(args.method),
@@ -434,9 +484,11 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.cmd == "support-bundle":
+            from .support_bundle import create_support_bundle, default_bundle_path
+
             cfg2 = load_config(Path(args.config).expanduser())
             if not cfg2.state_dir:
-                cfg2.state_dir = str(default_state_dir())
+                cfg2.state_dir = str(_default_state_dir_fallback())
             configure_winget_diagnostics(getattr(cfg2, "winget_diagnostics_verbose", False))
 
             out_path = args.out.strip() or ""
@@ -478,6 +530,8 @@ def _run_loop(
     force: bool,
     allow_run_library_script_commands: bool,
 ) -> None:
+    from .reporting import configure_queue_warnings
+
     base_apply_interval = max(1, int(apply_interval))
     base_heartbeat_interval = max(0, int(heartbeat_interval))
     base_command_poll_interval = max(1, int(command_poll_interval))
@@ -721,6 +775,12 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "queue_warn_depth": getattr(cfg, "queue_warn_depth", 100),
         "queue_warn_oldest_seconds": getattr(cfg, "queue_warn_oldest_seconds", 7200),
     }
+
+
+def _default_state_dir_fallback() -> Path:
+    # Keep this lightweight in CLI startup; avoids importing state.py just for defaults.
+    programdata = os.environ.get("ProgramData") or r"C:\ProgramData"
+    return Path(programdata) / "Baseliner"
 
 
 def _warn_if_token_acl_broad(state_dir: str) -> None:
