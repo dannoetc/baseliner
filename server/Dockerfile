@@ -14,6 +14,9 @@ RUN apt-get update \
 
 # Copy server source
 COPY server/ /app/server/
+# Include default installer payload bundle assets expected by
+# AGENT_INSTALLER_PAYLOAD_DIR=tmp/intune-src.
+COPY tmp/intune-src/ /app/tmp/intune-src/
 
 # Install python deps + the server package.
 # - requirements.txt provides third-party dependencies
