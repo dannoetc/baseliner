@@ -828,6 +828,66 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260304-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-03 21:41 UTC`
+- Last updated: `2026-03-04 04:49 UTC`
+- Reported by: `operator report + live tray snapshot`
+- Owner: `codex`
+- Area: `agent run-loop state persistence + tray health classification`
+- Environment: `Windows endpoint` (`DESKTOP-FTVVO4A`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`)
+
+#### Symptoms
+- Frontend tray app showed `tier=error` with:
+  - `issues=["http_stale_critical","run_stale_critical"]`
+- Despite that, run logs showed recent successful policy-check + report posts.
+
+#### Reproduction
+1. Start/restart agent service in in-process runtime mode.
+2. Allow policy-not-modified fast-path runs to execute.
+3. Observe:
+   - run logs continue to emit successful `GET /device/policy` (`304`) and `POST /device/reports` (`200`)
+   - tray snapshot continues to show stale `last_run_at`/`last_http_ok_at` and `tier=error`.
+
+#### Evidence
+- Run log `C:\ProgramData\Baseliner\logs\runs\2026-03-04T04-47-53.353070+00-00__b313c21a-e660-4b0d-a6d4-792d9d49e313.jsonl`:
+  - `http_response` `GET /api/v1/device/policy` `status=304`
+  - `http_response` `POST /api/v1/device/reports` `status=200`
+- Pre-fix `state.json` persisted stale values (`2026-03-01`) for `last_run_at` and `last_http_ok_at` while run logs were current.
+- Pre-fix tray snapshot reported `http_stale_critical` and `run_stale_critical`.
+
+#### Impact
+- False negative endpoint health in user-facing UI.
+- Operators could not trust tray status for live connectivity/run freshness.
+
+#### Root Cause
+- `cli._run_loop` loaded state at loop start, then called `run_once()/heartbeat_once()` (which save updated state), but later saved scheduler metadata using the original stale in-memory state object.
+- That final save clobbered fresh `last_run_at`/`last_http_ok_at` values with older values from the initial load.
+
+#### Resolution
+- Reload state immediately before scheduler metadata save in run-loop and save/write health from that refreshed object.
+  - `agent/src/baseliner_agent/cli.py`
+- Added regression test to ensure scheduler save preserves fresh run updates.
+  - `agent/tests/test_cli_run_loop.py::test_run_loop_preserves_run_once_state_updates_when_saving_scheduler`
+- Built and reinstalled updated agent package on host.
+- Commit: `cf1a85f` (`agent: preserve run state updates in run-loop scheduler save`).
+
+#### Verification
+- Automated:
+  - `pytest -q agent/tests/test_cli_run_loop.py` -> `4 passed`
+  - `pytest -q agent/tests/test_windows_service_runtime.py agent/tests/test_windows_service_tray.py agent/tests/test_ui_snapshot.py agent/tests/test_state_version.py` -> `13 passed`
+  - `ruff check agent/src/baseliner_agent/cli.py agent/tests/test_cli_run_loop.py` -> pass
+- Manual:
+  - Rebuilt + reinstalled agent, then observed fresh state timestamps:
+    - `last_run_at=2026-03-04T04:47:54.766835+00:00`
+    - `last_http_ok_at=2026-03-04T04:47:54.766835+00:00`
+  - `tray-status` now reports:
+    - `issues=[]`
+    - `tier=healthy`
+- Result: `pass`
+
 ### BUG-20260228-003
 
 - Status: `resolved`
