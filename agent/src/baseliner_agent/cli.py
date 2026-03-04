@@ -652,23 +652,36 @@ def _run_loop(
                 )
                 next_apply = time.time() + backoff
 
+        # Reload before scheduler save so we do not overwrite state updated by
+        # run_once()/heartbeat_once() in this same loop iteration.
+        try:
+            state_for_save = AgentState.load(state_dir)
+        except Exception:
+            state_for_save = st
+
         # Update scheduler metadata for local visibility (health.json, support bundles, etc.)
-        st.apply_interval_seconds = apply_interval_eff
-        st.heartbeat_interval_seconds = heartbeat_interval_eff
-        st.command_poll_interval_seconds = command_poll_interval_eff
-        st.jitter_seconds = jitter_eff
-        st.allow_run_library_script_commands = allow_run_script_eff
-        st.next_apply_due_at = datetime.fromtimestamp(next_apply, tz=timezone.utc).isoformat()
+        state_for_save.apply_interval_seconds = apply_interval_eff
+        state_for_save.heartbeat_interval_seconds = heartbeat_interval_eff
+        state_for_save.command_poll_interval_seconds = command_poll_interval_eff
+        state_for_save.jitter_seconds = jitter_eff
+        state_for_save.allow_run_library_script_commands = allow_run_script_eff
+        state_for_save.next_apply_due_at = datetime.fromtimestamp(
+            next_apply, tz=timezone.utc
+        ).isoformat()
         if next_hb is not None:
-            st.next_heartbeat_due_at = datetime.fromtimestamp(next_hb, tz=timezone.utc).isoformat()
+            state_for_save.next_heartbeat_due_at = datetime.fromtimestamp(
+                next_hb, tz=timezone.utc
+            ).isoformat()
         else:
-            st.next_heartbeat_due_at = None
-        st.next_command_poll_due_at = datetime.fromtimestamp(next_cmd, tz=timezone.utc).isoformat()
+            state_for_save.next_heartbeat_due_at = None
+        state_for_save.next_command_poll_due_at = datetime.fromtimestamp(
+            next_cmd, tz=timezone.utc
+        ).isoformat()
 
         # Persist state first (so health references stable values), then write health.json.
-        st.save(state_dir)
+        state_for_save.save(state_dir)
         try:
-            write_health(state_dir, state=st)
+            write_health(state_dir, state=state_for_save)
         except Exception:
             pass
 
@@ -683,9 +696,9 @@ def _run_loop(
                 on_tick(
                     {
                         "ts": datetime.now(timezone.utc).isoformat(),
-                        "next_apply_due_at": st.next_apply_due_at,
-                        "next_heartbeat_due_at": st.next_heartbeat_due_at,
-                        "next_command_poll_due_at": st.next_command_poll_due_at,
+                        "next_apply_due_at": state_for_save.next_apply_due_at,
+                        "next_heartbeat_due_at": state_for_save.next_heartbeat_due_at,
+                        "next_command_poll_due_at": state_for_save.next_command_poll_due_at,
                     }
                 )
             except Exception:

@@ -29,6 +29,54 @@ class _LoopState:
         return
 
 
+class _DiskBackedLoopState:
+    _disk: dict[str, object] = {
+        "last_run_at": "old-run",
+        "last_http_ok_at": "old-http",
+        "apply_interval_seconds": None,
+        "heartbeat_interval_seconds": None,
+        "command_poll_interval_seconds": None,
+        "jitter_seconds": None,
+        "allow_run_library_script_commands": None,
+        "next_apply_due_at": None,
+        "next_heartbeat_due_at": None,
+        "next_command_poll_due_at": None,
+    }
+
+    def __init__(self, snapshot: dict[str, object]) -> None:
+        self.last_run_at = snapshot.get("last_run_at")
+        self.last_http_ok_at = snapshot.get("last_http_ok_at")
+        self.apply_interval_seconds = snapshot.get("apply_interval_seconds")
+        self.heartbeat_interval_seconds = snapshot.get("heartbeat_interval_seconds")
+        self.command_poll_interval_seconds = snapshot.get("command_poll_interval_seconds")
+        self.jitter_seconds = snapshot.get("jitter_seconds")
+        self.allow_run_library_script_commands = snapshot.get("allow_run_library_script_commands")
+        self.next_apply_due_at = snapshot.get("next_apply_due_at")
+        self.next_heartbeat_due_at = snapshot.get("next_heartbeat_due_at")
+        self.next_command_poll_due_at = snapshot.get("next_command_poll_due_at")
+        self.policy_agent_settings: dict[str, object] = {}
+
+    @classmethod
+    def load(cls, _state_dir: str) -> "_DiskBackedLoopState":
+        return cls(dict(cls._disk))
+
+    def save(self, _state_dir: str) -> None:
+        self.__class__._disk.update(
+            {
+                "last_run_at": self.last_run_at,
+                "last_http_ok_at": self.last_http_ok_at,
+                "apply_interval_seconds": self.apply_interval_seconds,
+                "heartbeat_interval_seconds": self.heartbeat_interval_seconds,
+                "command_poll_interval_seconds": self.command_poll_interval_seconds,
+                "jitter_seconds": self.jitter_seconds,
+                "allow_run_library_script_commands": self.allow_run_library_script_commands,
+                "next_apply_due_at": self.next_apply_due_at,
+                "next_heartbeat_due_at": self.next_heartbeat_due_at,
+                "next_command_poll_due_at": self.next_command_poll_due_at,
+            }
+        )
+
+
 def test_run_loop_continues_after_run_once_exception(monkeypatch) -> None:
     run_once_calls = {"n": 0}
     now = {"t": 0}
@@ -129,3 +177,56 @@ def test_run_loop_returns_immediately_when_stop_event_is_set(monkeypatch) -> Non
         allow_run_library_script_commands=False,
         stop_event=stop_event,
     )
+
+
+def test_run_loop_preserves_run_once_state_updates_when_saving_scheduler(monkeypatch) -> None:
+    stop_event = threading.Event()
+    _DiskBackedLoopState._disk = {
+        "last_run_at": "old-run",
+        "last_http_ok_at": "old-http",
+        "apply_interval_seconds": None,
+        "heartbeat_interval_seconds": None,
+        "command_poll_interval_seconds": None,
+        "jitter_seconds": None,
+        "allow_run_library_script_commands": None,
+        "next_apply_due_at": None,
+        "next_heartbeat_due_at": None,
+        "next_command_poll_due_at": None,
+    }
+
+    monkeypatch.setattr(cli_module.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(cli_module.time, "time", lambda: 1.0)
+    monkeypatch.setattr(cli_module, "write_health", lambda *args, **kwargs: None)
+
+    def _fake_run_once(*, server: str, state_dir: str, force: bool) -> None:
+        _DiskBackedLoopState._disk["last_run_at"] = "fresh-run"
+        _DiskBackedLoopState._disk["last_http_ok_at"] = "fresh-http"
+        stop_event.set()
+
+    monkeypatch.setattr(cli_module, "run_once", _fake_run_once)
+    monkeypatch.setattr(
+        cli_module,
+        "heartbeat_once",
+        lambda **kwargs: {"policy_changed": False, "ok": True},
+    )
+    monkeypatch.setattr(cli_module.AgentState, "load", _DiskBackedLoopState.load)
+
+    import baseliner_agent.device_commands as dc
+
+    monkeypatch.setattr(dc, "process_device_commands_once", lambda **kwargs: False)
+
+    cli_module._run_loop(
+        server="https://example.test",
+        state_dir="C:\\ProgramData\\Baseliner",
+        apply_interval=60,
+        heartbeat_interval=0,
+        command_poll_interval=10,
+        jitter=0,
+        force=False,
+        allow_run_library_script_commands=False,
+        stop_event=stop_event,
+    )
+
+    assert _DiskBackedLoopState._disk["last_run_at"] == "fresh-run"
+    assert _DiskBackedLoopState._disk["last_http_ok_at"] == "fresh-http"
+    assert _DiskBackedLoopState._disk["next_apply_due_at"] is not None
