@@ -4,10 +4,11 @@ import uuid
 from datetime import date, datetime, timezone
 from typing import Any
 
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.db.models import (
+    DashboardTriageState,
     Device,
     IncidentAction,
     IncidentActionQueue,
@@ -62,6 +63,44 @@ def _workflow_to_state(status: str) -> str:
     if value == "resolved":
         return "resolved"
     return value or "new"
+
+
+def _coerce_naive_utc(value: datetime | None) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value
+    return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _normalize_state_bucket(value: str) -> str:
+    normalized = (value or "").strip().lower()
+    if normalized in {"new", "triaging", "in_progress", "monitoring", "open"}:
+        return "open"
+    if normalized in {"snoozed", "silenced", "suppressed"}:
+        return "silenced"
+    if normalized in {"resolved", "closed"}:
+        return "resolved"
+    if normalized == "acknowledged":
+        return "acknowledged"
+    return "open"
+
+
+def _workflow_status_for_filters(
+    *,
+    row: IncidentRecord,
+    state: DashboardTriageState | None,
+    now: datetime,
+) -> str:
+    if state is not None:
+        status = (state.status or "").strip().lower()
+        if status == "snoozed":
+            snoozed_until = _coerce_naive_utc(state.snoozed_until)
+            if snoozed_until is not None and snoozed_until > now:
+                return "silenced"
+            return "open"
+        return _normalize_state_bucket(status)
+    return _normalize_state_bucket(row.state)
 
 
 def _confidence_score(item: dict[str, Any]) -> int:
@@ -221,18 +260,15 @@ def list_incident_records(
     tenant_id: uuid.UUID,
     status: str = "all",
     severity: str = "all",
+    assignee: str = "all",
+    silenced: str = "all",
     search: str = "",
+    sort: str = "priority_desc",
     limit: int = 50,
     offset: int = 0,
-) -> tuple[list[IncidentRecord], int]:
+    current_actor: str = "",
+) -> tuple[list[IncidentRecord], int, dict[str, int]]:
     stmt = select(IncidentRecord).where(IncidentRecord.tenant_id == tenant_id)
-    if status != "all":
-        if status == "open":
-            stmt = stmt.where(IncidentRecord.state.in_(["new", "triaging", "in_progress"]))
-        elif status == "silenced":
-            stmt = stmt.where(IncidentRecord.state == "suppressed")
-        else:
-            stmt = stmt.where(IncidentRecord.state == status)
     if severity != "all":
         stmt = stmt.where(IncidentRecord.severity == severity.capitalize())
     query = search.strip().lower()
@@ -243,18 +279,105 @@ def list_incident_records(
             | (IncidentRecord.detail.ilike(needle))
             | (IncidentRecord.incident_key.ilike(needle))
         )
-    total = int(db.scalar(select(func.count()).select_from(stmt.subquery())) or 0)
-    rows = list(
-        db.scalars(
-            stmt.order_by(
-                IncidentRecord.priority_score.desc(),
-                IncidentRecord.last_seen_at.desc(),
+    rows = list(db.scalars(stmt))
+    keys = [row.incident_key for row in rows]
+    state_by_key: dict[str, DashboardTriageState] = {}
+    if keys:
+        state_by_key = {
+            row.incident_key: row
+            for row in db.scalars(
+                select(DashboardTriageState).where(
+                    DashboardTriageState.tenant_id == tenant_id,
+                    DashboardTriageState.incident_key.in_(keys),
+                )
             )
-            .offset(offset)
-            .limit(limit)
+        }
+
+    now = _utcnow_naive()
+    enriched: list[tuple[IncidentRecord, str, str | None]] = []
+    for row in rows:
+        state_row = state_by_key.get(row.incident_key)
+        workflow_status = _workflow_status_for_filters(row=row, state=state_row, now=now)
+        workflow_assignee = (state_row.assignee or "").strip() if state_row else ""
+        enriched.append((row, workflow_status, workflow_assignee or None))
+
+    if status != "all":
+        if status == "active":
+            enriched = [item for item in enriched if item[1] in {"open", "acknowledged"}]
+        else:
+            enriched = [item for item in enriched if item[1] == status]
+
+    if silenced == "yes":
+        enriched = [item for item in enriched if item[1] == "silenced"]
+    elif silenced == "no":
+        enriched = [item for item in enriched if item[1] != "silenced"]
+
+    if assignee == "me":
+        normalized_current_actor = current_actor.strip().lower()
+        enriched = [
+            item for item in enriched if (item[2] or "").strip().lower() == normalized_current_actor
+        ]
+    elif assignee == "unassigned":
+        enriched = [item for item in enriched if not (item[2] or "").strip()]
+    elif assignee != "all":
+        normalized_assignee = assignee.strip().lower()
+        enriched = [
+            item for item in enriched if (item[2] or "").strip().lower() == normalized_assignee
+        ]
+
+    epoch = datetime.min
+    if sort == "priority_asc":
+        enriched.sort(
+            key=lambda item: (
+                int(item[0].priority_score or 0),
+                item[0].last_seen_at or epoch,
+            )
         )
-    )
-    return rows, total
+    elif sort == "event_desc":
+        enriched.sort(
+            key=lambda item: (
+                item[0].last_seen_at or epoch,
+                int(item[0].priority_score or 0),
+            ),
+            reverse=True,
+        )
+    elif sort == "event_asc":
+        enriched.sort(
+            key=lambda item: (
+                item[0].last_seen_at or epoch,
+                int(item[0].priority_score or 0),
+            )
+        )
+    else:
+        enriched.sort(
+            key=lambda item: (
+                int(item[0].priority_score or 0),
+                item[0].last_seen_at or epoch,
+            ),
+            reverse=True,
+        )
+
+    total = len(enriched)
+    paged = [item[0] for item in enriched[offset : offset + limit]]
+    summary = {
+        "total": total,
+        "critical": 0,
+        "warning": 0,
+        "open": 0,
+        "acknowledged": 0,
+        "silenced": 0,
+        "resolved": 0,
+    }
+    for row, workflow_status, _workflow_assignee in enriched:
+        severity_key = str(row.severity or "").strip().lower()
+        if severity_key == "critical":
+            summary["critical"] += 1
+        elif severity_key == "warning":
+            summary["warning"] += 1
+        if workflow_status in summary:
+            summary[workflow_status] += 1
+
+    return paged, total, summary
 
 
 def get_incident_record(

@@ -123,6 +123,15 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     )
     assert assigned.status_code == 200, assigned.text
     assert assigned.json()["incident"]["workflow"]["assignee"] == "ops@baseliner.local"
+    assert assigned.json()["incident"]["workflow"]["status"] == "acknowledged"
+
+    noted = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={"action_type": "add_note", "note": "Tracking manually"},
+    )
+    assert noted.status_code == 200, noted.text
+    assert noted.json()["incident"]["workflow"]["status"] == "acknowledged"
 
     queued = client.post(
         f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
@@ -157,6 +166,30 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["item"]["status"] == "approved"
+
+    resolved = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={"action_type": "resolve", "note": "Closed out"},
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["incident"]["workflow"]["status"] == "resolved"
+
+    active = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&status=active&limit=50",
+        headers=admin_headers,
+    )
+    assert active.status_code == 200, active.text
+    active_ids = {item["incident_id"] for item in active.json()["items"]}
+    assert incident_id not in active_ids
+
+    resolved_list = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&status=resolved&limit=50",
+        headers=admin_headers,
+    )
+    assert resolved_list.status_code == 200, resolved_list.text
+    resolved_ids = {item["incident_id"] for item in resolved_list.json()["items"]}
+    assert incident_id in resolved_ids
 
 
 def test_remediation_catalog_bindings_and_execute(client, db, admin_headers):
@@ -238,3 +271,46 @@ def test_remediation_catalog_bindings_and_execute(client, db, admin_headers):
     assert execute_from_incident.status_code == 200, execute_from_incident.text
     assert execute_from_incident.json()["status"] == "queued"
     assert run.id is not None
+
+
+def test_incident_center_filters_support_assignee_silenced_and_sort(client, db, admin_headers):
+    device = _mk_device(db, "C3", seen_minutes_ago=140)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=8)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=18)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=28)
+    db.commit()
+
+    listed = client.get("/api/v1/admin/incident-center/incidents?window=24h", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    incident_id = listed.json()["items"][0]["incident_id"]
+
+    assigned = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={"action_type": "assign", "assignee": "ops2@baseliner.local"},
+    )
+    assert assigned.status_code == 200, assigned.text
+
+    suppressed = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={
+            "action_type": "suppress",
+            "suppress_until": (utcnow() + timedelta(hours=4)).isoformat(),
+        },
+    )
+    assert suppressed.status_code == 200, suppressed.text
+
+    by_assignee = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&assignee=ops2%40baseliner.local&sort=event_desc",
+        headers=admin_headers,
+    )
+    assert by_assignee.status_code == 200, by_assignee.text
+    assert incident_id in {item["incident_id"] for item in by_assignee.json()["items"]}
+
+    silenced = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&silenced=yes",
+        headers=admin_headers,
+    )
+    assert silenced.status_code == 200, silenced.text
+    assert incident_id in {item["incident_id"] for item in silenced.json()["items"]}

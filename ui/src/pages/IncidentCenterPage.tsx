@@ -32,11 +32,11 @@ import {
   api,
   type DashboardWindow,
   type IncidentCenterActionQueueItem,
+  type IncidentCenterFilterStatus,
   type IncidentCenterIncident,
   type IncidentCenterIncidentDetailResponse,
   type IncidentCenterTimelineEvent,
   type IncidentSeverity,
-  type IncidentWorkflowStatus,
   type RemediationActionSpec,
   type RemediationCatalogItem,
   type ScriptLibraryListItem,
@@ -65,8 +65,28 @@ const stateColor = (state: string) => {
   if (value === 'resolved' || value === 'closed') return 'green'
   if (value === 'suppressed' || value === 'silenced') return 'blue'
   if (value === 'acknowledged' || value === 'monitoring') return 'yellow'
-  if (value === 'new' || value === 'triaging' || value === 'in_progress') return 'red'
+  if (value === 'new' || value === 'triaging' || value === 'in_progress' || value === 'open') return 'red'
   return 'gray'
+}
+
+const normalizedWorkflowStatus = (value: string) => {
+  const status = String(value || '').toLowerCase()
+  if (status === 'snoozed') return 'silenced'
+  return status
+}
+
+const isActiveWorkflowStatus = (value: string) => {
+  const status = normalizedWorkflowStatus(value)
+  return ['open', 'acknowledged', 'new', 'triaging', 'in_progress', 'monitoring'].includes(status)
+}
+
+const timelineLaneForEvent = (event: IncidentCenterTimelineEvent) => {
+  const type = String(event.type || '').toLowerCase()
+  if (type === 'remediation_run') return 'remediation' as const
+  if (type.startsWith('detection') || type.includes('signal') || type.includes('finding')) {
+    return 'detection' as const
+  }
+  return 'human' as const
 }
 
 const formatDateTime = (value?: string | null) => {
@@ -123,7 +143,7 @@ const actionLabel = (action: RemediationActionSpec, idx: number) => {
 export default function IncidentCenterPage() {
   const tenantId = loadSession()?.tenantId ?? ''
   const [windowValue, setWindowValue] = useState<DashboardWindow>('24h')
-  const [status, setStatus] = useState<IncidentWorkflowStatus>('all')
+  const [status, setStatus] = useState<IncidentCenterFilterStatus>('active')
   const [severity, setSeverity] = useState<IncidentSeverity>('all')
   const [search, setSearch] = useState('')
   const [items, setItems] = useState<IncidentCenterIncident[]>([])
@@ -281,6 +301,10 @@ export default function IncidentCenterPage() {
       extra: Record<string, unknown> = {}
     ) => {
       if (!selectedIncident) return
+      if (actionType === 'assign' && !String(extra.assignee || '').trim()) {
+        setError('Assignee is required.')
+        return
+      }
       setMutating(true)
       setError('')
       try {
@@ -436,7 +460,7 @@ export default function IncidentCenterPage() {
     const criticalOpen = items.filter(
       (item) =>
         String(item.severity).toLowerCase() === 'critical' &&
-        ['new', 'triaging', 'acknowledged', 'in_progress'].includes(String(item.state || '').toLowerCase())
+        isActiveWorkflowStatus(item.workflow.status)
     ).length
     const pendingQueue = queueItems.filter((item) => item.status === 'pending').length
     const enabledCatalog = catalogItems.filter((item) => item.enabled).length
@@ -452,6 +476,19 @@ export default function IncidentCenterPage() {
     const rejected = queueItems.filter((item) => ['rejected', 'dismissed'].includes(item.status))
     return { pending, approved, rejected }
   }, [queueItems])
+
+  const timelineByLane = useMemo(() => {
+    const detection: IncidentCenterTimelineEvent[] = []
+    const human: IncidentCenterTimelineEvent[] = []
+    const remediation: IncidentCenterTimelineEvent[] = []
+    for (const event of timeline) {
+      const lane = timelineLaneForEvent(event)
+      if (lane === 'detection') detection.push(event)
+      else if (lane === 'remediation') remediation.push(event)
+      else human.push(event)
+    }
+    return { detection, human, remediation }
+  }, [timeline])
 
   return (
     <Stack gap="md" className={classes.pageWrap}>
@@ -487,8 +524,9 @@ export default function IncidentCenterPage() {
           <Select
             label="Status"
             value={status}
-            onChange={(value) => setStatus((value as IncidentWorkflowStatus) || 'all')}
+            onChange={(value) => setStatus((value as IncidentCenterFilterStatus) || 'active')}
             data={[
+              { value: 'active', label: 'Active' },
               { value: 'all', label: 'All' },
               { value: 'open', label: 'Open' },
               { value: 'acknowledged', label: 'Acknowledged' },
@@ -587,7 +625,7 @@ export default function IncidentCenterPage() {
                               <Badge size="xs" variant="light" color={severityColor(item.severity)}>
                                 {item.severity}
                               </Badge>
-                              <Badge size="xs" variant="light" color={stateColor(item.state)}>
+                              <Badge size="xs" variant="light" color={stateColor(item.workflow.status)}>
                                 {item.workflow.status}
                               </Badge>
                             </Group>
@@ -618,7 +656,7 @@ export default function IncidentCenterPage() {
                         <Badge variant="light" color={severityColor(selectedIncident.severity)}>
                           {selectedIncident.severity}
                         </Badge>
-                        <Badge variant="light" color={stateColor(selectedIncident.state)}>
+                        <Badge variant="light" color={stateColor(selectedIncident.workflow.status)}>
                           {selectedIncident.workflow.status}
                         </Badge>
                         <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
@@ -812,25 +850,48 @@ export default function IncidentCenterPage() {
               <Text fw={700}>Correlated Timeline</Text>
               <Badge variant="light">{timeline.length} events</Badge>
             </Group>
-            <ScrollArea h={220}>
-              <Stack gap="xs">
-                {(timeline || []).length === 0 ? (
-                  <Text size="sm" c="dimmed">No timeline events yet.</Text>
-                ) : (
-                  timeline.map((event) => (
-                    <Card key={`${event.type}-${event.ts}-${event.message}`} withBorder radius="md" p="xs" className={classes.timelineCard}>
-                      <Group justify="space-between" align="flex-start">
-                        <Stack gap={2}>
-                          <Text size="sm" fw={600}>{event.message}</Text>
-                          <Text size="xs" c="gray.6">{event.type}{event.actor ? ` • ${event.actor}` : ''}</Text>
-                        </Stack>
-                        <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
-                      </Group>
-                    </Card>
-                  ))
-                )}
-              </Stack>
-            </ScrollArea>
+            {timeline.length === 0 ? (
+              <Text size="sm" c="dimmed">No timeline events yet.</Text>
+            ) : (
+              <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+                {[
+                  { key: 'detection', label: 'Detection Signals', color: 'blue', items: timelineByLane.detection },
+                  { key: 'human', label: 'Human Actions', color: 'yellow', items: timelineByLane.human },
+                  { key: 'remediation', label: 'Remediation Runs', color: 'green', items: timelineByLane.remediation },
+                ].map((lane) => (
+                  <Card key={lane.key} withBorder radius="md" className={classes.timelineCard}>
+                    <Group justify="space-between" mb="xs">
+                      <Text fw={600} size="sm">{lane.label}</Text>
+                      <Badge size="xs" variant="light" color={lane.color}>
+                        {lane.items.length}
+                      </Badge>
+                    </Group>
+                    <ScrollArea h={200}>
+                      <Stack gap="xs">
+                        {lane.items.length === 0 ? (
+                          <Text size="xs" c="dimmed">No events.</Text>
+                        ) : (
+                          lane.items.map((event) => (
+                            <Card key={`${lane.key}-${event.type}-${event.ts}-${event.message}`} withBorder radius="md" p="xs" className={classes.timelineCard}>
+                              <Group justify="space-between" align="flex-start">
+                                <Stack gap={2}>
+                                  <Text size="sm" fw={600}>{event.message}</Text>
+                                  <Text size="xs" c="gray.6">
+                                    {event.type}
+                                    {event.actor ? ` • ${event.actor}` : ''}
+                                  </Text>
+                                </Stack>
+                                <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
+                              </Group>
+                            </Card>
+                          ))
+                        )}
+                      </Stack>
+                    </ScrollArea>
+                  </Card>
+                ))}
+              </SimpleGrid>
+            )}
           </Card>
         </Tabs.Panel>
 
