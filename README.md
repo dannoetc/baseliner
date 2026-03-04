@@ -14,7 +14,10 @@ Baseliner is a Windows-first baseline/compliance platform with:
 - `control-plane/` control-plane API (instance lifecycle, fleet ops, rollout orchestration)
 - `control-ui/` control-plane UI
 - `scripts/` operational scripts (smoke tests, image release, compliance pack generation)
+- `scripts/ops/` multi-node operations helpers (host lock, preflight, monitoring tuning apply)
+- `ops/` node inventory, SSH templates, and Kubernetes tuning values
 - `docs/` architecture, operations, development, reference documentation
+- `docs-site/` docs.baselinerops.com static site container build files (MkDocs Material)
 
 ## Local development quick start
 
@@ -49,6 +52,8 @@ See `docs/operations/instance-ops.md` for full flow and verification commands.
 ## Documentation index
 
 Start at `docs/README.md`.
+
+Docs site build config lives at `mkdocs.yml` (repo root), with content under `docs/`.
 
 Key operational docs:
 

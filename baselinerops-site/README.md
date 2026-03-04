@@ -29,12 +29,41 @@ npm run preview
 
 Output directory: `dist/`
 
+## Generate product screenshots
+
+The landing page product frames are captured from the real Baseliner UI (`/policies`) with deterministic mocked API responses.
+
+1. Make sure the UI is reachable (default expected URL is `http://127.0.0.1:5173`).
+2. Install Playwright Chromium once:
+
+```bash
+npx playwright install chromium
+```
+
+3. Run the capture script:
+
+```bash
+npm run capture:shots
+```
+
+Optional target URL override:
+
+```bash
+BASELINER_UI_CAPTURE_URL=http://127.0.0.1:8080 npm run capture:shots
+```
+
+Generated assets:
+
+- `src/assets/product-shot-policies.png`
+- `src/assets/product-shot-onboarding.png`
+- `src/assets/product-shot-assignments.png`
+
 ## Runtime configuration
 
 `VITE_LEAD_FORM_ENDPOINT` (optional)
 
 - If set, lead form submissions are posted as JSON with `POST`.
-- If unset, the form stays functional and shows a clear non-configured capture state.
+- If unset, the form defaults to `POST /api/leads` on the same domain.
 
 Example `.env`:
 

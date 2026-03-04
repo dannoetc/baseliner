@@ -12,6 +12,18 @@ KUBECONFIG_PATH="${CONTROL_NODE_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}"
 K8S_NODE_NAME="${CONTROL_NODE_K8S_NODE_NAME:-localhost}"
 K8S_API_SERVER="${CONTROL_NODE_K8S_API_SERVER:-}"
 NS_PREFIX="${CONTROL_NODE_INSTANCE_NAMESPACE_PREFIX:-baseliner-}"
+HOST_ROLE_FILE="${BASELINER_HOST_ROLE_FILE:-/etc/default/baseliner-host-role}"
+HOST_ROLE="${BASELINER_HOST_ROLE:-}"
+
+if [[ -z "${HOST_ROLE}" && -f "${HOST_ROLE_FILE}" ]]; then
+  HOST_ROLE="$(awk -F= '/^BASELINER_HOST_ROLE=/{print $2}' "${HOST_ROLE_FILE}" | tail -n 1 | tr -d '"' | xargs)"
+fi
+HOST_ROLE="${HOST_ROLE,,}"
+
+if [[ -n "${HOST_ROLE}" && "${HOST_ROLE}" != "worker" ]]; then
+  echo "host role '${HOST_ROLE}' is not allowed to run control-node-agent (expected 'worker')" >&2
+  exit 1
+fi
 
 if [[ -z "${ADMIN_KEY}" ]]; then
   echo "missing CONTROL_ADMIN_KEY" >&2

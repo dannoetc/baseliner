@@ -116,6 +116,8 @@ instances/
 # If you use DOCKER_CONFIG inside the repo for deploys
 .docker/
 **/.docker/
+.kube/
+**/.kube/
 
 # Deploy marker files (deploy_baseliner.sh)
 .deployed_tag

@@ -216,6 +216,16 @@ if ! command -v jq >/dev/null 2>&1; then
   fi
 fi
 
+HOST_ROLE_FILE="${{HOST_ROLE_FILE:-/etc/default/baseliner-host-role}}"
+HOST_ROLE_VALUE="${{HOST_ROLE_VALUE:-worker}}"
+echo "[onboarding] Marking host role as '$HOST_ROLE_VALUE' in $HOST_ROLE_FILE"
+sudo mkdir -p "$(dirname "$HOST_ROLE_FILE")"
+if sudo test -f "$HOST_ROLE_FILE" && sudo grep -q '^BASELINER_HOST_ROLE=' "$HOST_ROLE_FILE"; then
+  sudo sed -i "s/^BASELINER_HOST_ROLE=.*/BASELINER_HOST_ROLE=$HOST_ROLE_VALUE/" "$HOST_ROLE_FILE"
+else
+  printf 'BASELINER_HOST_ROLE=%s\n' "$HOST_ROLE_VALUE" | sudo tee "$HOST_ROLE_FILE" >/dev/null
+fi
+
 K3S_URL="${{K3S_URL:-$K3S_URL_HINT}}"
 K3S_TOKEN="${{K3S_TOKEN:-$K3S_TOKEN_HINT}}"
 K3S_NODE_NAME="${{K3S_NODE_NAME:-$K3S_NODE_NAME_HINT}}"

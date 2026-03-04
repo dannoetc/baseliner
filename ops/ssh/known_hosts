@@ -1,0 +1,4 @@
+# Baseliner managed known_hosts entries.
+# Populate using:
+#   ssh-keyscan -H <host-or-ip> >> ops/ssh/known_hosts
+# Validate fingerprints out-of-band before trusting.
