@@ -1,0 +1,433 @@
+name: "Phase 1 MSP Baseliner Script Library"
+version: "v1"
+description: "Curated global script library for compliance, onboarding, deployment, remediation, and evidence collection."
+runtimeTargets:
+  - powershell_5_1
+  - powershell_7
+safetyProfile: "safe_default"
+scripts:
+  - id: "BLR-CMP-001"
+    displayName: "Defender Baseline Check/Enforce"
+    category: "compliance"
+    purpose: "Validate Defender baseline posture and optionally enforce key settings."
+    scriptPath: "tools/script-validator/scripts/compliance/BLR-CMP-001-Defender-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"max_signature_age_hours": 48}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["security", "defender", "baseline"]
+  - id: "BLR-CMP-002"
+    displayName: "Local Admin Group Drift Audit"
+    category: "compliance"
+    purpose: "Audit local Administrators group membership against allowlist."
+    scriptPath: "tools/script-validator/scripts/compliance/BLR-CMP-002-Local-Admin-Drift.ps1"
+    supportTier: "supported"
+    riskLevel: "high"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"allowed_members": ["Administrator"]}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["security", "identity", "local-admin"]
+  - id: "BLR-CMP-003"
+    displayName: "BitLocker Posture Audit"
+    category: "compliance"
+    purpose: "Collect BitLocker/TPM status and highlight encryption drift."
+    scriptPath: "tools/script-validator/scripts/compliance/BLR-CMP-003-BitLocker-Posture.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["security", "disk-encryption", "compliance"]
+  - id: "BLR-CMP-004"
+    displayName: "Firewall Profile Baseline"
+    category: "compliance"
+    purpose: "Validate and optionally enforce firewall profile baseline."
+    scriptPath: "tools/script-validator/scripts/compliance/BLR-CMP-004-Firewall-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"require_all_profiles_enabled": true}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["security", "firewall", "baseline"]
+  - id: "BLR-CMP-005"
+    displayName: "Password Policy Snapshot"
+    category: "compliance"
+    purpose: "Collect local password and lockout policy controls."
+    scriptPath: "tools/script-validator/scripts/compliance/BLR-CMP-005-Password-Policy-Snapshot.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["security", "password-policy", "audit"]
+
+  - id: "BLR-ONB-001"
+    displayName: "Endpoint Onboarding Preflight"
+    category: "onboarding"
+    purpose: "Collect endpoint readiness profile for MSP onboarding."
+    scriptPath: "tools/script-validator/scripts/onboarding/BLR-ONB-001-Endpoint-Preflight.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"min_free_disk_gb": 20}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["onboarding", "readiness", "inventory"]
+  - id: "BLR-ONB-002"
+    displayName: "Network and DNS Readiness"
+    category: "onboarding"
+    purpose: "Validate adapters, DNS resolution, and route basics."
+    scriptPath: "tools/script-validator/scripts/onboarding/BLR-ONB-002-Network-DNS-Readiness.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"dns_test_hosts": ["baseliner.online"]}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["onboarding", "network", "dns"]
+  - id: "BLR-ONB-003"
+    displayName: "Security Tool Footprint Inventory"
+    category: "onboarding"
+    purpose: "Inventory AV/EDR/RMM tools and report overlaps."
+    scriptPath: "tools/script-validator/scripts/onboarding/BLR-ONB-003-Security-Tool-Inventory.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["onboarding", "security", "rmm"]
+  - id: "BLR-ONB-004"
+    displayName: "Remote Access Footprint Audit"
+    category: "onboarding"
+    purpose: "Report unapproved remote-access tools."
+    scriptPath: "tools/script-validator/scripts/onboarding/BLR-ONB-004-Remote-Access-Footprint.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["onboarding", "remote-support", "audit"]
+  - id: "BLR-ONB-005"
+    displayName: "Windows Update Servicing Readiness"
+    category: "onboarding"
+    purpose: "Detect pending reboot and servicing blockers."
+    scriptPath: "tools/script-validator/scripts/onboarding/BLR-ONB-005-Servicing-Readiness.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["onboarding", "windows-update", "servicing"]
+
+  - id: "BLR-APP-001"
+    displayName: "Winget Health and Source Repair"
+    category: "deployment"
+    purpose: "Validate and optionally repair winget source health."
+    scriptPath: "tools/script-validator/scripts/deployment/BLR-APP-001-Winget-Health-Repair.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"repair_sources": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["deployment", "winget", "repair"]
+  - id: "BLR-APP-002"
+    displayName: "VC Runtime Baseline Ensure"
+    category: "deployment"
+    purpose: "Detect required VC runtime presence for deployment readiness."
+    scriptPath: "tools/script-validator/scripts/deployment/BLR-APP-002-VC-Runtime-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["deployment", "runtime", "vcpp"]
+  - id: "BLR-APP-003"
+    displayName: ".NET Runtime Baseline Ensure"
+    category: "deployment"
+    purpose: "Detect required .NET runtime baseline."
+    scriptPath: "tools/script-validator/scripts/deployment/BLR-APP-003-DotNet-Runtime-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["deployment", "runtime", "dotnet"]
+  - id: "BLR-APP-004"
+    displayName: "Browser Baseline Ensure"
+    category: "deployment"
+    purpose: "Detect approved browser baseline presence."
+    scriptPath: "tools/script-validator/scripts/deployment/BLR-APP-004-Browser-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"approved_browsers": ["Google Chrome", "Mozilla Firefox", "Microsoft Edge"]}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["deployment", "browser", "baseline"]
+  - id: "BLR-APP-005"
+    displayName: "Legacy App Conflict Cleanup"
+    category: "deployment"
+    purpose: "Detect and optionally uninstall known conflict apps."
+    scriptPath: "tools/script-validator/scripts/deployment/BLR-APP-005-Legacy-Conflict-Cleanup.ps1"
+    supportTier: "supported"
+    riskLevel: "high"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {"conflict_names": ["TeamViewer", "AnyDesk"], "allow_uninstall": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["deployment", "cleanup", "conflict"]
+
+  - id: "BLR-FIX-001"
+    displayName: "MSI Installer Recovery"
+    category: "fixes"
+    purpose: "Detect and optionally recover stalled MSI installer state."
+    scriptPath: "tools/script-validator/scripts/fixes/BLR-FIX-001-MSI-Recovery.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"force_kill_hung": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["fix", "msi", "installer"]
+  - id: "BLR-FIX-002"
+    displayName: "Winget Cache Metadata Reset"
+    category: "fixes"
+    purpose: "Detect and optionally reset winget cache metadata."
+    scriptPath: "tools/script-validator/scripts/fixes/BLR-FIX-002-Winget-Cache-Reset.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"deep_reset": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["fix", "winget", "cache"]
+  - id: "BLR-FIX-003"
+    displayName: "WMI Health Check and Repair"
+    category: "fixes"
+    purpose: "Check WMI repository and optionally perform controlled repair."
+    scriptPath: "tools/script-validator/scripts/fixes/BLR-FIX-003-WMI-Health-Repair.ps1"
+    supportTier: "supported"
+    riskLevel: "high"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {"allow_repair": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["fix", "wmi", "health"]
+  - id: "BLR-FIX-004"
+    displayName: "App Installer Re-Register"
+    category: "fixes"
+    purpose: "Check and optionally re-register App Installer packages."
+    scriptPath: "tools/script-validator/scripts/fixes/BLR-FIX-004-AppInstaller-Reregister.ps1"
+    supportTier: "supported"
+    riskLevel: "high"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "optional"
+    paramsSchema: {"allow_reregister": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["fix", "appinstaller", "store"]
+  - id: "BLR-FIX-005"
+    displayName: "Network Stack Recovery"
+    category: "fixes"
+    purpose: "Detect and optionally reset network stack in controlled manner."
+    scriptPath: "tools/script-validator/scripts/fixes/BLR-FIX-005-Network-Stack-Recovery.ps1"
+    supportTier: "supported"
+    riskLevel: "high"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "required"
+    paramsSchema: {"allow_stack_reset": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["fix", "network", "winsock"]
+
+  - id: "BLR-UTL-001"
+    displayName: "Baseliner Support Bundle Collector"
+    category: "utilities"
+    purpose: "Collect logs and diagnostics into one support artifact."
+    scriptPath: "tools/script-validator/scripts/utilities/BLR-UTL-001-Support-Bundle.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"output_path": ""}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["utility", "support", "bundle"]
+  - id: "BLR-UTL-002"
+    displayName: "Safe Temp Cache Cleanup"
+    category: "utilities"
+    purpose: "Identify and optionally clean known safe temp/cache paths."
+    scriptPath: "tools/script-validator/scripts/utilities/BLR-UTL-002-Safe-Temp-Cleanup.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"allow_cleanup": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["utility", "cleanup", "disk"]
+  - id: "BLR-UTL-003"
+    displayName: "Time Drift Check and Resync"
+    category: "utilities"
+    purpose: "Detect system time drift and optionally resync."
+    scriptPath: "tools/script-validator/scripts/utilities/BLR-UTL-003-Time-Drift-Resync.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"max_drift_seconds": 120, "allow_resync": false}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract", "integration"]
+    tags: ["utility", "time", "ntp"]
+  - id: "BLR-UTL-004"
+    displayName: "Critical Service Startup Baseline"
+    category: "utilities"
+    purpose: "Check startup configuration of key services."
+    scriptPath: "tools/script-validator/scripts/utilities/BLR-UTL-004-Service-Startup-Baseline.ps1"
+    supportTier: "supported"
+    riskLevel: "moderate"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"services": ["wuauserv", "BITS", "WinDefend"]}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["utility", "services", "baseline"]
+  - id: "BLR-UTL-005"
+    displayName: "Scheduled Task Drift Report"
+    category: "utilities"
+    purpose: "Report suspicious or unexpected scheduled tasks."
+    scriptPath: "tools/script-validator/scripts/utilities/BLR-UTL-005-Scheduled-Task-Drift.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["utility", "tasks", "audit"]
+
+  - id: "BLR-EVD-001"
+    displayName: "Installed Software Delta Report"
+    category: "evidence"
+    purpose: "Report software inventory deltas against baseline snapshot."
+    scriptPath: "tools/script-validator/scripts/evidence/BLR-EVD-001-Software-Delta.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"baseline_path": ""}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["evidence", "inventory", "software"]
+  - id: "BLR-EVD-002"
+    displayName: "Local Account Privilege Audit"
+    category: "evidence"
+    purpose: "Collect local account/group posture evidence."
+    scriptPath: "tools/script-validator/scripts/evidence/BLR-EVD-002-Local-Account-Audit.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["evidence", "accounts", "identity"]
+  - id: "BLR-EVD-003"
+    displayName: "Security Event Digest"
+    category: "evidence"
+    purpose: "Summarize key security/auth event IDs for evidence."
+    scriptPath: "tools/script-validator/scripts/evidence/BLR-EVD-003-Security-Event-Digest.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {"lookback_hours": 24}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["evidence", "eventlog", "security"]
+  - id: "BLR-EVD-004"
+    displayName: "Certificate Expiry Audit"
+    category: "evidence"
+    purpose: "Identify near-expiry machine and user certificates."
+    scriptPath: "tools/script-validator/scripts/evidence/BLR-EVD-004-Certificate-Expiry-Audit.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: false
+    rebootBehavior: "none"
+    paramsSchema: {"warn_days": 30}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["evidence", "certificates", "expiry"]
+  - id: "BLR-EVD-005"
+    displayName: "TLS Protocol Hardening Audit"
+    category: "evidence"
+    purpose: "Audit TLS protocol registry posture."
+    scriptPath: "tools/script-validator/scripts/evidence/BLR-EVD-005-TLS-Hardening-Audit.ps1"
+    supportTier: "supported"
+    riskLevel: "safe"
+    defaultMode: "detect_only"
+    requiresElevation: true
+    rebootBehavior: "none"
+    paramsSchema: {}
+    expectedOutputKeys: ["script_id", "compliant", "evidence"]
+    validationProfiles: ["static", "contract"]
+    tags: ["evidence", "tls", "hardening"]
