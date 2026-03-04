@@ -259,7 +259,14 @@ export default function ScriptLibraryPage() {
         style={{ cursor: 'pointer', background: selectedId === it.id ? 'var(--mantine-color-gray-1)' : undefined }}
       >
         <Table.Td w={42}>
-          <ActionIcon variant="subtle" onClick={(e) => { e.stopPropagation(); togglePinned(it.id) }}>
+          <ActionIcon
+            variant="subtle"
+            onClick={(e) => {
+              e.stopPropagation()
+              togglePinned(it.id)
+            }}
+            aria-label={isPinned ? 'Unpin script' : 'Pin script'}
+          >
             {isPinned ? '★' : '☆'}
           </ActionIcon>
         </Table.Td>
@@ -339,9 +346,23 @@ export default function ScriptLibraryPage() {
                       <Button leftSection={<IconGitBranch size={16} />} onClick={() => { setCloneName(`${selectedItem.name} (Tenant)`); cloneHandlers.open() }}>Clone to Tenant</Button>
                     ) : (
                       <>
-                        <Tooltip label="Edit draft"><ActionIcon onClick={() => startDraftMutation.mutate()}><IconPencil size={16} /></ActionIcon></Tooltip>
-                        <Tooltip label="Versions"><ActionIcon onClick={versionsHandlers.open}><IconStack2 size={16} /></ActionIcon></Tooltip>
-                        {selectedItem.upstream_has_updates ? <Tooltip label="Rebase from upstream"><ActionIcon color="orange" onClick={() => rebaseMutation.mutate()}><IconArrowBackUp size={16} /></ActionIcon></Tooltip> : null}
+                        <Tooltip label="Edit draft">
+                          <ActionIcon onClick={() => startDraftMutation.mutate()} aria-label="Edit script draft">
+                            <IconPencil size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                        <Tooltip label="Versions">
+                          <ActionIcon onClick={versionsHandlers.open} aria-label="Open script versions">
+                            <IconStack2 size={16} />
+                          </ActionIcon>
+                        </Tooltip>
+                        {selectedItem.upstream_has_updates ? (
+                          <Tooltip label="Rebase from upstream">
+                            <ActionIcon color="orange" onClick={() => rebaseMutation.mutate()} aria-label="Rebase script from upstream">
+                              <IconArrowBackUp size={16} />
+                            </ActionIcon>
+                          </Tooltip>
+                        ) : null}
                       </>
                     )}
                   </Group>
@@ -357,9 +378,13 @@ export default function ScriptLibraryPage() {
 
               <Group gap="xs" c="dimmed">
                 <Text size="xs">ID: {selectedItem.id}</Text>
-                <ActionIcon variant="subtle" onClick={() => copyText('Script ID', selectedItem.id)}><IconCopy size={14} /></ActionIcon>
+                <ActionIcon variant="subtle" onClick={() => copyText('Script ID', selectedItem.id)} aria-label="Copy script ID">
+                  <IconCopy size={14} />
+                </ActionIcon>
                 <Text size="xs">SHA: {selectedItem.sha256}</Text>
-                <ActionIcon variant="subtle" onClick={() => copyText('SHA256', selectedItem.sha256)}><IconCopy size={14} /></ActionIcon>
+                <ActionIcon variant="subtle" onClick={() => copyText('SHA256', selectedItem.sha256)} aria-label="Copy script SHA256">
+                  <IconCopy size={14} />
+                </ActionIcon>
               </Group>
 
               <Stack gap={2}>

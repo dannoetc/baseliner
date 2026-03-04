@@ -67,7 +67,9 @@ def test_cli_tray_status_outputs_json(monkeypatch, tmp_path: Path, capsys) -> No
 
 def test_cli_ui_broker_outputs_json(monkeypatch, capsys) -> None:
     payload = {"request_id": "x1", "ok": True, "result": {"protocol_version": "v1"}, "error": None}
-    monkeypatch.setattr("baseliner_agent.ui_broker_client.request_ui_broker", lambda **_kwargs: payload)
+    monkeypatch.setattr(
+        "baseliner_agent.ui_broker_client.request_ui_broker", lambda **_kwargs: payload
+    )
 
     rc = cli_module.main(["ui-broker", "--method", "Ping"])
     out = capsys.readouterr().out

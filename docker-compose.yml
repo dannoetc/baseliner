@@ -2,6 +2,7 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: baseliner-redis
+    restart: unless-stopped
     command: [ "redis-server", "--appendonly", "yes" ]
     ports:
       - "6379:6379"
@@ -16,6 +17,7 @@ services:
   db:
     image: postgres:16
     container_name: baseliner-db
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-baseliner}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-baseliner}
@@ -35,6 +37,7 @@ services:
       context: .
       dockerfile: server/Dockerfile
     container_name: baseliner-api
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -70,6 +73,7 @@ services:
       context: .
       dockerfile: control-plane/Dockerfile
     container_name: baseliner-control-plane
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -203,6 +207,7 @@ services:
       context: .
       dockerfile: ui/Dockerfile
     container_name: baseliner-ui
+    restart: unless-stopped
     environment:
       # When running behind the optional nginx edge, this stays /api (same origin).
       UI_API_BASE_URL: ${UI_API_BASE_URL:-http://localhost:8000}
@@ -212,6 +217,7 @@ services:
   keycloak:
     image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-24.0.5}
     container_name: baseliner-keycloak
+    restart: unless-stopped
     profiles:
       - oidc
     environment:

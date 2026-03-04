@@ -367,7 +367,9 @@ def create_agent_rollout(
     return AgentReleaseRolloutResponse(rollout=_rollout_summary(row))
 
 
-@router.post("/admin/agent-rollouts/{rollout_id}/pause", response_model=AgentReleaseRolloutActionResponse)
+@router.post(
+    "/admin/agent-rollouts/{rollout_id}/pause", response_model=AgentReleaseRolloutActionResponse
+)
 def pause_agent_rollout(
     request: Request,
     rollout_id: str = Path(...),
@@ -401,7 +403,9 @@ def pause_agent_rollout(
     return AgentReleaseRolloutActionResponse(rollout=_rollout_summary(row), changed=changed)
 
 
-@router.post("/admin/agent-rollouts/{rollout_id}/resume", response_model=AgentReleaseRolloutActionResponse)
+@router.post(
+    "/admin/agent-rollouts/{rollout_id}/resume", response_model=AgentReleaseRolloutActionResponse
+)
 def resume_agent_rollout(
     request: Request,
     rollout_id: str = Path(...),
@@ -435,7 +439,9 @@ def resume_agent_rollout(
     return AgentReleaseRolloutActionResponse(rollout=_rollout_summary(row), changed=changed)
 
 
-@router.post("/admin/agent-rollouts/{rollout_id}/cancel", response_model=AgentReleaseRolloutActionResponse)
+@router.post(
+    "/admin/agent-rollouts/{rollout_id}/cancel", response_model=AgentReleaseRolloutActionResponse
+)
 def cancel_agent_rollout(
     request: Request,
     rollout_id: str = Path(...),

@@ -72,7 +72,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_device_groups_tenant_integration_managed_provider", table_name="device_groups")
+    op.drop_index(
+        "ix_device_groups_tenant_integration_managed_provider", table_name="device_groups"
+    )
     bind = op.get_bind()
     if bind.dialect.name == "sqlite":
         op.drop_index("uq_device_groups_tenant_integration_external", table_name="device_groups")

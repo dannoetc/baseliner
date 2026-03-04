@@ -94,6 +94,51 @@ to_gigabytes() {
   esac
 }
 
+bytes_to_gigabytes() {
+  local value="$1"
+  if [[ -z "${value}" || ! "${value}" =~ ^[0-9]+$ ]]; then
+    echo 0
+    return
+  fi
+  echo $(( value / 1024 / 1024 / 1024 ))
+}
+
+kilobytes_to_gigabytes() {
+  local value="$1"
+  if [[ -z "${value}" || ! "${value}" =~ ^[0-9]+$ ]]; then
+    echo 0
+    return
+  fi
+  echo $(( value / 1024 / 1024 ))
+}
+
+collect_disk_used_gb() {
+  local summary_json used_bytes summary_gb
+  if summary_json="$(run_kubectl_json get --raw "/api/v1/nodes/${K8S_NODE_NAME}/proxy/stats/summary" 2>/dev/null)"; then
+    used_bytes="$(echo "${summary_json}" | jq -r '.node.fs.usedBytes // 0' 2>/dev/null || true)"
+    if [[ "${used_bytes}" =~ ^[0-9]+$ ]] && [[ "${used_bytes}" -gt 0 ]]; then
+      summary_gb="$(bytes_to_gigabytes "${used_bytes}")"
+      if [[ "${summary_gb}" =~ ^[0-9]+$ ]] && [[ "${summary_gb}" -gt 0 ]]; then
+        echo "${summary_gb}"
+        return
+      fi
+    fi
+  fi
+
+  local target used_kb
+  for target in /var/lib/rancher/k3s /var/lib/kubelet /; do
+    if [[ -d "${target}" ]]; then
+      used_kb="$(df -k "${target}" 2>/dev/null | awk 'NR==2 {print $3}')"
+      if [[ "${used_kb}" =~ ^[0-9]+$ ]]; then
+        kilobytes_to_gigabytes "${used_kb}"
+        return
+      fi
+    fi
+  done
+
+  echo 0
+}
+
 ensure_node() {
   local nodes node_match node_id payload
   while true; do
@@ -144,11 +189,12 @@ run_kubectl_json() {
 }
 
 collect_capacity_payload() {
-  local node_json cpu_alloc mem_alloc disk_alloc
+  local node_json cpu_alloc mem_alloc disk_alloc disk_used
   node_json="$(run_kubectl_json get node "${K8S_NODE_NAME}" -o json)"
   cpu_alloc="$(to_millicores "$(echo "${node_json}" | jq -r '.status.allocatable.cpu // "0"')")"
   mem_alloc="$(to_megabytes "$(echo "${node_json}" | jq -r '.status.allocatable.memory // "0"')")"
   disk_alloc="$(to_gigabytes "$(echo "${node_json}" | jq -r '.status.allocatable["ephemeral-storage"] // "0"')")"
+  disk_used="$(collect_disk_used_gb)"
 
   local top_cpu top_mem
   if top_line="$(run_kubectl_json top node "${K8S_NODE_NAME}" --no-headers 2>/dev/null)"; then
@@ -170,7 +216,7 @@ collect_capacity_payload() {
     --argjson memAlloc "${mem_alloc}" \
     --argjson memUsed "${top_mem}" \
     --argjson diskAlloc "${disk_alloc}" \
-    --argjson diskUsed "0" \
+    --argjson diskUsed "${disk_used}" \
     --argjson instances "${instance_count}" \
     '{
       cpuAllocatableMillicores: $cpuAlloc,

@@ -1,6 +1,18 @@
 @import './fonts.css';
 
 :root {
+    --bl-space-1: 4px;
+    --bl-space-2: 8px;
+    --bl-space-3: 12px;
+    --bl-space-4: 20px;
+    --bl-space-5: 32px;
+    --bl-radius-sm: 4px;
+    --bl-radius-md: 8px;
+    --bl-radius-lg: 12px;
+    --bl-motion-fast: 120ms var(--bl-ease-standard);
+    --bl-motion-standard: 220ms var(--bl-ease-standard);
+    --bl-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --bl-focus-ring: 0 0 0 2px rgba(140, 145, 119, 0.46);
     --app-surface-0: var(--mantine-color-gray-0);
     --app-surface-1: #ffffff;
     --app-surface-2: var(--mantine-color-gray-1);
@@ -17,7 +29,10 @@ body,
 
 body {
     margin: 0;
-    background: var(--app-surface-0);
+    background:
+        radial-gradient(1400px 540px at 24% -40%, rgba(116, 129, 92, 0.14), transparent 72%),
+        radial-gradient(1100px 420px at 88% -35%, rgba(140, 145, 119, 0.08), transparent 72%),
+        var(--app-surface-0);
     color: var(--mantine-color-gray-9);
 }
 
@@ -60,4 +75,36 @@ samp {
     background: var(--mantine-color-white);
     color: var(--mantine-color-olive-9);
     box-shadow: 0 1px 3px rgba(80, 93, 66, 0.16);
+}
+
+.bl-page-stage {
+    animation: bl-page-enter 380ms var(--bl-ease-standard);
+}
+
+@keyframes bl-page-enter {
+    from {
+        opacity: 0.01;
+        transform: translateY(6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes bl-nav-entry-in {
+    from {
+        opacity: 0.01;
+        transform: translateX(-6px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bl-page-stage {
+        animation: none !important;
+    }
 }

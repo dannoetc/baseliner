@@ -23,12 +23,18 @@ from baseliner_server.db.models import (
 logger = logging.getLogger(__name__)
 
 
-def _refresh_target_status_from_command(target: AgentReleaseRolloutTarget, cmd: DeviceCommand) -> None:
+def _refresh_target_status_from_command(
+    target: AgentReleaseRolloutTarget, cmd: DeviceCommand
+) -> None:
     if cmd.status == DeviceCommandStatus.succeeded:
         target.status = "succeeded"
         target.last_error = None
         return
-    if cmd.status in {DeviceCommandStatus.failed, DeviceCommandStatus.expired, DeviceCommandStatus.canceled}:
+    if cmd.status in {
+        DeviceCommandStatus.failed,
+        DeviceCommandStatus.expired,
+        DeviceCommandStatus.canceled,
+    }:
         target.attempts = int(target.attempts or 0) + 1
         target.last_error = cmd.error or f"command status={cmd.status.value}"
         target.command_id = None
@@ -89,7 +95,9 @@ def _select_rollouts_for_processing(db: Session, *, limit: int) -> list[AgentRel
         select(AgentReleaseRollout)
         .where(
             AgentReleaseRollout.status.in_(["pending", "running"]),
-            or_(AgentReleaseRollout.next_wave_at.is_(None), AgentReleaseRollout.next_wave_at <= now),
+            or_(
+                AgentReleaseRollout.next_wave_at.is_(None), AgentReleaseRollout.next_wave_at <= now
+            ),
         )
         .order_by(AgentReleaseRollout.created_at.asc())
         .limit(limit)

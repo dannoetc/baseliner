@@ -505,7 +505,10 @@ class BaselinerService(_ServiceFrameworkBase):  # type: ignore[misc,valid-type]
 
                 restart_attempt = 0
                 while True:
-                    if win32event.WaitForSingleObject(self.hWaitStop, 0) == win32event.WAIT_OBJECT_0:
+                    if (
+                        win32event.WaitForSingleObject(self.hWaitStop, 0)
+                        == win32event.WAIT_OBJECT_0
+                    ):
                         break
 
                     now_ts = time.time()
@@ -642,7 +645,10 @@ class BaselinerService(_ServiceFrameworkBase):  # type: ignore[misc,valid-type]
                             )
                         except Exception:
                             pass
-                    if win32event.WaitForSingleObject(self.hWaitStop, int(backoff_s * 1000)) == win32event.WAIT_OBJECT_0:
+                    if (
+                        win32event.WaitForSingleObject(self.hWaitStop, int(backoff_s * 1000))
+                        == win32event.WAIT_OBJECT_0
+                    ):
                         break
         except Exception as e:
             try:

@@ -47,6 +47,30 @@ Readiness behavior by mode:
 - `standalone`: runs API migrations and checks `http://127.0.0.1:8000/readyz`
 - `control-plane`: runs control-plane migrations and checks `http://127.0.0.1:8100/readyz`
 
+## Boot auto-start (no manual stack start after reboot)
+
+Baseliner long-running services are configured with `restart: unless-stopped` so Docker restarts
+them automatically when the host boots.
+
+After pulling config changes, recreate the stack once so restart policies are applied:
+
+```bash
+# standalone mode
+./deploy_baseliner.sh --mode standalone
+
+# control-plane mode
+./deploy_baseliner.sh --mode control-plane
+```
+
+Validate restart policy on running containers:
+
+```bash
+docker inspect --format '{{.Name}} restart={{.HostConfig.RestartPolicy.Name}}' \
+  baseliner-db baseliner-redis baseliner-control-plane baseliner-control-ui-1
+```
+
+Expected: `restart=unless-stopped`.
+
 ## Backups
 
 This repo ships small operator helpers for Postgres:

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import argparse
 import os
+from collections.abc import Callable
 from pathlib import Path
 
-run_tray = None
+RunTrayFn = Callable[..., int]
+run_tray: RunTrayFn | None = None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -54,9 +56,12 @@ def main(argv: list[str] | None = None) -> int:
             programdata = os.environ.get("ProgramData") or r"C:\ProgramData"
             state_dir = str(Path(programdata) / "Baseliner")
 
-    run_tray_fn = run_tray
-    if run_tray_fn is None:
-        from baseliner_agent.tray_app import run_tray as run_tray_fn
+    if run_tray is None:
+        from baseliner_agent.tray_app import run_tray as runtime_tray_fn
+
+        run_tray_fn: RunTrayFn = runtime_tray_fn
+    else:
+        run_tray_fn = run_tray
 
     return run_tray_fn(
         state_dir=state_dir,

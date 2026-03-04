@@ -29,6 +29,7 @@ import {
 } from '@tabler/icons-react'
 import { AppLogo } from '../../components/AppLogo'
 import ControlHeader from '../components/ControlHeader'
+import { prefetchControlRoute } from '../routes/lazyPages'
 
 type NavItem = { label: string; icon: ElementType; to: string }
 
@@ -55,12 +56,16 @@ function NavEntry({
   item,
   active,
   compact,
+  index,
   onNavigate,
+  onIntent,
 }: {
   item: NavItem
   active: boolean
   compact: boolean
+  index: number
   onNavigate?: () => void
+  onIntent?: () => void
 }) {
   const Icon = item.icon
   const iconSize = compact ? 24 : 18
@@ -71,6 +76,8 @@ function NavEntry({
       component={NavLink}
       to={item.to}
       onClick={onNavigate}
+      onMouseEnter={onIntent}
+      onFocus={onIntent}
       aria-label={item.label}
       aria-current={active ? 'page' : undefined}
       style={{
@@ -84,6 +91,10 @@ function NavEntry({
         color: active ? 'var(--mantine-color-gray-0)' : 'rgba(255,255,255,0.80)',
         border: `1px solid ${active ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.06)'}`,
         boxShadow: active ? 'inset 2px 0 0 rgba(166,181,122,0.95)' : 'none',
+        transition:
+          'background-color var(--bl-motion-fast), border-color var(--bl-motion-fast), color var(--bl-motion-fast)',
+        animation: 'bl-nav-entry-in 320ms var(--bl-ease-standard) both',
+        animationDelay: `${80 + index * 16}ms`,
       }}
     >
       <Group
@@ -198,12 +209,14 @@ export default function ControlShell() {
         <Stack h="100%" gap="sm">
           <ScrollArea type="never" offsetScrollbars>
             <Stack gap={6}>
-              {navItems.map((item) => (
+              {navItems.map((item, index) => (
                 <NavEntry
                   key={item.to}
                   item={item}
                   active={location.pathname.startsWith(item.to.split('?')[0])}
                   compact={navCompact && !isMobile}
+                  index={index}
+                  onIntent={() => prefetchControlRoute(item.to)}
                   onNavigate={() => {
                     if (isMobile) closeMobile()
                   }}
@@ -215,7 +228,14 @@ export default function ControlShell() {
       </AppShell.Navbar>
 
       <AppShell.Main>
-        <Box mx="auto" maw={1560} px={{ base: 'xs', sm: 'sm', md: 'md' }} pt="md" pb="lg">
+        <Box
+          mx="auto"
+          maw={1560}
+          px={{ base: 'xs', sm: 'sm', md: 'md' }}
+          pt="md"
+          pb="lg"
+          className="bl-page-stage"
+        >
           <Outlet />
         </Box>
       </AppShell.Main>

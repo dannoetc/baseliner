@@ -542,7 +542,9 @@ def _package_tokens(package_id: str, display_name: str | None) -> list[str]:
     return out[:8]
 
 
-def _probe_registry_token_presence(package_id: str, display_name: str | None) -> dict[str, Any] | None:
+def _probe_registry_token_presence(
+    package_id: str, display_name: str | None
+) -> dict[str, Any] | None:
     tokens = _package_tokens(package_id, display_name)
     if not tokens:
         return None
@@ -551,6 +553,12 @@ def _probe_registry_token_presence(package_id: str, display_name: str | None) ->
     os.environ["BASELINER_PACKAGE_TOKENS"] = ",".join(tokens)
     try:
         ps = run_ps(_REGISTRY_TOKEN_PRESENCE_PROBE_SCRIPT, timeout_s=45)
+    except Exception as exc:
+        return {
+            "status": "error",
+            "tokens": tokens,
+            "error": f"probe_exec_error: {exc}",
+        }
     finally:
         if old_tokens is None:
             os.environ.pop("BASELINER_PACKAGE_TOKENS", None)
@@ -896,7 +904,9 @@ class WingetPackageHandler:
                         for ln in (res_scope.stdout or "").splitlines()
                         for tok in ln.split()
                     )
-                scope_footprint = _probe_local_install_footprint(scope_display) if scope_installed else None
+                scope_footprint = (
+                    _probe_local_install_footprint(scope_display) if scope_installed else None
+                )
                 scope_orphaned = bool(
                     isinstance(scope_footprint, dict)
                     and scope_footprint.get("status") == "ok"
@@ -1008,7 +1018,10 @@ class WingetPackageHandler:
                 for entry in detect_scope_results
                 if isinstance(entry.get("evidence"), dict)
             ]
-            if "detect_registry_token_probe" in locals() and detect_registry_token_probe is not None:
+            if (
+                "detect_registry_token_probe" in locals()
+                and detect_registry_token_probe is not None
+            ):
                 evidence["detect"]["registry_token_probe"] = detect_registry_token_probe
         if detect_footprint is not None:
             evidence["detect"]["local_install_footprint"] = detect_footprint
@@ -1324,7 +1337,8 @@ class WingetPackageHandler:
                         final_classifications: list[str] = []
                         for target_scope in target_scopes:
                             uninstall_exec_scope = execute_with_retry(
-                                operation=lambda timeout_s, s=target_scope: uninstall_package_in_scope(
+                                operation=lambda timeout_s,
+                                s=target_scope: uninstall_package_in_scope(
                                     package_id,
                                     source=source,
                                     override=uninstall_override,
@@ -1357,8 +1371,10 @@ class WingetPackageHandler:
                                 enriched = dict(attempt)
                                 enriched["scope"] = target_scope
                                 all_attempts.append(enriched)
-                        overall_exit = 0 if all(code == 0 for code in final_codes) else (
-                            next((code for code in final_codes if code != 0), 1)
+                        overall_exit = (
+                            0
+                            if all(code == 0 for code in final_codes)
+                            else (next((code for code in final_codes if code != 0), 1))
                         )
                         rem = WingetResult(
                             exit_code=overall_exit,
@@ -1570,7 +1586,9 @@ class WingetPackageHandler:
                         for ln in (res_scope.stdout or "").splitlines()
                         for tok in ln.split()
                     )
-                scope_footprint = _probe_local_install_footprint(scope_display) if scope_installed else None
+                scope_footprint = (
+                    _probe_local_install_footprint(scope_display) if scope_installed else None
+                )
                 scope_orphaned = bool(
                     isinstance(scope_footprint, dict)
                     and scope_footprint.get("status") == "ok"
@@ -1692,7 +1710,10 @@ class WingetPackageHandler:
                 for entry in validate_scope_results
                 if isinstance(entry.get("evidence"), dict)
             ]
-            if "validate_registry_token_probe" in locals() and validate_registry_token_probe is not None:
+            if (
+                "validate_registry_token_probe" in locals()
+                and validate_registry_token_probe is not None
+            ):
                 evidence["validate"]["registry_token_probe"] = validate_registry_token_probe
         if validate_footprint is not None:
             evidence["validate"]["local_install_footprint"] = validate_footprint

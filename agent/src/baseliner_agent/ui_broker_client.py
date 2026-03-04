@@ -110,4 +110,3 @@ def get_snapshot_from_broker(
     if not isinstance(result, dict):
         raise RuntimeError("snapshot response missing result object")
     return result
-

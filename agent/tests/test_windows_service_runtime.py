@@ -45,4 +45,3 @@ def test_env_int_clamps_and_falls_back() -> None:
     finally:
         windows_service_module.os.environ.clear()
         windows_service_module.os.environ.update(old)
-
