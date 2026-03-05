@@ -3,6 +3,7 @@ param(
     [string]$ServerUrl = "",
     [string]$PayloadBaseUrl = "",
     [string]$ManifestUrl = "",
+    [string]$FeedBaseUrl = "",
     [string]$Repository = "dannoetc/baseliner",
     [string]$CommitRef = "main"
 )
@@ -33,19 +34,40 @@ function Download-File {
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
 }
 
-if (-not $PayloadBaseUrl) {
-    $PayloadBaseUrl = "https://raw.githubusercontent.com/$Repository/$CommitRef/tmp/intune-src"
-}
-
-if (-not $ManifestUrl) {
-    $ManifestUrl = "$PayloadBaseUrl/manifest.txt"
-}
-
 if (-not $ServerUrl) {
     $ServerUrl = Get-ServerUrlFromConfig
 }
 if (-not $ServerUrl) {
     throw "ServerUrl is required (pass -ServerUrl or ensure C:\ProgramData\Baseliner\agent.toml contains server_url)."
+}
+
+if (-not $PayloadBaseUrl) {
+    $feed = ($FeedBaseUrl ?? "").Trim().TrimEnd("/")
+    if (-not $feed) {
+        try {
+            $serverUri = [Uri]$ServerUrl
+            $host = $serverUri.Host
+            if ($host -like "api-*") {
+                $host = $host.Substring(4)
+            }
+            $portPart = ""
+            if (-not $serverUri.IsDefaultPort) {
+                $portPart = ":" + $serverUri.Port
+            }
+            $feed = "$($serverUri.Scheme)://$host$portPart/agent/latest"
+        } catch {
+            $feed = ""
+        }
+    }
+    if ($feed) {
+        $PayloadBaseUrl = $feed
+    } else {
+        $PayloadBaseUrl = "https://raw.githubusercontent.com/$Repository/$CommitRef/tmp/intune-src"
+    }
+}
+
+if (-not $ManifestUrl) {
+    $ManifestUrl = "$PayloadBaseUrl/manifest.txt"
 }
 
 $stamp = Get-Date -Format "yyyyMMddHHmmss"

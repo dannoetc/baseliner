@@ -219,6 +219,8 @@ services:
       context: ./baselinerops-site
       dockerfile: Dockerfile
     container_name: baselinerops-site
+    volumes:
+      - ./feed-data/agent/latest:/var/lib/baseliner-agent/latest:ro
 
   baseliner-leads-worker:
     build:
