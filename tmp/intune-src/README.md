@@ -37,6 +37,24 @@ Bundle contents:
 - `Uninstall-BaselinerAgent.ps1`
 - `README.md`
 
+## Update Agent rollout artifact
+
+`Update Agent` rollouts expect a single downloadable installer artifact + SHA256.
+Use `scripts/agent/Update-BaselinerAgent.ps1` as that artifact; it pulls this
+`tmp/intune-src` bundle from GitHub Raw, then runs `Install-BaselinerAgent.ps1`
+in upgrade mode.
+
+To refresh the payload manifest and print a release payload JSON:
+
+```bash
+scripts/agent/prepare-agent-release.sh
+```
+
+The script:
+- regenerates `tmp/intune-src/manifest.txt`
+- computes SHA256 for `scripts/agent/Update-BaselinerAgent.ps1`
+- emits JSON suitable for `POST /api/v1/admin/agent-releases`
+
 ## Install (RMM / manual)
 
 Unblock scripts if they came from a zip download (Mark-of-the-Web prompt):
