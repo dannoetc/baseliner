@@ -57,6 +57,7 @@ type Props = {
       | 'registry.dword'
       | 'windows.firewall.profile'
       | 'windows.user_rights_assignment'
+      | 'baseliner.agent.settings'
   ) => void
   selectedResource?: { type: string; resource_id: string; display_name?: string } | null
 }
@@ -364,6 +365,23 @@ export default function SoftwareLibraryPicker({
                       disabled={!onAddTemplate}
                     >
                       Add registry item
+                    </Button>
+                  </Stack>
+                </Paper>
+                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
+                  <Stack gap="xs">
+                    <Badge variant="light">Agent settings</Badge>
+                    <Text size="sm" c="dimmed">
+                      Override runtime polling, queue, and remote-script settings for target endpoints.
+                    </Text>
+                    <Button
+                      onClick={() => {
+                        onAddTemplate?.('baseliner.agent.settings')
+                        onClose()
+                      }}
+                      disabled={!onAddTemplate}
+                    >
+                      Add agent settings
                     </Button>
                   </Stack>
                 </Paper>

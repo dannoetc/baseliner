@@ -2336,9 +2336,6 @@ export default function PolicyDetailPage() {
                     </Text>
                   </Stack>
                   <Group gap="xs">
-                    <Button variant="light" onClick={() => addResource('baseliner.agent.settings')}>
-                      Add agent settings
-                    </Button>
                     <Button onClick={() => setLibraryPickerOpen(true)}>Add item</Button>
                   </Group>
                 </Group>

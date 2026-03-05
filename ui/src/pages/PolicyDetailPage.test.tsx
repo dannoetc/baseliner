@@ -114,6 +114,34 @@ describe('PolicyDetailPage library integration', () => {
     })
   })
 
+  test('Add item modal can add baseliner.agent.settings resource', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+
+    renderPage()
+
+    const openButton = (await screen.findAllByRole('button', { name: /add item/i }))[0]
+    await userEvent.click(openButton)
+
+    await screen.findByText('Add item to policy')
+    await userEvent.click(screen.getByRole('button', { name: /add agent settings/i }))
+
+    await waitFor(() => expect(screen.queryByText('Add item to policy')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('tab', { name: 'JSON' }))
+    const jsonPanel = screen.getByRole('tabpanel', { name: 'JSON' })
+    const textarea = within(jsonPanel)
+      .getAllByRole('textbox')
+      .find((el) => el.tagName.toLowerCase() === 'textarea') as HTMLTextAreaElement
+
+    await waitFor(() => {
+      expect(textarea?.value).toContain('"type": "baseliner.agent.settings"')
+      expect(textarea?.value).toContain('"allow_run_library_script_commands": false')
+      expect(textarea?.value).toContain('"command_poll_interval_seconds": 10')
+    })
+  })
+
   test('JSON tab shows recovery actions for invalid JSON', async () => {
     mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
