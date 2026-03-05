@@ -193,6 +193,12 @@ function runStatusColor(status?: string | null) {
   return 'gray'
 }
 
+function statusLabel(value?: string | null) {
+  const raw = String(value ?? '').trim()
+  if (!raw) return 'UNKNOWN'
+  return raw.replace(/_/g, ' ').toUpperCase()
+}
+
 function durationLabel(start?: string | null, end?: string | null, durationMs?: number | null): string {
   if (typeof durationMs === 'number') {
     if (durationMs < 1000) return `${durationMs} ms`
@@ -399,6 +405,20 @@ export default function DeviceDetailPage() {
     }
   }, [preflightData])
 
+  const inventoryNotes = useMemo(() => {
+    if (!latestPreflightCommand) {
+      return ['No inventory snapshot collected yet. Use "Refresh inventory" to gather endpoint metadata.']
+    }
+    const notes: string[] = []
+    if (!inventorySummary.wingetAvailable) {
+      notes.push('Winget is unavailable on this endpoint; software inventory may be partial.')
+    }
+    if (inventorySummary.totalAdapters === 0) {
+      notes.push('No network adapters were reported in the latest snapshot.')
+    }
+    return notes
+  }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
+
   const pillStyles = {
     root: {
       paddingTop: rem(6),
@@ -545,7 +565,7 @@ export default function DeviceDetailPage() {
                 {commandDetailQuery.data.type}
               </Text>
               <Badge variant="light" color={runStatusColor(commandDetailQuery.data.status)}>
-                {commandDetailQuery.data.status}
+                {statusLabel(commandDetailQuery.data.status)}
               </Badge>
             </Group>
             <Text size="xs" c="dimmed">
@@ -629,10 +649,35 @@ export default function DeviceDetailPage() {
           <Text fw={800}>{title}</Text>
         </Group>
 
-        <Group gap="xs">
-          <Badge variant="light" color="olive">
-            Tenant {tenantId ? tenantId.slice(0, 8) : 'unknown'}
-          </Badge>
+        <Group gap="xs" className={classes.primaryActionGroup}>
+          <Button
+            size="xs"
+            color="olive"
+            onClick={() =>
+              queueCommand('Run now', {
+                type: 'trigger_run',
+                priority: 10,
+                payload: { source: 'device_detail.manual' },
+              })
+            }
+            loading={actionLoading === 'Run now'}
+          >
+            Run now
+          </Button>
+          <Button
+            size="xs"
+            variant="light"
+            onClick={() =>
+              queueCommand('Refresh inventory', {
+                type: 'one_off',
+                priority: 20,
+                payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+              })
+            }
+            loading={actionLoading === 'Refresh inventory'}
+          >
+            Refresh inventory
+          </Button>
           <Menu withinPortal position="bottom-end">
             <Menu.Target>
               <ActionIcon variant="subtle" size="lg" aria-label="Actions">
@@ -641,30 +686,6 @@ export default function DeviceDetailPage() {
             </Menu.Target>
             <Menu.Dropdown>
               <Menu.Label>Device actions</Menu.Label>
-              <Menu.Item
-                onClick={() =>
-                  queueCommand('Run now', {
-                    type: 'trigger_run',
-                    priority: 10,
-                    payload: { source: 'device_detail.manual' },
-                  })
-                }
-                rightSection={actionLoading === 'Run now' ? <Loader size="xs" /> : null}
-              >
-                Run now
-              </Menu.Item>
-              <Menu.Item
-                onClick={() =>
-                  queueCommand('Refresh inventory', {
-                    type: 'one_off',
-                    priority: 20,
-                    payload: { op: 'preflight_summary', source: 'device_detail.manual' },
-                  })
-                }
-                rightSection={actionLoading === 'Refresh inventory' ? <Loader size="xs" /> : null}
-              >
-                Refresh inventory
-              </Menu.Item>
               <Menu.Item
                 onClick={() =>
                   queueCommand('Collect diagnostics', {
@@ -708,14 +729,14 @@ export default function DeviceDetailPage() {
 
                   <Group gap="xs">
                     <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
-                      {health ? (health.offline ? 'Offline' : 'Online') : 'Unknown'}
+                      {health ? (health.offline ? 'OFFLINE' : 'ONLINE') : 'UNKNOWN'}
                     </Badge>
                     <Badge
                       styles={pillStyles}
                       color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
                       variant="filled"
                     >
-                      {health?.status ?? 'Unknown'}
+                      {statusLabel(health?.status)}
                     </Badge>
                   </Group>
                 </Group>
@@ -859,6 +880,15 @@ export default function DeviceDetailPage() {
                     ? new Date(inventorySummary.collectedAt).toLocaleString()
                     : 'Not collected yet'}
                 </Text>
+                {inventoryNotes.length > 0 ? (
+                  <Stack gap={4} mt="sm">
+                    {inventoryNotes.map((note) => (
+                      <Text key={note} c="gray.7" fz={12}>
+                        {note}
+                      </Text>
+                    ))}
+                  </Stack>
+                ) : null}
               </Card>
 
               <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
@@ -924,7 +954,7 @@ export default function DeviceDetailPage() {
                         {cmd.type}
                       </Button>
                       <Badge variant="light" size="xs" color={runStatusColor(cmd.status)}>
-                        {cmd.status}
+                        {statusLabel(cmd.status)}
                       </Badge>
                     </Group>
                   ))}
@@ -1021,7 +1051,7 @@ export default function DeviceDetailPage() {
                       <Table.Td>{a.priority}</Table.Td>
                       <Table.Td style={{ textAlign: 'right' }}>
                         <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
-                          {a.is_active ? 'Active' : 'Inactive'}
+                          {a.is_active ? 'ACTIVE' : 'INACTIVE'}
                         </Badge>
                       </Table.Td>
                     </Table.Tr>
@@ -1035,7 +1065,12 @@ export default function DeviceDetailPage() {
         <Tabs.Panel value="history" pt="md">
           <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
             <Group justify="space-between" mb="sm">
-              <Text fw={800}>Device history</Text>
+              <Stack gap={2}>
+                <Text fw={800}>Device history</Text>
+                <Text size="xs" c="dimmed">
+                  Select a row to open run or command details.
+                </Text>
+              </Stack>
               <Group gap={8}>
                 <Button
                   size="xs"
@@ -1064,19 +1099,20 @@ export default function DeviceDetailPage() {
             <ScrollArea h={460}>
               <Table verticalSpacing="sm" highlightOnHover>
                 <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Time</Table.Th>
-                    <Table.Th>Source</Table.Th>
-                    <Table.Th>Kind</Table.Th>
-                    <Table.Th>Status</Table.Th>
-                    <Table.Th>Summary</Table.Th>
-                    <Table.Th>Duration</Table.Th>
-                  </Table.Tr>
+                    <Table.Tr>
+                      <Table.Th>Time</Table.Th>
+                      <Table.Th>Source</Table.Th>
+                      <Table.Th>Kind</Table.Th>
+                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Summary</Table.Th>
+                      <Table.Th>Duration</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Details</Table.Th>
+                    </Table.Tr>
                 </Table.Thead>
                 <Table.Tbody>
                   {timeline.length === 0 ? (
                     <Table.Tr>
-                      <Table.Td colSpan={6}>
+                      <Table.Td colSpan={7}>
                         <Text c="dimmed" fz={13}>
                           No history events yet.
                         </Text>
@@ -1086,7 +1122,13 @@ export default function DeviceDetailPage() {
                     timeline.map((event) => (
                       <Table.Tr
                         key={`${event.source}-${event.id}`}
-                        className={classes.timelineRow}
+                        className={
+                          event.source === 'run' && selectedRunId === event.id
+                            ? `${classes.timelineRow} ${classes.timelineRowActive}`
+                            : event.source === 'command' && selectedCommandId === event.id
+                              ? `${classes.timelineRow} ${classes.timelineRowActive}`
+                              : classes.timelineRow
+                        }
                         onClick={() => {
                           if (event.source === 'run') {
                             setSelectedRunId(event.id)
@@ -1116,11 +1158,27 @@ export default function DeviceDetailPage() {
                         <Table.Td>{event.kind}</Table.Td>
                         <Table.Td>
                           <Badge variant="light" color={runStatusColor(event.status)}>
-                            {event.status}
+                            {statusLabel(event.status)}
                           </Badge>
                         </Table.Td>
                         <Table.Td>{event.summary || '—'}</Table.Td>
                         <Table.Td>{event.durationLabel}</Table.Td>
+                        <Table.Td style={{ textAlign: 'right' }}>
+                          <Button
+                            size="compact-xs"
+                            variant="subtle"
+                            onClick={(clickEvent) => {
+                              clickEvent.stopPropagation()
+                              if (event.source === 'run') {
+                                setSelectedRunId(event.id)
+                              } else {
+                                setSelectedCommandId(event.id)
+                              }
+                            }}
+                          >
+                            {event.source === 'run' ? 'Open run' : 'Open command'}
+                          </Button>
+                        </Table.Td>
                       </Table.Tr>
                     ))
                   )}

@@ -140,25 +140,46 @@ function shortValue(value: string | null | undefined, max = 20): string {
 
 function healthMeta(value: any) {
   const raw = String(value?.status ?? value ?? 'unknown').toLowerCase()
-  if (raw === 'ok') return { label: 'Ok', color: 'olive' as const }
-  if (raw === 'warn') return { label: 'Warn', color: 'yellow' as const }
-  if (raw === 'offline') return { label: 'Offline', color: 'gray' as const }
-  return { label: 'Unknown', color: 'gray' as const }
+  if (raw === 'ok') return { label: 'OK', color: 'olive' as const }
+  if (raw === 'warn') return { label: 'WARN', color: 'yellow' as const }
+  if (raw === 'offline') return { label: 'OFFLINE', color: 'gray' as const }
+  return { label: 'UNKNOWN', color: 'gray' as const }
 }
 
 function runMeta(status?: string | null) {
   const normalized = String(status ?? '').toLowerCase()
-  if (normalized === 'succeeded') return { label: 'Succeeded', color: 'olive' as const }
-  if (normalized === 'failed') return { label: 'Failed', color: 'red' as const }
-  if (normalized === 'running') return { label: 'Running', color: 'blue' as const }
-  if (normalized === 'pending') return { label: 'Pending', color: 'gray' as const }
-  return { label: 'Unknown', color: 'gray' as const }
+  if (normalized === 'succeeded') return { label: 'SUCCEEDED', color: 'olive' as const }
+  if (normalized === 'failed') return { label: 'FAILED', color: 'red' as const }
+  if (normalized === 'running') return { label: 'RUNNING', color: 'blue' as const }
+  if (normalized === 'pending') return { label: 'PENDING', color: 'gray' as const }
+  return { label: 'UNKNOWN', color: 'gray' as const }
 }
 
 function statusMeta(status?: string | null) {
-  if (status === 'active') return { label: 'Active', color: 'olive' as const }
-  if (status === 'deleted') return { label: 'Deleted', color: 'gray' as const }
-  return { label: status || 'Unknown', color: 'gray' as const }
+  if (status === 'active') return { label: 'ACTIVE', color: 'olive' as const }
+  if (status === 'deleted') return { label: 'DELETED', color: 'gray' as const }
+  return { label: String(status || 'unknown').toUpperCase(), color: 'gray' as const }
+}
+
+function formatAbsoluteTimestamp(value?: string | null): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString()
+}
+
+function formatRelativeTime(value?: string | null): string {
+  if (!value) return 'Unknown'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return 'Unknown'
+  const deltaSeconds = Math.round((ts - Date.now()) / 1000)
+  const absSeconds = Math.abs(deltaSeconds)
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+
+  if (absSeconds < 60) return rtf.format(deltaSeconds, 'second')
+  if (absSeconds < 3600) return rtf.format(Math.round(deltaSeconds / 60), 'minute')
+  if (absSeconds < 86400) return rtf.format(Math.round(deltaSeconds / 3600), 'hour')
+  return rtf.format(Math.round(deltaSeconds / 86400), 'day')
 }
 
 export default function DevicesPage() {
@@ -1274,6 +1295,7 @@ export default function DevicesPage() {
                           tabIndex={0}
                           role="button"
                           aria-pressed={active}
+                          aria-label={`Inspect ${device.hostname || device.device_key || device.id}`}
                         >
                           <Table.Td onClick={(event) => event.stopPropagation()}>
                             <Checkbox
@@ -1303,7 +1325,12 @@ export default function DevicesPage() {
                             <Badge variant="light" color={stat.color}>{stat.label}</Badge>
                           </Table.Td>
                           <Table.Td>
-                            <Text size="sm">{device.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '—'}</Text>
+                            <Stack gap={0}>
+                              <Text size="sm">{formatAbsoluteTimestamp(device.last_seen_at)}</Text>
+                              <Text c="dimmed" size="xs">
+                                {formatRelativeTime(device.last_seen_at)}
+                              </Text>
+                            </Stack>
                           </Table.Td>
                           <Table.Td>
                             <Badge variant="light" color={run.color}>{run.label}</Badge>
@@ -1401,8 +1428,12 @@ export default function DevicesPage() {
                   </Card>
 
                   <Group wrap="wrap">
-                    <Button size="xs" variant="light" component={Link} to={`/devices/${selectedDevice.id}`}>Open detail</Button>
-                    <Button size="xs" variant="light" onClick={() => void devicesQuery.refetch()}>Refresh row</Button>
+                    <Button size="xs" color="olive" component={Link} to={`/devices/${selectedDevice.id}`}>
+                      Open detail
+                    </Button>
+                    <Button size="xs" variant="default" onClick={() => void devicesQuery.refetch()}>
+                      Refresh row
+                    </Button>
                   </Group>
                 </Stack>
               )}

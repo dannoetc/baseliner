@@ -10,6 +10,10 @@
   background: linear-gradient(180deg, rgba(246, 248, 243, 0.98) 0%, rgba(240, 243, 236, 0.98) 100%);
 }
 
+.primaryActionGroup {
+  align-items: center;
+}
+
 .elevatedCard {
   border-color: rgba(164, 163, 160, 0.3);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(247, 249, 245, 0.98) 100%);
@@ -22,6 +26,11 @@
 
 .timelineRow:hover {
   background: rgba(116, 133, 82, 0.08);
+}
+
+.timelineRowActive {
+  background: rgba(116, 133, 82, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(116, 133, 82, 0.28);
 }
 
 .timelineRow:focus-visible {
