@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest'
-import { parseCommandOutput } from './DeviceDetailPage'
+import {
+  buildDeviceDetailQueryStateParams,
+  parseCommandOutput,
+  parseDeviceDetailQueryState,
+} from './DeviceDetailPage'
 
 describe('parseCommandOutput', () => {
   test('returns empty values for null/undefined/empty string', () => {
@@ -35,5 +39,52 @@ describe('parseCommandOutput', () => {
     const result = parseCommandOutput(input)
     expect(result.parsed).toBeNull()
     expect(result.rawJson).toBe(input)
+  })
+})
+
+describe('DeviceDetailPage URL state', () => {
+  test('parses supported tab/filter/selection values', () => {
+    const parsed = parseDeviceDetailQueryState(
+      new URLSearchParams('tab=history&historyFilter=commands&runId=run-1&commandId=cmd-9')
+    )
+    expect(parsed).toEqual({
+      tab: 'history',
+      historyFilter: 'commands',
+      runId: 'run-1',
+      commandId: 'cmd-9',
+    })
+  })
+
+  test('falls back to safe defaults', () => {
+    const parsed = parseDeviceDetailQueryState(
+      new URLSearchParams('tab=unknown&historyFilter=other&runId=&commandId=')
+    )
+    expect(parsed).toEqual({
+      tab: 'overview',
+      historyFilter: 'all',
+      runId: null,
+      commandId: null,
+    })
+  })
+
+  test('serializes only non-default detail state', () => {
+    expect(
+      buildDeviceDetailQueryStateParams({
+        tab: 'overview',
+        historyFilter: 'all',
+        runId: null,
+        commandId: null,
+      }).toString()
+    ).toBe('')
+
+    const serialized = buildDeviceDetailQueryStateParams({
+      tab: 'history',
+      historyFilter: 'runs',
+      runId: 'run-2',
+      commandId: null,
+    }).toString()
+    expect(serialized).toContain('tab=history')
+    expect(serialized).toContain('historyFilter=runs')
+    expect(serialized).toContain('runId=run-2')
   })
 })

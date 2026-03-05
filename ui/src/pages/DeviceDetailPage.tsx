@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
 import {
   ActionIcon,
@@ -34,6 +34,7 @@ import { loadSession } from '../lib/auth'
 import PreflightReportViewer from '../components/library/PreflightReportViewer'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
 import RunDetailDrawer from './RunDetailDrawer'
+import classes from './DeviceDetailPage.module.css'
 
 type DeviceAssignment = {
   assignment_id: string
@@ -82,6 +83,41 @@ type TimelineEvent =
       durationLabel: string
       raw: CommandRecord
     }
+
+type DetailTab = 'overview' | 'inventory' | 'policies' | 'history' | 'raw'
+type DetailQueryState = {
+  tab: DetailTab
+  historyFilter: 'all' | 'runs' | 'commands'
+  runId: string | null
+  commandId: string | null
+}
+
+const VALID_DETAIL_TABS = new Set<DetailTab>(['overview', 'inventory', 'policies', 'history', 'raw'])
+
+export function parseDeviceDetailQueryState(params: URLSearchParams): DetailQueryState {
+  const tabRaw = (params.get('tab') ?? 'overview') as DetailTab
+  const tab = VALID_DETAIL_TABS.has(tabRaw) ? tabRaw : 'overview'
+  const historyRaw = params.get('historyFilter')
+  const historyFilter =
+    historyRaw === 'runs' || historyRaw === 'commands' ? historyRaw : 'all'
+  const runRaw = (params.get('runId') ?? '').trim()
+  const commandRaw = (params.get('commandId') ?? '').trim()
+  return {
+    tab,
+    historyFilter,
+    runId: runRaw || null,
+    commandId: commandRaw || null,
+  }
+}
+
+export function buildDeviceDetailQueryStateParams(state: DetailQueryState): URLSearchParams {
+  const params = new URLSearchParams()
+  if (state.tab !== 'overview') params.set('tab', state.tab)
+  if (state.historyFilter !== 'all') params.set('historyFilter', state.historyFilter)
+  if (state.runId) params.set('runId', state.runId)
+  if (state.commandId) params.set('commandId', state.commandId)
+  return params
+}
 
 export function parseCommandOutput(
   value: unknown
@@ -173,13 +209,44 @@ function durationLabel(start?: string | null, end?: string | null, durationMs?: 
 
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [runDrawerOpen, setRunDrawerOpen] = useState(false)
-  const [selectedCommandId, setSelectedCommandId] = useState<string | null>(null)
-  const [commandModalOpen, setCommandModalOpen] = useState(false)
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const initialQueryState = parseDeviceDetailQueryState(searchParams)
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialQueryState.tab)
+  const [selectedRunId, setSelectedRunId] = useState<string | null>(initialQueryState.runId)
+  const [selectedCommandId, setSelectedCommandId] = useState<string | null>(
+    initialQueryState.commandId
+  )
   const [runScriptOpen, setRunScriptOpen] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
-  const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>('all')
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>(
+    initialQueryState.historyFilter
+  )
+
+  const commandModalOpen = !!selectedCommandId
+  const runDrawerOpen = !!selectedRunId
+
+  useEffect(() => {
+    const parsed = parseDeviceDetailQueryState(new URLSearchParams(location.search))
+    setActiveTab((prev) => (prev !== parsed.tab ? parsed.tab : prev))
+    setHistoryFilter((prev) => (prev !== parsed.historyFilter ? parsed.historyFilter : prev))
+    setSelectedRunId((prev) => (prev !== parsed.runId ? parsed.runId : prev))
+    setSelectedCommandId((prev) => (prev !== parsed.commandId ? parsed.commandId : prev))
+  }, [location.search])
+
+  useEffect(() => {
+    const nextParams = buildDeviceDetailQueryStateParams({
+      tab: activeTab,
+      historyFilter,
+      runId: selectedRunId,
+      commandId: selectedCommandId,
+    })
+    const current = new URLSearchParams(location.search).toString()
+    const next = nextParams.toString()
+    if (next !== current) {
+      setSearchParams(nextParams, { replace: true })
+    }
+  }, [activeTab, historyFilter, selectedRunId, selectedCommandId, location.search, setSearchParams])
 
   const debugQuery = useQuery({
     queryKey: ['deviceDebug', deviceId],
@@ -202,7 +269,10 @@ export default function DeviceDetailPage() {
     queryKey: ['deviceCommands', tenantId, deviceId],
     enabled: !!tenantId && !!deviceId,
     queryFn: () => listDeviceCommands(tenantId!, deviceId!, { limit: 100, offset: 0 }),
-    refetchInterval: 10_000,
+    refetchInterval:
+      activeTab === 'overview' || activeTab === 'inventory' || activeTab === 'history'
+        ? 10_000
+        : false,
   })
 
   const commandDetailQuery = useQuery({
@@ -444,7 +514,7 @@ export default function DeviceDetailPage() {
   }
 
   return (
-    <Stack gap="lg">
+    <Stack gap="lg" className={classes.detailShell}>
       <RunLibraryScriptModal
         opened={runScriptOpen}
         onClose={() => setRunScriptOpen(false)}
@@ -456,7 +526,7 @@ export default function DeviceDetailPage() {
 
       <Modal
         opened={commandModalOpen}
-        onClose={() => setCommandModalOpen(false)}
+        onClose={() => setSelectedCommandId(null)}
         title="Command detail"
         size="lg"
         centered
@@ -538,7 +608,7 @@ export default function DeviceDetailPage() {
 
       <RunDetailDrawer
         opened={runDrawerOpen}
-        onClose={() => setRunDrawerOpen(false)}
+        onClose={() => setSelectedRunId(null)}
         runId={selectedRunId}
         deviceId={deviceId}
         onRetry={() =>
@@ -550,7 +620,7 @@ export default function DeviceDetailPage() {
         }
       />
 
-      <Group justify="space-between" align="center">
+      <Group justify="space-between" align="center" className={classes.pageHeader}>
         <Group gap="xs">
           <Text component={Link} to="/devices" fw={700} style={{ textDecoration: 'none' }}>
             Devices
@@ -559,56 +629,61 @@ export default function DeviceDetailPage() {
           <Text fw={800}>{title}</Text>
         </Group>
 
-        <Menu withinPortal position="bottom-end">
-          <Menu.Target>
-            <ActionIcon variant="subtle" size="lg" aria-label="Actions">
-              ⋯
-            </ActionIcon>
-          </Menu.Target>
-          <Menu.Dropdown>
-            <Menu.Label>Device actions</Menu.Label>
-            <Menu.Item
-              onClick={() =>
-                queueCommand('Run now', {
-                  type: 'trigger_run',
-                  priority: 10,
-                  payload: { source: 'device_detail.manual' },
-                })
-              }
-              rightSection={actionLoading === 'Run now' ? <Loader size="xs" /> : null}
-            >
-              Run now
-            </Menu.Item>
-            <Menu.Item
-              onClick={() =>
-                queueCommand('Refresh inventory', {
-                  type: 'one_off',
-                  priority: 20,
-                  payload: { op: 'preflight_summary', source: 'device_detail.manual' },
-                })
-              }
-              rightSection={actionLoading === 'Refresh inventory' ? <Loader size="xs" /> : null}
-            >
-              Refresh inventory
-            </Menu.Item>
-            <Menu.Item
-              onClick={() =>
-                queueCommand('Collect diagnostics', {
-                  type: 'one_off',
-                  priority: 20,
-                  payload: { op: 'collect_diagnostics', source: 'device_detail.manual' },
-                })
-              }
-              rightSection={actionLoading === 'Collect diagnostics' ? <Loader size="xs" /> : null}
-            >
-              Collect diagnostics
-            </Menu.Item>
-            <Menu.Item onClick={() => setRunScriptOpen(true)}>Run script</Menu.Item>
-          </Menu.Dropdown>
-        </Menu>
+        <Group gap="xs">
+          <Badge variant="light" color="olive">
+            Tenant {tenantId ? tenantId.slice(0, 8) : 'unknown'}
+          </Badge>
+          <Menu withinPortal position="bottom-end">
+            <Menu.Target>
+              <ActionIcon variant="subtle" size="lg" aria-label="Actions">
+                ⋯
+              </ActionIcon>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label>Device actions</Menu.Label>
+              <Menu.Item
+                onClick={() =>
+                  queueCommand('Run now', {
+                    type: 'trigger_run',
+                    priority: 10,
+                    payload: { source: 'device_detail.manual' },
+                  })
+                }
+                rightSection={actionLoading === 'Run now' ? <Loader size="xs" /> : null}
+              >
+                Run now
+              </Menu.Item>
+              <Menu.Item
+                onClick={() =>
+                  queueCommand('Refresh inventory', {
+                    type: 'one_off',
+                    priority: 20,
+                    payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                  })
+                }
+                rightSection={actionLoading === 'Refresh inventory' ? <Loader size="xs" /> : null}
+              >
+                Refresh inventory
+              </Menu.Item>
+              <Menu.Item
+                onClick={() =>
+                  queueCommand('Collect diagnostics', {
+                    type: 'one_off',
+                    priority: 20,
+                    payload: { op: 'collect_diagnostics', source: 'device_detail.manual' },
+                  })
+                }
+                rightSection={actionLoading === 'Collect diagnostics' ? <Loader size="xs" /> : null}
+              >
+                Collect diagnostics
+              </Menu.Item>
+              <Menu.Item onClick={() => setRunScriptOpen(true)}>Run script</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        </Group>
       </Group>
 
-      <Tabs defaultValue="overview">
+      <Tabs value={activeTab} onChange={(value) => setActiveTab((value as DetailTab) ?? 'overview')}>
         <Tabs.List>
           <Tabs.Tab value="overview">Overview</Tabs.Tab>
           <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
@@ -620,7 +695,7 @@ export default function DeviceDetailPage() {
         <Tabs.Panel value="overview" pt="md">
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
             <Stack gap="lg">
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Group justify="space-between" align="flex-start">
                   <Box>
                     <Text fw={800} fz={22} lh={1.2}>
@@ -680,7 +755,7 @@ export default function DeviceDetailPage() {
                 </SimpleGrid>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Policy results</Text>
                   <Text c="dimmed" fz={12}>
@@ -726,7 +801,7 @@ export default function DeviceDetailPage() {
             </Stack>
 
             <Stack gap="lg">
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Group justify="space-between" mb="sm">
                   <Text fw={800}>Inventory snapshot</Text>
                   <Button
@@ -786,7 +861,7 @@ export default function DeviceDetailPage() {
                 </Text>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Text fw={800} mb="sm">
                   Current policy
                 </Text>
@@ -798,7 +873,7 @@ export default function DeviceDetailPage() {
                 </Text>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Text fw={800} mb="sm">
                   Tags
                 </Text>
@@ -817,7 +892,7 @@ export default function DeviceDetailPage() {
                 </Group>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0">
+              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
                 <Text fw={800} mb="sm">
                   Queue summary
                 </Text>
@@ -838,16 +913,16 @@ export default function DeviceDetailPage() {
                 <Stack gap={4}>
                   {commands.slice(0, 4).map((cmd) => (
                     <Group key={cmd.id} justify="space-between" wrap="nowrap">
-                      <Text
-                        size="xs"
-                        style={{ cursor: 'pointer' }}
+                      <Button
+                        variant="subtle"
+                        size="compact-xs"
+                        className={classes.commandLink}
                         onClick={() => {
                           setSelectedCommandId(cmd.id)
-                          setCommandModalOpen(true)
                         }}
                       >
                         {cmd.type}
-                      </Text>
+                      </Button>
                       <Badge variant="light" size="xs" color={runStatusColor(cmd.status)}>
                         {cmd.status}
                       </Badge>
@@ -865,7 +940,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="inventory" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
             <Group justify="space-between" mb="sm">
               <Text fw={800}>Inventory</Text>
               <Button
@@ -910,7 +985,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
             <Group justify="space-between" mb="sm">
               <Text fw={800}>Assignments</Text>
               <Text c="dimmed" fz={12}>
@@ -958,7 +1033,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="history" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0">
+          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
             <Group justify="space-between" mb="sm">
               <Text fw={800}>Device history</Text>
               <Group gap={8}>
@@ -1011,16 +1086,26 @@ export default function DeviceDetailPage() {
                     timeline.map((event) => (
                       <Table.Tr
                         key={`${event.source}-${event.id}`}
-                        style={{ cursor: 'pointer' }}
+                        className={classes.timelineRow}
                         onClick={() => {
                           if (event.source === 'run') {
                             setSelectedRunId(event.id)
-                            setRunDrawerOpen(true)
                           } else {
                             setSelectedCommandId(event.id)
-                            setCommandModalOpen(true)
                           }
                         }}
+                        onKeyDown={(eventKey) => {
+                          if (eventKey.key === 'Enter' || eventKey.key === ' ') {
+                            eventKey.preventDefault()
+                            if (event.source === 'run') {
+                              setSelectedRunId(event.id)
+                            } else {
+                              setSelectedCommandId(event.id)
+                            }
+                          }
+                        }}
+                        tabIndex={0}
+                        role="button"
                       >
                         <Table.Td>{new Date(event.at).toLocaleString()}</Table.Td>
                         <Table.Td>

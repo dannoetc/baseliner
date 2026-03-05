@@ -41,7 +41,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { notifications } from '@mantine/notifications'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
 import QueryStateCard from '../components/states/QueryStateCard'
@@ -69,6 +69,68 @@ type DeviceRow = {
 
 type ConfirmAction = 'revoke' | 'delete' | null
 type QuickView = 'all' | 'needs-attention' | 'offline' | 'unassigned'
+
+type DevicesQueryState = {
+  q: string
+  deviceGroupId: string
+  statusFilter: string
+  activeOnly: boolean
+  sortKey: string
+  quickView: QuickView
+  offset: number
+  selectedDeviceId: string | null
+}
+
+const VALID_SORT_KEYS = new Set(['last_seen_desc', 'last_seen_asc', 'hostname_asc'])
+const VALID_STATUS_FILTERS = new Set(['all', 'active', 'deleted'])
+const VALID_QUICK_VIEWS = new Set<QuickView>(['all', 'needs-attention', 'offline', 'unassigned'])
+
+function normalizeOffset(value: string | null, limit: number): number {
+  const parsed = Number(value)
+  if (!Number.isFinite(parsed) || parsed < 0) return 0
+  const floored = Math.floor(parsed)
+  return floored - (floored % Math.max(1, limit))
+}
+
+export function parseDevicesQueryState(params: URLSearchParams, limit: number): DevicesQueryState {
+  const q = params.get('q') ?? ''
+  const deviceGroupId = params.get('group') || 'all'
+  const statusFilter = VALID_STATUS_FILTERS.has(params.get('status') ?? '')
+    ? (params.get('status') as string)
+    : 'all'
+  const activeOnly = params.get('activeOnly') === '1'
+  const sortCandidate = params.get('sort') ?? 'last_seen_desc'
+  const sortKey = VALID_SORT_KEYS.has(sortCandidate) ? sortCandidate : 'last_seen_desc'
+  const quickCandidate = params.get('quick') as QuickView | null
+  const quickView = quickCandidate && VALID_QUICK_VIEWS.has(quickCandidate) ? quickCandidate : 'all'
+  const offset = normalizeOffset(params.get('offset'), limit)
+  const selectedRaw = (params.get('selected') ?? '').trim()
+  const selectedDeviceId = selectedRaw || null
+
+  return {
+    q,
+    deviceGroupId,
+    statusFilter,
+    activeOnly,
+    sortKey,
+    quickView,
+    offset,
+    selectedDeviceId,
+  }
+}
+
+export function buildDevicesQueryStateParams(state: DevicesQueryState): URLSearchParams {
+  const params = new URLSearchParams()
+  if (state.q.trim()) params.set('q', state.q.trim())
+  if (state.deviceGroupId !== 'all') params.set('group', state.deviceGroupId)
+  if (state.statusFilter !== 'all') params.set('status', state.statusFilter)
+  if (state.activeOnly) params.set('activeOnly', '1')
+  if (state.sortKey !== 'last_seen_desc') params.set('sort', state.sortKey)
+  if (state.quickView !== 'all') params.set('quick', state.quickView)
+  if (state.offset > 0) params.set('offset', String(state.offset))
+  if (state.selectedDeviceId) params.set('selected', state.selectedDeviceId)
+  return params
+}
 
 function shortValue(value: string | null | undefined, max = 20): string {
   if (!value) return '—'
@@ -101,19 +163,22 @@ function statusMeta(status?: string | null) {
 
 export default function DevicesPage() {
   const navigate = useNavigate()
-  const [q, setQ] = useState('')
-  const [debouncedQ] = useDebouncedValue(q, 300)
-  const [offset, setOffset] = useState(0)
+  const location = useLocation()
+  const [searchParams, setSearchParams] = useSearchParams()
   const limit = 50
+  const initialState = parseDevicesQueryState(searchParams, limit)
 
-  const [deviceGroupId, setDeviceGroupId] = useState<string>('all')
-  const [statusFilter, setStatusFilter] = useState<string>('all')
-  const [activeOnly, setActiveOnly] = useState(false)
-  const [sortKey, setSortKey] = useState<string>('last_seen_desc')
-  const [quickView, setQuickView] = useState<QuickView>('all')
+  const [q, setQ] = useState(initialState.q)
+  const [debouncedQ] = useDebouncedValue(q, 300)
+  const [offset, setOffset] = useState(initialState.offset)
+  const [deviceGroupId, setDeviceGroupId] = useState<string>(initialState.deviceGroupId)
+  const [statusFilter, setStatusFilter] = useState<string>(initialState.statusFilter)
+  const [activeOnly, setActiveOnly] = useState(initialState.activeOnly)
+  const [sortKey, setSortKey] = useState<string>(initialState.sortKey)
+  const [quickView, setQuickView] = useState<QuickView>(initialState.quickView)
 
   const [selectedIds, setSelectedIds] = useState<string[]>([])
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(initialState.selectedDeviceId)
 
   const [assignPolicyOpen, setAssignPolicyOpen] = useState(false)
   const [moveGroupOpen, setMoveGroupOpen] = useState(false)
@@ -150,6 +215,7 @@ export default function DevicesPage() {
   const devicesQuery = useQuery({
     queryKey: [
       'devices',
+      tenantId,
       {
         limit,
         offset,
@@ -200,6 +266,13 @@ export default function DevicesPage() {
       return groups.length === 0
     })
   }, [items, quickView])
+  const hasFilterOverrides =
+    !!q.trim() ||
+    deviceGroupId !== 'all' ||
+    statusFilter !== 'all' ||
+    activeOnly ||
+    sortKey !== 'last_seen_desc' ||
+    quickView !== 'all'
 
   const deviceGroupsQuery = useQuery({
     queryKey: ['device-groups', tenantId],
@@ -227,8 +300,49 @@ export default function DevicesPage() {
   })
 
   useEffect(() => {
+    const parsed = parseDevicesQueryState(new URLSearchParams(location.search), limit)
+    setQ((prev) => (prev !== parsed.q ? parsed.q : prev))
+    setDeviceGroupId((prev) => (prev !== parsed.deviceGroupId ? parsed.deviceGroupId : prev))
+    setStatusFilter((prev) => (prev !== parsed.statusFilter ? parsed.statusFilter : prev))
+    setActiveOnly((prev) => (prev !== parsed.activeOnly ? parsed.activeOnly : prev))
+    setSortKey((prev) => (prev !== parsed.sortKey ? parsed.sortKey : prev))
+    setQuickView((prev) => (prev !== parsed.quickView ? parsed.quickView : prev))
+    setOffset((prev) => (prev !== parsed.offset ? parsed.offset : prev))
+    setSelectedDeviceId((prev) => (prev !== parsed.selectedDeviceId ? parsed.selectedDeviceId : prev))
+  }, [location.search, limit])
+
+  useEffect(() => {
+    const nextParams = buildDevicesQueryStateParams({
+      q,
+      deviceGroupId,
+      statusFilter,
+      activeOnly,
+      sortKey,
+      quickView,
+      offset,
+      selectedDeviceId,
+    })
+    const current = new URLSearchParams(location.search).toString()
+    const next = nextParams.toString()
+    if (next !== current) {
+      setSearchParams(nextParams, { replace: true })
+    }
+  }, [
+    q,
+    deviceGroupId,
+    statusFilter,
+    activeOnly,
+    sortKey,
+    quickView,
+    offset,
+    selectedDeviceId,
+    location.search,
+    setSearchParams,
+  ])
+
+  useEffect(() => {
     setOffset(0)
-  }, [debouncedQ, deviceGroupId, statusFilter, sortKey, activeOnly])
+  }, [debouncedQ, deviceGroupId, statusFilter, sortKey, activeOnly, quickView])
 
   useEffect(() => {
     const visibleIds = new Set(visibleItems.map((item) => item.id))
@@ -255,6 +369,14 @@ export default function DevicesPage() {
     const first = agentReleasesQuery.data?.items?.[0]?.id
     if (first) setSelectedReleaseId(first)
   }, [agentUpgradeOpen, selectedReleaseId, agentReleasesQuery.data?.items])
+
+  useEffect(() => {
+    if (!selectedReleaseId) return
+    const knownIds = new Set((agentReleasesQuery.data?.items ?? []).map((row) => row.id))
+    if (knownIds.size > 0 && !knownIds.has(selectedReleaseId)) {
+      setSelectedReleaseId(null)
+    }
+  }, [selectedReleaseId, agentReleasesQuery.data?.items])
 
   const selectedDevice = useMemo(
     () => visibleItems.find((item) => item.id === selectedDeviceId) ?? null,
@@ -972,6 +1094,22 @@ export default function DevicesPage() {
             <Text fz={12} c="dimmed">Review inventory, filter endpoints, and run scoped actions.</Text>
           </Box>
           <Group gap="sm">
+            {hasFilterOverrides ? (
+              <Button
+                variant="default"
+                onClick={() => {
+                  setQ('')
+                  setDeviceGroupId('all')
+                  setStatusFilter('all')
+                  setActiveOnly(false)
+                  setSortKey('last_seen_desc')
+                  setQuickView('all')
+                  setOffset(0)
+                }}
+              >
+                Reset filters
+              </Button>
+            ) : null}
             <Button variant="light" onClick={() => void devicesQuery.refetch()}>Refresh</Button>
             <Button leftSection={<IconPlus size={16} />} color="olive" onClick={() => setAddDeviceOpen(true)}>
               Add device
@@ -1039,7 +1177,7 @@ export default function DevicesPage() {
         />
 
         {selectedIds.length > 0 ? (
-          <Card withBorder radius="md" p="xs" mb="md" style={{ position: 'sticky', top: 70, zIndex: 10 }}>
+          <Card withBorder radius="md" p="xs" mb="md" className={classes.bulkActionBar}>
             <Group justify="space-between" wrap="wrap">
               <Group gap="xs">
                 <Badge color="olive" variant="light">{selectedIds.length} selected</Badge>
@@ -1069,7 +1207,7 @@ export default function DevicesPage() {
 
         <SimpleGrid cols={{ base: 1, lg: 12 }} spacing="md">
           <Box style={{ gridColumn: 'span 8' }}>
-            <Card withBorder radius="md" p={0}>
+            <Card withBorder radius="md" p={0} className={classes.inventorySurface}>
               <ScrollArea h={540}>
                 <Table withTableBorder highlightOnHover stickyHeader stickyHeaderOffset={0} verticalSpacing="sm" horizontalSpacing="sm">
                   <Table.Thead>
@@ -1125,17 +1263,24 @@ export default function DevicesPage() {
                       return (
                         <Table.Tr
                           key={device.id}
-                          style={{
-                            background: active ? 'var(--mantine-color-olive-0)' : undefined,
-                            cursor: 'pointer',
-                          }}
+                          className={active ? classes.deviceRowActive : classes.deviceRow}
                           onClick={() => setSelectedDeviceId(device.id)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              setSelectedDeviceId(device.id)
+                            }
+                          }}
+                          tabIndex={0}
+                          role="button"
+                          aria-pressed={active}
                         >
                           <Table.Td onClick={(event) => event.stopPropagation()}>
                             <Checkbox
                               aria-label={`Select device ${device.hostname ?? device.id}`}
                               checked={checked}
                               onChange={(event) => {
+                                event.stopPropagation()
                                 const on = event.currentTarget.checked
                                 setSelectedIds((prev) =>
                                   on ? [...prev, device.id] : prev.filter((id) => id !== device.id)
@@ -1144,7 +1289,7 @@ export default function DevicesPage() {
                             />
                           </Table.Td>
                           <Table.Td>
-                            <Text component={Link} to={`/devices/${device.id}`} fw={700} c="olive.9" style={{ textDecoration: 'none' }}>
+                            <Text component={Link} to={`/devices/${device.id}`} fw={700} c="olive.9" className={classes.deviceLink}>
                               {device.hostname || device.device_key || device.id}
                             </Text>
                             <Text c="dimmed" fz={12}>key: {shortValue(device.device_key, 34)}</Text>
@@ -1175,12 +1320,26 @@ export default function DevicesPage() {
             </Card>
 
             <Group justify="space-between" mt="sm">
-              <Text c="dimmed" size="sm">Showing {visibleItems.length ? offset + 1 : 0}-{offset + visibleItems.length} of {total}</Text>
+              <Stack gap={2}>
+                <Text c="dimmed" size="sm">
+                  Showing {items.length ? offset + 1 : 0}-{offset + items.length} of {total}
+                </Text>
+                {quickView !== 'all' ? (
+                  <Text c="dimmed" size="xs">
+                    {visibleItems.length} matching current quick view on this page
+                  </Text>
+                ) : null}
+              </Stack>
               <Group gap="xs">
                 <Button variant="default" size="xs" onClick={() => setOffset(Math.max(0, offset - limit))} disabled={offset === 0}>
                   Prev
                 </Button>
-                <Button variant="default" size="xs" onClick={() => setOffset(offset + limit)} disabled={visibleItems.length < limit}>
+                <Button
+                  variant="default"
+                  size="xs"
+                  onClick={() => setOffset(offset + limit)}
+                  disabled={offset + limit >= total}
+                >
                   Next
                 </Button>
               </Group>
@@ -1188,7 +1347,7 @@ export default function DevicesPage() {
           </Box>
 
           <Box style={{ gridColumn: 'span 4' }}>
-            <Card withBorder radius="md" p="md" h="100%">
+            <Card withBorder radius="md" p="md" h="100%" className={classes.inspectorSurface}>
               {!selectedDevice ? (
                 <Stack align="center" justify="center" h="100%">
                   <Text c="dimmed">Select a device to inspect details.</Text>
