@@ -1,323 +1,386 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-    Badge,
-    Button,
-    Divider,
-    Drawer,
-    Group,
-    Loader,
-    ScrollArea,
-    Stack,
-    Table,
-    Tabs,
-    Text,
-    Card,
-    Code,
-    SimpleGrid,
+  Badge,
+  Button,
+  Card,
+  Divider,
+  Drawer,
+  Group,
+  Loader,
+  ScrollArea,
+  SimpleGrid,
+  Spoiler,
+  Stack,
+  Table,
+  Tabs,
+  Text,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { apiFetch } from '../lib/api'
 
 type RunItemDetail = {
-    id: string
-    created_at: string
-    status: string
-    outcome?: string | null
-    result?: string | null
-    message?: string | null
-    resource_type?: string | null
-    resource_id?: string | null
-    resource_name?: string | null
-    duration_ms?: number | null
-    changed?: boolean | null
-    reboot_required?: boolean | null
+  id: string
+  created_at: string
+  status: string
+  outcome?: string | null
+  result?: string | null
+  message?: string | null
+  resource_type?: string | null
+  resource_id?: string | null
+  resource_name?: string | null
+  duration_ms?: number | null
+  changed?: boolean | null
+  reboot_required?: boolean | null
+}
+
+type RunLogDetail = {
+  id?: string
+  ts?: string | null
+  level?: string | null
+  message?: string | null
+  data?: Record<string, unknown> | null
 }
 
 type RunDetailResponse = {
-    id: string
-    status?: string | null
-    kind?: string | null
-    started_at?: string | null
-    ended_at?: string | null
-    duration_ms?: number | null
-    agent_version?: string | null
-    correlation_id?: string | null
-    effective_policy_hash?: string | null
-    summary?: any
-    items?: RunItemDetail[]
-    policy_snapshot?: any
-    logs?: any[]
+  id: string
+  status?: string | null
+  kind?: string | null
+  started_at?: string | null
+  ended_at?: string | null
+  duration_ms?: number | null
+  agent_version?: string | null
+  correlation_id?: string | null
+  effective_policy_hash?: string | null
+  summary?: Record<string, unknown> | null
+  items?: RunItemDetail[]
+  policy_snapshot?: Record<string, unknown> | null
+  logs?: RunLogDetail[]
 }
 
 type Props = {
-    opened: boolean
-    onClose: () => void
-    runId: string | null
-    deviceId: string
-    onRetry: () => Promise<void>
-    onCancel?: () => Promise<void>
+  opened: boolean
+  onClose: () => void
+  runId: string | null
+  deviceId: string
+  onRetry: () => Promise<void>
+  onCancel?: () => Promise<void>
 }
 
-function asArray<T = any>(value: any, key?: string): T[] {
-    if (Array.isArray(value)) return value
-    if (key && value && Array.isArray(value[key])) return value[key]
-    return []
+function asArray<T = unknown>(value: unknown, key?: string): T[] {
+  if (Array.isArray(value)) return value as T[]
+  if (key && value && typeof value === 'object' && Array.isArray((value as Record<string, unknown>)[key])) {
+    return (value as Record<string, unknown>)[key] as T[]
+  }
+  return []
 }
 
-function badgeColor(status?: string | null) {
-    const s = String(status ?? '').toLowerCase()
-    if (['succeeded', 'success', 'ok'].includes(s)) return 'olive'
-    if (['running', 'in_progress'].includes(s)) return 'blue'
-    if (['failed', 'error'].includes(s)) return 'red'
-    return 'gray'
+function statusColor(status?: string | null) {
+  const s = String(status ?? '').toLowerCase()
+  if (['succeeded', 'success', 'ok'].includes(s)) return 'olive'
+  if (['running', 'in_progress', 'pending'].includes(s)) return 'blue'
+  if (['failed', 'error', 'expired', 'canceled'].includes(s)) return 'red'
+  if (['warning'].includes(s)) return 'orange'
+  return 'gray'
 }
 
-export default function RunDetailDrawer({ opened, onClose, runId, deviceId, onRetry, onCancel }: Props) {
-    const runQuery = useQuery({
-        queryKey: ['runDetail', runId],
-        enabled: !!runId && opened,
-        queryFn: () => apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`),
-        retry: false,
-    })
+function statusLabel(status?: string | null) {
+  return String(status ?? 'unknown').replace(/_/g, ' ').toUpperCase()
+}
 
-    const run = runQuery.data
-    const items = asArray<RunItemDetail>(run?.items, 'items')
-    const logs = asArray<any>(run?.logs, 'logs')
+function formatTime(value?: string | null) {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString()
+}
 
-    const started = run?.started_at ? new Date(run.started_at).toLocaleString() : '-'
-    const ended = run?.ended_at ? new Date(run.ended_at).toLocaleString() : '-'
+function formatDurationMs(value?: number | null) {
+  if (!value || value <= 0) return '—'
+  if (value < 1000) return `${value} ms`
+  return `${(value / 1000).toFixed(2)} s`
+}
 
-    const durationLabel = useMemo(() => {
-        const ms = run?.duration_ms ?? null
-        if (!ms) return '—'
-        if (ms < 1000) return `${ms} ms`
-        return `${(ms / 1000).toFixed(2)} s`
-    }, [run?.duration_ms])
+export default function RunDetailDrawer({
+  opened,
+  onClose,
+  runId,
+  deviceId,
+  onRetry,
+  onCancel,
+}: Props) {
+  const runQuery = useQuery({
+    queryKey: ['runDetail', runId],
+    enabled: !!runId && opened,
+    queryFn: () => apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`),
+    retry: false,
+  })
 
-    const loading = runQuery.isLoading
+  const run = runQuery.data
+  const items = asArray<RunItemDetail>(run?.items, 'items')
+  const logs = asArray<RunLogDetail>(run?.logs, 'logs')
+  const failedItems = items.filter((item) => ['failed', 'error', 'fail'].includes(String(item.status).toLowerCase()))
 
-    return (
-        <Drawer
-            opened={opened}
-            onClose={onClose}
-            position="right"
-            size="xl"
-            padding="lg"
-            title={
-                <Group justify="space-between" w="100%">
-                    <Stack gap={0}>
-                        <Text fw={800}>Run Details</Text>
-                        <Text fz={12} c="dimmed">
-                            {runId ?? '-'}
-                        </Text>
-                    </Stack>
+  return (
+    <Drawer
+      opened={opened}
+      onClose={onClose}
+      position="right"
+      size="xl"
+      padding="lg"
+      title={
+        <Group justify="space-between" w="100%" wrap="nowrap">
+          <Stack gap={0}>
+            <Text fw={800}>Run details</Text>
+            <Text fz={12} c="dimmed">
+              {runId ?? '—'}
+            </Text>
+          </Stack>
+          <Badge color={statusColor(run?.status)} variant="light">
+            {statusLabel(run?.status)}
+          </Badge>
+        </Group>
+      }
+    >
+      {runQuery.isLoading ? (
+        <Group justify="center" py="xl">
+          <Loader />
+        </Group>
+      ) : runQuery.isError ? (
+        <Text c="red">Unable to load run details.</Text>
+      ) : run ? (
+        <Stack gap="md">
+          <Card withBorder radius="md" bg="gray.0">
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={2}>
+                <Text fw={700}>{run.kind ?? 'apply'}</Text>
+                <Text size="xs" c="dimmed">
+                  Device {deviceId}
+                </Text>
+                <Text size="xs" c="dimmed">
+                  Started {formatTime(run.started_at)} • Ended {formatTime(run.ended_at)}
+                </Text>
+              </Stack>
+              <Group gap={6}>
+                <Badge variant="outline" color="gray">
+                  {formatDurationMs(run.duration_ms)}
+                </Badge>
+                <Badge variant="outline" color={failedItems.length > 0 ? 'red' : 'olive'}>
+                  {failedItems.length} failed items
+                </Badge>
+              </Group>
+            </Group>
 
-                    <Group gap="sm">
-                        <Badge color={badgeColor(run?.status)} variant="filled" fz={12} px={10} py={6}>
-                            {run?.status ?? 'unknown'}
-                        </Badge>
+            <Divider my="sm" />
+            <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+              <div>
+                <Text size="xs" c="dimmed">
+                  Agent version
+                </Text>
+                <Text size="sm" fw={600}>
+                  {run.agent_version ?? '—'}
+                </Text>
+              </div>
+              <div>
+                <Text size="xs" c="dimmed">
+                  Correlation ID
+                </Text>
+                <Text size="sm" fw={600}>
+                  {run.correlation_id ?? '—'}
+                </Text>
+              </div>
+              <div>
+                <Text size="xs" c="dimmed">
+                  Effective policy hash
+                </Text>
+                <Text size="sm" fw={600}>
+                  {run.effective_policy_hash ?? '—'}
+                </Text>
+              </div>
+            </SimpleGrid>
 
-                        <Button
-                            variant="light"
-                            onClick={async () => {
-                                try {
-                                    await onRetry()
-                                    notifications.show({
-                                        title: 'Retry queued',
-                                        message: 'A new run was queued for this device.',
-                                    })
-                                } catch (e: any) {
-                                    notifications.show({
-                                        title: 'Retry failed',
-                                        message: e?.detail ? JSON.stringify(e.detail) : String(e),
-                                        color: 'red',
-                                    })
-                                }
-                            }}
-                        >
-                            Retry (enqueue new run)
-                        </Button>
-                    </Group>
+            <Group justify="flex-end" mt="md">
+              <Button
+                size="xs"
+                variant="light"
+                onClick={() => {
+                  void onRetry()
+                    .then(() => {
+                      notifications.show({
+                        title: 'Retry queued',
+                        message: 'A new run was queued for this device.',
+                      })
+                    })
+                    .catch((error: unknown) => {
+                      notifications.show({
+                        title: 'Retry failed',
+                        message: error instanceof Error ? error.message : String(error),
+                        color: 'red',
+                      })
+                    })
+                }}
+              >
+                Retry run
+              </Button>
+              <Button
+                size="xs"
+                variant="default"
+                disabled={!onCancel}
+                onClick={() => {
+                  if (!onCancel) return
+                  void onCancel()
+                    .then(() => {
+                      notifications.show({
+                        title: 'Cancel requested',
+                        message: 'Cancel was sent for this run (if supported).',
+                      })
+                    })
+                    .catch((error: unknown) => {
+                      notifications.show({
+                        title: 'Cancel failed',
+                        message: error instanceof Error ? error.message : String(error),
+                        color: 'red',
+                      })
+                    })
+                }}
+              >
+                Cancel
+              </Button>
+            </Group>
+          </Card>
+
+          <Tabs defaultValue="items">
+            <Tabs.List>
+              <Tabs.Tab value="items">Items</Tabs.Tab>
+              <Tabs.Tab value="logs">Logs</Tabs.Tab>
+              <Tabs.Tab value="raw">Raw</Tabs.Tab>
+            </Tabs.List>
+
+            <Tabs.Panel value="items" pt="md">
+              <Card withBorder radius="md" bg="gray.0">
+                <Group justify="space-between" mb="sm">
+                  <Text fw={700}>Run items</Text>
+                  <Text size="xs" c="dimmed">
+                    {items.length} total
+                  </Text>
                 </Group>
-            }
-        >
-            {loading ? (
-                <Group justify="center" py="xl">
-                    <Loader />
-                </Group>
-            ) : runQuery.isError ? (
-                <Code block>{JSON.stringify(runQuery.error, null, 2)}</Code>
-            ) : (
-                <Stack gap="lg">
-                    {/* Top summary cards */}
-                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="lg">
-                        <Card withBorder radius="md" bg="gray.0">
-                            <Stack gap={6}>
-                                <Text fw={800}>Overview</Text>
-                                <Divider />
-                                <Text fz={13}>
-                                    <b>Kind:</b> {run?.kind ?? '—'}
+                {items.length === 0 ? (
+                  <Text size="sm" c="dimmed">
+                    No run items recorded for this run.
+                  </Text>
+                ) : (
+                  <ScrollArea h={340}>
+                    <Table verticalSpacing="sm" highlightOnHover>
+                      <Table.Thead>
+                        <Table.Tr>
+                          <Table.Th>Resource</Table.Th>
+                          <Table.Th>Status</Table.Th>
+                          <Table.Th>Changed</Table.Th>
+                          <Table.Th>Reboot</Table.Th>
+                          <Table.Th>Duration</Table.Th>
+                        </Table.Tr>
+                      </Table.Thead>
+                      <Table.Tbody>
+                        {items.map((item) => (
+                          <Table.Tr key={item.id}>
+                            <Table.Td>
+                              <Stack gap={0}>
+                                <Text fw={700} size="sm">
+                                  {item.resource_name ?? item.resource_id ?? '—'}
                                 </Text>
-                                <Text fz={13}>
-                                    <b>Agent version:</b> {run?.agent_version ?? '—'}
+                                <Text size="xs" c="dimmed">
+                                  {item.resource_type ?? '—'}
                                 </Text>
-                                <Text fz={13}>
-                                    <b>Duration:</b> {durationLabel}
-                                </Text>
-                                <Text fz={13}>
-                                    <b>Started:</b> {started}
-                                </Text>
-                                <Text fz={13}>
-                                    <b>Ended:</b> {ended}
-                                </Text>
-                                <Text fz={13}>
-                                    <b>Device:</b> {deviceId}
-                                </Text>
-                            </Stack>
-                        </Card>
+                              </Stack>
+                            </Table.Td>
+                            <Table.Td>
+                              <Badge variant="light" color={statusColor(item.status)}>
+                                {statusLabel(item.status)}
+                              </Badge>
+                            </Table.Td>
+                            <Table.Td>{item.changed ? 'Yes' : 'No'}</Table.Td>
+                            <Table.Td>{item.reboot_required ? 'Yes' : 'No'}</Table.Td>
+                            <Table.Td>{formatDurationMs(item.duration_ms)}</Table.Td>
+                          </Table.Tr>
+                        ))}
+                      </Table.Tbody>
+                    </Table>
+                  </ScrollArea>
+                )}
+              </Card>
+            </Tabs.Panel>
 
-                        <Card withBorder radius="md" bg="gray.0">
-                            <Stack gap={6}>
-                                <Text fw={800}>Policy / Correlation</Text>
-                                <Divider />
-                                <Text fz={13}>
-                                    <b>Correlation ID:</b> {run?.correlation_id ?? '—'}
-                                </Text>
-                                <Text fz={13}>
-                                    <b>Effective policy hash:</b> {run?.effective_policy_hash ?? '—'}
-                                </Text>
-                                <Text fz={13} c="dimmed">
-                                    (Names aren’t always present on runs — the hash is the reliable identifier.)
-                                </Text>
+            <Tabs.Panel value="logs" pt="md">
+              <Card withBorder radius="md" bg="gray.0">
+                {logs.length === 0 ? (
+                  <Text size="sm" c="dimmed">
+                    No logs available.
+                  </Text>
+                ) : (
+                  <ScrollArea h={420}>
+                    <Stack gap="xs">
+                      {logs.map((log, idx) => (
+                        <Card key={`${log.id ?? idx}`} withBorder radius="sm" p="sm">
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={2}>
+                              <Text size="sm" fw={600}>
+                                {log.message || 'No message'}
+                              </Text>
+                              <Text size="xs" c="dimmed">
+                                {formatTime(log.ts)}
+                              </Text>
                             </Stack>
-                        </Card>
-                    </SimpleGrid>
-
-                    {/* Action row */}
-                    <Group justify="space-between" align="center">
-                        <Text fw={800}>Actions</Text>
-                        <Group gap="sm">
-                            <Button
-                                radius="md"
-                                variant="default"
-                                disabled={!onCancel}
-                                onClick={async () => {
-                                    if (!onCancel) return
-                                    try {
-                                        await onCancel()
-                                        notifications.show({
-                                            title: 'Cancel requested',
-                                            message: 'Cancel was sent for this run (if supported).',
-                                        })
-                                    } catch (e: any) {
-                                        notifications.show({
-                                            title: 'Cancel failed',
-                                            message: e?.detail ? JSON.stringify(e.detail) : String(e),
-                                            color: 'red',
-                                        })
-                                    }
+                            <Badge variant="light" color={statusColor(log.level)}>
+                              {statusLabel(log.level)}
+                            </Badge>
+                          </Group>
+                          {log.data && Object.keys(log.data).length > 0 ? (
+                            <Spoiler maxHeight={120} showLabel="Show data" hideLabel="Hide data">
+                              <pre
+                                style={{
+                                  margin: 0,
+                                  marginTop: 8,
+                                  whiteSpace: 'pre-wrap',
+                                  fontFamily:
+                                    'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                                  fontSize: 11,
                                 }}
-                            >
-                                Cancel
-                            </Button>
-                        </Group>
-                    </Group>
+                              >
+                                {JSON.stringify(log.data, null, 2)}
+                              </pre>
+                            </Spoiler>
+                          ) : null}
+                        </Card>
+                      ))}
+                    </Stack>
+                  </ScrollArea>
+                )}
+              </Card>
+            </Tabs.Panel>
 
-                    <Divider />
-
-                    {/* Tabs */}
-                    <Tabs defaultValue="items">
-                        <Tabs.List>
-                            <Tabs.Tab value="items">Items</Tabs.Tab>
-                            <Tabs.Tab value="logs">Logs</Tabs.Tab>
-                            <Tabs.Tab value="raw">Raw</Tabs.Tab>
-                        </Tabs.List>
-
-                        <Tabs.Panel value="items" pt="md">
-                            <Card withBorder radius="md" bg="gray.0">
-                                <Group justify="space-between" mb="sm">
-                                    <Text fw={800}>Run items</Text>
-                                    <Text c="dimmed" fz={12}>
-                                        {items.length} items
-                                    </Text>
-                                </Group>
-
-                                {items.length === 0 ? (
-                                    <Text c="dimmed" fz={13}>
-                                        No run items recorded for this run.
-                                    </Text>
-                                ) : (
-                                    <ScrollArea h={340}>
-                                        <Table verticalSpacing="sm" highlightOnHover>
-                                            <Table.Thead>
-                                                <Table.Tr>
-                                                    <Table.Th>Resource</Table.Th>
-                                                    <Table.Th>Status</Table.Th>
-                                                    <Table.Th>Changed</Table.Th>
-                                                    <Table.Th>Reboot</Table.Th>
-                                                    <Table.Th>Duration</Table.Th>
-                                                </Table.Tr>
-                                            </Table.Thead>
-                                            <Table.Tbody>
-                                                {items.map((it) => (
-                                                    <Table.Tr key={it.id}>
-                                                        <Table.Td>
-                                                            <Stack gap={0}>
-                                                                <Text fw={700} fz={13}>
-                                                                    {it.resource_name ?? it.resource_id ?? '—'}
-                                                                </Text>
-                                                                <Text c="dimmed" fz={12}>
-                                                                    {it.resource_type ?? '—'}
-                                                                </Text>
-                                                            </Stack>
-                                                        </Table.Td>
-
-                                                        <Table.Td>
-                                                            <Badge variant="light" color={badgeColor(it.status)}>
-                                                                {it.status}
-                                                            </Badge>
-                                                        </Table.Td>
-
-                                                        <Table.Td>{it.changed ? 'Yes' : 'No'}</Table.Td>
-                                                        <Table.Td>{it.reboot_required ? 'Yes' : 'No'}</Table.Td>
-                                                        <Table.Td>{it.duration_ms ? `${it.duration_ms} ms` : '—'}</Table.Td>
-                                                    </Table.Tr>
-                                                ))}
-                                            </Table.Tbody>
-                                        </Table>
-                                    </ScrollArea>
-                                )}
-                            </Card>
-                        </Tabs.Panel>
-
-                        <Tabs.Panel value="logs" pt="md">
-                            <Card withBorder radius="md" bg="gray.0">
-                                {logs.length === 0 ? (
-                                    <Text c="dimmed" fz={13}>
-                                        No logs available.
-                                    </Text>
-                                ) : (
-                                    <ScrollArea h={420}>
-                                        <Code block>{JSON.stringify(logs, null, 2)}</Code>
-                                    </ScrollArea>
-                                )}
-                            </Card>
-                        </Tabs.Panel>
-
-                        <Tabs.Panel value="raw" pt="md">
-                            <Card withBorder radius="md" bg="gray.0">
-                                <Text fw={800} mb="sm">
-                                    Raw run JSON
-                                </Text>
-                                <ScrollArea h={520}>
-                                    <Code block>{JSON.stringify(run, null, 2)}</Code>
-                                </ScrollArea>
-                            </Card>
-                        </Tabs.Panel>
-                    </Tabs>
-                </Stack>
-            )}
-        </Drawer>
-    )
+            <Tabs.Panel value="raw" pt="md">
+              <Card withBorder radius="md" bg="gray.0">
+                <Text fw={700} mb="sm">
+                  Raw run JSON
+                </Text>
+                <ScrollArea h={520}>
+                  <pre
+                    style={{
+                      margin: 0,
+                      whiteSpace: 'pre-wrap',
+                      fontFamily:
+                        'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace',
+                      fontSize: 11,
+                    }}
+                  >
+                    {JSON.stringify(run, null, 2)}
+                  </pre>
+                </ScrollArea>
+              </Card>
+            </Tabs.Panel>
+          </Tabs>
+        </Stack>
+      ) : null}
+    </Drawer>
+  )
 }

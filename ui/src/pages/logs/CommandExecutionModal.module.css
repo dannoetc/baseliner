@@ -1,0 +1,119 @@
+.shell {
+  gap: 12px;
+}
+
+.headerCard {
+  background: linear-gradient(180deg, rgba(246, 247, 244, 0.86) 0%, rgba(250, 250, 248, 0.96) 100%);
+  border-color: rgba(128, 134, 118, 0.28);
+}
+
+.headerTitle {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: #343731;
+}
+
+.headerMeta {
+  font-size: 12px;
+  color: #687062;
+}
+
+.sectionCard {
+  border-color: rgba(128, 134, 118, 0.26);
+  background: #fbfbf9;
+}
+
+.sectionTitle {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #3a3f36;
+}
+
+.timelineViewport {
+  border: 1px solid rgba(128, 134, 118, 0.22);
+  border-radius: 10px;
+  padding: 8px;
+  background: #f3f5ef;
+}
+
+.timelineRow {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(128, 134, 118, 0.2);
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fdfdfa;
+  transition: background-color 120ms ease, border-color 120ms ease, transform 120ms ease;
+}
+
+.timelineRow:hover {
+  background: #f4f7ec;
+  border-color: rgba(118, 131, 86, 0.45);
+}
+
+.timelineRowActive {
+  border-color: rgba(118, 131, 86, 0.72);
+  background: #eef4df;
+}
+
+.timelineMessage {
+  font-size: 13px;
+  font-weight: 600;
+  color: #2e322c;
+  line-height: 1.35;
+}
+
+.timelineSubline {
+  font-size: 11px;
+  color: #71786a;
+}
+
+.inspectorMeta {
+  font-size: 12px;
+  color: #5f6659;
+}
+
+.monoBlock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 11px;
+  line-height: 1.45;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(128, 134, 118, 0.22);
+  background: #f1f2ed;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.summaryGrid {
+  border: 1px solid rgba(128, 134, 118, 0.24);
+  border-radius: 10px;
+  background: #f4f5f1;
+  padding: 10px 12px;
+}
+
+.summaryLabel {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #737a6c;
+}
+
+.summaryValue {
+  font-size: 14px;
+  font-weight: 700;
+  color: #343a31;
+}
+
+.transportRow {
+  border: 1px solid rgba(128, 134, 118, 0.2);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: #f7f8f4;
+}

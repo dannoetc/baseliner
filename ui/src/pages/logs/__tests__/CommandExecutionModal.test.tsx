@@ -1,0 +1,153 @@
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { cleanup, render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MantineProvider } from '@mantine/core'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import CommandExecutionModal from '../CommandExecutionModal'
+import {
+  getDeviceCommand,
+  listDeviceCommandEvents,
+  type DeviceCommandRecord,
+  type DeviceCommandEventRecord,
+} from '../../../lib/adminApi'
+
+vi.mock('../../../lib/adminApi', async () => {
+  const actual = await vi.importActual('../../../lib/adminApi')
+  return {
+    ...actual,
+    getDeviceCommand: vi.fn(),
+    listDeviceCommandEvents: vi.fn(),
+  }
+})
+
+const commandBase: DeviceCommandRecord = {
+  id: 'cmd-1',
+  tenant_id: 'tenant-1',
+  device_id: 'device-1',
+  type: 'run_library_script',
+  payload: { script_id: 's1' },
+  status: 'failed',
+  created_at: '2026-03-05T12:00:00Z',
+  expires_at: null,
+  leased_at: '2026-03-05T12:00:05Z',
+  lease_expires_at: '2026-03-05T12:15:05Z',
+  leased_by_device_id: 'device-1',
+  completed_at: '2026-03-05T12:00:30Z',
+  started_at: '2026-03-05T12:00:06Z',
+  finished_at: '2026-03-05T12:00:30Z',
+  last_progress_at: '2026-03-05T12:00:20Z',
+  last_progress_message: 'Script execution failed.',
+  progress_state: 'stalled',
+  output: JSON.stringify({
+    exit_code: 1,
+    engine: 'pwsh',
+    stdout: 'starting',
+    stderr: 'access denied',
+  }),
+  error: 'run_library_script exit_code=1',
+}
+
+const timelineEvents: DeviceCommandEventRecord[] = [
+  {
+    id: 'evt-1',
+    tenant_id: 'tenant-1',
+    command_id: 'cmd-1',
+    device_id: 'device-1',
+    sequence: 1,
+    phase: 'lease',
+    level: 'info',
+    message: 'Command leased by endpoint.',
+    data: { lease_seconds: 900 },
+    created_at: '2026-03-05T12:00:05Z',
+  },
+  {
+    id: 'evt-2',
+    tenant_id: 'tenant-1',
+    command_id: 'cmd-1',
+    device_id: 'device-1',
+    sequence: 2,
+    phase: 'execute',
+    level: 'error',
+    message: 'PowerShell parser error.',
+    data: { line: 6, token: '[CmdletBinding()]' },
+    created_at: '2026-03-05T12:00:20Z',
+  },
+]
+
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
+
+function renderModal() {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  })
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MantineProvider>
+        <CommandExecutionModal
+          opened={true}
+          onClose={vi.fn()}
+          tenantId="tenant-1"
+          commandId="cmd-1"
+          onRetry={vi.fn().mockResolvedValue(undefined)}
+          onCancel={vi.fn().mockResolvedValue(undefined)}
+        />
+      </MantineProvider>
+    </QueryClientProvider>,
+  )
+}
+
+describe('CommandExecutionModal', () => {
+  test('renders timeline-first diagnostics and failure actions', async () => {
+    vi.mocked(getDeviceCommand).mockResolvedValue(commandBase)
+    vi.mocked(listDeviceCommandEvents).mockResolvedValue({
+      items: timelineEvents,
+      limit: 500,
+      total: timelineEvents.length,
+    })
+
+    renderModal()
+
+    expect(await screen.findByText('Execution timeline')).toBeInTheDocument()
+    expect(screen.getByText('Event inspector')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy evidence' })).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /PowerShell parser error\./i }))
+
+    expect(screen.getAllByText('PowerShell parser error.').length).toBeGreaterThan(0)
+    expect(screen.getByRole('tab', { name: 'Endpoint output' })).toBeInTheDocument()
+    expect(screen.getAllByText('stalled'.toUpperCase()).length).toBeGreaterThan(0)
+  })
+
+  test('shows cancel action and live-follow controls for active commands', async () => {
+    vi.mocked(getDeviceCommand).mockResolvedValue({
+      ...commandBase,
+      status: 'leased',
+      progress_state: 'executing',
+      completed_at: null,
+      finished_at: null,
+      output: null,
+      error: null,
+    })
+    vi.mocked(listDeviceCommandEvents).mockResolvedValue({
+      items: [],
+      limit: 500,
+      total: 0,
+    })
+
+    renderModal()
+
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument()
+    expect(screen.getByText('Auto-follow live events')).toBeInTheDocument()
+    expect(vi.mocked(listDeviceCommandEvents)).toHaveBeenCalled()
+  })
+})

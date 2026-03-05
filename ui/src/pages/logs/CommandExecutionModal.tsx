@@ -1,23 +1,29 @@
-import { useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Badge,
   Button,
+  Card,
+  Divider,
   Group,
   Loader,
   Modal,
   ScrollArea,
+  SimpleGrid,
+  Spoiler,
   Stack,
-  Table,
+  Switch,
   Tabs,
   Text,
 } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 
 import {
   getDeviceCommand,
   listDeviceCommandEvents,
   type DeviceCommandEventRecord,
 } from '../../lib/adminApi'
+import classes from './CommandExecutionModal.module.css'
 
 type Props = {
   opened: boolean
@@ -29,16 +35,58 @@ type Props = {
   onCancel: (commandId: string) => Promise<void>
 }
 
+type ParsedCommandOutput = {
+  exit_code?: number | string
+  stdout?: string
+  stderr?: string
+  engine?: string
+  [key: string]: unknown
+}
+
+const ACTIVE_STATUSES = new Set(['pending', 'leased', 'running', 'in_progress'])
+const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'canceled', 'expired'])
+const TRANSPORT_PHASES = new Set(['upload', 'complete', 'watchdog', 'transport', 'lease'])
+
 function statusColor(status?: string | null) {
   const s = String(status ?? '').toLowerCase()
   if (['succeeded', 'success', 'ok'].includes(s)) return 'olive'
-  if (['pending', 'leased', 'running', 'in_progress'].includes(s)) return 'blue'
-  if (['failed', 'error', 'expired', 'canceled'].includes(s)) return 'red'
+  if (['pending', 'leased', 'running', 'in_progress', 'executing'].includes(s)) return 'blue'
+  if (['failed', 'error', 'expired', 'canceled', 'stalled'].includes(s)) return 'red'
+  if (['warning'].includes(s)) return 'orange'
   return 'gray'
+}
+
+function phaseColor(phase?: string | null) {
+  const s = String(phase ?? '').toLowerCase()
+  if (s === 'watchdog') return 'red'
+  if (s === 'transport' || s === 'upload' || s === 'complete') return 'cyan'
+  if (s === 'lease') return 'blue'
+  if (s === 'enqueue') return 'gray'
+  return 'olive'
 }
 
 function statusLabel(status?: string | null) {
   return String(status ?? 'unknown').replace(/_/g, ' ').toUpperCase()
+}
+
+function formatLocal(value?: string | null): string {
+  if (!value) return '—'
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return '—'
+  return date.toLocaleString()
+}
+
+function formatRelative(value?: string | null): string {
+  if (!value) return '—'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return '—'
+  const deltaSec = Math.max(0, Math.round((Date.now() - ts) / 1000))
+  if (deltaSec < 60) return `${deltaSec}s ago`
+  const mins = Math.floor(deltaSec / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
 }
 
 function durationLabel(start?: string | null, end?: string | null): string {
@@ -50,10 +98,25 @@ function durationLabel(start?: string | null, end?: string | null): string {
   return `${seconds}s`
 }
 
+function leaseLabel(leaseExpiresAt?: string | null): string {
+  if (!leaseExpiresAt) return 'No lease expiry'
+  const leaseTs = new Date(leaseExpiresAt).getTime()
+  if (Number.isNaN(leaseTs)) return 'Lease expiry unknown'
+  const seconds = Math.round((leaseTs - Date.now()) / 1000)
+  if (seconds >= 0) return `${seconds}s remaining`
+  return `expired ${Math.abs(seconds)}s ago`
+}
+
 function renderTransportEvidence(events: DeviceCommandEventRecord[]) {
-  return events.filter((event) =>
-    ['upload', 'complete', 'watchdog', 'transport'].includes(String(event.phase || '').toLowerCase())
-  )
+  return events.filter((event) => TRANSPORT_PHASES.has(String(event.phase || '').toLowerCase()))
+}
+
+function isActiveStatus(status?: string | null): boolean {
+  return ACTIVE_STATUSES.has(String(status ?? '').toLowerCase())
+}
+
+function isTerminalStatus(status?: string | null): boolean {
+  return TERMINAL_STATUSES.has(String(status ?? '').toLowerCase())
 }
 
 export default function CommandExecutionModal({
@@ -65,39 +128,49 @@ export default function CommandExecutionModal({
   onRetry,
   onCancel,
 }: Props) {
+  const [events, setEvents] = useState<DeviceCommandEventRecord[]>([])
+  const [afterSequence, setAfterSequence] = useState<number | undefined>(undefined)
+  const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
+  const [autoFollow, setAutoFollow] = useState(true)
+  const [newEventsWhilePaused, setNewEventsWhilePaused] = useState(0)
+  const viewportRef = useRef<HTMLDivElement>(null)
+
   const commandQuery = useQuery({
     queryKey: ['deviceCommandDetail', tenantId, commandId],
     enabled: opened && !!tenantId && !!commandId,
     queryFn: () => getDeviceCommand(tenantId!, commandId!),
     refetchInterval: (query) => {
       const status = String(query.state.data?.status ?? '').toLowerCase()
-      if (status === 'pending' || status === 'leased') return 2000
-      return false
+      return isActiveStatus(status) ? 2000 : false
     },
   })
 
   const eventsQuery = useQuery({
-    queryKey: ['deviceCommandEvents', tenantId, commandId],
+    queryKey: ['deviceCommandEvents', tenantId, commandId, afterSequence ?? -1],
     enabled: opened && !!tenantId && !!commandId,
-    queryFn: () => listDeviceCommandEvents(tenantId!, commandId!, { limit: 500 }),
-    refetchInterval: (query) => {
-      const hasTerminal = (query.state.data?.items || []).some((event) =>
-        ['complete', 'watchdog'].includes(String(event.phase || '').toLowerCase())
-      )
-      return hasTerminal ? false : 2000
+    queryFn: () =>
+      listDeviceCommandEvents(tenantId!, commandId!, {
+        limit: afterSequence === undefined ? 500 : 200,
+        ...(afterSequence === undefined ? {} : { after_sequence: afterSequence }),
+      }),
+    refetchInterval: () => {
+      const status = String(commandQuery.data?.status ?? '').toLowerCase()
+      return isActiveStatus(status) ? 2000 : false
     },
   })
 
   const command = commandQuery.data ?? null
-  const events = eventsQuery.data?.items ?? []
+  const commandIsActive = isActiveStatus(command?.status)
+  const commandIsTerminal = isTerminalStatus(command?.status)
   const transportEvents = useMemo(() => renderTransportEvidence(events), [events])
+
   const parsedOutput = useMemo(() => {
     const raw = command?.output ?? ''
     if (!raw) return null
     try {
       const parsed = JSON.parse(raw)
       if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed as Record<string, any>
+        return parsed as ParsedCommandOutput
       }
     } catch {
       return null
@@ -105,180 +178,337 @@ export default function CommandExecutionModal({
     return null
   }, [command?.output])
 
+  const selectedEvent = useMemo(
+    () => events.find((event) => event.id === selectedEventId) ?? events.at(-1) ?? null,
+    [events, selectedEventId],
+  )
+
+  const scrollToLatest = useCallback(() => {
+    const viewport = viewportRef.current
+    if (!viewport) return
+    viewport.scrollTop = viewport.scrollHeight
+    setNewEventsWhilePaused(0)
+  }, [])
+
+  useEffect(() => {
+    if (!opened || !commandId) return
+    setEvents([])
+    setAfterSequence(undefined)
+    setSelectedEventId(null)
+    setAutoFollow(true)
+    setNewEventsWhilePaused(0)
+  }, [opened, commandId])
+
+  useEffect(() => {
+    const incoming = [...(eventsQuery.data?.items ?? [])].sort((a, b) => a.sequence - b.sequence)
+    if (!incoming.length && afterSequence !== undefined) return
+
+    if (afterSequence === undefined) {
+      setEvents(incoming)
+      setAfterSequence(incoming.at(-1)?.sequence)
+      setSelectedEventId((prev) => {
+        if (prev && incoming.some((event) => event.id === prev)) return prev
+        return incoming.at(-1)?.id ?? null
+      })
+      if (autoFollow && incoming.length > 0) {
+        requestAnimationFrame(scrollToLatest)
+      }
+      return
+    }
+
+    if (!incoming.length) return
+    setEvents((prev) => {
+      const bySequence = new Map(prev.map((event) => [event.sequence, event]))
+      for (const event of incoming) bySequence.set(event.sequence, event)
+      return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence)
+    })
+    setAfterSequence((prev) => {
+      const last = incoming.at(-1)?.sequence
+      if (last === undefined) return prev
+      if (prev === undefined) return last
+      return Math.max(prev, last)
+    })
+    setSelectedEventId((prev) => prev ?? incoming.at(-1)?.id ?? null)
+    if (autoFollow) {
+      requestAnimationFrame(scrollToLatest)
+    } else {
+      setNewEventsWhilePaused((prev) => prev + incoming.length)
+    }
+  }, [afterSequence, autoFollow, eventsQuery.data, scrollToLatest])
+
+  useEffect(() => {
+    if (!autoFollow || events.length === 0) return
+    requestAnimationFrame(scrollToLatest)
+  }, [autoFollow, events.length, scrollToLatest])
+
+  const handleCopyCommandId = async () => {
+    if (!command?.id) return
+    try {
+      await navigator.clipboard.writeText(command.id)
+      notifications.show({ message: 'Command ID copied.' })
+    } catch {
+      notifications.show({ message: 'Unable to copy command ID.', color: 'red' })
+    }
+  }
+
+  const handleCopyEvidence = async () => {
+    if (!command) return
+    const packet = {
+      command_id: command.id,
+      type: command.type,
+      status: command.status,
+      progress_state: command.progress_state,
+      created_at: command.created_at,
+      leased_at: command.leased_at,
+      lease_expires_at: command.lease_expires_at,
+      completed_at: command.completed_at,
+      last_progress_at: command.last_progress_at,
+      last_progress_message: command.last_progress_message,
+      output_exit_code: parsedOutput?.exit_code,
+      output_engine: parsedOutput?.engine,
+      stderr_excerpt: parsedOutput?.stderr
+        ? String(parsedOutput.stderr).slice(0, 1200)
+        : command.error ?? null,
+      recent_events: events.slice(-12).map((event) => ({
+        sequence: event.sequence,
+        ts: event.created_at,
+        phase: event.phase,
+        level: event.level,
+        message: event.message,
+      })),
+    }
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(packet, null, 2))
+      notifications.show({ message: 'Failure packet copied.' })
+    } catch {
+      notifications.show({ message: 'Unable to copy failure packet.', color: 'red' })
+    }
+  }
+
   return (
-    <Modal
-      opened={opened}
-      onClose={onClose}
-      title="Command Execution"
-      size="xl"
-      centered
-      padding="lg"
-    >
+    <Modal opened={opened} onClose={onClose} title="Command Execution" size="70rem" centered padding="lg">
       {commandQuery.isLoading ? (
         <Group justify="center" py="md">
           <Loader />
         </Group>
       ) : command ? (
-        <Stack gap="md">
-          <Group justify="space-between" align="flex-start">
-            <Stack gap={2}>
-              <Text fw={700}>{command.id}</Text>
-              <Text size="xs" c="dimmed">
-                {command.type} • created {new Date(command.created_at).toLocaleString()}
-              </Text>
-              <Text size="xs" c="dimmed">
-                Duration: {durationLabel(command.started_at || command.leased_at, command.finished_at || command.completed_at)}
-              </Text>
-            </Stack>
-            <Group gap="xs">
-              <Badge variant="light" color={statusColor(command.status)}>
-                {statusLabel(command.status)}
-              </Badge>
-              {command.progress_state ? (
-                <Badge variant="outline" color={command.progress_state === 'stalled' ? 'red' : 'gray'}>
-                  {statusLabel(command.progress_state)}
-                </Badge>
-              ) : null}
-            </Group>
-          </Group>
-
-          <Group justify="flex-end">
-            {(command.status === 'failed' || command.status === 'expired') && (
-              <Button
-                size="xs"
-                variant="default"
-                onClick={() => void onRetry(command.id)}
-                loading={actionLoading === 'Retry command'}
-              >
-                Retry
-              </Button>
-            )}
-            {(command.status === 'pending' || command.status === 'leased') && (
-              <Button
-                size="xs"
-                color="red"
-                variant="light"
-                onClick={() => void onCancel(command.id)}
-                loading={actionLoading === 'Cancel command'}
-              >
-                Cancel
-              </Button>
-            )}
-          </Group>
-
-          <Tabs defaultValue="timeline">
-            <Tabs.List>
-              <Tabs.Tab value="summary">Summary</Tabs.Tab>
-              <Tabs.Tab value="timeline">Execution timeline</Tabs.Tab>
-              <Tabs.Tab value="output">Endpoint output</Tabs.Tab>
-              <Tabs.Tab value="transport">Transport diagnostics</Tabs.Tab>
-            </Tabs.List>
-
-            <Tabs.Panel value="summary" pt="md">
+        <Stack className={classes.shell}>
+          <Card withBorder radius="md" className={classes.headerCard}>
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap={4}>
-                <Text size="sm">
-                  <b>Last progress:</b>{' '}
-                  {command.last_progress_message || 'No progress reported yet.'}
+                <Text className={classes.headerTitle}>{command.type}</Text>
+                <Text className={classes.headerMeta}>{command.id}</Text>
+                <Text className={classes.headerMeta}>
+                  Created {formatLocal(command.created_at)} • Duration:{' '}
+                  {durationLabel(command.started_at || command.leased_at, command.finished_at || command.completed_at)}
                 </Text>
-                <Text size="sm">
-                  <b>Lease window:</b>{' '}
-                  {command.leased_at ? new Date(command.leased_at).toLocaleString() : '—'} →{' '}
-                  {command.lease_expires_at ? new Date(command.lease_expires_at).toLocaleString() : '—'}
-                </Text>
-                <Text size="sm">
-                  <b>Started:</b>{' '}
-                  {command.started_at ? new Date(command.started_at).toLocaleString() : '—'}
-                </Text>
-                <Text size="sm">
-                  <b>Finished:</b>{' '}
-                  {command.finished_at ? new Date(command.finished_at).toLocaleString() : '—'}
+                <Text className={classes.headerMeta}>
+                  Last progress: {command.last_progress_message || 'No progress reported yet.'}
                 </Text>
               </Stack>
-            </Tabs.Panel>
 
-            <Tabs.Panel value="timeline" pt="md">
-              {eventsQuery.isLoading ? (
-                <Text c="dimmed" size="sm">
-                  Loading progress events...
+              <Stack align="flex-end" gap={8}>
+                <Group gap={6}>
+                  <Badge variant="light" color={statusColor(command.status)}>
+                    {statusLabel(command.status)}
+                  </Badge>
+                  {command.progress_state ? (
+                    <Badge variant="outline" color={statusColor(command.progress_state)}>
+                      {statusLabel(command.progress_state)}
+                    </Badge>
+                  ) : null}
+                  <Badge variant="outline" color={String(command.lease_expires_at ?? '').length ? 'gray' : 'blue'}>
+                    {leaseLabel(command.lease_expires_at)}
+                  </Badge>
+                </Group>
+                <Group gap={6}>
+                  <Button size="xs" variant="default" onClick={() => void handleCopyCommandId()}>
+                    Copy ID
+                  </Button>
+                  <Button size="xs" variant="default" onClick={() => void handleCopyEvidence()}>
+                    Copy evidence
+                  </Button>
+                  {(command.status === 'failed' || command.status === 'expired') && (
+                    <Button
+                      size="xs"
+                      variant="light"
+                      onClick={() => void onRetry(command.id)}
+                      loading={actionLoading === 'Retry command'}
+                    >
+                      Retry
+                    </Button>
+                  )}
+                  {(command.status === 'pending' || command.status === 'leased') && (
+                    <Button
+                      size="xs"
+                      color="red"
+                      variant="light"
+                      onClick={() => void onCancel(command.id)}
+                      loading={actionLoading === 'Cancel command'}
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                </Group>
+              </Stack>
+            </Group>
+          </Card>
+
+          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
+            <Card withBorder radius="md" className={classes.sectionCard}>
+              <Group justify="space-between" align="center">
+                <Text className={classes.sectionTitle}>Execution timeline</Text>
+                <Group gap={6}>
+                  <Badge variant="light" color="gray">
+                    {events.length} events
+                  </Badge>
+                  {!autoFollow && newEventsWhilePaused > 0 ? (
+                    <Button size="compact-xs" variant="light" onClick={scrollToLatest}>
+                      Jump to latest ({newEventsWhilePaused})
+                    </Button>
+                  ) : null}
+                </Group>
+              </Group>
+              <Group justify="space-between" mt={8} mb={8}>
+                <Switch
+                  size="sm"
+                  label={autoFollow ? 'Auto-follow live events' : 'Paused follow'}
+                  checked={autoFollow}
+                  onChange={(event) => setAutoFollow(event.currentTarget.checked)}
+                />
+                <Text size="xs" c="dimmed">
+                  {eventsQuery.isFetching
+                    ? 'Syncing…'
+                    : commandIsActive
+                      ? 'Polling every 2s'
+                      : commandIsTerminal
+                        ? 'Command complete'
+                        : 'Idle'}
                 </Text>
+              </Group>
+              <Divider mb="sm" />
+
+              {eventsQuery.isLoading && events.length === 0 ? (
+                <Group justify="center" py="lg">
+                  <Loader size="sm" />
+                </Group>
               ) : events.length === 0 ? (
-                <Text c="dimmed" size="sm">
+                <Text size="sm" c="dimmed">
                   No execution timeline events yet.
                 </Text>
               ) : (
-                <ScrollArea h={300}>
-                  <Table withTableBorder verticalSpacing="xs">
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Time</Table.Th>
-                        <Table.Th>Phase</Table.Th>
-                        <Table.Th>Level</Table.Th>
-                        <Table.Th>Message</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {events.map((event) => (
-                        <Table.Tr key={event.id}>
-                          <Table.Td>{new Date(event.created_at).toLocaleString()}</Table.Td>
-                          <Table.Td>{event.phase}</Table.Td>
-                          <Table.Td>
-                            <Badge size="xs" variant="light" color={statusColor(event.level)}>
-                              {statusLabel(event.level)}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td>
+                <ScrollArea h={360} viewportRef={viewportRef} className={classes.timelineViewport}>
+                  <Stack gap={8}>
+                    {events.map((event) => {
+                      const isSelected = selectedEvent?.id === event.id
+                      return (
+                        <button
+                          key={event.id}
+                          type="button"
+                          className={`${classes.timelineRow} ${isSelected ? classes.timelineRowActive : ''}`}
+                          onClick={() => setSelectedEventId(event.id)}
+                        >
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
                             <Stack gap={2}>
-                              <Text size="sm">{event.message}</Text>
-                              {event.data && Object.keys(event.data).length ? (
-                                <Text size="xs" c="dimmed">
-                                  {JSON.stringify(event.data)}
-                                </Text>
-                              ) : null}
+                              <Text className={classes.timelineMessage}>{event.message}</Text>
+                              <Text className={classes.timelineSubline}>
+                                {formatLocal(event.created_at)} • {formatRelative(event.created_at)} • seq{' '}
+                                {event.sequence}
+                              </Text>
                             </Stack>
-                          </Table.Td>
-                        </Table.Tr>
-                      ))}
-                    </Table.Tbody>
-                  </Table>
+                            <Group gap={6}>
+                              <Badge size="xs" variant="light" color={phaseColor(event.phase)}>
+                                {statusLabel(event.phase)}
+                              </Badge>
+                              <Badge size="xs" variant="outline" color={statusColor(event.level)}>
+                                {statusLabel(event.level)}
+                              </Badge>
+                            </Group>
+                          </Group>
+                        </button>
+                      )
+                    })}
+                  </Stack>
                 </ScrollArea>
               )}
-            </Tabs.Panel>
+            </Card>
+
+            <Card withBorder radius="md" className={classes.sectionCard}>
+              <Text className={classes.sectionTitle}>Event inspector</Text>
+              {selectedEvent ? (
+                <Stack gap="sm" mt={6}>
+                  <Group gap={6}>
+                    <Badge variant="light" color={phaseColor(selectedEvent.phase)}>
+                      {statusLabel(selectedEvent.phase)}
+                    </Badge>
+                    <Badge variant="outline" color={statusColor(selectedEvent.level)}>
+                      {statusLabel(selectedEvent.level)}
+                    </Badge>
+                  </Group>
+                  <Text className={classes.inspectorMeta}>
+                    Sequence {selectedEvent.sequence} • {formatLocal(selectedEvent.created_at)} •{' '}
+                    {formatRelative(selectedEvent.created_at)}
+                  </Text>
+                  <Text size="sm">{selectedEvent.message}</Text>
+                  {selectedEvent.data && Object.keys(selectedEvent.data).length > 0 ? (
+                    <Spoiler maxHeight={160} showLabel="Show event data" hideLabel="Hide event data">
+                      <pre className={classes.monoBlock}>{JSON.stringify(selectedEvent.data, null, 2)}</pre>
+                    </Spoiler>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      No structured event payload captured.
+                    </Text>
+                  )}
+                </Stack>
+              ) : (
+                <Text mt="sm" size="sm" c="dimmed">
+                  Select a timeline event to inspect details.
+                </Text>
+              )}
+            </Card>
+          </SimpleGrid>
+
+          <Tabs defaultValue="output">
+            <Tabs.List>
+              <Tabs.Tab value="output">Endpoint output</Tabs.Tab>
+              <Tabs.Tab value="transport">Transport diagnostics</Tabs.Tab>
+              <Tabs.Tab value="raw">Raw payloads</Tabs.Tab>
+            </Tabs.List>
 
             <Tabs.Panel value="output" pt="md">
               <Stack gap="sm">
-                {parsedOutput ? (
-                  <Stack gap={4}>
-                    <Text size="sm">
-                      <b>Exit code:</b> {String(parsedOutput.exit_code ?? '—')}
+                <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
+                  <div className={classes.summaryGrid}>
+                    <Text className={classes.summaryLabel}>Exit code</Text>
+                    <Text className={classes.summaryValue}>{String(parsedOutput?.exit_code ?? '—')}</Text>
+                  </div>
+                  <div className={classes.summaryGrid}>
+                    <Text className={classes.summaryLabel}>Engine</Text>
+                    <Text className={classes.summaryValue}>{String(parsedOutput?.engine ?? '—')}</Text>
+                  </div>
+                  <div className={classes.summaryGrid}>
+                    <Text className={classes.summaryLabel}>Progress</Text>
+                    <Text className={classes.summaryValue}>
+                      {command.progress_state ? statusLabel(command.progress_state) : '—'}
                     </Text>
-                    {parsedOutput.stdout ? (
-                      <Text size="xs" ff="monospace">
-                        stdout: {String(parsedOutput.stdout)}
-                      </Text>
-                    ) : null}
-                    {parsedOutput.stderr ? (
-                      <Text size="xs" ff="monospace">
-                        stderr: {String(parsedOutput.stderr)}
-                      </Text>
-                    ) : null}
-                  </Stack>
-                ) : (
-                  <Text size="sm" c="dimmed">
-                    Structured output not available.
-                  </Text>
-                )}
-                <Text size="sm" fw={600}>
-                  Raw output
+                  </div>
+                </SimpleGrid>
+                <Divider />
+                <Text fw={600} size="sm">
+                  stdout
                 </Text>
-                <ScrollArea h={120}>
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{command.output ?? '—'}</pre>
-                </ScrollArea>
-                <Text size="sm" fw={600}>
-                  Error
+                <Spoiler maxHeight={120} showLabel="Show stdout" hideLabel="Hide stdout">
+                  <pre className={classes.monoBlock}>{String(parsedOutput?.stdout ?? '—')}</pre>
+                </Spoiler>
+
+                <Text fw={600} size="sm">
+                  stderr
                 </Text>
-                <ScrollArea h={100}>
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{command.error ?? '—'}</pre>
-                </ScrollArea>
+                <Spoiler maxHeight={120} showLabel="Show stderr" hideLabel="Hide stderr">
+                  <pre className={classes.monoBlock}>
+                    {String(parsedOutput?.stderr ?? command.error ?? '—')}
+                  </pre>
+                </Spoiler>
               </Stack>
             </Tabs.Panel>
 
@@ -290,17 +520,46 @@ export default function CommandExecutionModal({
               ) : (
                 <Stack gap="xs">
                   {transportEvents.map((event) => (
-                    <Group key={event.id} justify="space-between" wrap="nowrap">
-                      <Text size="sm">
-                        {new Date(event.created_at).toLocaleString()} • {event.message}
-                      </Text>
-                      <Badge size="xs" variant="outline" color={statusColor(event.level)}>
-                        {statusLabel(event.phase)}
-                      </Badge>
+                    <Group key={event.id} justify="space-between" wrap="nowrap" className={classes.transportRow}>
+                      <Stack gap={2}>
+                        <Text size="sm">{event.message}</Text>
+                        <Text size="xs" c="dimmed">
+                          {formatLocal(event.created_at)} • seq {event.sequence}
+                        </Text>
+                      </Stack>
+                      <Group gap={6}>
+                        <Badge size="xs" variant="outline" color={statusColor(event.level)}>
+                          {statusLabel(event.level)}
+                        </Badge>
+                        <Badge size="xs" variant="light" color={phaseColor(event.phase)}>
+                          {statusLabel(event.phase)}
+                        </Badge>
+                      </Group>
                     </Group>
                   ))}
                 </Stack>
               )}
+            </Tabs.Panel>
+
+            <Tabs.Panel value="raw" pt="md">
+              <Stack gap="sm">
+                <Text fw={600} size="sm">
+                  Command payload
+                </Text>
+                <pre className={classes.monoBlock}>{JSON.stringify(command.payload ?? {}, null, 2)}</pre>
+                <Text fw={600} size="sm">
+                  Raw output
+                </Text>
+                <Spoiler maxHeight={160} showLabel="Show raw output" hideLabel="Hide raw output">
+                  <pre className={classes.monoBlock}>{command.output ?? '—'}</pre>
+                </Spoiler>
+                <Text fw={600} size="sm">
+                  Error
+                </Text>
+                <Spoiler maxHeight={120} showLabel="Show error" hideLabel="Hide error">
+                  <pre className={classes.monoBlock}>{command.error ?? '—'}</pre>
+                </Spoiler>
+              </Stack>
             </Tabs.Panel>
           </Tabs>
         </Stack>
