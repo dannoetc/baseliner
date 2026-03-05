@@ -65,6 +65,14 @@ function phaseColor(phase?: string | null) {
   return 'olive'
 }
 
+function levelToneClass(level?: string | null): string {
+  const s = String(level ?? '').toLowerCase()
+  if (['error', 'failed', 'fatal'].includes(s)) return classes.timelineRowError
+  if (['warn', 'warning'].includes(s)) return classes.timelineRowWarn
+  if (['info', 'debug'].includes(s)) return classes.timelineRowInfo
+  return classes.timelineRowNeutral
+}
+
 function statusLabel(status?: string | null) {
   return String(status ?? 'unknown').replace(/_/g, ' ').toUpperCase()
 }
@@ -309,6 +317,7 @@ export default function CommandExecutionModal({
 
               <Stack align="flex-end" gap={8}>
                 <Group gap={6}>
+                  {commandIsActive ? <span className={classes.liveChip}>Live execution</span> : null}
                   <Badge variant="light" color={statusColor(command.status)}>
                     {statusLabel(command.status)}
                   </Badge>
@@ -399,13 +408,14 @@ export default function CommandExecutionModal({
               ) : (
                 <ScrollArea h={360} viewportRef={viewportRef} className={classes.timelineViewport}>
                   <Stack gap={8}>
-                    {events.map((event) => {
+                  {events.map((event) => {
                       const isSelected = selectedEvent?.id === event.id
+                      const toneClass = levelToneClass(event.level)
                       return (
                         <button
                           key={event.id}
                           type="button"
-                          className={`${classes.timelineRow} ${isSelected ? classes.timelineRowActive : ''}`}
+                          className={`${classes.timelineRow} ${toneClass} ${isSelected ? classes.timelineRowActive : ''}`}
                           onClick={() => setSelectedEventId(event.id)}
                         >
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -520,7 +530,12 @@ export default function CommandExecutionModal({
               ) : (
                 <Stack gap="xs">
                   {transportEvents.map((event) => (
-                    <Group key={event.id} justify="space-between" wrap="nowrap" className={classes.transportRow}>
+                    <Group
+                      key={event.id}
+                      justify="space-between"
+                      wrap="nowrap"
+                      className={`${classes.transportRow} ${levelToneClass(event.level)}`}
+                    >
                       <Stack gap={2}>
                         <Text size="sm">{event.message}</Text>
                         <Text size="xs" c="dimmed">

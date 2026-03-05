@@ -1,4 +1,5 @@
 import {
+  ActionIcon,
   Alert,
   Badge,
   Box,
@@ -1799,9 +1800,7 @@ export default function DevicesPage() {
                       <Table.Th>Last seen</Table.Th>
                       <Table.Th>Last run</Table.Th>
                       <Table.Th>Health</Table.Th>
-                      <Table.Th style={{ width: 170, textAlign: "right" }}>
-                        Actions
-                      </Table.Th>
+                      <Table.Th style={{ width: 56, textAlign: "right" }} />
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
@@ -1933,14 +1932,14 @@ export default function DevicesPage() {
                           >
                             <Menu position="bottom-end" withinPortal>
                               <Menu.Target>
-                                <Button
-                                  size="compact-xs"
+                                <ActionIcon
+                                  size="sm"
                                   color="olive"
                                   variant="light"
-                                  rightSection={<IconDotsVertical size={12} />}
+                                  aria-label={`Actions for ${device.hostname || device.device_key || "device"}`}
                                 >
-                                  Actions
-                                </Button>
+                                  <IconDotsVertical size={14} />
+                                </ActionIcon>
                               </Menu.Target>
                               <Menu.Dropdown>
                                 <Menu.Label>Device actions</Menu.Label>
@@ -2173,13 +2172,14 @@ export default function DevicesPage() {
                   <Group wrap="wrap">
                     <Menu position="bottom-end" withinPortal>
                       <Menu.Target>
-                        <Button
-                          size="xs"
+                        <ActionIcon
+                          size="md"
                           color="olive"
-                          rightSection={<IconDotsVertical size={14} />}
+                          variant="light"
+                          aria-label={`Actions for ${selectedDevice.hostname || selectedDevice.device_key || "device"}`}
                         >
-                          Actions
-                        </Button>
+                          <IconDotsVertical size={16} />
+                        </ActionIcon>
                       </Menu.Target>
                       <Menu.Dropdown>
                         <Menu.Label>Device actions</Menu.Label>
