@@ -75,6 +75,34 @@ Rules:
 - Do not run `scripts/release_instance_images.sh` from a dirty working tree.
 - Release tags must map to a committed SHA so rollback and provenance are deterministic.
 
+0a) If secrets are offloaded to Bitwarden, resolve runtime env first:
+```bash
+# Required env wiring in .env for Bitwarden-backed control-plane releases:
+# CONTROL_BITWARDEN_ENABLED=true
+# CONTROL_BITWARDEN_CLI_BIN=/usr/local/bin/bws   # optional; defaults to `bws`
+# CONTROL_BITWARDEN_MAP_FILE=/home/dn/baseliner/scripts/secrets/bitwarden-control-plane.map
+# CONTROL_BITWARDEN_ACCESS_TOKEN_FILE=/etc/baseliner/secrets/control_bitwarden_access_token
+
+MAP_FILE="${CONTROL_BITWARDEN_MAP_FILE:-/home/dn/baseliner/scripts/secrets/bitwarden-control-plane.map}"
+TOKEN_FILE="${CONTROL_BITWARDEN_ACCESS_TOKEN_FILE:-/etc/baseliner/secrets/control_bitwarden_access_token}"
+BWS_BIN="${CONTROL_BITWARDEN_CLI_BIN:-bws}"
+TOKEN="$(cat "$TOKEN_FILE")"
+
+# Prefer fetching by key name to avoid stale secret IDs in older map files.
+CONTROL_ADMIN_KEY_SECRET_ID="$(
+  "$BWS_BIN" secret list --access-token "$TOKEN" --output json \
+    | jq -r '.[] | select(.key=="CONTROL_ADMIN_KEY") | .id' \
+    | head -n1
+)"
+CONTROL_ADMIN_KEY="$(
+  "$BWS_BIN" secret get "$CONTROL_ADMIN_KEY_SECRET_ID" --access-token "$TOKEN" --output json \
+    | jq -r '.value'
+)"
+export CONTROL_ADMIN_KEY
+```
+
+If `CONTROL_ADMIN_KEY` is empty after this step, refresh/sync the Bitwarden project mapping before running release commands.
+
 1) Load control-plane env and list instances:
 ```bash
 source .env
