@@ -51,6 +51,71 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260305-001
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-05 22:26 UTC`
+- Last updated: `2026-03-05 22:30 UTC`
+- Reported by: `operator report + local reproduction`
+- Owner: `codex`
+- Area: `agent device command execution (run_library_script)`
+- Environment: `dbcheck1771548489`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`, endpoint `DESKTOP-FTVVO4A`
+
+#### Symptoms
+- Running script-library command for WMI health/repair fails immediately with PowerShell parser error.
+- Command output payload includes:
+  - `engine=pwsh`
+  - `exit_code=1`
+  - `stderr` indicating parser failure at line 6 near `[CmdletBinding()]`.
+- Error text indicates advanced script attribute placement is invalid (`Unexpected attribute 'CmdletBinding'` / expression expected).
+
+#### Reproduction
+1. Execute device command `run_library_script` against a script body that starts with:
+   - `[CmdletBinding()]`
+   - `param(...)`
+2. Agent runs command path that prepends Baseliner params preamble before script content.
+3. Script fails to parse before execution; command returns `exit_code=1` with parser error in `stderr`.
+
+#### Evidence
+- Operator-provided failing payload (March 5, 2026):
+  - `script_version_id=bc4f358a-63b7-4dc4-97a5-cbf5cca2cab1`
+  - `script_id=ba0b4285-c6a1-4da0-8ca9-363e0b385cce`
+  - `script_sha256=edb8d0223a4ec710056e89ac2a17758ba4483c7b589b7abbd07fafcca34159ec`
+  - `engine=pwsh`, `exit_code=1`
+  - `stderr` contains `ParserError` on `[CmdletBinding()]`.
+- Local repro using agent command execution model confirms parse failure when preamble is prepended.
+- Same script executes successfully when invoked directly as a script file (`pwsh -File ...`) and exits normally.
+
+#### Impact
+- Breaks one-off library script execution for advanced PowerShell scripts.
+- Affects remediation/diagnostic workflows that rely on `run_library_script` commands for script-library content.
+- Produces confusing failures despite script logic being otherwise valid.
+
+#### Root Cause
+- Agent `run_library_script` implementation composes a single inline script string:
+  - injects Baseliner params bootstrap lines first
+  - appends script library body afterward
+- This moves `[CmdletBinding()]` and `param(...)` away from script start, violating PowerShell parsing rules for advanced scripts.
+- Relevant code path:
+  - `agent/src/baseliner_agent/device_commands.py` (`_run_library_script`)
+  - uses `run_ps(... -EncodedCommand ...)` instead of executing script body as a file.
+
+#### Resolution
+- Pending implementation.
+- Planned fix:
+  - execute fetched script body as a temp `.ps1` file (`run_ps_file`) to preserve script header semantics.
+  - pass params via file argument contract or wrapper invocation that does not prepend text before script header.
+  - keep timeout, stdout/stderr capture, and sha256 validation behavior unchanged.
+
+#### Verification
+- Manual:
+  - Reproduced failure with inline/preamble execution path.
+  - Confirmed success with direct `-File` execution path for same script.
+- Regression coverage to add:
+  - unit test for `run_library_script` with `[CmdletBinding()] param(...)` script bodies.
+  - assertion that command succeeds and returns expected JSON/exit behavior.
+
 ### BUG-20260228-001
 
 - Status: `fixed_pending_verify`
