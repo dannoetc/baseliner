@@ -152,6 +152,143 @@ compose() {
   DOCKER_CONFIG="${DOCKER_CONFIG}" docker compose --env-file "${ENV_FILE}" "${COMPOSE_FILES[@]}" "$@"
 }
 
+read_env_file_var() {
+  local key="$1"
+  awk -F= -v key="${key}" '
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*$/ { next }
+    {
+      k = $1
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", k)
+      if (k != key) next
+      v = substr($0, index($0, "=") + 1)
+      sub(/\r$/, "", v)
+      print v
+      exit
+    }
+  ' "${ENV_FILE}"
+}
+
+read_secret_token() {
+  local name="$1"
+  local raw file_var file_path
+  raw="${!name-}"
+  file_var="${name}_FILE"
+  file_path="${!file_var-}"
+  if [[ -n "${raw}" && -n "${file_path}" ]]; then
+    echo "[ERROR] Set either ${name} or ${name}_FILE, not both." >&2
+    exit 1
+  fi
+  if [[ -n "${raw}" ]]; then
+    printf '%s' "${raw}"
+    return
+  fi
+  if [[ -n "${file_path}" ]]; then
+    if [[ ! -f "${file_path}" ]]; then
+      echo "[ERROR] Missing ${name}_FILE path: ${file_path}" >&2
+      exit 1
+    fi
+    tr -d '\r' <"${file_path}" | sed -e '1s/^[[:space:]]*//' -e '${s/[[:space:]]*$//}'
+    return
+  fi
+  printf ''
+}
+
+resolve_bitwarden_env() {
+  local enabled map_file bws_bin api_url access_token resolved_count
+  enabled="${CONTROL_BITWARDEN_ENABLED:-$(read_env_file_var CONTROL_BITWARDEN_ENABLED)}"
+  enabled="${enabled,,}"
+  if [[ "${enabled}" != "1" && "${enabled}" != "true" && "${enabled}" != "yes" && "${enabled}" != "on" ]]; then
+    return
+  fi
+
+  bws_bin="${CONTROL_BITWARDEN_CLI_BIN:-$(read_env_file_var CONTROL_BITWARDEN_CLI_BIN)}"
+  bws_bin="${bws_bin:-bws}"
+  api_url="${CONTROL_BITWARDEN_API_URL:-$(read_env_file_var CONTROL_BITWARDEN_API_URL)}"
+  map_file="${CONTROL_BITWARDEN_MAP_FILE:-$(read_env_file_var CONTROL_BITWARDEN_MAP_FILE)}"
+  map_file="${map_file:-${ROOT_DIR}/scripts/secrets/bitwarden-control-plane.map}"
+
+  if ! command -v "${bws_bin}" >/dev/null 2>&1; then
+    echo "[ERROR] Bitwarden CLI not found: ${bws_bin}" >&2
+    exit 1
+  fi
+  if ! command -v jq >/dev/null 2>&1; then
+    echo "[ERROR] jq is required for Bitwarden secret export." >&2
+    exit 1
+  fi
+  if [[ ! -f "${map_file}" ]]; then
+    echo "[ERROR] Bitwarden map file not found: ${map_file}" >&2
+    exit 1
+  fi
+
+  access_token="$(read_secret_token CONTROL_BITWARDEN_ACCESS_TOKEN)"
+  if [[ -z "${access_token}" ]]; then
+    access_token="$(read_secret_token BWS_ACCESS_TOKEN)"
+  fi
+  if [[ -z "${access_token}" ]]; then
+    access_token="${CONTROL_BITWARDEN_ACCESS_TOKEN:-$(read_env_file_var CONTROL_BITWARDEN_ACCESS_TOKEN)}"
+  fi
+  if [[ -z "${access_token}" ]]; then
+    access_token="${BWS_ACCESS_TOKEN:-$(read_env_file_var BWS_ACCESS_TOKEN)}"
+  fi
+  if [[ -z "${access_token}" ]]; then
+    local token_file
+    token_file="${CONTROL_BITWARDEN_ACCESS_TOKEN_FILE:-$(read_env_file_var CONTROL_BITWARDEN_ACCESS_TOKEN_FILE)}"
+    if [[ -n "${token_file}" ]]; then
+      CONTROL_BITWARDEN_ACCESS_TOKEN_FILE="${token_file}"
+      access_token="$(read_secret_token CONTROL_BITWARDEN_ACCESS_TOKEN)"
+    fi
+  fi
+  if [[ -z "${access_token}" ]]; then
+    local bws_token_file
+    bws_token_file="${BWS_ACCESS_TOKEN_FILE:-$(read_env_file_var BWS_ACCESS_TOKEN_FILE)}"
+    if [[ -n "${bws_token_file}" ]]; then
+      BWS_ACCESS_TOKEN_FILE="${bws_token_file}"
+      access_token="$(read_secret_token BWS_ACCESS_TOKEN)"
+    fi
+  fi
+  if [[ -z "${access_token}" ]]; then
+    echo "[ERROR] Missing Bitwarden access token (CONTROL_BITWARDEN_ACCESS_TOKEN[_FILE] or BWS_ACCESS_TOKEN[_FILE])." >&2
+    exit 1
+  fi
+
+  echo "[STEP] Resolving secrets from Bitwarden map: ${map_file}"
+  resolved_count=0
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line//[[:space:]]/}" ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    [[ "${line}" == *=* ]] || continue
+
+    local env_name secret_id payload value
+    env_name="${line%%=*}"
+    secret_id="${line#*=}"
+    env_name="$(printf '%s' "${env_name}" | xargs)"
+    secret_id="$(printf '%s' "${secret_id}" | xargs)"
+    [[ -z "${env_name}" || -z "${secret_id}" ]] && continue
+
+    if [[ -n "${api_url}" ]]; then
+      payload="$(env BWS_API_URL="${api_url}" "${bws_bin}" secret get "${secret_id}" --access-token "${access_token}" --output json 2>/dev/null || true)"
+    else
+      payload="$("${bws_bin}" secret get "${secret_id}" --access-token "${access_token}" --output json 2>/dev/null || true)"
+    fi
+    if [[ -z "${payload}" ]]; then
+      echo "[ERROR] Failed to fetch Bitwarden secret id ${secret_id} for ${env_name}" >&2
+      exit 1
+    fi
+
+    value="$(jq -r '.value // .data.value // .secret.value // empty' <<<"${payload}")"
+    if [[ -z "${value}" ]]; then
+      echo "[ERROR] Bitwarden secret ${secret_id} for ${env_name} returned empty value." >&2
+      exit 1
+    fi
+    export "${env_name}=${value}"
+    resolved_count=$((resolved_count + 1))
+  done < "${map_file}"
+
+  echo "[OK] Bitwarden secrets resolved (${resolved_count} entries)."
+}
+
 # ===== small helpers =====
 default_log_service() {
   if [[ "${MODE}" == "control-plane" ]]; then
@@ -304,6 +441,8 @@ if [[ "${REBUILD}" -eq 0 ]]; then
 else
   echo "[STEP] Using images built by --rebuild."
 fi
+
+resolve_bitwarden_env
 
 echo "[STEP] Starting services."
 compose up -d --remove-orphans

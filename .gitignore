@@ -77,6 +77,7 @@ pip-cache/
 # explicit local env files that should never be committed
 server/.env
 agent/.env
+scripts/secrets/*.map
 
 # ------------------------------------------------------------
 # Logs / runtime files
