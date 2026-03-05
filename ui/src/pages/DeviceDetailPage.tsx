@@ -213,6 +213,26 @@ function durationLabel(start?: string | null, end?: string | null, durationMs?: 
   return `${(diff / 1000).toFixed(2)} s`
 }
 
+function relativeTimeLabel(value?: string | null): string {
+  if (!value) return '—'
+  const ts = new Date(value).getTime()
+  if (Number.isNaN(ts)) return '—'
+  const diff = Date.now() - ts
+  if (diff < 0) return 'just now'
+  const seconds = Math.floor(diff / 1000)
+  if (seconds < 60) return `${seconds}s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `${days}d ago`
+  const months = Math.floor(days / 30)
+  if (months < 12) return `${months}mo ago`
+  const years = Math.floor(months / 12)
+  return `${years}y ago`
+}
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
   const location = useLocation()
@@ -308,6 +328,14 @@ export default function DeviceDetailPage() {
   const tags = coerceStringArray((device as any)?.tags)
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
   const lastRunItems = asArray<DeviceLastRunItem>(data?.last_run_items)
+  const pendingCommandCount = commands.filter(
+    (c) => c.status === 'pending' || c.status === 'leased'
+  ).length
+  const lastSeenAbsolute = device?.last_seen_at
+    ? new Date(device.last_seen_at).toLocaleString()
+    : 'No heartbeat yet'
+  const lastSeenRelative = relativeTimeLabel(device?.last_seen_at)
+  const lastRunStatusLabel = statusLabel(data?.last_run?.status)
 
   const effectivePolicyName =
     data?.effective_policy?.policy?.name ??
@@ -334,6 +362,18 @@ export default function DeviceDetailPage() {
       return { policyName, status: overall, checks: items.length }
     })
   }, [lastRunItems])
+  const policyStatusCounts = useMemo(() => {
+    return policyRows.reduce(
+      (acc, row) => {
+        if (row.status === 'PASSED') acc.passed += 1
+        else if (row.status === 'WARNING') acc.warning += 1
+        else if (row.status === 'FAILED') acc.failed += 1
+        else acc.unknown += 1
+        return acc
+      },
+      { passed: 0, warning: 0, failed: 0, unknown: 0 }
+    )
+  }, [policyRows])
 
   const timeline = useMemo<TimelineEvent[]>(() => {
     const runEvents: TimelineEvent[] = runs
@@ -412,6 +452,7 @@ export default function DeviceDetailPage() {
     }
     return notes
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
+  const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
 
   const pillStyles = {
     root: {
@@ -560,148 +601,200 @@ export default function DeviceDetailPage() {
         }
       />
 
-      <Group justify="space-between" align="center" className={classes.pageHeader}>
-        <Group gap="xs">
-          <Text component={Link} to="/devices" fw={700} style={{ textDecoration: 'none' }}>
-            Devices
-          </Text>
-          <Text c="dimmed">›</Text>
-          <Text fw={800}>{title}</Text>
-        </Group>
-
-        <Group gap="xs" className={classes.primaryActionGroup}>
-          <Button
-            size="xs"
-            color="olive"
-            onClick={() =>
-              queueCommand('Run now', {
-                type: 'trigger_run',
-                priority: 10,
-                payload: { source: 'device_detail.manual' },
-              })
-            }
-            loading={actionLoading === 'Run now'}
-          >
-            Run now
-          </Button>
-          <Button
-            size="xs"
-            variant="light"
-            onClick={() =>
-              queueCommand('Refresh inventory', {
-                type: 'one_off',
-                priority: 20,
-                payload: { op: 'preflight_summary', source: 'device_detail.manual' },
-              })
-            }
-            loading={actionLoading === 'Refresh inventory'}
-          >
-            Refresh inventory
-          </Button>
-          <Menu withinPortal position="bottom-end">
-            <Menu.Target>
-              <ActionIcon variant="subtle" size="lg" aria-label="Actions">
-                ⋯
-              </ActionIcon>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Label>Device actions</Menu.Label>
-              <Menu.Item
-                onClick={() =>
-                  queueCommand('Collect diagnostics', {
-                    type: 'one_off',
-                    priority: 20,
-                    payload: { op: 'collect_diagnostics', source: 'device_detail.manual' },
-                  })
-                }
-                rightSection={actionLoading === 'Collect diagnostics' ? <Loader size="xs" /> : null}
+      <Card withBorder radius="lg" className={`${classes.heroCard} ${classes.motionReveal}`}>
+        <Group justify="space-between" align="flex-start" className={classes.heroTop}>
+          <Stack gap={4} className={classes.heroIdentity}>
+            <Group gap="xs" className={classes.breadcrumbRow}>
+              <Text component={Link} to="/devices" fw={700} className={classes.breadcrumbLink}>
+                Devices
+              </Text>
+              <Text c="dimmed">›</Text>
+              <Text fw={800}>{title}</Text>
+            </Group>
+            <Group gap="xs" align="center">
+              <Text className={classes.heroTitle}>{title}</Text>
+              <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
+                {health ? (health.offline ? 'OFFLINE' : 'ONLINE') : 'UNKNOWN'}
+              </Badge>
+              <Badge
+                styles={pillStyles}
+                color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
+                variant="filled"
               >
-                Collect diagnostics
-              </Menu.Item>
-              <Menu.Item onClick={() => setRunScriptOpen(true)}>Run script</Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
-        </Group>
-      </Group>
+                {statusLabel(health?.status)}
+              </Badge>
+            </Group>
+            <Text size="xs" c="dimmed" className={classes.heroMeta}>
+              device_key: {device?.device_key ?? '-'} • {device?.os ?? '-'} {device?.os_version ?? '-'} • agent{' '}
+              {device?.agent_version ?? '-'}
+            </Text>
+          </Stack>
 
-      <Tabs value={activeTab} onChange={(value) => setActiveTab((value as DetailTab) ?? 'overview')}>
-        <Tabs.List>
-          <Tabs.Tab value="overview">Overview</Tabs.Tab>
-          <Tabs.Tab value="inventory">Inventory</Tabs.Tab>
-          <Tabs.Tab value="policies">Policies</Tabs.Tab>
-          <Tabs.Tab value="history">History</Tabs.Tab>
-          <Tabs.Tab value="raw">Raw Data</Tabs.Tab>
+          <Group gap="xs" className={classes.primaryActionGroup}>
+            <Button
+              size="xs"
+              color="olive"
+              onClick={() =>
+                queueCommand('Run now', {
+                  type: 'trigger_run',
+                  priority: 10,
+                  payload: { source: 'device_detail.manual' },
+                })
+              }
+              loading={actionLoading === 'Run now'}
+            >
+              Run now
+            </Button>
+            <Button
+              size="xs"
+              variant="light"
+              onClick={() =>
+                queueCommand('Refresh inventory', {
+                  type: 'one_off',
+                  priority: 20,
+                  payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                })
+              }
+              loading={actionLoading === 'Refresh inventory'}
+            >
+              Refresh inventory
+            </Button>
+            <Menu withinPortal position="bottom-end">
+              <Menu.Target>
+                <ActionIcon variant="subtle" size="lg" aria-label="Actions">
+                  ⋯
+                </ActionIcon>
+              </Menu.Target>
+              <Menu.Dropdown>
+                <Menu.Label>Device actions</Menu.Label>
+                <Menu.Item
+                  onClick={() =>
+                    queueCommand('Collect diagnostics', {
+                      type: 'one_off',
+                      priority: 20,
+                      payload: { op: 'collect_diagnostics', source: 'device_detail.manual' },
+                    })
+                  }
+                  rightSection={actionLoading === 'Collect diagnostics' ? <Loader size="xs" /> : null}
+                >
+                  Collect diagnostics
+                </Menu.Item>
+                <Menu.Item onClick={() => setRunScriptOpen(true)}>Run script</Menu.Item>
+              </Menu.Dropdown>
+            </Menu>
+          </Group>
+        </Group>
+
+        <SimpleGrid cols={{ base: 2, md: 4 }} spacing="xs" className={classes.pulseRail}>
+          <Box className={classes.pulseTile}>
+            <Text className={classes.pulseLabel}>Last seen</Text>
+            <Text className={classes.pulseValue}>{lastSeenRelative}</Text>
+            <Text className={classes.pulseHint}>{lastSeenAbsolute}</Text>
+          </Box>
+          <Box className={classes.pulseTile}>
+            <Text className={classes.pulseLabel}>Run posture</Text>
+            <Text className={classes.pulseValue}>{lastRunStatusLabel}</Text>
+            <Text className={classes.pulseHint}>
+              {data?.last_run?.started_at ? new Date(data.last_run.started_at).toLocaleString() : 'No recent run'}
+            </Text>
+          </Box>
+          <Box className={classes.pulseTile}>
+            <Text className={classes.pulseLabel}>Command queue</Text>
+            <Text className={classes.pulseValue}>{pendingCommandCount}</Text>
+            <Text className={classes.pulseHint}>pending or leased</Text>
+          </Box>
+          <Box className={classes.pulseTile}>
+            <Text className={classes.pulseLabel}>Inventory age</Text>
+            <Text className={classes.pulseValue}>{inventoryFreshness}</Text>
+            <Text className={classes.pulseHint}>
+              {inventorySummary.collectedAt
+                ? new Date(inventorySummary.collectedAt).toLocaleString()
+                : 'Snapshot not collected'}
+            </Text>
+          </Box>
+        </SimpleGrid>
+      </Card>
+
+      <Tabs
+        value={activeTab}
+        onChange={(value) => setActiveTab((value as DetailTab) ?? 'overview')}
+        className={classes.detailTabs}
+      >
+        <Tabs.List className={classes.tabsList}>
+          <Tabs.Tab value="overview" className={classes.tabsTab}>
+            Overview
+          </Tabs.Tab>
+          <Tabs.Tab value="inventory" className={classes.tabsTab}>
+            Inventory
+          </Tabs.Tab>
+          <Tabs.Tab value="policies" className={classes.tabsTab}>
+            Policies
+          </Tabs.Tab>
+          <Tabs.Tab value="history" className={classes.tabsTab}>
+            History
+          </Tabs.Tab>
+          <Tabs.Tab value="raw" className={classes.tabsTab}>
+            Raw Data
+          </Tabs.Tab>
         </Tabs.List>
 
         <Tabs.Panel value="overview" pt="md">
-          <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-            <Stack gap="lg">
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+          <div className={classes.overviewLayout}>
+            <Stack gap="lg" className={classes.overviewMain}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.signalCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" align="flex-start">
                   <Box>
-                    <Text fw={800} fz={22} lh={1.2}>
-                      {title}
-                    </Text>
-                    <Text c="gray.6" fz={12}>
-                      device_key: {device?.device_key ?? '-'}
+                    <Text className={classes.sectionTitle}>Endpoint posture</Text>
+                    <Text size="xs" c="dimmed">
+                      Real-time endpoint identity and health envelope.
                     </Text>
                   </Box>
-
-                  <Group gap="xs">
-                    <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
-                      {health ? (health.offline ? 'OFFLINE' : 'ONLINE') : 'UNKNOWN'}
-                    </Badge>
-                    <Badge
-                      styles={pillStyles}
-                      color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
-                      variant="filled"
-                    >
-                      {statusLabel(health?.status)}
-                    </Badge>
-                  </Group>
+                  <Badge variant="light" color={runStatusColor(data?.last_run?.status)}>
+                    Last run {statusLabel(data?.last_run?.status)}
+                  </Badge>
                 </Group>
 
                 <Divider my="sm" />
 
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      OS
-                    </Text>
-                    <Text fz={13}>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>OS</Text>
+                    <Text className={classes.metricValue}>
                       {device?.os ?? '-'} {device?.os_version ?? '-'}
                     </Text>
                   </Box>
 
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Agent Version
-                    </Text>
-                    <Text fz={13}>{device?.agent_version ?? '-'}</Text>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Agent version</Text>
+                    <Text className={classes.metricValue}>{device?.agent_version ?? '-'}</Text>
                   </Box>
 
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Last Seen
-                    </Text>
-                    <Text fz={13}>{device?.last_seen_at ? new Date(device.last_seen_at).toLocaleString() : '-'}</Text>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Last seen</Text>
+                    <Text className={classes.metricValue}>{lastSeenAbsolute}</Text>
                   </Box>
 
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Last Run
-                    </Text>
-                    <Text fz={13}>{data?.last_run?.status ?? '-'}</Text>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Run status</Text>
+                    <Text className={classes.metricValue}>{lastRunStatusLabel}</Text>
                   </Box>
                 </SimpleGrid>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Policy results</Text>
-                  <Text c="dimmed" fz={12}>
-                    from last run items
-                  </Text>
+                  <Text className={classes.sectionTitle}>Policy results</Text>
+                  <Group gap={6}>
+                    <Badge variant="light" color="olive" size="sm">
+                      {policyStatusCounts.passed} passed
+                    </Badge>
+                    <Badge variant="light" color="yellow" size="sm">
+                      {policyStatusCounts.warning} warning
+                    </Badge>
+                    <Badge variant="light" color="red" size="sm">
+                      {policyStatusCounts.failed} failed
+                    </Badge>
+                  </Group>
                 </Group>
 
                 <Table verticalSpacing="sm" highlightOnHover>
@@ -739,12 +832,48 @@ export default function DeviceDetailPage() {
                   </Table.Tbody>
                 </Table>
               </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm">
+                  <Text className={classes.sectionTitle}>Recent activity</Text>
+                  <Button size="compact-xs" variant="subtle" onClick={() => setActiveTab('history')}>
+                    Open full history
+                  </Button>
+                </Group>
+                <Stack gap="xs">
+                  {timeline.slice(0, 4).map((event) => (
+                    <Group key={`${event.source}-peek-${event.id}`} justify="space-between" className={classes.activityRow}>
+                      <Stack gap={0}>
+                        <Text size="sm" fw={700}>
+                          {event.summary || event.kind}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {new Date(event.at).toLocaleString()} • {event.durationLabel}
+                        </Text>
+                      </Stack>
+                      <Group gap={8}>
+                        <Badge variant="light" color={event.source === 'run' ? 'blue' : 'grape'} size="sm">
+                          {event.source.toUpperCase()}
+                        </Badge>
+                        <Badge variant="light" color={runStatusColor(event.status)} size="sm">
+                          {statusLabel(event.status)}
+                        </Badge>
+                      </Group>
+                    </Group>
+                  ))}
+                  {timeline.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No history events yet.
+                    </Text>
+                  ) : null}
+                </Stack>
+              </Card>
             </Stack>
 
-            <Stack gap="lg">
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+            <Stack gap="lg" className={classes.overviewRail}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.utilityCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
-                  <Text fw={800}>Inventory snapshot</Text>
+                  <Text className={classes.sectionTitle}>Inventory snapshot</Text>
                   <Button
                     size="xs"
                     variant="light"
@@ -760,46 +889,28 @@ export default function DeviceDetailPage() {
                     Refresh
                   </Button>
                 </Group>
-                <SimpleGrid cols={{ base: 2, sm: 2 }} spacing="sm">
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Software
-                    </Text>
-                    <Text fz={14} fw={700}>
-                      {inventorySummary.softwareTotal}
-                    </Text>
+                <SimpleGrid cols={2} spacing="sm">
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Software</Text>
+                    <Text className={classes.metricValue}>{inventorySummary.softwareTotal}</Text>
                   </Box>
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Winget
-                    </Text>
-                    <Text fz={14} fw={700}>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Winget</Text>
+                    <Text className={classes.metricValue}>
                       {inventorySummary.wingetAvailable ? 'Available' : 'Unavailable'}
                     </Text>
                   </Box>
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Active adapters
-                    </Text>
-                    <Text fz={14} fw={700}>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Active adapters</Text>
+                    <Text className={classes.metricValue}>
                       {inventorySummary.activeAdapters}/{inventorySummary.totalAdapters}
                     </Text>
                   </Box>
-                  <Box>
-                    <Text c="gray.6" fz={11} tt="uppercase">
-                      Primary interface
-                    </Text>
-                    <Text fz={14} fw={700}>
-                      {inventorySummary.primaryInterface ?? '—'}
-                    </Text>
+                  <Box className={classes.metricCell}>
+                    <Text className={classes.metricLabel}>Primary interface</Text>
+                    <Text className={classes.metricValue}>{inventorySummary.primaryInterface ?? '—'}</Text>
                   </Box>
                 </SimpleGrid>
-                <Text c="dimmed" fz={12} mt="sm">
-                  Last collected:{' '}
-                  {inventorySummary.collectedAt
-                    ? new Date(inventorySummary.collectedAt).toLocaleString()
-                    : 'Not collected yet'}
-                </Text>
                 {inventoryNotes.length > 0 ? (
                   <Stack gap={4} mt="sm">
                     {inventoryNotes.map((note) => (
@@ -811,23 +922,19 @@ export default function DeviceDetailPage() {
                 ) : null}
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
-                <Text fw={800} mb="sm">
-                  Current policy
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+                <Text className={classes.sectionTitle} mb="sm">
+                  Endpoint profile
                 </Text>
                 <Text fz={13}>
-                  <b>Name:</b> {effectivePolicyName}
+                  <b>Current policy:</b> {effectivePolicyName}
                 </Text>
                 <Text fz={13}>
                   <b>Mode:</b> {effectivePolicyMode}
                 </Text>
-              </Card>
-
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
-                <Text fw={800} mb="sm">
-                  Tags
-                </Text>
-                <Group gap="xs">
+                <Divider my="sm" />
+                <Text className={classes.metricLabel}>Tags</Text>
+                <Group gap="xs" mt={6}>
                   {tags.length === 0 ? (
                     <Text c="dimmed" fz={13}>
                       No tags
@@ -842,13 +949,12 @@ export default function DeviceDetailPage() {
                 </Group>
               </Card>
 
-              <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
-                <Text fw={800} mb="sm">
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.actionCard} ${classes.motionReveal}`}>
+                <Text className={classes.sectionTitle} mb="sm">
                   Queue summary
                 </Text>
                 <Text fz={13}>
-                  <b>Pending commands:</b>{' '}
-                  {commands.filter((c) => c.status === 'pending' || c.status === 'leased').length}
+                  <b>Pending commands:</b> {pendingCommandCount}
                 </Text>
                 <Text fz={13}>
                   <b>Last inventory refresh:</b>{' '}
@@ -857,10 +963,8 @@ export default function DeviceDetailPage() {
                     : 'Never'}
                 </Text>
                 <Divider my="sm" />
-                <Text fw={700} fz={12} mb={6}>
-                  Recent commands
-                </Text>
-                <Stack gap={4}>
+                <Text className={classes.metricLabel}>Recent commands</Text>
+                <Stack gap={4} mt={6}>
                   {commands.slice(0, 4).map((cmd) => (
                     <Group key={cmd.id} justify="space-between" wrap="nowrap">
                       <Button
@@ -886,13 +990,13 @@ export default function DeviceDetailPage() {
                 </Stack>
               </Card>
             </Stack>
-          </SimpleGrid>
+          </div>
         </Tabs.Panel>
 
         <Tabs.Panel value="inventory" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
-              <Text fw={800}>Inventory</Text>
+              <Text className={classes.sectionTitle}>Inventory</Text>
               <Button
                 size="xs"
                 onClick={() =>
@@ -935,9 +1039,9 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
-              <Text fw={800}>Assignments</Text>
+              <Text className={classes.sectionTitle}>Assignments</Text>
               <Text c="dimmed" fz={12}>
                 {assignments.length} total
               </Text>
@@ -983,18 +1087,19 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="history" pt="md">
-          <Card withBorder radius="md" shadow="sm" bg="gray.0" className={classes.elevatedCard}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.historyCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
               <Stack gap={2}>
-                <Text fw={800}>Device history</Text>
+                <Text className={classes.sectionTitle}>Device history</Text>
                 <Text size="xs" c="dimmed">
                   Select a row to open run or command details.
                 </Text>
               </Stack>
-              <Group gap={8}>
+              <Group gap={8} className={classes.historyFilters}>
                 <Button
                   size="xs"
                   variant={historyFilter === 'all' ? 'filled' : 'light'}
+                  className={classes.historyFilterButton}
                   onClick={() => setHistoryFilter('all')}
                 >
                   All
@@ -1002,6 +1107,7 @@ export default function DeviceDetailPage() {
                 <Button
                   size="xs"
                   variant={historyFilter === 'runs' ? 'filled' : 'light'}
+                  className={classes.historyFilterButton}
                   onClick={() => setHistoryFilter('runs')}
                 >
                   Runs
@@ -1009,6 +1115,7 @@ export default function DeviceDetailPage() {
                 <Button
                   size="xs"
                   variant={historyFilter === 'commands' ? 'filled' : 'light'}
+                  className={classes.historyFilterButton}
                   onClick={() => setHistoryFilter('commands')}
                 >
                   Commands
@@ -1017,7 +1124,7 @@ export default function DeviceDetailPage() {
             </Group>
 
             <ScrollArea h={460}>
-              <Table verticalSpacing="sm" highlightOnHover>
+              <Table verticalSpacing="sm" highlightOnHover className={classes.historyTable}>
                 <Table.Thead>
                     <Table.Tr>
                       <Table.Th>Time</Table.Th>
@@ -1042,6 +1149,13 @@ export default function DeviceDetailPage() {
                     timeline.map((event) => (
                       <Table.Tr
                         key={`${event.source}-${event.id}`}
+                        data-source={event.source}
+                        data-active={
+                          (event.source === 'run' && selectedRunId === event.id) ||
+                          (event.source === 'command' && selectedCommandId === event.id)
+                            ? 'true'
+                            : 'false'
+                        }
                         className={
                           event.source === 'run' && selectedRunId === event.id
                             ? `${classes.timelineRow} ${classes.timelineRowActive}`
@@ -1069,7 +1183,7 @@ export default function DeviceDetailPage() {
                         tabIndex={0}
                         role="button"
                       >
-                        <Table.Td>{new Date(event.at).toLocaleString()}</Table.Td>
+                        <Table.Td className={classes.timelineTime}>{new Date(event.at).toLocaleString()}</Table.Td>
                         <Table.Td>
                           <Badge variant="light" color={event.source === 'run' ? 'blue' : 'grape'}>
                             {event.source.toUpperCase()}
@@ -1109,27 +1223,27 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="raw" pt="md">
-          <Text fw={800} fz={20}>
-            Device Debug (Raw)
-          </Text>
-          <Text c="dimmed" mb="sm">
-            This page uses GET /api/v1/admin/devices/{deviceId}/debug
-          </Text>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+            <Text className={classes.sectionTitle}>Device Debug (Raw)</Text>
+            <Text c="dimmed" mb="sm">
+              This page uses GET /api/v1/admin/devices/{deviceId}/debug
+            </Text>
 
-          <Text fw={700}>Summary</Text>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(device ?? null, null, 2)}</pre>
+            <Text fw={700}>Summary</Text>
+            <pre className={classes.rawPre}>{JSON.stringify(device ?? null, null, 2)}</pre>
 
-          <Text fw={700}>Assignments</Text>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.assignments ?? [], null, 2)}</pre>
+            <Text fw={700}>Assignments</Text>
+            <pre className={classes.rawPre}>{JSON.stringify(data?.assignments ?? [], null, 2)}</pre>
 
-          <Text fw={700}>Effective policy</Text>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.effective_policy ?? null, null, 2)}</pre>
+            <Text fw={700}>Effective policy</Text>
+            <pre className={classes.rawPre}>{JSON.stringify(data?.effective_policy ?? null, null, 2)}</pre>
 
-          <Text fw={700}>Last run</Text>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.last_run ?? null, null, 2)}</pre>
+            <Text fw={700}>Last run</Text>
+            <pre className={classes.rawPre}>{JSON.stringify(data?.last_run ?? null, null, 2)}</pre>
 
-          <Text fw={700}>Last run items</Text>
-          <pre style={{ whiteSpace: 'pre-wrap' }}>{JSON.stringify(data?.last_run_items ?? [], null, 2)}</pre>
+            <Text fw={700}>Last run items</Text>
+            <pre className={classes.rawPre}>{JSON.stringify(data?.last_run_items ?? [], null, 2)}</pre>
+          </Card>
         </Tabs.Panel>
       </Tabs>
     </Stack>

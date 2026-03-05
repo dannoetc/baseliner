@@ -1,27 +1,255 @@
 .detailShell {
-  --detail-olive: #748552;
-  --detail-border: rgba(129, 147, 98, 0.3);
+  --detail-olive-700: #576843;
+  --detail-olive-600: #6f8154;
+  --detail-olive-500: #819363;
+  --detail-ink: #2d3526;
+  --detail-surface: #fcfdfb;
+  --detail-surface-soft: #f5f7f2;
+  --detail-border: rgba(107, 126, 80, 0.22);
+  --detail-border-strong: rgba(107, 126, 80, 0.35);
+  --detail-shadow: 0 18px 44px rgba(40, 55, 27, 0.08);
 }
 
-.pageHeader {
-  padding: 10px 12px;
-  border: 1px solid var(--detail-border);
-  border-radius: 12px;
-  background: linear-gradient(180deg, rgba(246, 248, 243, 0.98) 0%, rgba(240, 243, 236, 0.98) 100%);
+.heroCard {
+  border-color: var(--detail-border-strong);
+  background:
+    radial-gradient(1100px 260px at 90% -50%, rgba(134, 156, 92, 0.2), transparent 60%),
+    radial-gradient(600px 200px at -20% 120%, rgba(211, 219, 198, 0.6), transparent 65%),
+    linear-gradient(180deg, rgba(252, 253, 251, 0.98) 0%, rgba(242, 246, 236, 0.97) 100%);
+  box-shadow: var(--detail-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+.heroTop {
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.heroIdentity {
+  min-width: 0;
+}
+
+.breadcrumbRow {
+  margin-bottom: 2px;
+}
+
+.breadcrumbLink {
+  text-decoration: none;
+  color: var(--detail-olive-700);
+  transition: color 120ms ease;
+}
+
+.breadcrumbLink:hover {
+  color: #445238;
+}
+
+.heroTitle {
+  font-size: clamp(1.4rem, 2vw, 1.9rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  color: var(--detail-ink);
+  font-weight: 850;
+}
+
+.heroMeta {
+  max-width: 100%;
 }
 
 .primaryActionGroup {
   align-items: center;
 }
 
-.elevatedCard {
-  border-color: rgba(164, 163, 160, 0.3);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(247, 249, 245, 0.98) 100%);
-  box-shadow: 0 10px 24px rgba(55, 69, 39, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+.pulseRail {
+  margin-top: 14px;
+}
+
+.pulseTile {
+  border: 1px solid rgba(120, 140, 89, 0.24);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(244, 247, 239, 0.92));
+  padding: 10px 12px;
+  min-height: 84px;
+}
+
+.pulseLabel {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+  color: #7a826f;
+  font-weight: 700;
+}
+
+.pulseValue {
+  margin-top: 2px;
+  font-size: 20px;
+  line-height: 1.1;
+  font-weight: 800;
+  color: #263021;
+}
+
+.pulseHint {
+  margin-top: 2px;
+  font-size: 11px;
+  color: #707a68;
+}
+
+.detailTabs {
+  gap: 0;
+}
+
+.tabsList {
+  border: 1px solid var(--detail-border);
+  border-radius: 999px;
+  background: linear-gradient(180deg, #f9fbf7, #f0f3eb);
+  padding: 4px;
+}
+
+.tabsTab {
+  border-radius: 999px;
+  font-weight: 700;
+  color: #5e6951;
+}
+
+.tabsTab[data-active='true'] {
+  background: #ffffff;
+  color: #2f3928;
+  box-shadow: 0 2px 12px rgba(54, 71, 35, 0.12);
+}
+
+.overviewLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(320px, 1fr);
+  gap: 16px;
+}
+
+.overviewMain,
+.overviewRail {
+  min-width: 0;
+}
+
+.overviewRail {
+  position: sticky;
+  top: 16px;
+  align-self: start;
+}
+
+.surfaceCard {
+  border-color: var(--detail-border);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(246, 249, 243, 0.98));
+  box-shadow: 0 12px 26px rgba(48, 64, 28, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+}
+
+.signalCard {
+  border-color: rgba(122, 145, 91, 0.3);
+  background:
+    linear-gradient(90deg, rgba(122, 145, 91, 0.09), rgba(122, 145, 91, 0) 30%),
+    linear-gradient(180deg, #fbfcfa, #f3f7ee);
+}
+
+.utilityCard {
+  background:
+    radial-gradient(320px 160px at 115% -20%, rgba(127, 148, 95, 0.18), transparent 68%),
+    linear-gradient(180deg, #fcfdfb, #f2f6ed);
+}
+
+.actionCard {
+  border-color: rgba(124, 141, 95, 0.32);
+}
+
+.sectionTitle {
+  font-weight: 820;
+  font-size: 18px;
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: #293322;
+}
+
+.metricCell {
+  border: 1px solid rgba(110, 127, 80, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.68);
+  padding: 10px;
+}
+
+.metricLabel {
+  color: #747d6b;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.metricValue {
+  margin-top: 4px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #2e3827;
+}
+
+.activityRow {
+  border: 1px solid rgba(110, 127, 80, 0.18);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.74);
+  padding: 8px 10px;
+}
+
+.commandLink {
+  color: #425433;
+  font-weight: 700;
+  padding-left: 2px;
+  padding-right: 2px;
+}
+
+.commandLink:hover {
+  color: #2f4023;
+}
+
+.historyCard {
+  background:
+    linear-gradient(180deg, rgba(252, 253, 251, 0.97), rgba(244, 248, 239, 0.97));
+}
+
+.historyFilters {
+  border: 1px solid rgba(114, 132, 83, 0.24);
+  border-radius: 999px;
+  padding: 4px;
+  background: rgba(244, 247, 240, 0.8);
+}
+
+.historyFilterButton {
+  border-radius: 999px;
+}
+
+.historyTable thead th {
+  color: #6a745c;
+  font-size: 11px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
 }
 
 .timelineRow {
   cursor: pointer;
+  position: relative;
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.timelineRow[data-source='command']::before,
+.timelineRow[data-source='run']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 3px;
+  opacity: 0.7;
+}
+
+.timelineRow[data-source='command']::before {
+  background: #b485db;
+}
+
+.timelineRow[data-source='run']::before {
+  background: #70a7de;
 }
 
 .timelineRow:hover {
@@ -38,13 +266,58 @@
   outline-offset: -2px;
 }
 
-.commandLink {
-  color: #425433;
-  font-weight: 600;
-  padding-left: 2px;
-  padding-right: 2px;
+.timelineTime {
+  color: #33402a;
+  font-weight: 700;
 }
 
-.commandLink:hover {
-  color: #2f4023;
+.rawPre {
+  white-space: pre-wrap;
+  background: #f4f7f1;
+  border: 1px solid var(--detail-border);
+  border-radius: 10px;
+  padding: 10px;
+  margin-top: 6px;
+  margin-bottom: 12px;
+}
+
+.motionReveal {
+  animation: detailReveal 320ms ease both;
+}
+
+@keyframes detailReveal {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 1100px) {
+  .overviewLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overviewRail {
+    position: static;
+  }
+}
+
+@media (max-width: 768px) {
+  .heroTop {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .primaryActionGroup {
+    width: 100%;
+  }
+
+  .historyFilters {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
