@@ -97,6 +97,11 @@ to_gigabytes() {
     echo 0
     return
   fi
+  # Some k8s distributions report ephemeral-storage in raw bytes (no unit suffix).
+  if [[ "${value}" =~ ^[0-9]+$ ]]; then
+    bytes_to_gigabytes "${value}"
+    return
+  fi
   case "${value}" in
     *Ki) echo $(( ${value%Ki} / 1024 / 1024 )) ;;
     *Mi) echo $(( ${value%Mi} / 1024 )) ;;
