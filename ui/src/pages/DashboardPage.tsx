@@ -38,12 +38,13 @@ import {
   api,
   DEFAULT_DEVICE_LIMIT,
   type DashboardPulseResponse,
-  type DashboardTriageIncident,
+  type IncidentCenterIncident,
   fetchDevicesWithFallback,
   type ApiError,
 } from '../lib/api'
 import { semanticColors } from '../theme'
 import RunDetailModal from './logs/RunDetailModal'
+import { buildIncidentCenterHref } from './incidentCenterQueryState'
 import OperationalPulseModal, {
   buildOperationalPulseViewModel,
 } from '../components/dashboard/OperationalPulseModal'
@@ -589,6 +590,23 @@ const statusBadgeColor = (status: string) => {
   return 'gray.7'
 }
 
+const statusFilterFromWorkflowStatus = (status: string) => {
+  const normalized = String(status || '').trim().toLowerCase()
+  if (normalized === 'snoozed' || normalized === 'silenced') return 'silenced' as const
+  if (normalized === 'acknowledged') return 'acknowledged' as const
+  if (normalized === 'resolved') return 'resolved' as const
+  if (normalized === 'open') return 'open' as const
+  return 'all' as const
+}
+
+const severityFilterFromIncidentSeverity = (severity: string) => {
+  const normalized = String(severity || '').trim().toLowerCase()
+  if (normalized === 'critical') return 'critical' as const
+  if (normalized === 'warning') return 'warning' as const
+  if (normalized === 'info') return 'info' as const
+  return 'all' as const
+}
+
 const ACTION_QUEUE_WEIGHTS = {
   deviceSeverity: 40,
   runSeverity: 45,
@@ -611,7 +629,7 @@ export default function DashboardPage() {
   const [triageLoadError, setTriageLoadError] = useState('')
   const [pulseLoadError, setPulseLoadError] = useState('')
   const [pulseWindow, setPulseWindow] = useState<'24h' | '7d'>('24h')
-  const [triageItems, setTriageItems] = useState<DashboardTriageIncident[]>([])
+  const [triageItems, setTriageItems] = useState<IncidentCenterIncident[]>([])
   const [triageSummary, setTriageSummary] = useState<Record<string, number>>({})
   const [pulseData, setPulseData] = useState<DashboardPulseResponse | null>(null)
   const [pulseModalOpened, setPulseModalOpened] = useState(false)
@@ -632,7 +650,7 @@ export default function DashboardPage() {
     const [devicesResult, runsResult, triageResult, pulseResult] = await Promise.allSettled([
       fetchDevicesWithFallback({ limit: DEFAULT_DEVICE_LIMIT }),
       api.listRuns({ limit: 50 }),
-      api.getDashboardTriage({ window: pulseWindow, limit: 100 }),
+      api.listIncidentCenterIncidents({ window: pulseWindow, status: 'active', limit: 100 }),
       api.getDashboardPulse({ window: pulseWindow }),
     ])
 
@@ -657,7 +675,7 @@ export default function DashboardPage() {
       setTriageItems(triageResult.value?.items || [])
       setTriageSummary(triageResult.value?.summary || {})
     } else {
-      console.error('Failed to load dashboard triage', triageResult.reason)
+      console.error('Failed to load dashboard incident triage', triageResult.reason)
       setTriageLoadError('Unable to load triage items.')
       setTriageItems([])
       setTriageSummary({})
@@ -1040,14 +1058,35 @@ export default function DashboardPage() {
             <Text className={classes.needsAttentionTitle}>Triage Cockpit</Text>
             <Group gap="xs">
               <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
-              <Button component={Link} to="/incident-center" size="xs" variant="subtle">
+              <Button
+                component={Link}
+                to={buildIncidentCenterHref({
+                  source: 'dashboard',
+                  window: pulseWindow,
+                  status: 'active',
+                  tab: 'triage',
+                })}
+                size="xs"
+                variant="subtle"
+              >
                 Incidents
               </Button>
-              <Button component={Link} to="/incident-center" size="xs">Open incident center</Button>
+              <Button
+                component={Link}
+                to={buildIncidentCenterHref({
+                  source: 'dashboard',
+                  window: pulseWindow,
+                  status: 'active',
+                  tab: 'triage',
+                })}
+                size="xs"
+              >
+                Open incident center
+              </Button>
             </Group>
           </Group>
           <Text size="sm" c="gray.7" mb="xs">
-            Unified stream for device risk + failure bursts with persistent workflow actions.
+            Live incident snapshot from Incident Center. Use the command deck for workflow actions.
           </Text>
           <Stack gap="xs">
             {triageLoadError ? <Text size="sm" c="red.6">{triageLoadError}</Text> : null}
@@ -1072,13 +1111,20 @@ export default function DashboardPage() {
                       </Text>
                       <Button
                         component={Link}
-                        to="/incident-center"
+                        to={buildIncidentCenterHref({
+                          source: 'dashboard',
+                          window: pulseWindow,
+                          status: statusFilterFromWorkflowStatus(item.workflow.status),
+                          severity: severityFilterFromIncidentSeverity(item.severity),
+                          incidentId: item.incident_id,
+                          tab: 'triage',
+                        })}
                         size="xs"
                         radius="md"
                         color="olive"
                         className={classes.triageActionButton}
                       >
-                        Triage
+                        Open in Incident Center
                       </Button>
                     </Group>
                   </Stack>
@@ -1236,7 +1282,14 @@ export default function DashboardPage() {
         onRefresh={() => loadData(false)}
         onOpenTriage={() => {
           setPulseModalOpened(false)
-          navigate('/incident-center')
+          navigate(
+            buildIncidentCenterHref({
+              source: 'dashboard-pulse',
+              window: pulseWindow,
+              status: 'active',
+              tab: 'triage',
+            }),
+          )
         }}
       />
 

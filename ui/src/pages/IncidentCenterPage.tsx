@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import {
   Badge,
   Box,
@@ -44,6 +44,10 @@ import {
 import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
 import RemediationActionBuilderModal from '../components/remediation/RemediationActionBuilderModal'
+import {
+  buildIncidentCenterHref,
+  parseIncidentCenterQueryState,
+} from './incidentCenterQueryState'
 import classes from './IncidentCenterPage.module.css'
 
 const LIMIT = 200
@@ -142,18 +146,25 @@ const actionLabel = (action: RemediationActionSpec, idx: number) => {
 
 export default function IncidentCenterPage() {
   const tenantId = loadSession()?.tenantId ?? ''
-  const [windowValue, setWindowValue] = useState<DashboardWindow>('24h')
-  const [status, setStatus] = useState<IncidentCenterFilterStatus>('active')
-  const [severity, setSeverity] = useState<IncidentSeverity>('all')
-  const [search, setSearch] = useState('')
+  const [searchParams] = useSearchParams()
+  const queryState = useMemo(
+    () => parseIncidentCenterQueryState(searchParams),
+    [searchParams]
+  )
+  const [windowValue, setWindowValue] = useState<DashboardWindow>(queryState.window)
+  const [status, setStatus] = useState<IncidentCenterFilterStatus>(queryState.status)
+  const [severity, setSeverity] = useState<IncidentSeverity>(queryState.severity)
+  const [search, setSearch] = useState(queryState.search)
   const [items, setItems] = useState<IncidentCenterIncident[]>([])
   const [summary, setSummary] = useState<Record<string, number>>({})
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(null)
+  const [selectedIncidentId, setSelectedIncidentId] = useState<string | null>(
+    queryState.incidentId
+  )
   const [detail, setDetail] = useState<IncidentCenterIncidentDetailResponse | null>(null)
   const [timeline, setTimeline] = useState<IncidentCenterTimelineEvent[]>([])
   const [queueItems, setQueueItems] = useState<IncidentCenterActionQueueItem[]>([])
   const [catalogItems, setCatalogItems] = useState<RemediationCatalogItem[]>([])
-  const [activeTab, setActiveTab] = useState<string>('triage')
+  const [activeTab, setActiveTab] = useState<string>(queryState.tab)
   const [assigneeInput, setAssigneeInput] = useState('')
   const [noteInput, setNoteInput] = useState('')
   const [suppressHours, setSuppressHours] = useState('4')
@@ -179,6 +190,24 @@ export default function IncidentCenterPage() {
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    setWindowValue(queryState.window)
+    setStatus(queryState.status)
+    setSeverity(queryState.severity)
+    setSearch(queryState.search)
+    setActiveTab(queryState.tab)
+    if (queryState.incidentId) {
+      setSelectedIncidentId(queryState.incidentId)
+    }
+  }, [
+    queryState.incidentId,
+    queryState.search,
+    queryState.severity,
+    queryState.status,
+    queryState.tab,
+    queryState.window,
+  ])
 
   const loadCore = useCallback(async () => {
     setLoading(true)
@@ -920,7 +949,18 @@ export default function IncidentCenterPage() {
                         </Group>
                         <Group gap={6} wrap="wrap">
                           {row.incident_id ? (
-                            <Button component={Link} to={`/incident-center`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                            <Button
+                              component={Link}
+                              to={buildIncidentCenterHref({
+                                status: 'all',
+                                tab: 'triage',
+                                incidentId: row.incident_id,
+                                source: 'incident-queue',
+                              })}
+                              size="compact-xs"
+                              variant="subtle"
+                              leftSection={<IconArrowUpRight size={12} />}
+                            >
                               Open incident
                             </Button>
                           ) : null}

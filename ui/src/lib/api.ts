@@ -43,10 +43,19 @@ export type RunsListParams = {
 
 export type DashboardWindow = '24h' | '7d'
 
+/**
+ * @deprecated Use Incident Center workflow types and endpoints (`IncidentCenterFilterStatus`).
+ */
 export type DashboardTriageStatus = 'open' | 'acknowledged' | 'snoozed' | 'resolved' | 'all'
 
+/**
+ * @deprecated Use Incident Center severity filters and endpoints (`IncidentSeverity`).
+ */
 export type DashboardTriageSeverity = 'critical' | 'warning' | 'info' | 'all'
 
+/**
+ * @deprecated Use `IncidentCenterIncident`.
+ */
 export type DashboardTriageIncident = {
   incident_id: string
   incident_key: string
@@ -83,6 +92,9 @@ export type DashboardTriageListResponse = {
   summary: Record<string, number>
 }
 
+/**
+ * @deprecated Use Incident Center action endpoint (`postIncidentCenterAction`).
+ */
 export type DashboardTriagePatchRequest = {
   action: 'acknowledge' | 'snooze' | 'assign' | 'resolve' | 'reopen'
   assignee?: string
@@ -1517,6 +1529,9 @@ export const api = {
     )
   },
   listRuns: (params: RunsListParams = {}) => listRunsWithFilters(params),
+  /**
+   * @deprecated Use `listIncidentCenterIncidents`.
+   */
   getDashboardTriage: (
     params: {
       window?: DashboardWindow
@@ -1537,6 +1552,9 @@ export const api = {
         offset: params.offset,
       })}`
     ),
+  /**
+   * @deprecated Use `postIncidentCenterAction`.
+   */
   updateDashboardTriageIncident: (incidentId: string, payload: DashboardTriagePatchRequest) =>
     apiFetch<DashboardTriageIncident>(`/api/v1/admin/dashboard/triage/${encodeURIComponent(incidentId)}`, {
       method: 'PATCH',
