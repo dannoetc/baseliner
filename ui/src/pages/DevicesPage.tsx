@@ -1,5 +1,4 @@
 import {
-  ActionIcon,
   Alert,
   Badge,
   Box,
@@ -257,9 +256,6 @@ export default function DevicesPage() {
   const [newReleaseVersion, setNewReleaseVersion] = useState("");
   const [newReleaseUrl, setNewReleaseUrl] = useState("");
   const [newReleaseSha, setNewReleaseSha] = useState("");
-  const [deviceCommandActionKey, setDeviceCommandActionKey] = useState<
-    string | null
-  >(null);
 
   const [policyId, setPolicyId] = useState<string | null>(null);
   const [targetGroupId, setTargetGroupId] = useState<string | null>(null);
@@ -551,11 +547,6 @@ export default function DevicesPage() {
     }
   };
 
-  const commandActionKey = (label: string, scope: string) =>
-    `${label}:${scope}`;
-  const isCommandActionLoading = (label: string, scope: string) =>
-    deviceCommandActionKey === commandActionKey(label, scope);
-
   const queueCommandForDevices = async (
     label: string,
     deviceIds: string[],
@@ -578,8 +569,6 @@ export default function DevicesPage() {
       return;
     }
 
-    const scope = uniqueDeviceIds.length === 1 ? uniqueDeviceIds[0] : "bulk";
-    setDeviceCommandActionKey(commandActionKey(label, scope));
     try {
       const records = await Promise.all(
         uniqueDeviceIds.map((deviceId) =>
@@ -626,8 +615,6 @@ export default function DevicesPage() {
         message: String(err?.detail || err?.message || err),
         color: "red",
       });
-    } finally {
-      setDeviceCommandActionKey(null);
     }
   };
 
@@ -1680,109 +1667,95 @@ export default function DevicesPage() {
                 </Button>
               </Group>
               <Group gap="xs" wrap="wrap">
-                <Button
-                  size="xs"
-                  variant="light"
-                  onClick={() => setAssignPolicyOpen(true)}
-                >
-                  Assign policy
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  onClick={() => setMoveGroupOpen(true)}
-                  disabled={!tenantId || deviceGroups.length === 0}
-                >
-                  Move group
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  color="olive"
-                  loading={isCommandActionLoading("Run now", "bulk")}
-                  onClick={() =>
-                    void queueCommandForDevices(
-                      "Run now",
-                      selectedIds,
-                      { type: "trigger_run", priority: 10 },
-                      { clearSelection: false },
-                    )
-                  }
-                >
-                  Run now
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  loading={isCommandActionLoading("Refresh inventory", "bulk")}
-                  onClick={() =>
-                    void queueCommandForDevices(
-                      "Refresh inventory",
-                      selectedIds,
-                      {
-                        type: "one_off",
-                        priority: 20,
-                        payload: { op: "preflight_summary" },
-                      },
-                      { clearSelection: false },
-                    )
-                  }
-                >
-                  Refresh inventory
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  loading={isCommandActionLoading(
-                    "Collect diagnostics",
-                    "bulk",
-                  )}
-                  onClick={() =>
-                    void queueCommandForDevices(
-                      "Collect diagnostics",
-                      selectedIds,
-                      {
-                        type: "one_off",
-                        priority: 20,
-                        payload: { op: "collect_diagnostics" },
-                      },
-                      { clearSelection: false },
-                    )
-                  }
-                >
-                  Diagnostics
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  onClick={() => openRunScriptForDevices(selectedIds)}
-                >
-                  Run script
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  color="teal"
-                  onClick={() => setAgentUpgradeOpen(true)}
-                >
-                  Upgrade agent
-                </Button>
-                <Button
-                  size="xs"
-                  variant="light"
-                  color="orange"
-                  onClick={() => setConfirmAction("revoke")}
-                >
-                  Revoke token
-                </Button>
-                <Button
-                  size="xs"
-                  color="red"
-                  variant="light"
-                  onClick={() => setConfirmAction("delete")}
-                >
-                  Delete
-                </Button>
+                <Menu position="bottom-end" withinPortal>
+                  <Menu.Target>
+                    <Button
+                      size="xs"
+                      color="olive"
+                      rightSection={<IconDotsVertical size={14} />}
+                    >
+                      Actions
+                    </Button>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Label>Bulk actions</Menu.Label>
+                    <Menu.Item
+                      onClick={() =>
+                        void queueCommandForDevices(
+                          "Run now",
+                          selectedIds,
+                          { type: "trigger_run", priority: 10 },
+                          { clearSelection: false },
+                        )
+                      }
+                    >
+                      Run now
+                    </Menu.Item>
+                    <Menu.Item
+                      onClick={() =>
+                        void queueCommandForDevices(
+                          "Refresh inventory",
+                          selectedIds,
+                          {
+                            type: "one_off",
+                            priority: 20,
+                            payload: { op: "preflight_summary" },
+                          },
+                          { clearSelection: false },
+                        )
+                      }
+                    >
+                      Refresh inventory
+                    </Menu.Item>
+                    <Menu.Item
+                      onClick={() =>
+                        void queueCommandForDevices(
+                          "Collect diagnostics",
+                          selectedIds,
+                          {
+                            type: "one_off",
+                            priority: 20,
+                            payload: { op: "collect_diagnostics" },
+                          },
+                          { clearSelection: false },
+                        )
+                      }
+                    >
+                      Collect diagnostics
+                    </Menu.Item>
+                    <Menu.Item
+                      onClick={() => openRunScriptForDevices(selectedIds)}
+                    >
+                      Run script
+                    </Menu.Item>
+                    <Menu.Divider />
+                    <Menu.Item onClick={() => setAssignPolicyOpen(true)}>
+                      Assign policy
+                    </Menu.Item>
+                    <Menu.Item
+                      onClick={() => setMoveGroupOpen(true)}
+                      disabled={!tenantId || deviceGroups.length === 0}
+                    >
+                      Move group
+                    </Menu.Item>
+                    <Menu.Item onClick={() => setAgentUpgradeOpen(true)}>
+                      Upgrade agent
+                    </Menu.Item>
+                    <Menu.Divider />
+                    <Menu.Item
+                      color="orange"
+                      onClick={() => setConfirmAction("revoke")}
+                    >
+                      Revoke token
+                    </Menu.Item>
+                    <Menu.Item
+                      color="red"
+                      onClick={() => setConfirmAction("delete")}
+                    >
+                      Delete
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
               </Group>
             </Group>
           </Card>
@@ -1958,87 +1931,79 @@ export default function DevicesPage() {
                             onClick={(event) => event.stopPropagation()}
                             style={{ textAlign: "right" }}
                           >
-                            <Group justify="flex-end" gap={6} wrap="nowrap">
-                              <Button
-                                size="compact-xs"
-                                color="olive"
-                                variant="light"
-                                loading={isCommandActionLoading(
-                                  "Run now",
-                                  device.id,
-                                )}
-                                onClick={() =>
-                                  void queueCommandForDevices(
-                                    "Run now",
-                                    [device.id],
-                                    { type: "trigger_run", priority: 10 },
-                                    { clearSelection: false },
-                                  )
-                                }
-                              >
-                                Run now
-                              </Button>
-                              <Menu position="bottom-end" withinPortal>
-                                <Menu.Target>
-                                  <ActionIcon
-                                    variant="subtle"
-                                    aria-label="Device quick actions"
-                                  >
-                                    <IconDotsVertical size={14} />
-                                  </ActionIcon>
-                                </Menu.Target>
-                                <Menu.Dropdown>
-                                  <Menu.Item
-                                    onClick={() =>
-                                      void queueCommandForDevices(
-                                        "Refresh inventory",
-                                        [device.id],
-                                        {
-                                          type: "one_off",
-                                          priority: 20,
-                                          payload: { op: "preflight_summary" },
-                                        },
-                                        { clearSelection: false },
-                                      )
-                                    }
-                                  >
-                                    Refresh inventory
-                                  </Menu.Item>
-                                  <Menu.Item
-                                    onClick={() =>
-                                      void queueCommandForDevices(
-                                        "Collect diagnostics",
-                                        [device.id],
-                                        {
-                                          type: "one_off",
-                                          priority: 20,
-                                          payload: {
-                                            op: "collect_diagnostics",
-                                          },
-                                        },
-                                        { clearSelection: false },
-                                      )
-                                    }
-                                  >
-                                    Collect diagnostics
-                                  </Menu.Item>
-                                  <Menu.Item
-                                    onClick={() =>
-                                      openRunScriptForDevices([device.id])
-                                    }
-                                  >
-                                    Run script
-                                  </Menu.Item>
-                                  <Menu.Divider />
-                                  <Menu.Item
-                                    component={Link}
-                                    to={`/devices/${device.id}`}
-                                  >
-                                    Open detail
-                                  </Menu.Item>
-                                </Menu.Dropdown>
-                              </Menu>
-                            </Group>
+                            <Menu position="bottom-end" withinPortal>
+                              <Menu.Target>
+                                <Button
+                                  size="compact-xs"
+                                  color="olive"
+                                  variant="light"
+                                  rightSection={<IconDotsVertical size={12} />}
+                                >
+                                  Actions
+                                </Button>
+                              </Menu.Target>
+                              <Menu.Dropdown>
+                                <Menu.Label>Device actions</Menu.Label>
+                                <Menu.Item
+                                  onClick={() =>
+                                    void queueCommandForDevices(
+                                      "Run now",
+                                      [device.id],
+                                      { type: "trigger_run", priority: 10 },
+                                      { clearSelection: false },
+                                    )
+                                  }
+                                >
+                                  Run now
+                                </Menu.Item>
+                                <Menu.Item
+                                  onClick={() =>
+                                    void queueCommandForDevices(
+                                      "Refresh inventory",
+                                      [device.id],
+                                      {
+                                        type: "one_off",
+                                        priority: 20,
+                                        payload: { op: "preflight_summary" },
+                                      },
+                                      { clearSelection: false },
+                                    )
+                                  }
+                                >
+                                  Refresh inventory
+                                </Menu.Item>
+                                <Menu.Item
+                                  onClick={() =>
+                                    void queueCommandForDevices(
+                                      "Collect diagnostics",
+                                      [device.id],
+                                      {
+                                        type: "one_off",
+                                        priority: 20,
+                                        payload: { op: "collect_diagnostics" },
+                                      },
+                                      { clearSelection: false },
+                                    )
+                                  }
+                                >
+                                  Collect diagnostics
+                                </Menu.Item>
+                                <Menu.Item
+                                  onClick={() =>
+                                    openRunScriptForDevices([device.id])
+                                  }
+                                >
+                                  Run script
+                                </Menu.Item>
+                                <Menu.Divider />
+                                <Menu.Item
+                                  component={Link}
+                                  to={`/devices/${device.id}`}
+                                >
+                                  Open detail
+                                </Menu.Item>
+                              </Menu.Dropdown>
+                            </Menu>
                           </Table.Td>
                         </Table.Tr>
                       );
@@ -2206,93 +2171,81 @@ export default function DevicesPage() {
                   </Card>
 
                   <Group wrap="wrap">
-                    <Button
-                      size="xs"
-                      color="olive"
-                      variant="light"
-                      loading={isCommandActionLoading(
-                        "Run now",
-                        selectedDevice.id,
-                      )}
-                      onClick={() =>
-                        void queueCommandForDevices(
-                          "Run now",
-                          [selectedDevice.id],
-                          { type: "trigger_run", priority: 10 },
-                          { clearSelection: false },
-                        )
-                      }
-                    >
-                      Run now
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      loading={isCommandActionLoading(
-                        "Refresh inventory",
-                        selectedDevice.id,
-                      )}
-                      onClick={() =>
-                        void queueCommandForDevices(
-                          "Refresh inventory",
-                          [selectedDevice.id],
-                          {
-                            type: "one_off",
-                            priority: 20,
-                            payload: { op: "preflight_summary" },
-                          },
-                          { clearSelection: false },
-                        )
-                      }
-                    >
-                      Refresh inventory
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      loading={isCommandActionLoading(
-                        "Collect diagnostics",
-                        selectedDevice.id,
-                      )}
-                      onClick={() =>
-                        void queueCommandForDevices(
-                          "Collect diagnostics",
-                          [selectedDevice.id],
-                          {
-                            type: "one_off",
-                            priority: 20,
-                            payload: { op: "collect_diagnostics" },
-                          },
-                          { clearSelection: false },
-                        )
-                      }
-                    >
-                      Diagnostics
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      onClick={() =>
-                        openRunScriptForDevices([selectedDevice.id])
-                      }
-                    >
-                      Run script
-                    </Button>
-                    <Button
-                      size="xs"
-                      color="olive"
-                      component={Link}
-                      to={`/devices/${selectedDevice.id}`}
-                    >
-                      Open detail
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      onClick={() => void devicesQuery.refetch()}
-                    >
-                      Refresh row
-                    </Button>
+                    <Menu position="bottom-end" withinPortal>
+                      <Menu.Target>
+                        <Button
+                          size="xs"
+                          color="olive"
+                          rightSection={<IconDotsVertical size={14} />}
+                        >
+                          Actions
+                        </Button>
+                      </Menu.Target>
+                      <Menu.Dropdown>
+                        <Menu.Label>Device actions</Menu.Label>
+                        <Menu.Item
+                          onClick={() =>
+                            void queueCommandForDevices(
+                              "Run now",
+                              [selectedDevice.id],
+                              { type: "trigger_run", priority: 10 },
+                              { clearSelection: false },
+                            )
+                          }
+                        >
+                          Run now
+                        </Menu.Item>
+                        <Menu.Item
+                          onClick={() =>
+                            void queueCommandForDevices(
+                              "Refresh inventory",
+                              [selectedDevice.id],
+                              {
+                                type: "one_off",
+                                priority: 20,
+                                payload: { op: "preflight_summary" },
+                              },
+                              { clearSelection: false },
+                            )
+                          }
+                        >
+                          Refresh inventory
+                        </Menu.Item>
+                        <Menu.Item
+                          onClick={() =>
+                            void queueCommandForDevices(
+                              "Collect diagnostics",
+                              [selectedDevice.id],
+                              {
+                                type: "one_off",
+                                priority: 20,
+                                payload: { op: "collect_diagnostics" },
+                              },
+                              { clearSelection: false },
+                            )
+                          }
+                        >
+                          Collect diagnostics
+                        </Menu.Item>
+                        <Menu.Item
+                          onClick={() =>
+                            openRunScriptForDevices([selectedDevice.id])
+                          }
+                        >
+                          Run script
+                        </Menu.Item>
+                        <Menu.Divider />
+                        <Menu.Item
+                          component={Link}
+                          to={`/devices/${selectedDevice.id}`}
+                        >
+                          Open detail
+                        </Menu.Item>
+                        <Menu.Item onClick={() => void devicesQuery.refetch()}>
+                          Refresh row
+                        </Menu.Item>
+                      </Menu.Dropdown>
+                    </Menu>
                   </Group>
                 </Stack>
               )}
