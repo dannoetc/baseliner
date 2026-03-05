@@ -5,12 +5,15 @@ type LeadFormState = 'idle' | 'submitting' | 'success' | 'error'
 type LeadFormErrors = {
   fullName?: string
   workEmail?: string
+  phone?: string
   company?: string
+  captchaToken?: string
 }
 
 type FormValues = {
   fullName: string
   workEmail: string
+  phone: string
   company: string
   fleetSize: string
   message: string
@@ -20,6 +23,7 @@ type FormValues = {
 const initialValues: FormValues = {
   fullName: '',
   workEmail: '',
+  phone: '',
   company: '',
   fleetSize: '1-100',
   message: '',
@@ -41,6 +45,15 @@ function validate(form: FormValues): LeadFormErrors {
     errors.workEmail = 'Use a valid work email address.'
   }
 
+  const phone = form.phone.trim()
+  const phonePattern = /^[0-9+().\-\s]{7,32}$/
+  const phoneDigits = phone.replace(/\D/g, '')
+  if (!phone) {
+    errors.phone = 'Phone is required.'
+  } else if (!phonePattern.test(phone) || phoneDigits.length < 7 || phoneDigits.length > 15) {
+    errors.phone = 'Use a valid phone number.'
+  }
+
   if (!form.company.trim()) {
     errors.company = 'Company is required.'
   }
@@ -55,9 +68,11 @@ export default function DemoForm() {
   const [submitMessage, setSubmitMessage] = useState('')
   const fullNameRef = useRef<HTMLInputElement | null>(null)
   const workEmailRef = useRef<HTMLInputElement | null>(null)
+  const phoneRef = useRef<HTMLInputElement | null>(null)
   const companyRef = useRef<HTMLInputElement | null>(null)
 
   const leadEndpoint = import.meta.env.VITE_LEAD_FORM_ENDPOINT ?? '/api/leads'
+  const turnstileSiteKey = import.meta.env.VITE_LEAD_FORM_TURNSTILE_SITE_KEY ?? ''
 
   const stateMessage = useMemo(() => {
     if (leadState === 'success') {
@@ -82,9 +97,20 @@ export default function DemoForm() {
         fullNameRef.current?.focus()
       } else if (fieldErrors.workEmail) {
         workEmailRef.current?.focus()
+      } else if (fieldErrors.phone) {
+        phoneRef.current?.focus()
       } else if (fieldErrors.company) {
         companyRef.current?.focus()
       }
+      return
+    }
+
+    const formData = new FormData(event.currentTarget)
+    const captchaToken = String(formData.get('cf-turnstile-response') ?? '').trim()
+    if (turnstileSiteKey && !captchaToken) {
+      setLeadState('error')
+      setErrors({ captchaToken: 'Please complete the anti-spam check.' })
+      setSubmitMessage('Please complete the anti-spam check and submit again.')
       return
     }
 
@@ -100,11 +126,13 @@ export default function DemoForm() {
         body: JSON.stringify({
           fullName: form.fullName.trim(),
           workEmail: form.workEmail.trim(),
+          phone: form.phone.trim(),
           company: form.company.trim(),
           fleetSize: form.fleetSize,
           message: form.message.trim(),
           source: 'baselinerops.com',
           website: form.website.trim(),
+          captchaToken,
         }),
       })
 
@@ -156,6 +184,21 @@ export default function DemoForm() {
         </label>
 
         <label>
+          Phone
+          <input
+            type="tel"
+            name="phone"
+            autoComplete="tel"
+            inputMode="tel"
+            ref={phoneRef}
+            value={form.phone}
+            onChange={(event) => setForm((prev) => ({ ...prev, phone: event.target.value }))}
+            aria-invalid={errors.phone ? 'true' : 'false'}
+          />
+          {errors.phone ? <small role="alert">{errors.phone}</small> : null}
+        </label>
+
+        <label>
           Company
           <input
             type="text"
@@ -195,6 +238,13 @@ export default function DemoForm() {
           onChange={(event) => setForm((prev) => ({ ...prev, message: event.target.value }))}
         />
       </label>
+
+      {turnstileSiteKey ? (
+        <div className="lead-form-captcha">
+          <div className="cf-turnstile" data-sitekey={turnstileSiteKey}></div>
+          {errors.captchaToken ? <small role="alert">{errors.captchaToken}</small> : null}
+        </div>
+      ) : null}
 
       <label className="lead-form-honeypot" aria-hidden="true">
         Website
