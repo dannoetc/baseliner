@@ -157,6 +157,9 @@ class Settings(BaseSettings):
     agent_rollout_worker_enabled: bool = True
     agent_rollout_worker_poll_interval_seconds: int = 20
     agent_rollout_worker_batch_size: int = 10
+    device_command_worker_enabled: bool = True
+    device_command_worker_poll_interval_seconds: int = 15
+    device_command_worker_batch_size: int = 200
 
     # --- Global feed sync ---
     feed_base_url: str = Field(

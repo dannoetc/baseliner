@@ -42,6 +42,7 @@ from baseliner_server.db.models import (
     Device,
     DeviceAuthToken,
     DeviceCommand,
+    DeviceCommandEvent,
     DeviceCommandStatus,
     DeviceCommandType,
     DeviceGroup,
@@ -103,6 +104,8 @@ from baseliner_server.schemas.admin import (
 )
 from baseliner_server.schemas.admin_list import DevicesListResponse, DeviceSummary
 from baseliner_server.schemas.device_commands import (
+    DeviceCommandEventListResponse,
+    DeviceCommandEventRecord,
     DeviceCommandListResponse,
     DeviceCommandQueueTelemetry,
     DeviceCommandRecord,
@@ -117,6 +120,7 @@ from baseliner_server.services.device_capabilities import (
     device_supported_resource_types,
     extract_policy_resource_types,
 )
+from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
@@ -944,6 +948,11 @@ def _command_to_record(
         lease_expires_at=row.lease_expires_at,
         leased_by_device_id=row.leased_by_device_id,
         completed_at=row.completed_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        last_progress_at=row.last_progress_at,
+        last_progress_message=row.last_progress_message,
+        progress_state=command_progress_state(row),
         output=output,
         error=error,
     )
@@ -1198,6 +1207,16 @@ def enqueue_device_command(
     )
     db.add(row)
     db.flush()
+    append_command_event(
+        db,
+        tenant_id=row.tenant_id,
+        command_id=row.id,
+        device_id=row.device_id,
+        phase="enqueue",
+        level="info",
+        message=f"Command created ({cmd_type}).",
+        data={"source": payload_dict.get("source")},
+    )
 
     emit_admin_audit(
         db,
@@ -1297,6 +1316,55 @@ def get_device_command_detail(
     return _command_to_record(row, include_output=True, truncate_bytes=_API_OUTPUT_MAX_BYTES)
 
 
+@router.get(
+    "/admin/tenants/{tenant_id}/device-commands/{command_id}/events",
+    response_model=DeviceCommandEventListResponse,
+)
+def list_device_command_events(
+    tenant_id: uuid.UUID,
+    command_id: uuid.UUID,
+    after_sequence: int | None = Query(None, ge=0),
+    limit: int = Query(200, ge=1, le=1000),
+    principal: AdminPrincipal | ServiceKeyPrincipal | UserPrincipal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> DeviceCommandEventListResponse:
+    tenant = _get_tenant_or_404(db, tenant_id, principal)
+    require_scope(principal, "devices:read")
+
+    row = db.get(DeviceCommand, command_id)
+    if not row or row.tenant_id != tenant.id:
+        raise HTTPException(status_code=404, detail="Command not found")
+
+    stmt = select(DeviceCommandEvent).where(
+        DeviceCommandEvent.tenant_id == tenant.id,
+        DeviceCommandEvent.command_id == row.id,
+    )
+    if after_sequence is not None:
+        stmt = stmt.where(DeviceCommandEvent.sequence > int(after_sequence))
+
+    total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    rows = list(db.scalars(stmt.order_by(asc(DeviceCommandEvent.sequence)).limit(limit)).all())
+    return DeviceCommandEventListResponse(
+        items=[
+            DeviceCommandEventRecord(
+                id=event.id,
+                tenant_id=event.tenant_id,
+                command_id=event.command_id,
+                device_id=event.device_id,
+                sequence=int(event.sequence),
+                phase=event.phase,
+                level=event.level,
+                message=event.message,
+                data=event.data if isinstance(event.data, dict) else {},
+                created_at=event.created_at,
+            )
+            for event in rows
+        ],
+        limit=limit,
+        total=int(total),
+    )
+
+
 @router.post(
     "/admin/tenants/{tenant_id}/device-commands/{command_id}/cancel",
     response_model=DeviceCommandRecord,
@@ -1332,6 +1400,16 @@ def cancel_device_command(
     db.add(row)
 
     if changed:
+        append_command_event(
+            db,
+            tenant_id=row.tenant_id,
+            command_id=row.id,
+            device_id=row.device_id,
+            phase="cancel",
+            level="warning",
+            message="Command canceled by admin.",
+            data={"previous_status": prev_status.value},
+        )
         emit_admin_audit(
             db,
             request,
@@ -1396,6 +1474,16 @@ def retry_device_command(
     )
     db.add(new_row)
     db.flush()
+    append_command_event(
+        db,
+        tenant_id=new_row.tenant_id,
+        command_id=new_row.id,
+        device_id=new_row.device_id,
+        phase="retry",
+        level="info",
+        message="Command requeued by admin retry.",
+        data={"original_command_id": str(original.id)},
+    )
 
     emit_admin_audit(
         db,

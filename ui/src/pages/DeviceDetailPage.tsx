@@ -12,7 +12,6 @@ import {
   Group,
   Loader,
   Menu,
-  Modal,
   ScrollArea,
   SimpleGrid,
   Stack,
@@ -33,6 +32,7 @@ import {
 import { loadSession } from '../lib/auth'
 import PreflightReportViewer from '../components/library/PreflightReportViewer'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
+import CommandExecutionModal from './logs/CommandExecutionModal'
 import RunDetailDrawer from './RunDetailDrawer'
 import classes from './DeviceDetailPage.module.css'
 
@@ -281,12 +281,6 @@ export default function DeviceDetailPage() {
         : false,
   })
 
-  const commandDetailQuery = useQuery({
-    queryKey: ['deviceCommandDetail', tenantId, selectedCommandId],
-    enabled: !!tenantId && !!selectedCommandId,
-    queryFn: () => getDeviceCommand(tenantId!, selectedCommandId!),
-  })
-
   const runs = (runsQuery.data?.items ?? []) as any[]
   const commands = (commandsQuery.data?.items ?? []) as CommandRecord[]
 
@@ -485,7 +479,6 @@ export default function DeviceDetailPage() {
       await retryDeviceCommand(tenantId, commandId)
       notifications.show({ title: 'Retry queued', message: 'Command was retried.', color: 'olive' })
       await commandsQuery.refetch()
-      await commandDetailQuery.refetch()
     } catch (err: any) {
       notifications.show({
         title: 'Retry failed',
@@ -504,7 +497,6 @@ export default function DeviceDetailPage() {
       await cancelDeviceCommand(tenantId, commandId)
       notifications.show({ title: 'Command canceled', message: 'Pending command canceled.', color: 'olive' })
       await commandsQuery.refetch()
-      await commandDetailQuery.refetch()
     } catch (err: any) {
       notifications.show({
         title: 'Cancel failed',
@@ -544,87 +536,15 @@ export default function DeviceDetailPage() {
         deviceCount={1}
       />
 
-      <Modal
+      <CommandExecutionModal
         opened={commandModalOpen}
         onClose={() => setSelectedCommandId(null)}
-        title="Command detail"
-        size="lg"
-        centered
-      >
-        {commandDetailQuery.isLoading ? (
-          <Group gap="xs">
-            <Loader size="xs" />
-            <Text size="sm" c="dimmed">
-              Loading command…
-            </Text>
-          </Group>
-        ) : commandDetailQuery.data ? (
-          <Stack gap="sm">
-            <Group justify="space-between">
-              <Text size="sm" fw={600}>
-                {commandDetailQuery.data.type}
-              </Text>
-              <Badge variant="light" color={runStatusColor(commandDetailQuery.data.status)}>
-                {statusLabel(commandDetailQuery.data.status)}
-              </Badge>
-            </Group>
-            <Text size="xs" c="dimmed">
-              ID: {commandDetailQuery.data.id}
-            </Text>
-            <Text size="xs" c="dimmed">
-              Created: {new Date(commandDetailQuery.data.created_at).toLocaleString()}
-            </Text>
-            <Divider />
-            <Text fw={600} size="sm">
-              Payload
-            </Text>
-            <ScrollArea h={120}>
-              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
-                {JSON.stringify(commandDetailQuery.data.payload ?? {}, null, 2)}
-              </pre>
-            </ScrollArea>
-            <Text fw={600} size="sm">
-              Output
-            </Text>
-            <ScrollArea h={140}>
-              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{commandDetailQuery.data.output ?? '—'}</pre>
-            </ScrollArea>
-            <Text fw={600} size="sm">
-              Error
-            </Text>
-            <ScrollArea h={100}>
-              <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>{commandDetailQuery.data.error ?? '—'}</pre>
-            </ScrollArea>
-            <Group justify="flex-end">
-              {(commandDetailQuery.data.status === 'failed' || commandDetailQuery.data.status === 'expired') && (
-                <Button
-                  variant="default"
-                  size="xs"
-                  onClick={() => void handleRetryCommand(commandDetailQuery.data!.id)}
-                  loading={actionLoading === 'Retry command'}
-                >
-                  Retry
-                </Button>
-              )}
-              {(commandDetailQuery.data.status === 'pending' || commandDetailQuery.data.status === 'leased') && (
-                <Button
-                  color="red"
-                  variant="light"
-                  size="xs"
-                  onClick={() => void handleCancelCommand(commandDetailQuery.data!.id)}
-                  loading={actionLoading === 'Cancel command'}
-                >
-                  Cancel
-                </Button>
-              )}
-            </Group>
-          </Stack>
-        ) : (
-          <Text c="dimmed" size="sm">
-            Command data unavailable.
-          </Text>
-        )}
-      </Modal>
+        tenantId={tenantId}
+        commandId={selectedCommandId}
+        actionLoading={actionLoading}
+        onRetry={handleRetryCommand}
+        onCancel={handleCancelCommand}
+      />
 
       <RunDetailDrawer
         opened={runDrawerOpen}

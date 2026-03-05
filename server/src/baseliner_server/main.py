@@ -22,6 +22,7 @@ from baseliner_server.services.agent_rollout_worker import AgentRolloutWorker
 from baseliner_server.services.compliance_worker import ComplianceJobWorker
 from baseliner_server.services.dynamic_group_worker import DynamicGroupRecomputeWorker
 from baseliner_server.services.integration_worker import IntegrationSyncWorker
+from baseliner_server.services.device_command_worker import DeviceCommandWorker
 from baseliner_server.services.remediation_worker import RemediationAutomationWorker
 from baseliner_server.services.webhooks import WebhookWorker
 
@@ -54,6 +55,7 @@ async def lifespan(_: FastAPI):
     remediation_worker: RemediationAutomationWorker | None = None
     dynamic_group_worker: DynamicGroupRecomputeWorker | None = None
     agent_rollout_worker: AgentRolloutWorker | None = None
+    device_command_worker: DeviceCommandWorker | None = None
     if settings.webhook_worker_enabled:
         worker = WebhookWorker()
         await worker.start()
@@ -72,6 +74,9 @@ async def lifespan(_: FastAPI):
     if settings.agent_rollout_worker_enabled:
         agent_rollout_worker = AgentRolloutWorker()
         await agent_rollout_worker.start()
+    if settings.device_command_worker_enabled:
+        device_command_worker = DeviceCommandWorker()
+        await device_command_worker.start()
 
     try:
         yield
@@ -88,6 +93,8 @@ async def lifespan(_: FastAPI):
             await dynamic_group_worker.stop()
         if agent_rollout_worker is not None:
             await agent_rollout_worker.stop()
+        if device_command_worker is not None:
+            await device_command_worker.stop()
 
 
 app = FastAPI(title="Baseliner API", version=__version__, lifespan=lifespan)

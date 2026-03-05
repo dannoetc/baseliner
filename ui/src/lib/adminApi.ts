@@ -310,6 +310,11 @@ export interface DeviceCommandRecord {
   lease_expires_at?: string | null;
   leased_by_device_id?: string | null;
   completed_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  last_progress_at?: string | null;
+  last_progress_message?: string | null;
+  progress_state?: string | null;
   output?: string | null;
   error?: string | null;
 }
@@ -318,6 +323,25 @@ export interface DeviceCommandListResponse {
   items: DeviceCommandRecord[];
   limit: number;
   offset: number;
+  total: number;
+}
+
+export interface DeviceCommandEventRecord {
+  id: string;
+  tenant_id: string;
+  command_id: string;
+  device_id: string;
+  sequence: number;
+  phase: string;
+  level: string;
+  message: string;
+  data: Record<string, any>;
+  created_at: string;
+}
+
+export interface DeviceCommandEventListResponse {
+  items: DeviceCommandEventRecord[];
+  limit: number;
   total: number;
 }
 
@@ -1008,6 +1032,21 @@ export async function getDeviceCommand(
   if (!commandId) throw new Error("commandId is required");
   return apiFetch(
     `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
+export async function listDeviceCommandEvents(
+  tenantId: string,
+  commandId: string,
+  params: { after_sequence?: number; limit?: number } = {}
+): Promise<DeviceCommandEventListResponse> {
+  if (!tenantId) throw new Error("tenantId is required");
+  if (!commandId) throw new Error("commandId is required");
+  return apiFetch(
+    `/api/v1/admin/tenants/${tenantId}/device-commands/${commandId}/events${buildQueryString(
+      params
+    )}`,
     withTenant(undefined, tenantId)
   );
 }

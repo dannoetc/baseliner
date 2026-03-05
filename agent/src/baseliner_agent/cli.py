@@ -605,6 +605,12 @@ def _run_loop(
         if now >= next_cmd:
             try:
                 from baseliner_agent.device_commands import process_device_commands_once
+                from baseliner_agent.device_commands import flush_pending_command_completions
+
+                flush_pending_command_completions(
+                    server=server,
+                    state_dir=state_dir,
+                )
 
                 processed_command = process_device_commands_once(
                     server=server,

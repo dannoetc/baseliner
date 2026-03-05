@@ -19,9 +19,13 @@ from baseliner_server.db.models import (
     ScriptVersionStatus,
     Tenant,
 )
+from baseliner_server.services.device_command_worker import (
+    process_stale_leased_commands_batch_with_session_factory,
+)
 from baseliner_server.services.script_library import script_sha256
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+from sqlalchemy.orm import sessionmaker
 
 
 def _utcnow() -> datetime:
@@ -525,3 +529,89 @@ def test_tenant_scoping_and_expiry(client: TestClient, db):
         headers={"Authorization": f"Bearer {token_b}"},
     )
     assert nxt_b.status_code == 204, nxt_b.text
+
+
+def test_command_progress_endpoint_and_event_feed(client: TestClient, db, admin_headers):
+    token = "progress-token"
+    device = _create_device(db, token=token)
+    create = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=admin_headers,
+        json={"type": "trigger_run", "payload": {"source": "test"}},
+    )
+    assert create.status_code == 200, create.text
+    cmd_id = create.json()["id"]
+
+    lease = client.post(
+        f"/api/v1/device/commands/{cmd_id}/lease",
+        headers={"Authorization": f"Bearer {token}"},
+        json={},
+    )
+    assert lease.status_code == 200, lease.text
+
+    progress = client.post(
+        f"/api/v1/device/commands/{cmd_id}/progress",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "phase": "execute",
+            "level": "info",
+            "message": "Running trigger_run command",
+            "data": {"step": "run_once"},
+        },
+    )
+    assert progress.status_code == 200, progress.text
+    progress_body = progress.json()
+    assert progress_body["phase"] == "execute"
+    assert progress_body["message"] == "Running trigger_run command"
+
+    events = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd_id}/events",
+        headers=admin_headers,
+    )
+    assert events.status_code == 200, events.text
+    items = events.json()["items"]
+    assert len(items) >= 2
+    assert any(item["phase"] == "execute" for item in items)
+
+    detail = client.get(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd_id}",
+        headers=admin_headers,
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["last_progress_message"] == "Running trigger_run command"
+    assert detail.json()["progress_state"] in {"executing", "stalled", "pending"}
+
+
+def test_device_command_worker_expires_stale_leased_commands(db):
+    token = "worker-token"
+    device = _create_device(db, token=token)
+    cmd = DeviceCommand(
+        tenant_id=device.tenant_id,
+        device_id=device.id,
+        type=DeviceCommandType.trigger_run,
+        payload={},
+        status=DeviceCommandStatus.leased,
+        created_at=_utcnow() - timedelta(minutes=20),
+        leased_at=_utcnow() - timedelta(minutes=19),
+        lease_expires_at=_utcnow() - timedelta(minutes=5),
+        leased_by_device_id=device.id,
+    )
+    db.add(cmd)
+    db.commit()
+
+    test_session_factory = sessionmaker(
+        bind=db.get_bind(),
+        autoflush=False,
+        autocommit=False,
+        future=True,
+    )
+    processed = process_stale_leased_commands_batch_with_session_factory(
+        test_session_factory, batch_size=10
+    )
+    assert processed >= 1
+
+    db.expire_all()
+    row = db.get(DeviceCommand, cmd.id)
+    assert row is not None
+    assert row.status == DeviceCommandStatus.expired
+    assert row.error and "Lease expired before completion acknowledgment" in row.error

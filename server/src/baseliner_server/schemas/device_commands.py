@@ -22,6 +22,14 @@ class CompleteDeviceCommandRequest(BaseModel):
     finished_at: datetime | None = None
 
 
+class DeviceCommandProgressRequest(BaseModel):
+    phase: str = Field(min_length=1, max_length=32)
+    level: str = Field(default="info", min_length=1, max_length=16)
+    message: str = Field(min_length=1, max_length=2000)
+    data: dict[str, Any] = Field(default_factory=dict)
+    ts: datetime | None = None
+
+
 class DeviceCommandRecord(BaseModel):
     id: uuid.UUID
     tenant_id: uuid.UUID
@@ -38,6 +46,11 @@ class DeviceCommandRecord(BaseModel):
     leased_by_device_id: uuid.UUID | None = None
 
     completed_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    last_progress_at: datetime | None = None
+    last_progress_message: str | None = None
+    progress_state: str | None = None
     output: str | None = None
     error: str | None = None
 
@@ -56,3 +69,22 @@ class DeviceCommandQueueTelemetry(BaseModel):
     oldest_pending_age_seconds: int
     average_lease_latency_seconds: float
     p95_lease_latency_seconds: float
+
+
+class DeviceCommandEventRecord(BaseModel):
+    id: uuid.UUID
+    tenant_id: uuid.UUID
+    command_id: uuid.UUID
+    device_id: uuid.UUID
+    sequence: int
+    phase: str
+    level: str
+    message: str
+    data: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+
+
+class DeviceCommandEventListResponse(BaseModel):
+    items: list[DeviceCommandEventRecord]
+    limit: int
+    total: int

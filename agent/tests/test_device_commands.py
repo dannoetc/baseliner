@@ -5,7 +5,10 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from baseliner_agent.device_commands import process_device_commands_once
+from baseliner_agent.device_commands import (
+    flush_pending_command_completions,
+    process_device_commands_once,
+)
 from baseliner_agent.http_client import ApiResponse
 from baseliner_agent.state import AgentState
 
@@ -142,6 +145,86 @@ def test_process_device_commands_one_off_collect_diagnostics(monkeypatch, tmp_pa
     out = json.loads(body["output"])
     assert out["device_id"] == "d1"
     assert out["device_key"] == "k1"
+
+
+def test_process_device_commands_queues_completion_when_post_fails(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={"id": cmd_id, "type": "trigger_run", "payload": {}},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+        },
+        calls=[],
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client, trigger_run_fn=lambda *_: None
+    )
+    assert processed is True
+
+    queued = list((tmp_path / "queue" / "command-completions").glob("*.json"))
+    assert len(queued) == 1
+    payload = json.loads(queued[0].read_text(encoding="utf-8"))
+    assert payload["command_id"] == cmd_id
+    assert payload["body"]["status"] == "succeeded"
+
+
+def test_flush_pending_command_completions_replays_and_deletes(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+    cmd_id = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+    queue_dir = tmp_path / "queue" / "command-completions"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    queued = queue_dir / "queued.json"
+    queued.write_text(
+        json.dumps(
+            {
+                "queued_at": "2026-03-05T00:00:00Z",
+                "command_id": cmd_id,
+                "correlation_id": "cmd-replay-test",
+                "reason": "test",
+                "body": {"status": "failed", "started_at": "2026-03-05T00:00:00Z"},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    client = _FakeClient(
+        responses={
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "failed"},
+                status=200,
+                headers={},
+                request_id=None,
+            )
+        },
+        calls=[],
+    )
+
+    stats = flush_pending_command_completions(
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+    )
+    assert stats["attempted"] == 1
+    assert stats["flushed"] == 1
+    assert not queued.exists()
 
 
 def test_process_device_commands_run_library_script_success(monkeypatch, tmp_path):

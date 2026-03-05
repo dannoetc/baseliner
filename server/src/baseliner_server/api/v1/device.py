@@ -16,6 +16,7 @@ from baseliner_server.core.tenancy import TenantScopedSession
 from baseliner_server.db.models import (
     Device,
     DeviceCommand,
+    DeviceCommandEvent,
     DeviceCommandStatus,
     LogEvent,
     Run,
@@ -35,6 +36,8 @@ from baseliner_server.observability.metrics import (
 )
 from baseliner_server.schemas.device_commands import (
     CompleteDeviceCommandRequest,
+    DeviceCommandEventRecord,
+    DeviceCommandProgressRequest,
     DeviceCommandRecord,
 )
 from baseliner_server.schemas.policy import (
@@ -47,6 +50,7 @@ from baseliner_server.schemas.software_library import SoftwareLibraryScriptRespo
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance_controls import resolve_run_item_controls
 from baseliner_server.services.device_capabilities import canonicalize_resource_types
+from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
     build_policy_cache_fingerprint,
@@ -738,6 +742,32 @@ def _refresh_device_command_queue_metrics(db: TenantScopedSession) -> None:
     set_device_command_oldest_pending_age_seconds(age_seconds=age_seconds)
 
 
+def _device_command_record(row: DeviceCommand) -> DeviceCommandRecord:
+    payload_obj = row.payload if isinstance(row.payload, dict) else {}
+    return DeviceCommandRecord(
+        id=row.id,
+        tenant_id=row.tenant_id,
+        device_id=row.device_id,
+        type=row.type.value,
+        payload=payload_obj,
+        priority=int(row.priority or 100),
+        status=row.status.value,
+        created_at=row.created_at,
+        expires_at=row.expires_at,
+        leased_at=row.leased_at,
+        lease_expires_at=row.lease_expires_at,
+        leased_by_device_id=row.leased_by_device_id,
+        completed_at=row.completed_at,
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        last_progress_at=row.last_progress_at,
+        last_progress_message=row.last_progress_message,
+        progress_state=command_progress_state(row),
+        output=row.output,
+        error=row.error,
+    )
+
+
 @router.get("/device/commands/next", response_model=DeviceCommandRecord)
 def get_next_command(
     device: Device = Depends(get_current_device),
@@ -757,22 +787,7 @@ def get_next_command(
     if not row:
         return Response(status_code=204)
 
-    payload_obj = row.payload if isinstance(row.payload, dict) else {}
-    return DeviceCommandRecord(
-        id=row.id,
-        tenant_id=row.tenant_id,
-        device_id=row.device_id,
-        type=row.type.value,
-        payload=payload_obj,
-        priority=int(row.priority or 100),
-        status=row.status.value,
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-        leased_at=row.leased_at,
-        lease_expires_at=row.lease_expires_at,
-        leased_by_device_id=row.leased_by_device_id,
-        completed_at=row.completed_at,
-    )
+    return _device_command_record(row)
 
 
 @router.post("/device/commands/{command_id}/lease", response_model=DeviceCommandRecord)
@@ -839,6 +854,17 @@ def lease_command(
     )
     _refresh_device_command_queue_metrics(db)
 
+    append_command_event(
+        db,
+        tenant_id=row.tenant_id,
+        command_id=row.id,
+        device_id=row.device_id,
+        phase="lease",
+        level="info",
+        message="Command leased by endpoint.",
+        data={"lease_expires_at": lease_expires_at.isoformat()},
+    )
+
     emit_admin_audit(
         db,
         request,
@@ -853,22 +879,7 @@ def lease_command(
 
     db.commit()
 
-    payload_obj = row.payload if isinstance(row.payload, dict) else {}
-    return DeviceCommandRecord(
-        id=row.id,
-        tenant_id=row.tenant_id,
-        device_id=row.device_id,
-        type=row.type.value,
-        payload=payload_obj,
-        priority=int(row.priority or 100),
-        status=row.status.value,
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-        leased_at=row.leased_at,
-        lease_expires_at=row.lease_expires_at,
-        leased_by_device_id=row.leased_by_device_id,
-        completed_at=row.completed_at,
-    )
+    return _device_command_record(row)
 
 
 @router.post("/device/commands/{command_id}/complete", response_model=DeviceCommandRecord)
@@ -899,6 +910,10 @@ def complete_command(
         .values(
             status=DeviceCommandStatus(status_in),
             completed_at=now,
+            started_at=_as_utc_naive(payload.started_at) if payload.started_at else None,
+            finished_at=_as_utc_naive(payload.finished_at) if payload.finished_at else now,
+            last_progress_at=now,
+            last_progress_message=f"Command completion reported ({status_in}).",
             output=out,
             error=err,
         )
@@ -920,6 +935,22 @@ def complete_command(
     record_device_command_completion(status=status_in)
     _refresh_device_command_queue_metrics(db)
 
+    append_command_event(
+        db,
+        tenant_id=row.tenant_id,
+        command_id=row.id,
+        device_id=row.device_id,
+        phase="complete",
+        level="error" if status_in == "failed" else "info",
+        message="Command completion acknowledged by server.",
+        data={
+            "status": status_in,
+            "started_at": payload.started_at.isoformat() if payload.started_at else None,
+            "finished_at": payload.finished_at.isoformat() if payload.finished_at else None,
+            "request_id": request.headers.get("x-request-id"),
+        },
+    )
+
     emit_admin_audit(
         db,
         request,
@@ -938,19 +969,57 @@ def complete_command(
 
     db.commit()
 
-    payload_obj = row.payload if isinstance(row.payload, dict) else {}
-    return DeviceCommandRecord(
-        id=row.id,
+    return _device_command_record(row)
+
+
+@router.post("/device/commands/{command_id}/progress", response_model=DeviceCommandEventRecord)
+def post_command_progress(
+    command_id: uuid.UUID,
+    payload: DeviceCommandProgressRequest,
+    device: Device = Depends(get_current_device),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> DeviceCommandEventRecord:
+    row = db.get(DeviceCommand, command_id)
+    if not row or row.tenant_id != device.tenant_id or row.device_id != device.id:
+        raise HTTPException(status_code=404, detail="Command not found")
+
+    if row.status not in {
+        DeviceCommandStatus.leased,
+        DeviceCommandStatus.pending,
+        DeviceCommandStatus.succeeded,
+        DeviceCommandStatus.failed,
+    }:
+        raise HTTPException(status_code=409, detail="Command not progress-reportable")
+
+    progress_ts = _as_utc_naive(payload.ts) if payload.ts else utcnow()
+    row.last_progress_at = progress_ts
+    row.last_progress_message = payload.message[:2000]
+    if row.started_at is None and row.status == DeviceCommandStatus.leased:
+        row.started_at = progress_ts
+    db.add(row)
+
+    event = append_command_event(
+        db,
         tenant_id=row.tenant_id,
+        command_id=row.id,
         device_id=row.device_id,
-        type=row.type.value,
-        payload=payload_obj,
-        priority=int(row.priority or 100),
-        status=row.status.value,
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-        leased_at=row.leased_at,
-        lease_expires_at=row.lease_expires_at,
-        leased_by_device_id=row.leased_by_device_id,
-        completed_at=row.completed_at,
+        phase=payload.phase,
+        level=payload.level,
+        message=payload.message,
+        data=payload.data or {},
+        created_at=progress_ts,
+    )
+    db.commit()
+
+    return DeviceCommandEventRecord(
+        id=event.id,
+        tenant_id=event.tenant_id,
+        command_id=event.command_id,
+        device_id=event.device_id,
+        sequence=int(event.sequence),
+        phase=event.phase,
+        level=event.level,
+        message=event.message,
+        data=event.data or {},
+        created_at=event.created_at,
     )

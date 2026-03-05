@@ -5,12 +5,14 @@ import json
 import os
 import shlex
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib import request as urllib_request
 from urllib.parse import urlparse
 
 from .http_client import ApiClient
+from .local_logging import agent_log_path
 from .network_inventory import get_network_info
 from .powershell import run_ps
 from .reporting import utcnow_iso
@@ -28,6 +30,7 @@ _MAX_TEXT_BYTES = 64 * 1024
 _RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS = 300
 _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
+_COMMAND_COMPLETION_RETRY_LIMIT = 20
 
 
 def _sha256_file(path: Path) -> str:
@@ -324,6 +327,198 @@ def _normalize_timeout_seconds(payload: dict[str, Any]) -> int:
     return min(timeout, _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS)
 
 
+def _command_completion_queue_dir(state_dir: str) -> Path:
+    queue_dir = Path(state_dir) / "queue" / "command-completions"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    return queue_dir
+
+
+def _append_agent_evidence(state_dir: str, *, event: str, data: dict[str, Any]) -> None:
+    try:
+        path = agent_log_path(state_dir)
+        payload = {
+            "ts": utcnow_iso(),
+            "level": "warning" if event.endswith("failed") else "info",
+            "event": event,
+            **(data or {}),
+        }
+        with path.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(payload, sort_keys=True) + "\n")
+    except Exception:
+        pass
+
+
+def _queue_command_completion(
+    *,
+    state_dir: str,
+    command_id: str,
+    correlation_id: str,
+    body: dict[str, Any],
+    reason: str,
+) -> Path:
+    queue_dir = _command_completion_queue_dir(state_dir)
+    queued_at = utcnow_iso()
+    payload = {
+        "queued_at": queued_at,
+        "command_id": command_id,
+        "correlation_id": correlation_id,
+        "reason": reason,
+        "body": body,
+    }
+    path = queue_dir / f"{queued_at.replace(':', '-')}__{command_id}__{uuid.uuid4().hex}.json"
+    path.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+    _append_agent_evidence(
+        state_dir,
+        event="command_complete_queued",
+        data={"command_id": command_id, "queued_path": str(path), "reason": reason},
+    )
+    return path
+
+
+def _emit_command_progress(
+    *,
+    client: ApiClient,
+    command_id: str,
+    correlation_id: str,
+    phase: str,
+    level: str,
+    message: str,
+    data: dict[str, Any] | None = None,
+) -> None:
+    payload = {
+        "phase": phase,
+        "level": level,
+        "message": message,
+        "data": data or {},
+        "ts": datetime.fromisoformat(utcnow_iso().replace("Z", "+00:00")).isoformat(),
+    }
+    try:
+        client.request_json(
+            "POST",
+            f"/api/v1/device/commands/{command_id}/progress",
+            payload=payload,
+            expected_statuses={200, 404, 409},
+            correlation_id=correlation_id,
+        )
+    except Exception:
+        # Progress reporting is best-effort and must never break command execution.
+        pass
+
+
+def _submit_command_completion(
+    *,
+    client: ApiClient,
+    state_dir: str,
+    command_id: str,
+    correlation_id: str,
+    body: dict[str, Any],
+) -> bool:
+    try:
+        resp = client.request_json(
+            "POST",
+            f"/api/v1/device/commands/{command_id}/complete",
+            payload=body,
+            expected_statuses={200, 404, 409},
+            correlation_id=correlation_id,
+        )
+        _append_agent_evidence(
+            state_dir,
+            event="command_complete_posted",
+            data={
+                "command_id": command_id,
+                "status_code": resp.status,
+                "request_id": resp.request_id,
+            },
+        )
+        return True
+    except Exception as exc:
+        _queue_command_completion(
+            state_dir=state_dir,
+            command_id=command_id,
+            correlation_id=correlation_id,
+            body=body,
+            reason=str(exc),
+        )
+        _append_agent_evidence(
+            state_dir,
+            event="command_complete_failed",
+            data={"command_id": command_id, "error": str(exc)},
+        )
+        try:
+            from . import windows_eventlog
+
+            windows_eventlog.emit_warning(
+                1701,
+                "Command completion submit failed; queued for retry",
+                {"command_id": command_id, "error": str(exc)},
+            )
+        except Exception:
+            pass
+        return False
+
+
+def flush_pending_command_completions(
+    *,
+    server: str,
+    state_dir: str,
+    client: ApiClient | None = None,
+    max_items: int = _COMMAND_COMPLETION_RETRY_LIMIT,
+) -> dict[str, int]:
+    queue_dir = _command_completion_queue_dir(state_dir)
+    files = sorted(
+        [p for p in queue_dir.glob("*.json") if p.is_file()],
+        key=lambda path: path.stat().st_mtime,
+    )[: max(1, int(max_items))]
+    if not files:
+        return {"attempted": 0, "flushed": 0, "kept": 0}
+
+    state = AgentState.load(state_dir)
+    token = state.load_device_token(state_dir)
+    corr = f"cmd-retry-{uuid.uuid4()}"
+    client = client or ApiClient(server, device_token=token, correlation_id=corr)
+
+    attempted = 0
+    flushed = 0
+    kept = 0
+    for path in files:
+        attempted += 1
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            command_id = str(payload.get("command_id") or "").strip()
+            body = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+            correlation_id = str(payload.get("correlation_id") or corr)
+            if not command_id or not body:
+                path.unlink(missing_ok=True)
+                continue
+
+            resp = client.request_json(
+                "POST",
+                f"/api/v1/device/commands/{command_id}/complete",
+                payload=body,
+                expected_statuses={200, 404, 409},
+                correlation_id=correlation_id,
+            )
+            _append_agent_evidence(
+                state_dir,
+                event="command_complete_replay_posted",
+                data={
+                    "command_id": command_id,
+                    "status_code": resp.status,
+                    "request_id": resp.request_id,
+                },
+            )
+            path.unlink(missing_ok=True)
+            flushed += 1
+        except Exception as exc:
+            _append_agent_evidence(
+                state_dir,
+                event="command_complete_replay_failed",
+                data={"queued_path": str(path), "error": str(exc)},
+            )
+            kept += 1
+    return {"attempted": attempted, "flushed": flushed, "kept": kept}
+
+
 def process_device_commands_once(
     *,
     server: str,
@@ -368,6 +563,16 @@ def process_device_commands_once(
     if lease.status != 200:
         return False
 
+    _emit_command_progress(
+        client=client,
+        command_id=cmd_id,
+        correlation_id=corr,
+        phase="lease",
+        level="info",
+        message="Command leased by endpoint.",
+        data={"command_type": str(cmd.get("type") or "")},
+    )
+
     started_at = utcnow_iso()
     status = "succeeded"
     output: str | None = None
@@ -379,6 +584,14 @@ def process_device_commands_once(
         payload = cmd.get("payload") if isinstance(cmd.get("payload"), dict) else {}
 
         if ctype == "trigger_run":
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="execute",
+                level="info",
+                message="Triggering on-demand policy run.",
+            )
             if trigger_run_fn is None:
                 from .agent import run_once
 
@@ -388,6 +601,15 @@ def process_device_commands_once(
             output = json.dumps({"message": "trigger_run executed"}, sort_keys=True)
         elif ctype == "one_off":
             op = payload.get("op") if isinstance(payload, dict) else None
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="prepare",
+                level="info",
+                message="Executing one-off command.",
+                data={"op": str(op or "")},
+            )
             if op == "collect_diagnostics":
                 diag = _collect_diagnostics(state)
                 output = json.dumps(diag, sort_keys=True)
@@ -397,6 +619,14 @@ def process_device_commands_once(
             else:
                 raise RuntimeError(f"Unsupported one_off op: {op!r}")
         elif ctype == "run_library_script":
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="prepare",
+                level="info",
+                message="Preparing script execution.",
+            )
             if not allow_run_library_script_commands:
                 raise RuntimeError(
                     "run_library_script is disabled by agent configuration "
@@ -435,6 +665,15 @@ def process_device_commands_once(
                     "fetched script body sha256 mismatch (command payload vs content)"
                 )
 
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="execute",
+                level="info",
+                message="Running PowerShell script.",
+                data={"script_id": script_id, "script_version_id": script_version_id},
+            )
             res = _run_library_script(script_body, params, timeout_s=timeout_seconds)
 
             status = "succeeded" if int(res.get("exit_code") or 0) == 0 else "failed"
@@ -454,6 +693,14 @@ def process_device_commands_once(
             if status == "failed" and not error:
                 error = f"run_library_script exit_code={res.get('exit_code')}"
         elif ctype == "agent_update":
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="prepare",
+                level="info",
+                message="Preparing agent update.",
+            )
             version = str(payload.get("version") or "").strip()
             download_url = str(payload.get("download_url") or "").strip()
             sha256_expected = str(payload.get("sha256") or "").strip().lower()
@@ -491,11 +738,29 @@ def process_device_commands_once(
             ext = os.path.splitext(parsed.path or "")[1] or ".bin"
             target_path = update_dir / f"agent-update-{version}-{cmd_id}{ext}"
 
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="execute",
+                level="info",
+                message="Downloading update artifact.",
+                data={"version": version, "download_url": download_url},
+            )
             bytes_downloaded = _download_file(download_url, target_path, timeout_s=120)
             sha256_actual = _sha256_file(target_path)
             if sha256_actual != sha256_expected:
                 raise RuntimeError("agent_update payload sha256 mismatch after download")
 
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="execute",
+                level="info",
+                message="Launching update installer.",
+                data={"installer_kind": installer_kind, "bytes_downloaded": bytes_downloaded},
+            )
             install = _run_agent_update_installer(
                 installer_path=target_path,
                 installer_kind=installer_kind,
@@ -527,6 +792,15 @@ def process_device_commands_once(
     except Exception as e:
         status = "failed"
         error = str(e)
+        _emit_command_progress(
+            client=client,
+            command_id=cmd_id,
+            correlation_id=corr,
+            phase="execute",
+            level="error",
+            message="Command execution failed.",
+            data={"error": str(e)},
+        )
 
     finished_at = utcnow_iso()
 
@@ -541,13 +815,21 @@ def process_device_commands_once(
             body["output"] = _truncate_utf8(output)
         if error:
             body["error"] = _truncate_utf8(error)
-
-        client.request_json(
-            "POST",
-            f"/api/v1/device/commands/{cmd_id}/complete",
-            payload=body,
-            expected_statuses={200, 404, 409},
+        _emit_command_progress(
+            client=client,
+            command_id=cmd_id,
             correlation_id=corr,
+            phase="upload",
+            level="info",
+            message="Submitting command completion.",
+            data={"status": status},
+        )
+        _submit_command_completion(
+            client=client,
+            state_dir=state_dir,
+            command_id=cmd_id,
+            correlation_id=corr,
+            body=body,
         )
     except Exception:
         pass

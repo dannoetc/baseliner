@@ -1053,6 +1053,10 @@ class DeviceCommand(Base):
     leased_by_device_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
 
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_progress_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     output: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -1063,6 +1067,41 @@ class DeviceCommand(Base):
         Index("ix_device_commands_status_priority_created", "status", "priority", "created_at"),
         Index("ix_device_commands_expires_at", "expires_at"),
         Index("ix_device_commands_lease_expires_at", "lease_expires_at"),
+    )
+
+
+class DeviceCommandEvent(Base):
+    __tablename__ = "device_command_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    command_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("device_commands.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("devices.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    phase: Mapped[str] = mapped_column(String(32), nullable=False)
+    level: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    data: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    __table_args__ = (
+        Index("ix_device_command_events_tenant_command_sequence", "tenant_id", "command_id", "sequence"),
+        Index("ix_device_command_events_tenant_command_created", "tenant_id", "command_id", "created_at"),
     )
 
 
