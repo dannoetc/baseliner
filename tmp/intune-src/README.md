@@ -4,6 +4,7 @@ This folder contains a pragmatic MVP packaging flow for the **Baseliner Windows 
 
 Goals:
 - Produce a self-contained agent binary (`baseliner-agent.exe`) via PyInstaller.
+- Produce a separate user-session tray binary (`baseliner-tray.exe`) via PyInstaller (windowed/no console).
 - Provide install/uninstall PowerShell scripts suitable for:
   - RMM execution
   - Intune Win32 app install/uninstall command lines
@@ -19,6 +20,7 @@ pwsh -File .\packaging\Build-Agent.ps1
 
 Outputs (onedir build):
 - `agent\dist\baseliner-agent\baseliner-agent.exe` (and supporting files)
+- `agent\dist\baseliner-agent\baseliner-tray.exe` (merged from tray build output)
 
 ### Build + Bundle
 
@@ -72,6 +74,7 @@ Installs:
 - Binaries: `C:\\Program Files\\Baseliner\\`
 - State/config/logs: `C:\\ProgramData\\Baseliner\\`
 - Windows service: `BaselinerAgent` (LocalSystem by default)
+- All-users tray startup registration: `HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\BaselinerAgentTray`
 
 ### What the service runs
 
@@ -90,6 +93,12 @@ To change cadence:
 1. Edit `agent.toml`
 2. Restart the service (`Restart-Service -Name BaselinerAgent`) or reboot
 
+### Tray launch model
+
+- The tray companion is a separate executable: `baseliner-tray.exe`.
+- Installer registers it for all users at logon via HKLM Run.
+- Service-side direct tray spawn is disabled by default; broker remains service-hosted.
+
 ### Logs
 
 There are two useful logs:
@@ -106,13 +115,13 @@ Use the same scripts.
 Install command (example):
 
 ```text
-powershell.exe -ExecutionPolicy Bypass -File Install-BaselinerAgent.ps1 -ServerUrl https://server.example -EnrollToken <token> -DeviceKey %COMPUTERNAME% -Tags "env=prod,site=nyc"
+%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File Install-BaselinerAgent.ps1 -ServerUrl https://server.example -EnrollToken <token> -DeviceKey %COMPUTERNAME% -Tags "env=prod,site=nyc"
 ```
 
 Uninstall command:
 
 ```text
-powershell.exe -ExecutionPolicy Bypass -File Uninstall-BaselinerAgent.ps1
+%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe -ExecutionPolicy Bypass -File Uninstall-BaselinerAgent.ps1
 ```
 
 Detection rule suggestion:
