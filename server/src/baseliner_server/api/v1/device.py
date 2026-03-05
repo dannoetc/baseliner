@@ -16,7 +16,6 @@ from baseliner_server.core.tenancy import TenantScopedSession
 from baseliner_server.db.models import (
     Device,
     DeviceCommand,
-    DeviceCommandEvent,
     DeviceCommandStatus,
     LogEvent,
     Run,

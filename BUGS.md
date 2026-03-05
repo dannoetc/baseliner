@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260305-001
 
-- Status: `in_progress`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-05 22:26 UTC`
-- Last updated: `2026-03-05 22:59 UTC`
+- Last updated: `2026-03-05 23:59 UTC`
 - Reported by: `operator report + local reproduction`
 - Owner: `codex`
 - Area: `agent device command execution (run_library_script)`
@@ -86,9 +86,6 @@ Purpose:
   - `stderr` contains `ParserError` on `[CmdletBinding()]`.
 - Local repro using agent command execution model confirms parse failure when preamble is prepended.
 - Same script executes successfully when invoked directly as a script file (`pwsh -File ...`) and exits normally.
-- Latest `main` validation pass (`bff8b07`, March 5, 2026):
-  - `agent/src/baseliner_agent/device_commands.py::_run_library_script` still prepends params and executes via `run_ps(... -EncodedCommand ...)`.
-  - no merged file-execution change present yet in `main`.
 
 #### Impact
 - Breaks one-off library script execution for advanced PowerShell scripts.
@@ -105,26 +102,29 @@ Purpose:
   - uses `run_ps(... -EncodedCommand ...)` instead of executing script body as a file.
 
 #### Resolution
-- Pending implementation.
-- Planned fix:
-  - execute fetched script body as a temp `.ps1` file (`run_ps_file`) to preserve script header semantics.
-  - pass params via file argument contract or wrapper invocation that does not prepend text before script header.
-  - keep timeout, stdout/stderr capture, and sha256 validation behavior unchanged.
+- Code changes:
+  - `agent/src/baseliner_agent/device_commands.py`
+    - switched `_run_library_script` from inline `-EncodedCommand` execution to temp script-file execution (`run_ps_file`) via a wrapper script.
+    - wrapper now initializes `BaselinerParamsJson/BaselinerParams` and invokes the fetched script body from a separate `.ps1` file so script headers remain at file start.
+  - `agent/tests/test_device_commands.py`
+    - updated run-library success test to assert wrapper/file execution path.
+    - added regression test `test_process_device_commands_run_library_script_supports_cmdletbinding`.
 - Runtime validation on latest head:
   - pulled latest `main` and rebuilt agent bundle (`agent/packaging/Build-Agent.ps1 -Bundle`).
   - installed updated payload on endpoint (`Install-BaselinerAgent.ps1 -SkipEnroll -StartNow`).
   - service healthy/running (`baseliner-agent.exe status --json`, version `0.14.0`).
 
 #### Verification
+- Automated:
+  - `cd agent && pytest -q tests/test_device_commands.py -k "run_library_script"` -> `5 passed`.
+  - `cd agent && pytest -q tests/test_device_commands.py` -> `14 passed`.
 - Manual:
   - Reproduced failure with inline/preamble execution path.
   - Confirmed success with direct `-File` execution path for same script.
-- Regression coverage to add:
-  - unit test for `run_library_script` with `[CmdletBinding()] param(...)` script bodies.
-  - assertion that command succeeds and returns expected JSON/exit behavior.
 - Runtime test pass on latest head (`2026-03-05`):
   - `pytest -q tests/test_windows_service_runtime.py tests/test_windows_service_tray.py tests/test_ui_snapshot.py tests/test_state_version.py tests/test_device_commands.py`
   - result: `26 passed`.
+  - Pending runtime verification on `dbcheck1771548489` with the previously failing script-library command payload.
 
 ### BUG-20260228-001
 

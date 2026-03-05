@@ -20,9 +20,9 @@ from baseliner_server.middleware.request_size import RequestSizeLimitMiddleware,
 from baseliner_server.observability.metrics import HttpMetricsMiddleware
 from baseliner_server.services.agent_rollout_worker import AgentRolloutWorker
 from baseliner_server.services.compliance_worker import ComplianceJobWorker
+from baseliner_server.services.device_command_worker import DeviceCommandWorker
 from baseliner_server.services.dynamic_group_worker import DynamicGroupRecomputeWorker
 from baseliner_server.services.integration_worker import IntegrationSyncWorker
-from baseliner_server.services.device_command_worker import DeviceCommandWorker
 from baseliner_server.services.remediation_worker import RemediationAutomationWorker
 from baseliner_server.services.webhooks import WebhookWorker
 

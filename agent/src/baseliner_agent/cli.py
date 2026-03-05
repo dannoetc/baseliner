@@ -604,8 +604,10 @@ def _run_loop(
         # Device command queue polling (remote triggers / one-off tasks).
         if now >= next_cmd:
             try:
-                from baseliner_agent.device_commands import process_device_commands_once
-                from baseliner_agent.device_commands import flush_pending_command_completions
+                from baseliner_agent.device_commands import (
+                    flush_pending_command_completions,
+                    process_device_commands_once,
+                )
 
                 flush_pending_command_completions(
                     server=server,

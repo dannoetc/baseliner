@@ -1055,7 +1055,9 @@ class DeviceCommand(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    last_progress_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_progress_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     last_progress_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     output: Mapped[str | None] = mapped_column(Text, nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1100,8 +1102,18 @@ class DeviceCommandEvent(Base):
     )
 
     __table_args__ = (
-        Index("ix_device_command_events_tenant_command_sequence", "tenant_id", "command_id", "sequence"),
-        Index("ix_device_command_events_tenant_command_created", "tenant_id", "command_id", "created_at"),
+        Index(
+            "ix_device_command_events_tenant_command_sequence",
+            "tenant_id",
+            "command_id",
+            "sequence",
+        ),
+        Index(
+            "ix_device_command_events_tenant_command_created",
+            "tenant_id",
+            "command_id",
+            "created_at",
+        ),
     )
 
 

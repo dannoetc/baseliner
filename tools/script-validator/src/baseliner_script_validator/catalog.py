@@ -67,7 +67,9 @@ def load_catalog(catalog_path: str) -> tuple[dict[str, Any], list[ScriptCatalogE
         if reboot_behavior not in {"none", "optional", "required"}:
             raise ValueError(f"{sid}: rebootBehavior must be one of none|optional|required")
 
-        params_schema = item.get("paramsSchema") if isinstance(item.get("paramsSchema"), dict) else {}
+        params_schema = (
+            item.get("paramsSchema") if isinstance(item.get("paramsSchema"), dict) else {}
+        )
 
         expected_output_keys: list[str] = []
         raw_keys = item.get("expectedOutputKeys")

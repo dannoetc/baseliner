@@ -15,7 +15,9 @@ class ScriptLibraryClient:
         self.admin_key = admin_key
         self.tenant_id = tenant_id
 
-    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self, method: str, path: str, payload: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         body = None
         if payload is not None:
             body = json.dumps(payload).encode("utf-8")
@@ -46,7 +48,9 @@ class ScriptLibraryClient:
         items = data.get("items")
         return items if isinstance(items, list) else []
 
-    def create_script_item(self, *, entry: ScriptCatalogEntry, body: str, scope: str) -> dict[str, Any]:
+    def create_script_item(
+        self, *, entry: ScriptCatalogEntry, body: str, scope: str
+    ) -> dict[str, Any]:
         return self._request(
             "POST",
             "/api/v1/admin/script-library",
@@ -62,7 +66,9 @@ class ScriptLibraryClient:
             },
         )
 
-    def create_version(self, *, item_id: str, content: str, feed_channel: str = "stable") -> dict[str, Any]:
+    def create_version(
+        self, *, item_id: str, content: str, feed_channel: str = "stable"
+    ) -> dict[str, Any]:
         return self._request(
             "POST",
             f"/api/v1/admin/script-library/{item_id}/versions",
@@ -74,7 +80,9 @@ class ScriptLibraryClient:
         )
 
     def publish_version(self, *, version_id: str) -> dict[str, Any]:
-        return self._request("POST", f"/api/v1/admin/script-library/versions/{version_id}/publish", payload={})
+        return self._request(
+            "POST", f"/api/v1/admin/script-library/versions/{version_id}/publish", payload={}
+        )
 
 
 def publish_script_entry(

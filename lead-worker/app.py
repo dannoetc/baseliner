@@ -36,9 +36,15 @@ class Settings(BaseModel):
             "LEAD_WORKER_ALLOWED_ORIGINS", "https://baselinerops.com,https://www.baselinerops.com"
         )
     )
-    rate_limit_per_minute: int = Field(default=int(os.getenv("LEAD_WORKER_RATE_LIMIT_PER_MINUTE", "20")))
-    max_message_length: int = Field(default=int(os.getenv("LEAD_WORKER_MAX_MESSAGE_LENGTH", "2000")))
-    enable_teams_webhook: bool = Field(default=_bool_env("LEAD_WORKER_TEAMS_WEBHOOK_ENABLED", False))
+    rate_limit_per_minute: int = Field(
+        default=int(os.getenv("LEAD_WORKER_RATE_LIMIT_PER_MINUTE", "20"))
+    )
+    max_message_length: int = Field(
+        default=int(os.getenv("LEAD_WORKER_MAX_MESSAGE_LENGTH", "2000"))
+    )
+    enable_teams_webhook: bool = Field(
+        default=_bool_env("LEAD_WORKER_TEAMS_WEBHOOK_ENABLED", False)
+    )
     teams_webhook_url: str = Field(default=os.getenv("LEAD_WORKER_TEAMS_WEBHOOK_URL", ""))
     graph_tenant_id: str = Field(default=os.getenv("LEAD_WORKER_M365_TENANT_ID", ""))
     graph_client_id: str = Field(default=os.getenv("LEAD_WORKER_M365_CLIENT_ID", ""))
@@ -146,9 +152,15 @@ class GraphListSink:
         payload = {"fields": fields}
         timeout = httpx.Timeout(8.0)
         async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.post(url, headers={"Authorization": f"Bearer {token}"}, json=payload)
+            response = await client.post(
+                url, headers={"Authorization": f"Bearer {token}"}, json=payload
+            )
             if response.is_error:
-                logger.error("graph_list_write_failed status=%s body=%s", response.status_code, response.text[:500])
+                logger.error(
+                    "graph_list_write_failed status=%s body=%s",
+                    response.status_code,
+                    response.text[:500],
+                )
                 return False
         return True
 
@@ -162,7 +174,9 @@ class GraphListSink:
             if self._token and now < self._token_expires_at:
                 return self._token
 
-            token_url = f"https://login.microsoftonline.com/{settings.graph_tenant_id}/oauth2/v2.0/token"
+            token_url = (
+                f"https://login.microsoftonline.com/{settings.graph_tenant_id}/oauth2/v2.0/token"
+            )
             form_data = {
                 "grant_type": "client_credentials",
                 "client_id": settings.graph_client_id,
@@ -205,7 +219,11 @@ class TeamsSink:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(settings.teams_webhook_url, json=payload)
             if response.is_error:
-                logger.error("teams_webhook_failed status=%s body=%s", response.status_code, response.text[:500])
+                logger.error(
+                    "teams_webhook_failed status=%s body=%s",
+                    response.status_code,
+                    response.text[:500],
+                )
                 return False
         return True
 
@@ -245,7 +263,9 @@ async def capture_lead(payload: LeadPayload, request: Request) -> dict[str, bool
     ip = ip or "unknown"
 
     if not await limiter.allow(ip):
-        raise HTTPException(status_code=429, detail="Too many submissions. Please try again shortly.")
+        raise HTTPException(
+            status_code=429, detail="Too many submissions. Please try again shortly."
+        )
 
     lead = payload.normalized(settings.max_message_length)
     if not re.match(r"^[^\s@]+@[^\s@]+\.[^\s@]+$", lead["workEmail"]):

@@ -58,7 +58,9 @@ def append_command_event(
 
 
 def command_progress_state(command: DeviceCommand, *, now: datetime | None = None) -> str:
-    state = str(command.status.value if hasattr(command.status, "value") else command.status or "").lower()
+    state = str(
+        command.status.value if hasattr(command.status, "value") else command.status or ""
+    ).lower()
     if state in {
         DeviceCommandStatus.succeeded.value,
         DeviceCommandStatus.failed.value,

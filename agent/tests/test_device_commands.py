@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from baseliner_agent.device_commands import (
@@ -171,7 +172,10 @@ def test_process_device_commands_queues_completion_when_post_fails(monkeypatch, 
     )
 
     processed = process_device_commands_once(
-        server="http://example", state_dir=str(tmp_path), client=client, trigger_run_fn=lambda *_: None
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+        trigger_run_fn=lambda *_: None,
     )
     assert processed is True
 
@@ -283,11 +287,16 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
             self.stderr = ""
             self.engine = "pwsh"
 
-    def _run_ps(script, timeout_s=300):
+    def _run_ps_file(path, *, timeout_s=300, args=None):
+        assert args is None
+        wrapper = Path(path).read_text(encoding="utf-8")
+        assert "$BaselinerParamsJson = @'" in wrapper
+        assert '"foo": "bar"' in wrapper
+        assert "& '" in wrapper and "script.ps1" in wrapper
         captured_timeout["value"] = timeout_s
         return _Res()
 
-    monkeypatch.setattr("baseliner_agent.device_commands.run_ps", _run_ps)
+    monkeypatch.setattr("baseliner_agent.device_commands.run_ps_file", _run_ps_file)
 
     processed = process_device_commands_once(
         server="http://example",
@@ -307,6 +316,83 @@ def test_process_device_commands_run_library_script_success(monkeypatch, tmp_pat
     assert out["timeout_seconds"] == 1800
     assert out["exit_code"] == 0
     assert captured_timeout["value"] == 1800
+
+
+def test_process_device_commands_run_library_script_supports_cmdletbinding(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "33333333-3333-3333-3333-333333333334"
+    script_id = "script-124"
+    script_body = "[CmdletBinding()]\nparam()\nWrite-Output 'ok'"
+    script_sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
+
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "run_library_script",
+                    "payload": {
+                        "script_id": script_id,
+                        "script_sha256": script_sha,
+                        "script_version_id": "ver-2",
+                    },
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("GET", f"/api/v1/device/script-library/{script_id}/body"): ApiResponse(
+                data={"body": script_body, "sha256": script_sha},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "succeeded"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    class _Res:
+        def __init__(self):
+            self.exit_code = 0
+            self.stdout = "ok"
+            self.stderr = ""
+            self.engine = "pwsh"
+
+    def _run_ps_file(path, *, timeout_s=300, args=None):
+        del timeout_s, args
+        wrapper = Path(path).read_text(encoding="utf-8")
+        script_path = wrapper.split("& '", 1)[1].split("'\n", 1)[0]
+        script = Path(script_path).read_text(encoding="utf-8")
+        assert script.startswith("[CmdletBinding()]")
+        return _Res()
+
+    monkeypatch.setattr("baseliner_agent.device_commands.run_ps_file", _run_ps_file)
+
+    processed = process_device_commands_once(
+        server="http://example",
+        state_dir=str(tmp_path),
+        client=client,
+        allow_run_library_script_commands=True,
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "succeeded"
 
 
 def test_process_device_commands_run_library_script_not_found(monkeypatch, tmp_path):

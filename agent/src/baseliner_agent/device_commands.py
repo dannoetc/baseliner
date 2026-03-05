@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import shlex
+import tempfile
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -14,7 +15,7 @@ from urllib.parse import urlparse
 from .http_client import ApiClient
 from .local_logging import agent_log_path
 from .network_inventory import get_network_info
-from .powershell import run_ps
+from .powershell import run_ps, run_ps_file
 from .reporting import utcnow_iso
 from .software_inventory import get_installed_software
 from .state import AgentState
@@ -286,16 +287,24 @@ def _run_library_script(
     script_body: str, params: dict[str, Any], *, timeout_s: int
 ) -> dict[str, Any]:
     params_json = json.dumps(params or {}, sort_keys=True)
-    ps_script = (
-        "$BaselinerParamsJson = @'\n"
-        f"{params_json}\n"
-        "'@\n"
-        "$BaselinerParams = $null\n"
-        "try { $BaselinerParams = $BaselinerParamsJson | ConvertFrom-Json -Depth 10 } catch { }\n"
-        + script_body
-    )
+    with tempfile.TemporaryDirectory(prefix="baseliner-lib-script-") as tmp_dir:
+        temp_root = Path(tmp_dir)
+        script_path = temp_root / "script.ps1"
+        wrapper_path = temp_root / "runner.ps1"
 
-    res = run_ps(ps_script, timeout_s=timeout_s)
+        script_path.write_text(script_body, encoding="utf-8", newline="\n")
+        script_ref = script_path.as_posix().replace("'", "''")
+        wrapper_script = (
+            "$BaselinerParamsJson = @'\n"
+            f"{params_json}\n"
+            "'@\n"
+            "$BaselinerParams = $null\n"
+            "try { $BaselinerParams = $BaselinerParamsJson | ConvertFrom-Json -Depth 10 } catch { }\n"
+            f"& '{script_ref}'\n"
+        )
+        wrapper_path.write_text(wrapper_script, encoding="utf-8", newline="\n")
+
+        res = run_ps_file(str(wrapper_path), timeout_s=timeout_s)
     return {
         "exit_code": res.exit_code,
         "stdout": res.stdout,

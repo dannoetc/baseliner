@@ -263,7 +263,9 @@ def _run_publish(args: argparse.Namespace) -> int:
         selected = [_entry_by_id(entries, args.script_id)]
     elif args.all_validated:
         ledger = load_ledger(default_ledger_path(Path.cwd()))
-        valid = {sid for sid, meta in ledger.get("scripts", {}).items() if meta.get("validated_local")}
+        valid = {
+            sid for sid, meta in ledger.get("scripts", {}).items() if meta.get("validated_local")
+        }
         selected = [e for e in entries if e.id in valid]
     else:
         raise ValueError("either --script-id or --all-validated is required")
@@ -350,7 +352,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     publish.add_argument("--cp-admin-key", required=True, help="Admin key")
     publish.add_argument("--tenant-id", help="Optional tenant id header")
     publish.add_argument("--script-id", help="Publish one script id")
-    publish.add_argument("--all-validated", action="store_true", help="Publish all validated in ledger")
+    publish.add_argument(
+        "--all-validated", action="store_true", help="Publish all validated in ledger"
+    )
     publish.add_argument("--dry-run", action="store_true")
 
     args = parser.parse_args(argv)
