@@ -1,0 +1,27 @@
+version: 1
+
+primary_agent: codex-primary
+secondary_agent: codex-worker
+
+hosts:
+  - id: control-plane-primary
+    hostname: 10.0.0.2
+    role: control-plane
+    owner_agent: codex-primary
+    allowed_mutations:
+      - control-plane-deploy
+      - k8s-cluster-admin
+      - node-onboarding
+      - monitoring-tuning
+    required_preflight_role: control-plane
+
+  - id: worker-secondary
+    hostname: 172.234.239.26
+    role: worker
+    owner_agent: codex-worker
+    allowed_mutations:
+      - worker-runtime
+      - static-site-deploy
+      - nginx-routing
+      - node-agent-operations
+    required_preflight_role: worker

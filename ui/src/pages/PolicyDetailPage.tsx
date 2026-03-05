@@ -3042,6 +3042,7 @@ export default function PolicyDetailPage() {
                                     color="red"
                                     onClick={() => removeTarget.mutate(t)}
                                     title="Remove target"
+                                    aria-label="Remove target"
                                   >
                                     ×
                                   </ActionIcon>

@@ -98,6 +98,7 @@ export default function DynamicGroupMembershipTable({ groupId, limit = 20 }: Dyn
                                         variant="subtle"
                                         color="blue"
                                         onClick={() => handleWhy(membership.device_id)}
+                                        aria-label="Explain membership decision"
                                     >
                                         <IconHelp size={16} />
                                     </ActionIcon>

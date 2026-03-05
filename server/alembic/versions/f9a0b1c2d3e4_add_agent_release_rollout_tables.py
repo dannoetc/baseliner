@@ -117,15 +117,9 @@ def upgrade() -> None:
         sa.Column("last_error", sa.Text(), nullable=True),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
-        sa.ForeignKeyConstraint(
-            ["command_id"], ["device_commands.id"], ondelete="SET NULL"
-        ),
-        sa.ForeignKeyConstraint(
-            ["device_id"], ["devices.id"], ondelete="CASCADE"
-        ),
-        sa.ForeignKeyConstraint(
-            ["rollout_id"], ["agent_release_rollouts.id"], ondelete="CASCADE"
-        ),
+        sa.ForeignKeyConstraint(["command_id"], ["device_commands.id"], ondelete="SET NULL"),
+        sa.ForeignKeyConstraint(["device_id"], ["devices.id"], ondelete="CASCADE"),
+        sa.ForeignKeyConstraint(["rollout_id"], ["agent_release_rollouts.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
@@ -168,12 +162,8 @@ def downgrade() -> None:
         table_name="agent_release_rollout_targets",
     )
     op.drop_table("agent_release_rollout_targets")
-    op.drop_index(
-        "ix_agent_release_rollouts_tenant_status", table_name="agent_release_rollouts"
-    )
-    op.drop_index(
-        "ix_agent_release_rollouts_release_created", table_name="agent_release_rollouts"
-    )
+    op.drop_index("ix_agent_release_rollouts_tenant_status", table_name="agent_release_rollouts")
+    op.drop_index("ix_agent_release_rollouts_release_created", table_name="agent_release_rollouts")
     op.drop_table("agent_release_rollouts")
     op.drop_index("ix_agent_releases_tenant_channel", table_name="agent_releases")
     op.drop_index("ix_agent_releases_tenant_active", table_name="agent_releases")

@@ -7,9 +7,16 @@ services:
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
+      BASELINER_OPS_DOMAIN: ${BASELINER_OPS_DOMAIN:-ops.invalid}
+      BASELINER_DOCS_DOMAIN: ${BASELINER_DOCS_DOMAIN:-docs.invalid}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       FEED_DOMAIN: ${FEED_DOMAIN:-feed.baseliner.online}
+      BASELINER_API_UPSTREAM: ${BASELINER_API_UPSTREAM:-api:8000}
+      BASELINER_UI_UPSTREAM: ${BASELINER_UI_UPSTREAM:-ui:8080}
       BASELINER_TENANT_UPSTREAM: ${BASELINER_TENANT_UPSTREAM:-ui:8080}
+      BASELINER_OPS_UPSTREAM: ${BASELINER_OPS_UPSTREAM:-baselinerops-site:8080}
+      BASELINER_OPS_LEADS_UPSTREAM: ${BASELINER_OPS_LEADS_UPSTREAM:-baseliner-leads-worker:8400}
+      BASELINER_DOCS_UPSTREAM: ${BASELINER_DOCS_UPSTREAM:-baseliner-docs-site:8080}
       NGINX_LIMITS_ENABLED: ${NGINX_LIMITS_ENABLED:-false}
       NGINX_REALIP_ENABLED: ${NGINX_REALIP_ENABLED:-false}
       ENABLE_HSTS: ${ENABLE_HSTS:-false}
@@ -19,6 +26,9 @@ services:
     depends_on:
       - api
       - ui
+      - baselinerops-site
+      - baseliner-leads-worker
+      - baseliner-docs-site
     volumes:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
@@ -32,6 +42,8 @@ services:
     environment:
       BASELINER_DOMAIN: ${BASELINER_DOMAIN}
       BASELINER_UI_DOMAIN: ${BASELINER_UI_DOMAIN}
+      BASELINER_OPS_DOMAIN: ${BASELINER_OPS_DOMAIN:-ops.invalid}
+      BASELINER_DOCS_DOMAIN: ${BASELINER_DOCS_DOMAIN:-docs.invalid}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       FEED_DOMAIN: ${FEED_DOMAIN:-feed.baseliner.online}
       CERTBOT_EMAIL: ${CERTBOT_EMAIL}
@@ -67,12 +79,27 @@ services:
         WILDCARD_ENABLED="$${CERTBOT_WILDCARD_ENABLED:-false}"
         DNS_PROPAGATION_SECONDS="$${CERTBOT_DNS_PROPAGATION_SECONDS:-60}"
 
+        OPS_DOMAIN="$${BASELINER_OPS_DOMAIN:-ops.invalid}"
+        DOCS_DOMAIN="$${BASELINER_DOCS_DOMAIN:-docs.invalid}"
+
         DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
+        if [ "$$OPS_DOMAIN" != "ops.invalid" ] && [ "$$OPS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$OPS_DOMAIN" != "$$ALT_DOMAIN" ]; then
+          DOMAINS="$$DOMAINS -d $$OPS_DOMAIN"
+        fi
+        if [ "$$DOCS_DOMAIN" != "docs.invalid" ] && [ "$$DOCS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$DOCS_DOMAIN" != "$$ALT_DOMAIN" ]; then
+          DOMAINS="$$DOMAINS -d $$DOCS_DOMAIN"
+        fi
         if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
           DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
         fi
         if [ "$$WILDCARD_ENABLED" = "true" ]; then
           DOMAINS="-d $$INITIAL_DOMAIN -d *.$$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
+          if [ "$$OPS_DOMAIN" != "ops.invalid" ] && [ "$$OPS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$OPS_DOMAIN" != "$$ALT_DOMAIN" ]; then
+            DOMAINS="$$DOMAINS -d $$OPS_DOMAIN"
+          fi
+          if [ "$$DOCS_DOMAIN" != "docs.invalid" ] && [ "$$DOCS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$DOCS_DOMAIN" != "$$ALT_DOMAIN" ]; then
+            DOMAINS="$$DOMAINS -d $$DOCS_DOMAIN"
+          fi
           if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
             DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
           fi

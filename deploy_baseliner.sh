@@ -4,10 +4,12 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="${ROOT_DIR}/.env"
 DOCKER_CONFIG="${DOCKER_CONFIG:-${ROOT_DIR}/.docker}"
+ROLE_CONFIG_FILE="${BASELINER_HOST_ROLE_FILE:-/etc/default/baseliner-host-role}"
+ROLE_GUARD_BYPASS="${BASELINER_BYPASS_ROLE_GUARD:-false}"
 
 mkdir -p "${DOCKER_CONFIG}"
 IMAGE_TAG="${IMAGE_TAG:-main}"
-MODE="${DEPLOY_MODE:-standalone}"
+MODE="${DEPLOY_MODE:-}"
 
 if [[ ! -f "${ENV_FILE}" ]]; then
   echo "[ERROR] Missing required env file at ${ENV_FILE}." >&2
@@ -20,6 +22,7 @@ REBUILD=0
 WIPE_VOLUMES=0
 STATUS_ONLY=0
 LOGS_ONLY=0
+ALLOW_ROLE_BYPASS=0
 LOG_SERVICE=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -44,6 +47,7 @@ while [[ $# -gt 0 ]]; do
         shift
       fi
       ;;
+    --allow-role-bypass) ALLOW_ROLE_BYPASS=1; shift ;;
     *)
       echo "[ERROR] Unknown argument: $1" >&2
       exit 1
@@ -51,10 +55,87 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+is_true() {
+  local value="${1:-}"
+  case "${value,,}" in
+    1|true|yes|on) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+read_host_role() {
+  local role="${BASELINER_HOST_ROLE:-}"
+  if [[ -z "${role}" && -f "${ROLE_CONFIG_FILE}" ]]; then
+    role="$(awk -F= '/^BASELINER_HOST_ROLE=/{print $2}' "${ROLE_CONFIG_FILE}" | tail -n 1)"
+  fi
+  role="$(printf '%s' "${role}" | tr '[:upper:]' '[:lower:]' | tr -d '"' | xargs)"
+  if [[ -z "${role}" ]]; then
+    role="unknown"
+  fi
+  printf '%s\n' "${role}"
+}
+
+HOST_ROLE="$(read_host_role)"
+if [[ -z "${MODE}" ]]; then
+  if [[ "${HOST_ROLE}" == "control-plane" ]]; then
+    MODE="control-plane"
+  else
+    MODE="standalone"
+  fi
+fi
+
 if [[ "${MODE}" != "standalone" && "${MODE}" != "control-plane" ]]; then
   echo "[ERROR] Unsupported mode '${MODE}'. Use --mode standalone|control-plane" >&2
   exit 1
 fi
+
+enforce_role_guard() {
+  local role="$1"
+  local mode="$2"
+  local read_only=0
+  if [[ "${STATUS_ONLY}" -eq 1 || "${LOGS_ONLY}" -eq 1 ]]; then
+    read_only=1
+  fi
+
+  if [[ "${ALLOW_ROLE_BYPASS}" -eq 1 ]] || is_true "${ROLE_GUARD_BYPASS}"; then
+    echo "[WARN] Role guard bypass enabled. role=${role} mode=${mode}"
+    return 0
+  fi
+
+  case "${role}" in
+    worker)
+      if [[ "${read_only}" -eq 0 ]]; then
+        echo "[ERROR] Host role is 'worker'; deployment actions are blocked on this node." >&2
+        echo "[HINT] Run deployments from the control-plane host." >&2
+        echo "[HINT] One-time override: BASELINER_BYPASS_ROLE_GUARD=true ./deploy_baseliner.sh --allow-role-bypass ..." >&2
+        exit 1
+      fi
+      ;;
+    control-plane)
+      if [[ "${mode}" == "standalone" && "${read_only}" -eq 0 ]]; then
+        echo "[ERROR] Host role is 'control-plane'; standalone mode is blocked." >&2
+        echo "[HINT] Use --mode control-plane." >&2
+        echo "[HINT] Override only if intentional: BASELINER_BYPASS_ROLE_GUARD=true ./deploy_baseliner.sh --allow-role-bypass ..." >&2
+        exit 1
+      fi
+      ;;
+    app-runtime|tenant-runtime)
+      if [[ "${mode}" == "control-plane" && "${read_only}" -eq 0 ]]; then
+        echo "[ERROR] Host role is '${role}'; control-plane mode is blocked." >&2
+        echo "[HINT] Use --mode standalone." >&2
+        exit 1
+      fi
+      ;;
+    unknown)
+      echo "[WARN] BASELINER_HOST_ROLE is not set; no role guard enforced."
+      ;;
+    *)
+      echo "[WARN] Unrecognized BASELINER_HOST_ROLE='${role}'; no role guard enforced."
+      ;;
+  esac
+}
+
+enforce_role_guard "${HOST_ROLE}" "${MODE}"
 
 COMPOSE_FILES=(-f "${ROOT_DIR}/docker-compose.yml" -f "${ROOT_DIR}/docker-compose.deploy.yml")
 if [[ "${MODE}" == "standalone" ]]; then
@@ -113,9 +194,9 @@ rebuild_images() {
   echo "[INFO] Performing clean rebuild (remove images + build --no-cache)."
   clean_images
 
-  echo "[INFO] Building images (no cache) for api, ui, and nginx."
+  echo "[INFO] Building images (no cache) for api, ui, baselinerops-site, baseliner-leads-worker, baseliner-docs-site, and nginx."
   # build explicitly the app images; keep the same compose set so overrides apply
-  compose build --no-cache api ui nginx
+  compose build --no-cache api ui baselinerops-site baseliner-leads-worker baseliner-docs-site nginx
   echo "[OK] Build complete."
 }
 
@@ -142,7 +223,7 @@ build_images_for_mode() {
   if [[ "${MODE}" == "control-plane" ]]; then
     compose build control-plane control-ui nginx
   else
-    compose build api ui nginx
+    compose build api ui baselinerops-site baseliner-leads-worker baseliner-docs-site nginx
   fi
 }
 
@@ -188,6 +269,7 @@ wait_for_readiness() {
 
 print_summary() {
   echo "[SUMMARY] Deployment artifacts"
+  echo "  HOST_ROLE=${HOST_ROLE}"
   echo "  MODE=${MODE}"
   echo "  IMAGE_TAG=${IMAGE_TAG}"
   echo "  GIT_SHA=${GIT_SHA}"

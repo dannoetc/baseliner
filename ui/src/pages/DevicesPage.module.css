@@ -28,7 +28,7 @@
   border: 1px solid transparent;
   font-weight: 600;
   color: #4a5742;
-  transition: all 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
 .addDeviceTab[data-active='true'] {

@@ -346,6 +346,7 @@ function RuleBuilder({ value, onChange, depth = 0 }: RuleBuilderProps) {
                                         variant="subtle"
                                         onClick={() => handleRemoveClause(index)}
                                         style={{ marginTop: 4 }}
+                                        aria-label="Remove condition"
                                     >
                                         <IconTrash size={16} />
                                     </ActionIcon>

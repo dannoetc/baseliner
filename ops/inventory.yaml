@@ -1,0 +1,31 @@
+version: 1
+
+bastion:
+  hostname: 10.0.0.2
+  ssh_user: dn
+  port: 22
+
+nodes:
+  - name: control-plane-primary
+    hostname: 10.0.0.2
+    ssh_user: dn
+    role: control-plane
+    labels:
+      environment: production
+      region: us-west-sea
+    allowed_operations:
+      - control-plane-deploy
+      - monitoring-tuning
+      - k8s-admin
+
+  - name: worker-secondary
+    hostname: 172.234.239.26
+    ssh_user: root
+    role: worker
+    labels:
+      environment: production
+      region: us-west-sea
+    allowed_operations:
+      - node-agent
+      - k3s-worker
+      - diagnostics

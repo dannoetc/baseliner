@@ -275,6 +275,7 @@ function KeyValueEditor({
               variant="subtle"
               onClick={() => onChange(rows.filter((item) => item.id !== row.id))}
               title="Remove row"
+              aria-label="Remove payload row"
             >
               <IconTrash size={14} />
             </ActionIcon>
@@ -476,6 +477,7 @@ export default function RemediationActionBuilderModal({
                               event.stopPropagation()
                               moveAction(action.id, -1)
                             }}
+                            aria-label="Move action up"
                           >
                             <IconArrowUp size={14} />
                           </ActionIcon>
@@ -486,6 +488,7 @@ export default function RemediationActionBuilderModal({
                               event.stopPropagation()
                               moveAction(action.id, 1)
                             }}
+                            aria-label="Move action down"
                           >
                             <IconArrowDown size={14} />
                           </ActionIcon>
@@ -497,6 +500,7 @@ export default function RemediationActionBuilderModal({
                               event.stopPropagation()
                               removeAction(action.id)
                             }}
+                            aria-label="Remove action"
                           >
                             <IconTrash size={14} />
                           </ActionIcon>

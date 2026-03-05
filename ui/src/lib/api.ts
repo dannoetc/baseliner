@@ -91,6 +91,7 @@ export type DashboardTriagePatchRequest = {
 }
 
 export type IncidentWorkflowStatus = 'open' | 'acknowledged' | 'silenced' | 'resolved' | 'all'
+export type IncidentCenterFilterStatus = IncidentWorkflowStatus | 'active'
 
 export type IncidentSeverity = 'critical' | 'warning' | 'info' | 'all'
 
@@ -1608,7 +1609,7 @@ export const api = {
   listIncidentCenterIncidents: (
     params: {
       window?: DashboardWindow
-      status?: IncidentWorkflowStatus
+      status?: IncidentCenterFilterStatus
       severity?: IncidentSeverity
       assignee?: string
       silenced?: 'all' | 'yes' | 'no'

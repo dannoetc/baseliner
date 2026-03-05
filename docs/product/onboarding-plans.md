@@ -11,16 +11,13 @@ Use onboarding plans to:
 - apply canary/staged strategy,
 - keep rollout in audit mode until ready for enforce mode.
 
-## Plan shape (v1)
+## Plan shape
 
-- `name`
-- `description`
-- `mode` (`audit` or `enforce`)
-- `rollout_strategy` (`canary`, `staged`, `immediate`)
-- `policy_ids[]`
-- `target_group_ids[]`
-- `canary_group_ids[]`
-- `paused`
+- Plan name and objective.
+- Rollout mode (`audit` first, then `enforce`).
+- Rollout strategy (`canary`, `staged`, `immediate`).
+- Target groups and optional canary groups.
+- Pause/resume state for controlled execution windows.
 
 ## Operator workflow
 
@@ -30,13 +27,6 @@ Use onboarding plans to:
 4. Keep mode in `audit` for initial rollout.
 5. Apply assignments and monitor runs/compliance.
 6. Promote mode to `enforce` when audit signal is healthy.
-
-## API surface (v1)
-
-- `GET /api/v1/admin/onboarding/plans`
-- `POST /api/v1/admin/onboarding/plans`
-- `PATCH /api/v1/admin/onboarding/plans/{plan_id}`
-- `POST /api/v1/admin/onboarding/plans/{plan_id}/assignments`
 
 ## Notes
 

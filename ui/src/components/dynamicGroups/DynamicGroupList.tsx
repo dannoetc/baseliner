@@ -218,6 +218,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                                                     variant="subtle"
                                                     color="blue"
                                                     onClick={() => handleViewMemberships(group.id)}
+                                                    aria-label="View group memberships"
                                                 >
                                                     <IconEye size={16} />
                                                 </ActionIcon>
@@ -229,17 +230,30 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                                                     color="blue"
                                                     onClick={() => recomputeMutation.mutate(group.id)}
                                                     loading={recomputeMutation.isPending}
+                                                    aria-label="Recompute group membership"
                                                 >
                                                     <IconRefresh size={16} />
                                                 </ActionIcon>
                                             </Tooltip>
                                             <Tooltip label="Edit">
-                                                <ActionIcon size="sm" variant="subtle" color="gray" onClick={() => handleEdit(group.id)}>
+                                                <ActionIcon
+                                                    size="sm"
+                                                    variant="subtle"
+                                                    color="gray"
+                                                    onClick={() => handleEdit(group.id)}
+                                                    aria-label="Edit dynamic group"
+                                                >
                                                     <IconEdit size={16} />
                                                 </ActionIcon>
                                             </Tooltip>
                                             <Tooltip label="Delete">
-                                                <ActionIcon size="sm" variant="subtle" color="red" onClick={() => handleDelete(group.id)}>
+                                                <ActionIcon
+                                                    size="sm"
+                                                    variant="subtle"
+                                                    color="red"
+                                                    onClick={() => handleDelete(group.id)}
+                                                    aria-label="Delete dynamic group"
+                                                >
                                                     <IconTrash size={16} />
                                                 </ActionIcon>
                                             </Tooltip>
@@ -307,6 +321,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                                                     variant="subtle"
                                                     color="blue"
                                                     onClick={() => handleViewEntraMemberships(group.group_id)}
+                                                    aria-label="View Entra memberships"
                                                 >
                                                     <IconEye size={16} />
                                                 </ActionIcon>

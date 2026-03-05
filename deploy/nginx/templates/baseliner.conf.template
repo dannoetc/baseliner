@@ -55,6 +55,38 @@ server {
 server {
     listen 80;
     listen [::]:80;
+    server_name ${BASELINER_OPS_DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${BASELINER_DOCS_DOMAIN};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 80;
+    listen [::]:80;
     server_name ${KEYCLOAK_DOMAIN};
 
     location ^~ /.well-known/acme-challenge/ {
@@ -123,11 +155,16 @@ server {
     resolver_timeout 5s;
     set $api_upstream http://${BASELINER_API_UPSTREAM};
     set $ui_upstream http://${BASELINER_UI_UPSTREAM};
+    set $ops_leads_upstream http://${BASELINER_OPS_LEADS_UPSTREAM};
 
     location ^~ /.well-known/acme-challenge/ {
         root /var/www/certbot;
         default_type "text/plain";
         try_files $uri =404;
+    }
+
+    location = /api/leads {
+        proxy_pass $ops_leads_upstream/api/leads;
     }
 
     location ^~ /api/ {
@@ -213,6 +250,79 @@ server {
 
     location / {
         proxy_pass $api_upstream;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${BASELINER_OPS_DOMAIN};
+
+    ssl_certificate     ${SSL_CERT_PATH};
+    ssl_certificate_key ${SSL_KEY_PATH};
+    ${HSTS_HEADER}
+
+    client_max_body_size 10m;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $ops_upstream http://${BASELINER_OPS_UPSTREAM};
+    set $ops_leads_upstream http://${BASELINER_OPS_LEADS_UPSTREAM};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location = /api/leads {
+        proxy_pass $ops_leads_upstream/api/leads;
+    }
+
+    location / {
+        proxy_pass $ops_upstream;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${BASELINER_DOCS_DOMAIN};
+
+    ssl_certificate     ${SSL_CERT_PATH};
+    ssl_certificate_key ${SSL_KEY_PATH};
+    ${HSTS_HEADER}
+
+    client_max_body_size 10m;
+
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+    proxy_read_timeout 60s;
+    proxy_send_timeout 60s;
+    resolver 127.0.0.11 ipv6=off valid=10s;
+    resolver_timeout 5s;
+    set $docs_upstream http://${BASELINER_DOCS_UPSTREAM};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+        default_type "text/plain";
+        try_files $uri =404;
+    }
+
+    location / {
+        proxy_pass $docs_upstream;
     }
 }
 

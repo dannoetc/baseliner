@@ -2,6 +2,7 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: baseliner-redis
+    restart: unless-stopped
     command: [ "redis-server", "--appendonly", "yes" ]
     ports:
       - "6379:6379"
@@ -16,6 +17,7 @@ services:
   db:
     image: postgres:16
     container_name: baseliner-db
+    restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-baseliner}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-baseliner}
@@ -35,6 +37,7 @@ services:
       context: .
       dockerfile: server/Dockerfile
     container_name: baseliner-api
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -70,6 +73,7 @@ services:
       context: .
       dockerfile: control-plane/Dockerfile
     container_name: baseliner-control-plane
+    restart: unless-stopped
     depends_on:
       db:
         condition: service_healthy
@@ -203,15 +207,50 @@ services:
       context: .
       dockerfile: ui/Dockerfile
     container_name: baseliner-ui
+    restart: unless-stopped
     environment:
       # When running behind the optional nginx edge, this stays /api (same origin).
       UI_API_BASE_URL: ${UI_API_BASE_URL:-http://localhost:8000}
     ports:
       - "8080:8080"
 
+  baselinerops-site:
+    build:
+      context: ./baselinerops-site
+      dockerfile: Dockerfile
+    container_name: baselinerops-site
+
+  baseliner-leads-worker:
+    build:
+      context: ./lead-worker
+      dockerfile: Dockerfile
+    container_name: baseliner-leads-worker
+    restart: unless-stopped
+    environment:
+      LEAD_WORKER_ALLOWED_ORIGINS: ${LEAD_WORKER_ALLOWED_ORIGINS:-https://baselinerops.com,https://www.baselinerops.com}
+      LEAD_WORKER_RATE_LIMIT_PER_MINUTE: ${LEAD_WORKER_RATE_LIMIT_PER_MINUTE:-20}
+      LEAD_WORKER_MAX_MESSAGE_LENGTH: ${LEAD_WORKER_MAX_MESSAGE_LENGTH:-2000}
+      LEAD_WORKER_M365_TENANT_ID: ${LEAD_WORKER_M365_TENANT_ID:-}
+      LEAD_WORKER_M365_CLIENT_ID: ${LEAD_WORKER_M365_CLIENT_ID:-}
+      LEAD_WORKER_M365_CLIENT_SECRET: ${LEAD_WORKER_M365_CLIENT_SECRET:-}
+      LEAD_WORKER_M365_SITE_ID: ${LEAD_WORKER_M365_SITE_ID:-}
+      LEAD_WORKER_M365_LIST_ID: ${LEAD_WORKER_M365_LIST_ID:-}
+      LEAD_WORKER_TEAMS_WEBHOOK_ENABLED: ${LEAD_WORKER_TEAMS_WEBHOOK_ENABLED:-false}
+      LEAD_WORKER_TEAMS_WEBHOOK_URL: ${LEAD_WORKER_TEAMS_WEBHOOK_URL:-}
+      LEAD_WORKER_LOG_LEVEL: ${LEAD_WORKER_LOG_LEVEL:-info}
+    volumes:
+      - baseliner_leads_data:/data
+
+  baseliner-docs-site:
+    build:
+      context: .
+      dockerfile: docs-site/Dockerfile
+    container_name: baseliner-docs-site
+
   keycloak:
     image: quay.io/keycloak/keycloak:${KEYCLOAK_TAG:-24.0.5}
     container_name: baseliner-keycloak
+    restart: unless-stopped
     profiles:
       - oidc
     environment:
@@ -231,3 +270,4 @@ volumes:
   baseliner_pg:
   baseliner_redis:
   baseliner_keycloak:
+  baseliner_leads_data:

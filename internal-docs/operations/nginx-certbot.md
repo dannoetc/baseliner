@@ -10,12 +10,14 @@ UI + API services.
 - Certbot obtains/renews the real Let’s Encrypt certs under `/etc/letsencrypt`.
 - Nginx periodically re-renders config + reloads, switching to the LE cert once it exists.
 - The certificate uses `BASELINER_UI_DOMAIN` as the primary name and `BASELINER_DOMAIN` as a SAN.
+- Optional SAN hosts include `BASELINER_OPS_DOMAIN` and `BASELINER_DOCS_DOMAIN` when set.
 
 ### Required environment variables
 
 - `BASELINER_UI_DOMAIN=ui.example.com`
 - `BASELINER_DOMAIN=api.example.com`
 - `CERTBOT_EMAIL=you@example.com`
+- Optional: `BASELINER_DOCS_DOMAIN=docs.example.com`
 
 ### Bring up
 
@@ -43,6 +45,12 @@ Confirm UI routing via the UI hostname:
 ```bash
 curl -i https://$BASELINER_UI_DOMAIN/
 curl -i https://$BASELINER_UI_DOMAIN/api/health
+```
+
+If docs host is configured, verify docs routing:
+
+```bash
+curl -i https://$BASELINER_DOCS_DOMAIN/
 ```
 
 ---

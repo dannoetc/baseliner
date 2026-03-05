@@ -104,12 +104,14 @@ jobs:
         run: |
           npm ci
           npm run build
+          node ../scripts/check-frontend-bundle-size.mjs --app ui --assets dist/assets --max-entry-kb 520 --max-chunk-kb 900
 
       - name: Control UI build
         working-directory: control-ui
         run: |
           npm ci
           npm run build
+          node ../scripts/check-frontend-bundle-size.mjs --app control-ui --assets dist/assets --max-entry-kb 520 --max-chunk-kb 900
 
       - name: Control-plane package build
         run: pip wheel --no-deps ./control-plane -w /tmp/wheels

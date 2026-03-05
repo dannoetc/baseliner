@@ -1,0 +1,32 @@
+# Baseliner ops SSH template
+# Usage:
+#   cp ops/ssh/config.template ~/.ssh/config
+#   chmod 600 ~/.ssh/config
+
+Host baseliner-bastion
+  HostName 10.0.0.2
+  User dn
+  IdentityFile ~/.ssh/baseliner-orchestrator-ed25519
+  IdentitiesOnly yes
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+
+Host baseliner-control-plane
+  HostName 10.0.0.2
+  User dn
+  IdentityFile ~/.ssh/baseliner-orchestrator-ed25519
+  IdentitiesOnly yes
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+
+Host baseliner-worker-*
+  User root
+  IdentityFile ~/.ssh/baseliner-orchestrator-ed25519
+  IdentitiesOnly yes
+  ProxyJump baseliner-bastion
+  ServerAliveInterval 30
+  ServerAliveCountMax 3
+
+# Example concrete worker mapping.
+Host baseliner-worker-secondary
+  HostName 172.234.239.26

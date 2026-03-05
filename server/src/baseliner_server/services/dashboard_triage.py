@@ -293,10 +293,15 @@ def upsert_triage_state(
         row.snoozed_until = snoozed_until
     elif action == "assign":
         row.assignee = assignee
+        # Assigning ownership moves active work into acknowledged unless terminal/snoozed.
+        if row.status not in {"resolved", "snoozed"}:
+            row.status = "acknowledged"
     elif action == "resolve":
         row.status = "resolved"
     elif action == "reopen":
         row.status = "open"
+    elif action == "add_note":
+        pass
 
     if note is not None:
         row.note = note

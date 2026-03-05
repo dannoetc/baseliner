@@ -43,6 +43,7 @@ import {
 } from '@tabler/icons-react'
 import { api, type ApiError, type TenantSummary } from '../lib/api'
 import { clearSession, loadSession, saveSession } from '../lib/auth'
+import { prefetchUiRoute } from '../routes/lazyPages'
 import {
   clearNotifications,
   listAppNotifications,
@@ -55,7 +56,8 @@ const HEADER_H = 64
 
 function makeNavBackground(_offsetY: number): CSSProperties {
   return {
-    background: 'rgba(70, 77, 73, 0.98)',
+    background:
+      'linear-gradient(180deg, rgba(61,68,64,0.98) 0%, rgba(85,92,88,0.98) 56%, rgba(73,79,75,0.98) 100%), radial-gradient(580px 200px at 15% -15%, rgba(173, 190, 131, 0.16), transparent 70%)',
   }
 }
 
@@ -83,7 +85,21 @@ const navItems: NavItem[] = [
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
 
-function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active: boolean; compact: boolean; onNavigate?: () => void }) {
+function NavEntry({
+  item,
+  active,
+  compact,
+  index,
+  onNavigate,
+  onIntent,
+}: {
+  item: NavItem
+  active: boolean
+  compact: boolean
+  index: number
+  onNavigate?: () => void
+  onIntent?: () => void
+}) {
   const Icon = item.icon
   const iconSize = compact ? 24 : 18
   const iconStroke = compact ? 2.5 : 2.2
@@ -92,6 +108,8 @@ function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active
       component={NavLink}
       to={item.to}
       onClick={onNavigate}
+      onMouseEnter={onIntent}
+      onFocus={onIntent}
       aria-label={item.label}
       style={{
         width: '100%',
@@ -102,6 +120,10 @@ function NavEntry({ item, active, compact, onNavigate }: { item: NavItem; active
         textDecoration: 'none',
         background: active ? 'rgba(255,255,255,0.10)' : 'transparent',
         border: active ? '1px solid rgba(255,255,255,0.14)' : '1px solid transparent',
+        transition:
+          'background-color var(--bl-motion-fast), border-color var(--bl-motion-fast), color var(--bl-motion-fast)',
+        animation: 'bl-nav-entry-in 320ms var(--bl-ease-standard) both',
+        animationDelay: `${80 + index * 16}ms`,
       }}
     >
 
@@ -193,7 +215,7 @@ function notificationColor(level: AppNotification['level']): string {
 }
 
 export default function Shell() {
-  const isMobile = useMediaQuery('(max-width: 768px)')
+  const isMobile = useMediaQuery('(max-width: 992px)')
   const location = useLocation()
   const navigate = useNavigate()
 
@@ -207,24 +229,24 @@ export default function Shell() {
     listAppNotifications()
   )
   const [creatingTenant, setCreatingTenant] = useState(false)
-  const reqIdRef = useRef(0);
+  const reqIdRef = useRef(0)
   const navBg = makeNavBackground(-HEADER_H)
-  const NAV_W = 260;
-  const NAV_W_COMPACT = 76;
-  const NAV_W_MOBILE = 220;
+  const NAV_W = 252
+  const NAV_W_COMPACT = 76
+  const NAV_W_MOBILE = 232
   const session = loadSession()
   const isOidc = session?.authMode === 'oidc'
 
-  const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false);
+  const [mobileOpened, { toggle: toggleMobile, close: closeMobile }] = useDisclosure(false)
   const [navCompact, setNavCompact] = useLocalStorage({
     key: 'baseliner.navCompact',
     defaultValue: false,
-  });
+  })
 
-  const toggleNavCompact = () => setNavCompact((v) => !v);
+  const toggleNavCompact = () => setNavCompact((v) => !v)
 
-  const navWidth = navCompact ? NAV_W_COMPACT : NAV_W;
-  const navbarWidth = isMobile ? NAV_W_MOBILE : navWidth;
+  const navWidth = navCompact ? NAV_W_COMPACT : NAV_W
+  const navbarWidth = isMobile ? NAV_W_MOBILE : navWidth
 
   useEffect(() => {
     let active = true
@@ -651,7 +673,7 @@ export default function Shell() {
 
   return (
     <AppShell
-      navbar={{ width: navbarWidth, breakpoint: 'sm', collapsed: { mobile: !mobileOpened } }}
+      navbar={{ width: navbarWidth, breakpoint: 'md', collapsed: { mobile: !mobileOpened } }}
       header={{ height: isMobile ? 112 : HEADER_H }}
       padding="md"
       styles={{
@@ -663,7 +685,7 @@ export default function Shell() {
       <AppShell.Navbar p={0}>
         <Stack gap="md" style={{ height: '100%' }}>
           <Stack gap={6} px={navCompact ? 'xs' : 'md'} pt="md">
-            {visibleNavItems.map((item) => {
+            {visibleNavItems.map((item, index) => {
               const active = location.pathname.startsWith(item.to)
               return (
                 <NavEntry
@@ -671,6 +693,8 @@ export default function Shell() {
                   item={item}
                   active={active}
                   compact={navCompact}
+                  index={index}
+                  onIntent={() => prefetchUiRoute(item.to)}
                   onNavigate={() => { if (isMobile) closeMobile() }}
                 />
               )
@@ -861,7 +885,9 @@ export default function Shell() {
       </AppShell.Header>
 
       <AppShell.Main>
-        <Outlet />
+        <Box className="bl-page-stage">
+          <Outlet />
+        </Box>
       </AppShell.Main>
     </AppShell>
   )

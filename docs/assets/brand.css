@@ -1,0 +1,191 @@
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --bs-gray-0: #f8f7f7;
+  --bs-gray-1: #f1eff0;
+  --bs-gray-2: #ebe7e8;
+  --bs-gray-3: #e2e2dd;
+  --bs-gray-4: #d9d8d5;
+  --bs-gray-6: #a4a3a0;
+  --bs-gray-8: #515751;
+  --bs-gray-9: #353a36;
+
+  --bs-olive-0: #f4f5f1;
+  --bs-olive-3: #bdc697;
+  --bs-olive-6: #74815c;
+  --bs-olive-7: #61685c;
+  --bs-olive-9: #3b423d;
+
+  --bs-orange-4: #f79d4d;
+  --bs-orange-6: #c96f2c;
+
+  --bs-ink: #0f1412;
+
+  --md-default-fg-color: var(--bs-gray-9);
+  --md-default-fg-color--light: #5c635f;
+  --md-default-fg-color--lighter: #7a817d;
+  --md-default-bg-color: var(--bs-gray-0);
+
+  --md-primary-fg-color: var(--bs-olive-7);
+  --md-primary-fg-color--light: var(--bs-olive-6);
+  --md-primary-fg-color--dark: var(--bs-olive-9);
+
+  --md-accent-fg-color: var(--bs-orange-6);
+  --md-accent-fg-color--transparent: rgba(201, 111, 44, 0.14);
+
+  --md-code-fg-color: #1e2522;
+  --md-code-bg-color: #f2f4ee;
+
+  --md-typeset-a-color: #3f6f3f;
+  --md-typeset-mark-color: rgba(247, 157, 77, 0.28);
+}
+
+html,
+body,
+.md-typeset,
+.md-header,
+.md-nav,
+.md-sidebar,
+.md-search,
+.md-footer {
+  font-family: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+code,
+pre,
+kbd,
+samp {
+  font-family: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+body {
+  background:
+    radial-gradient(1200px 480px at 25% -30%, rgba(116, 129, 92, 0.14), transparent 72%),
+    radial-gradient(900px 360px at 85% -24%, rgba(201, 111, 44, 0.1), transparent 78%),
+    var(--bs-gray-0);
+}
+
+.md-header {
+  background: linear-gradient(180deg, rgba(62, 68, 64, 0.98) 0%, rgba(86, 92, 88, 0.98) 58%, rgba(74, 80, 76, 0.98) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.md-header__title {
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.md-header__title .md-ellipsis {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.md-header__title .md-ellipsis::after {
+  content: '';
+  width: 108px;
+  height: 18px;
+  background-image: url('Wordmark%20logo.svg');
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  opacity: 0.96;
+}
+
+.md-tabs {
+  background: rgba(255, 255, 255, 0.04);
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.md-sidebar__scrollwrap {
+  scrollbar-width: thin;
+}
+
+.md-nav__link {
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+
+.md-nav__link--active,
+.md-nav__link:focus,
+.md-nav__link:hover {
+  background: rgba(116, 129, 92, 0.12);
+}
+
+.md-typeset h1,
+.md-typeset h2,
+.md-typeset h3 {
+  letter-spacing: -0.01em;
+  color: var(--bs-ink);
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.md-typeset h2 {
+  border-bottom: 1px solid rgba(164, 163, 160, 0.35);
+  padding-bottom: 0.25rem;
+}
+
+.md-typeset a {
+  font-weight: 600;
+}
+
+.md-typeset a:hover {
+  color: #2f6239;
+}
+
+.md-typeset .admonition,
+.md-typeset details {
+  border-width: 1px;
+  border-radius: 10px;
+  background: #fbfbf9;
+}
+
+.md-typeset table:not([class]) {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(164, 163, 160, 0.32);
+}
+
+.md-typeset table:not([class]) th {
+  background: #eef2e8;
+  color: var(--bs-ink);
+  font-weight: 700;
+}
+
+.md-typeset table:not([class]) tr:nth-child(even) {
+  background: #f9faf7;
+}
+
+.md-main__inner {
+  margin-top: 1rem;
+}
+
+.md-content {
+  background: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(164, 163, 160, 0.26);
+  border-radius: 14px;
+  padding: 1.2rem 1.2rem 1.6rem;
+  backdrop-filter: blur(2px);
+}
+
+.md-typeset img {
+  border-radius: 12px;
+  border: 1px solid rgba(164, 163, 160, 0.32);
+  box-shadow: 0 8px 24px rgba(27, 36, 31, 0.08);
+}
+
+@media screen and (max-width: 76.234375em) {
+  .md-content {
+    padding: 1rem;
+  }
+
+  .md-header__title .md-ellipsis::after {
+    width: 92px;
+    height: 16px;
+  }
+}

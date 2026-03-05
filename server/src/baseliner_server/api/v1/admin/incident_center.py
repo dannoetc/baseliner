@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
+from fastapi.encoders import jsonable_encoder
 from sqlalchemy import desc, select
 
 from baseliner_server.api.deps import (
@@ -220,30 +221,32 @@ def list_incident_center_incidents(
     db: TenantScopedSession = Depends(get_scoped_session),
     admin_actor: str = Depends(require_admin_actor),
     window: str = Query("24h", pattern="^(24h|7d)$"),
-    status: str = Query("all", pattern="^(open|acknowledged|silenced|resolved|all)$"),
+    status: str = Query("all", pattern="^(active|open|acknowledged|silenced|resolved|all)$"),
     severity: str = Query("all", pattern="^(critical|warning|info|all)$"),
+    assignee: str = Query("all"),
+    silenced: str = Query("all", pattern="^(all|yes|no)$"),
     search: str = Query(""),
+    sort: str = Query(
+        "priority_desc", pattern="^(priority_desc|priority_asc|event_desc|event_asc)$"
+    ),
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> IncidentCenterIncidentListResponse:
     _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
-    rows, total = list_incident_records(
+    rows, total, summary = list_incident_records(
         db,
         tenant_id=tenant.id,
         status=status,
         severity=severity,
+        assignee=assignee,
+        silenced=silenced,
         search=search,
+        sort=sort,
         limit=limit,
         offset=offset,
+        current_actor=admin_actor,
     )
     incidents = [_to_incident(db, row) for row in rows]
-    summary = {
-        "total": total,
-        "critical": sum(1 for row in rows if str(row.severity).lower() == "critical"),
-        "warning": sum(1 for row in rows if str(row.severity).lower() == "warning"),
-        "open": sum(1 for row in rows if row.state in {"new", "triaging", "in_progress"}),
-        "silenced": sum(1 for row in rows if row.state == "suppressed"),
-    }
     return IncidentCenterIncidentListResponse(
         items=incidents,
         total=total,
@@ -386,6 +389,33 @@ def get_incident_center_timeline(
         raise HTTPException(status_code=404, detail="Incident not found")
 
     events: list[IncidentCenterTimelineEvent] = []
+    evidence = dict(row.evidence_json or {})
+    evidence_ts_raw = evidence.get("event_ts")
+    evidence_ts: datetime | None = None
+    if isinstance(evidence_ts_raw, datetime):
+        evidence_ts = evidence_ts_raw
+    elif isinstance(evidence_ts_raw, str):
+        try:
+            evidence_ts = datetime.fromisoformat(evidence_ts_raw.replace("Z", "+00:00"))
+        except ValueError:
+            evidence_ts = None
+    if evidence_ts is not None:
+        events.append(
+            IncidentCenterTimelineEvent(
+                ts=evidence_ts,
+                type="detection_signal",
+                actor=None,
+                message="Incident signal detected",
+                data={
+                    "incident_key": row.incident_key,
+                    "severity": row.severity,
+                    "detail": row.detail or "",
+                    "failed_runs_24h": evidence.get("failed_runs_24h"),
+                    "stale_minutes": evidence.get("stale_minutes"),
+                },
+            )
+        )
+
     actions = list(
         db.scalars(
             select(IncidentAction)
@@ -467,7 +497,20 @@ def post_incident_center_action(
     if row is None:
         raise HTTPException(status_code=404, detail="Incident not found")
 
+    workflow = _workflow_for_incident(db, incident=row)
+    current_status = str(workflow.get("status") or "open").strip().lower()
     queued_remediation_run_id: str | None = None
+    now = _utcnow()
+
+    if (
+        payload.action_type in {"assign", "acknowledge", "execute_remediation"}
+        and current_status == "resolved"
+    ):
+        raise HTTPException(
+            status_code=409, detail="Incident is resolved. Reopen before continuing."
+        )
+    if payload.action_type == "resolve" and current_status == "resolved":
+        raise HTTPException(status_code=409, detail="Incident is already resolved.")
 
     if payload.action_type == "assign":
         if not payload.assignee:
@@ -482,7 +525,7 @@ def post_incident_center_action(
             silenced_until=None,
             note=payload.note,
         )
-        row.state = "triaging"
+        row.state = "acknowledged"
     elif payload.action_type == "suppress":
         if payload.suppress_until is None:
             raise HTTPException(status_code=400, detail="suppress_until is required for suppress")
@@ -521,7 +564,20 @@ def post_incident_center_action(
             note=payload.note,
         )
         row.state = "resolved"
-        row.resolved_at = _utcnow()
+        row.resolved_at = now
+        for queue_item in db.scalars(
+            select(IncidentActionQueue).where(
+                IncidentActionQueue.tenant_id == tenant.id,
+                IncidentActionQueue.incident_id == row.id,
+                IncidentActionQueue.queue_type == "critical_incident",
+                IncidentActionQueue.status == "pending",
+            )
+        ):
+            queue_item.status = "dismissed"
+            queue_item.decided_by = admin_actor
+            queue_item.decided_at = now
+            queue_item.updated_at = now
+            db.add(queue_item)
     elif payload.action_type == "reopen":
         patch_incident_state(
             db,
@@ -540,7 +596,7 @@ def post_incident_center_action(
             db,
             tenant_id=tenant.id,
             incident_id=row.incident_key,
-            action="acknowledge",
+            action="add_note",
             actor=admin_actor,
             assignee=None,
             silenced_until=None,
@@ -586,7 +642,7 @@ def post_incident_center_action(
     else:
         raise HTTPException(status_code=400, detail="Unsupported action_type")
 
-    row.updated_at = _utcnow()
+    row.updated_at = now
     db.add(row)
     action_row = append_incident_action(
         db,
@@ -596,7 +652,7 @@ def post_incident_center_action(
         actor_id=admin_actor,
         reason=payload.reason,
         note=payload.note,
-        payload_json=payload.model_dump(exclude_none=True),
+        payload_json=jsonable_encoder(payload.model_dump(exclude_none=True)),
         result_json={"queued_remediation_run_id": queued_remediation_run_id},
         playbook_run_id=(
             uuid.UUID(queued_remediation_run_id) if queued_remediation_run_id else None
