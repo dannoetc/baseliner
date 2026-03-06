@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260306-006
 
-- Status: `fixed_pending_verify`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 22:08 UTC`
-- Last updated: `2026-03-06 22:18 UTC`
+- Last updated: `2026-03-06 22:26 UTC`
 - Reported by: `live DB Check Defender integration validation`
 - Owner: `codex`
 - Area: `defender integration auth`
@@ -99,9 +99,17 @@ Purpose:
 - Automated:
   - `ruff check server/src/baseliner_server/services/defender_client.py server/tests/test_defender_client.py`
   - `pytest -q server/tests/test_defender_client.py`
+    - blocked in this worktree by unrelated in-progress local imports from `worker_runtime.py` into `observability.metrics`
 - Live:
-  - pending DB Check rollout and live connection re-test.
-- Result: `pending`
+  - rolled DB Check API to `baseliner-api:release-39985810-20260306222334`
+  - `POST /api/v1/admin/integrations/connections/defender/test` returned `{"ok":true,"message":"Connection test succeeded."}`
+  - fresh token from the live pod showed:
+    - `aud=https://api.securitycenter.microsoft.com`
+    - roles `["Machine.ReadWrite.All","SecurityRecommendation.Read.All","Vulnerability.Read.All"]`
+  - processed the queued Defender sync on the tenant and confirmed:
+    - `status=completed`
+    - `Synced 2 assets, 200 findings, 10 insights.`
+- Result: `pass`
 
 ### BUG-20260306-005
 
