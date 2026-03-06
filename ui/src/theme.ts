@@ -45,16 +45,16 @@ export const theme = createTheme({
 
   colors: {
     gray: [
-      '#F8F7F7',
-      '#F1EFF0',
-      '#EBE7E8',
-      '#E2E2DD',
-      '#D9D8D5',
-      '#C2BEC0',
-      '#A4A3A0',
-      '#7E8380',
-      '#515751',
-      '#353A36',
+      '#F6F7F9',
+      '#EFF2F5',
+      '#E5E9EE',
+      '#D8DEE6',
+      '#C8D1DB',
+      '#AFBAC7',
+      '#8F9BAB',
+      '#6C798D',
+      '#4C596C',
+      '#303948',
     ],
     olive: [
       '#F4F5F1',

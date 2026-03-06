@@ -23,6 +23,7 @@ from baseliner_server.db.models import (
     TenantIntegrationSyncRun,
 )
 from baseliner_server.observability.metrics import record_integration_sync_job
+from baseliner_server.services.integration_providers import fetch_external_inventory
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
 
 
@@ -36,6 +37,19 @@ def _lease_seconds() -> int:
 
 def _coerce_status(value: Any) -> str:
     return str(value or "unknown").strip().lower() or "unknown"
+
+
+def _decrypted_secrets(raw: dict[str, Any] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for key, value in dict(raw or {}).items():
+        text = str(value or "").strip()
+        if not text:
+            continue
+        try:
+            out[key] = decrypt_secret(text).strip()
+        except Exception:
+            out[key] = text
+    return out
 
 
 def list_sync_runs_stmt(*, tenant_id: uuid.UUID) -> Select[tuple[TenantIntegrationSyncRun]]:
@@ -585,6 +599,21 @@ def _inventory_to_assets(
                     "raw": item,
                 }
             )
+    for item in inventory.get("external_assets", []):
+        if not isinstance(item, dict):
+            continue
+        external_id = str(item.get("external_id") or "").strip()
+        if not external_id:
+            continue
+        rows.append(
+            {
+                "asset_type": str(item.get("asset_type") or "external_asset"),
+                "external_id": external_id,
+                "display_name": str(item.get("display_name") or external_id),
+                "status": _coerce_status(item.get("status") or "active"),
+                "raw": dict(item.get("raw") or item),
+            }
+        )
     return rows
 
 
@@ -644,6 +673,26 @@ def _inventory_to_findings(
                     "accountEnabled": enabled,
                     "approximateLastSignInDateTime": item.get("approximateLastSignInDateTime"),
                 },
+            }
+        )
+
+    for item in inventory.get("external_findings", []):
+        if not isinstance(item, dict):
+            continue
+        finding_key = str(item.get("finding_key") or "").strip()
+        if not finding_key:
+            continue
+        findings.append(
+            {
+                "finding_key": finding_key,
+                "control_id": str(item.get("control_id") or "EXTERNAL-FINDING"),
+                "title": str(item.get("title") or "External finding"),
+                "severity": str(item.get("severity") or "medium"),
+                "status": str(item.get("status") or "open"),
+                "asset_external_id": (
+                    str(item.get("asset_external_id") or "").strip() or None
+                ),
+                "evidence": dict(item.get("evidence") or item),
             }
         )
 
@@ -1070,16 +1119,10 @@ def process_claimed_sync_job(
                 inventory = _synthetic_inventory()
             else:
                 config = dict(connection.config or {})
-                secrets = dict(connection.secrets_enc or {})
+                secrets = _decrypted_secrets(connection.secrets_enc)
                 tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
                 client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-                encrypted_secret = str(secrets.get("client_secret") or "").strip()
-                client_secret = ""
-                if encrypted_secret:
-                    try:
-                        client_secret = decrypt_secret(encrypted_secret).strip()
-                    except Exception:
-                        client_secret = encrypted_secret
+                client_secret = str(secrets.get("client_secret") or "").strip()
                 if not tenant_id or not client_id or not client_secret:
                     raise RuntimeError(
                         "microsoft365 connection missing tenant_id/client_id/client_secret"
@@ -1096,7 +1139,13 @@ def process_claimed_sync_job(
                     page_limit=settings.integration_worker_m365_page_limit
                 )
         else:
-            inventory = _synthetic_inventory()
+            inventory = fetch_external_inventory(
+                provider=connection.provider,
+                config=dict(connection.config or {}),
+                secrets=_decrypted_secrets(connection.secrets_enc),
+                stub_mode=bool(settings.integration_worker_stub_mode),
+                timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
+            )
 
         assets = _inventory_to_assets(inventory=inventory)
         stats["assets_fetched"] = len(assets)
@@ -1118,13 +1167,16 @@ def process_claimed_sync_job(
                 stats["assets_updated"] += 1
 
         findings = _inventory_to_findings(inventory=inventory)
+        seen_finding_keys: set[str] = set()
         for finding in findings:
+            finding_key = str(finding["finding_key"])
+            seen_finding_keys.add(finding_key)
             _, created = _upsert_finding(
                 db,
                 tenant_id=job.tenant_id,
                 connection_id=connection.id,
                 provider=connection.provider,
-                finding_key=str(finding["finding_key"]),
+                finding_key=finding_key,
                 control_id=str(finding["control_id"]),
                 title=str(finding["title"]),
                 severity=str(finding["severity"]),
@@ -1136,6 +1188,28 @@ def process_claimed_sync_job(
                 stats["findings_upserted"] += 1
             else:
                 stats["findings_updated"] += 1
+
+        stats["findings_resolved"] = 0
+        if seen_finding_keys:
+            existing_open = db.scalars(
+                select(TenantIntegrationFinding).where(
+                    TenantIntegrationFinding.tenant_id == job.tenant_id,
+                    TenantIntegrationFinding.provider == connection.provider,
+                    TenantIntegrationFinding.status.in_(["open", "in_progress"]),
+                )
+            ).all()
+            for row in existing_open:
+                if row.finding_key in seen_finding_keys:
+                    continue
+                row.status = "resolved"
+                row.last_seen_at = _utcnow()
+                row.evidence = {
+                    **dict(row.evidence or {}),
+                    "resolved_by_sync_job_id": str(job.id),
+                    "resolved_reason": "not_observed_in_latest_sync",
+                }
+                db.add(row)
+                stats["findings_resolved"] += 1
 
         if connection.provider == "microsoft365":
             stats.update(

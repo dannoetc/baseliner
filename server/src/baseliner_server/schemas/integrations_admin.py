@@ -5,7 +5,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-IntegrationProvider = Literal["microsoft365", "syncro", "defender"]
+IntegrationProvider = Literal[
+    "microsoft365",
+    "syncro",
+    "defender",
+    "halopsa",
+    "openvas",
+    "nodeware",
+    "compliancescorecard",
+]
 IntegrationStatus = Literal["disconnected", "connected", "error", "pending"]
 IntegrationSyncStatus = Literal["ok", "error", "pending"]
 
@@ -256,3 +264,18 @@ class IntegrationRemediationPolicySummary(BaseModel):
 class IntegrationRemediationPolicyListResponse(BaseModel):
     finding_id: str
     items: list[IntegrationRemediationPolicySummary] = Field(default_factory=list)
+
+
+class CreateIntegrationFindingTicketRequest(BaseModel):
+    provider: IntegrationProvider = "halopsa"
+    title: str | None = Field(default=None, max_length=256)
+    description: str | None = Field(default=None, max_length=4096)
+    severity: Literal["low", "medium", "high", "critical"] = "medium"
+
+
+class CreateIntegrationFindingTicketResponse(BaseModel):
+    finding_id: str
+    provider: IntegrationProvider
+    ticket_id: str
+    ticket_url: str | None = None
+    status: str = "created"

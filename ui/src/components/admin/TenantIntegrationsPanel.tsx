@@ -20,6 +20,7 @@ import {
   Table,
   Tabs,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from "@mantine/core";
@@ -51,6 +52,11 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   const [selectedDirectoryGroupId, setSelectedDirectoryGroupId] = useState<string | null>(null);
   const [inspectedAsset, setInspectedAsset] = useState<adminApi.IntegrationAssetSummary | null>(null);
   const [remediationFinding, setRemediationFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
+  const [ticketFinding, setTicketFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
+  const [ticketProvider, setTicketProvider] = useState<string>("halopsa");
+  const [ticketTitle, setTicketTitle] = useState<string>("");
+  const [ticketDescription, setTicketDescription] = useState<string>("");
+  const [ticketSeverity, setTicketSeverity] = useState<"low" | "medium" | "high" | "critical">("medium");
   const [remediationPolicyId, setRemediationPolicyId] = useState<string | null>(null);
   const [remediationMode, setRemediationMode] = useState<"enforce" | "audit">("enforce");
   const [remediationPriority, setRemediationPriority] = useState<number>(100);
@@ -334,6 +340,32 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       setRemediationMode("enforce");
     },
   });
+  const createTicketM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !ticketFinding) {
+        throw new Error("Missing ticket context");
+      }
+      return adminApi.createIntegrationFindingTicket(tenantId, ticketFinding.id, {
+        provider: ticketProvider,
+        title: ticketTitle.trim() || undefined,
+        description: ticketDescription.trim() || undefined,
+        severity: ticketSeverity,
+      });
+    },
+    onSuccess: async (result) => {
+      notifications.show({
+        title: "Ticket created",
+        message: `${result.provider} ticket ${result.ticket_id} linked to finding.`,
+        color: "green",
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "findings", tenantId, providerFilter] });
+      setTicketFinding(null);
+      setTicketTitle("");
+      setTicketDescription("");
+      setTicketProvider("halopsa");
+      setTicketSeverity("medium");
+    },
+  });
 
   useEffect(() => {
     if (!remediationFinding) return;
@@ -371,6 +403,16 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   }
 
   const providers = providersQ.data ?? [];
+  const availableTicketProviders = providers
+    .filter((item) => item.provider === "halopsa")
+    .filter((item) => {
+      const connection = connectionsByProvider.get(item.provider);
+      return Boolean(connection?.enabled);
+    })
+    .map((item) => ({
+      value: item.provider,
+      label: item.name,
+    }));
 
   return (
     <Stack gap="md">
@@ -583,6 +625,11 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       {syncM.isError && (
         <Alert color="red" title="Sync failed">
           {adminApi.formatAdminError(syncM.error)}
+        </Alert>
+      )}
+      {createTicketM.isError && (
+        <Alert color="red" title="Ticket creation failed">
+          {adminApi.formatAdminError(createTicketM.error)}
         </Alert>
       )}
 
@@ -954,17 +1001,50 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                         </Table.Td>
                         <Table.Td>{item.asset_external_id ?? "—"}</Table.Td>
                         <Table.Td>
-                          <Button
-                            size="xs"
-                            variant="light"
-                            onClick={() => {
-                              setRemediationFinding(item);
-                              setRemediationPolicyId(null);
-                              setRemediationDeviceIds([]);
-                            }}
-                          >
-                            Remediate
-                          </Button>
+                          <Group gap="xs">
+                            <Button
+                              size="xs"
+                              variant="light"
+                              onClick={() => {
+                                setRemediationFinding(item);
+                                setRemediationPolicyId(null);
+                                setRemediationDeviceIds([]);
+                              }}
+                            >
+                              Remediate
+                            </Button>
+                            <Button
+                              size="xs"
+                              variant="default"
+                              disabled={availableTicketProviders.length === 0}
+                              onClick={() => {
+                                setTicketFinding(item);
+                                setTicketProvider(availableTicketProviders[0]?.value ?? "halopsa");
+                                setTicketTitle(`[Baseliner] ${item.title}`);
+                                setTicketDescription(
+                                  [
+                                    `Baseliner finding: ${item.title}`,
+                                    `Key: ${item.finding_key}`,
+                                    `Control: ${item.control_id ?? "unknown"}`,
+                                    `Severity: ${item.severity}`,
+                                    `Asset: ${item.asset_external_id ?? "unknown"}`,
+                                    `Status: ${item.status}`,
+                                  ].join("\n")
+                                );
+                                const normalizedSeverity = item.severity.toLowerCase();
+                                setTicketSeverity(
+                                  normalizedSeverity === "low" ||
+                                    normalizedSeverity === "medium" ||
+                                    normalizedSeverity === "high" ||
+                                    normalizedSeverity === "critical"
+                                    ? (normalizedSeverity as "low" | "medium" | "high" | "critical")
+                                    : "medium"
+                                );
+                              }}
+                            >
+                              Create ticket
+                            </Button>
+                          </Group>
                         </Table.Td>
                       </Table.Tr>
                     ))}
@@ -1118,6 +1198,87 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
               loading={remediateM.isPending}
             >
               Apply remediation
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
+      <Modal
+        opened={!!ticketFinding}
+        onClose={() => {
+          setTicketFinding(null);
+          setTicketTitle("");
+          setTicketDescription("");
+          setTicketProvider("halopsa");
+          setTicketSeverity("medium");
+        }}
+        title="Create ticket from finding"
+        size="lg"
+        centered
+      >
+        <Stack gap="sm">
+          <Text size="sm" c="dimmed">
+            {ticketFinding?.title ?? ""}
+          </Text>
+          <Select
+            label="Provider"
+            data={availableTicketProviders}
+            value={ticketProvider}
+            onChange={(value) => setTicketProvider(value ?? "halopsa")}
+            disabled={!availableTicketProviders.length}
+          />
+          {!availableTicketProviders.length ? (
+            <Alert color="yellow" title="No ticket integration available">
+              Configure and enable HaloPSA integration for this tenant to create external tickets.
+            </Alert>
+          ) : null}
+          <Select
+            label="Severity"
+            data={[
+              { value: "low", label: "Low" },
+              { value: "medium", label: "Medium" },
+              { value: "high", label: "High" },
+              { value: "critical", label: "Critical" },
+            ]}
+            value={ticketSeverity}
+            onChange={(value) =>
+              setTicketSeverity(
+                (value as "low" | "medium" | "high" | "critical" | null) ?? "medium"
+              )
+            }
+          />
+          <TextInput
+            label="Title"
+            value={ticketTitle}
+            onChange={(event) => setTicketTitle(event.currentTarget.value)}
+            maxLength={256}
+          />
+          <Textarea
+            label="Description"
+            minRows={6}
+            autosize
+            value={ticketDescription}
+            onChange={(event) => setTicketDescription(event.currentTarget.value)}
+            maxLength={4096}
+          />
+          <Group justify="flex-end">
+            <Button
+              variant="default"
+              onClick={() => {
+                setTicketFinding(null);
+                setTicketTitle("");
+                setTicketDescription("");
+                setTicketProvider("halopsa");
+                setTicketSeverity("medium");
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => createTicketM.mutate()}
+              disabled={!availableTicketProviders.length}
+              loading={createTicketM.isPending}
+            >
+              Create ticket
             </Button>
           </Group>
         </Stack>

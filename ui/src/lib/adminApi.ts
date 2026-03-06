@@ -411,7 +411,15 @@ export interface IntegrationProviderField {
 }
 
 export interface IntegrationProviderSummary {
-  provider: "microsoft365" | "syncro" | "defender" | string;
+  provider:
+    | "microsoft365"
+    | "syncro"
+    | "defender"
+    | "halopsa"
+    | "openvas"
+    | "nodeware"
+    | "compliancescorecard"
+    | string;
   name: string;
   category: string;
   description: string;
@@ -422,7 +430,15 @@ export interface IntegrationProviderSummary {
 export interface IntegrationConnectionSummary {
   id: string;
   tenant_id: string;
-  provider: "microsoft365" | "syncro" | "defender" | string;
+  provider:
+    | "microsoft365"
+    | "syncro"
+    | "defender"
+    | "halopsa"
+    | "openvas"
+    | "nodeware"
+    | "compliancescorecard"
+    | string;
   display_name?: string | null;
   enabled: boolean;
   status: "disconnected" | "connected" | "error" | "pending" | string;
@@ -545,6 +561,21 @@ export interface RemediateIntegrationFindingResponse {
   affected_device_ids: string[];
   skipped_unsupported_device_ids: string[];
   skipped_not_found_device_ids: string[];
+}
+
+export interface CreateIntegrationFindingTicketRequest {
+  provider?: "halopsa" | string;
+  title?: string | null;
+  description?: string | null;
+  severity?: "low" | "medium" | "high" | "critical";
+}
+
+export interface CreateIntegrationFindingTicketResponse {
+  finding_id: string;
+  provider: string;
+  ticket_id: string;
+  ticket_url?: string | null;
+  status: string;
 }
 
 export interface IntegrationControlMappingSummary {
@@ -1499,6 +1530,23 @@ export async function remediateIntegrationFinding(
 ): Promise<RemediateIntegrationFindingResponse> {
   return apiFetch(
     `/api/v1/admin/integrations/findings/${encodeURIComponent(findingId)}/remediate`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  );
+}
+
+export async function createIntegrationFindingTicket(
+  tenantId: string,
+  findingId: string,
+  payload: CreateIntegrationFindingTicketRequest
+): Promise<CreateIntegrationFindingTicketResponse> {
+  return apiFetch(
+    `/api/v1/admin/integrations/findings/${encodeURIComponent(findingId)}/ticket`,
     withTenant(
       {
         method: "POST",

@@ -14,6 +14,7 @@ from baseliner_server.db.models import (
     TenantIntegrationConnection,
     TenantIntegrationFinding,
 )
+from baseliner_server.services.integration_providers import TicketCreateResult
 
 
 def _create_tenant_and_key(client) -> tuple[str, str]:
@@ -37,7 +38,15 @@ def test_tenant_admin_lists_providers(client):
     resp = client.get("/api/v1/admin/integrations/providers", headers=headers)
     assert resp.status_code == 200, resp.text
     providers = {item["provider"] for item in resp.json()["items"]}
-    assert {"microsoft365", "syncro", "defender"}.issubset(providers)
+    assert {
+        "microsoft365",
+        "syncro",
+        "defender",
+        "halopsa",
+        "openvas",
+        "nodeware",
+        "compliancescorecard",
+    }.issubset(providers)
 
 
 def test_tenant_admin_upserts_and_validates_connection(client):
@@ -206,6 +215,75 @@ def test_finding_remediation_assigns_policy(client, db):
     body = remediate.json()
     assert body["assigned_count"] == 1
     assert body["targeted_device_count"] == 1
+
+
+def test_create_integration_finding_ticket(client, db, monkeypatch):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="halopsa",
+        display_name="HaloPSA",
+        enabled=True,
+        status="connected",
+        config={"base_url": "https://halo.example.local"},
+        secrets_enc={"api_key": "halo-api-key"},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.flush()
+    finding = TenantIntegrationFinding(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="microsoft365",
+        finding_key="test-finding-ticket-1",
+        control_id="CM-6",
+        title="Ticketable finding",
+        severity="high",
+        status="open",
+        asset_external_id="asset-123",
+        evidence={},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(finding)
+    db.commit()
+
+    def _fake_create_provider_ticket(**kwargs):
+        assert kwargs["provider"] == "halopsa"
+        assert kwargs["finding_key"] == "test-finding-ticket-1"
+        return TicketCreateResult(
+            provider="halopsa",
+            ticket_id="HALO-123",
+            ticket_url="https://halo.example.local/tickets/HALO-123",
+            status="created",
+            raw={"id": "HALO-123"},
+        )
+
+    monkeypatch.setattr(
+        "baseliner_server.api.v1.admin.integrations.create_provider_ticket",
+        _fake_create_provider_ticket,
+    )
+
+    response = client.post(
+        f"/api/v1/admin/integrations/findings/{finding.id}/ticket",
+        headers=headers,
+        json={"provider": "halopsa", "severity": "high"},
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["provider"] == "halopsa"
+    assert body["ticket_id"] == "HALO-123"
+
+    db.expire_all()
+    persisted = db.get(TenantIntegrationFinding, finding.id)
+    assert persisted is not None
+    assert persisted.status == "in_progress"
+    assert persisted.evidence["last_ticket"]["ticket_id"] == "HALO-123"
+    assert persisted.evidence["last_ticket"]["provider"] == "halopsa"
 
 
 def test_integration_directory_groups_and_memberships(client, db):

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import and_, case, desc, func, select
@@ -36,6 +37,8 @@ from baseliner_server.db.models import (
     TenantIntegrationSyncRun,
 )
 from baseliner_server.schemas.integrations_admin import (
+    CreateIntegrationFindingTicketRequest,
+    CreateIntegrationFindingTicketResponse,
     IntegrationAssetListResponse,
     IntegrationAssetSummary,
     IntegrationControlMappingListResponse,
@@ -76,6 +79,11 @@ from baseliner_server.services.integration_sync import (
     list_control_mappings,
     list_findings_stmt,
     list_sync_runs_stmt,
+)
+from baseliner_server.services.integration_providers import (
+    create_provider_ticket,
+    push_compliance_scorecard_remediation_status,
+    test_external_connection,
 )
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
 
@@ -152,6 +160,149 @@ _PROVIDER_CATALOG: dict[str, IntegrationProviderSummary] = {
             IntegrationProviderField(
                 key="client_secret",
                 label="Client secret",
+                required=True,
+                secret=True,
+            ),
+        ],
+    ),
+    "halopsa": IntegrationProviderSummary(
+        provider="halopsa",
+        name="HaloPSA",
+        category="PSA",
+        description="Create and sync remediation tickets in HaloPSA.",
+        auth_type="api_key",
+        fields=[
+            IntegrationProviderField(
+                key="base_url",
+                label="Base URL",
+                required=True,
+                placeholder="https://acme.halopsa.com",
+            ),
+            IntegrationProviderField(
+                key="ticket_path",
+                label="Ticket endpoint path",
+                required=False,
+                placeholder="/api/v1/tickets",
+            ),
+            IntegrationProviderField(
+                key="api_key",
+                label="API key",
+                required=True,
+                secret=True,
+            ),
+        ],
+    ),
+    "openvas": IntegrationProviderSummary(
+        provider="openvas",
+        name="OpenVAS",
+        category="Vulnerability",
+        description="Ingest vulnerability findings and host assets from OpenVAS.",
+        auth_type="basic_or_api_key",
+        fields=[
+            IntegrationProviderField(
+                key="base_url",
+                label="Base URL",
+                required=True,
+                placeholder="https://openvas.example.com",
+            ),
+            IntegrationProviderField(
+                key="assets_path",
+                label="Assets path",
+                required=False,
+                placeholder="/api/v1/assets",
+            ),
+            IntegrationProviderField(
+                key="findings_path",
+                label="Findings path",
+                required=False,
+                placeholder="/api/v1/findings",
+            ),
+            IntegrationProviderField(
+                key="username",
+                label="Username (optional)",
+                required=False,
+            ),
+            IntegrationProviderField(
+                key="password",
+                label="Password",
+                required=False,
+                secret=True,
+            ),
+            IntegrationProviderField(
+                key="api_key",
+                label="API key (optional)",
+                required=False,
+                secret=True,
+            ),
+        ],
+    ),
+    "nodeware": IntegrationProviderSummary(
+        provider="nodeware",
+        name="Nodeware",
+        category="Vulnerability",
+        description="Ingest vulnerability findings from Nodeware API.",
+        auth_type="api_key",
+        fields=[
+            IntegrationProviderField(
+                key="base_url",
+                label="Base URL",
+                required=True,
+                placeholder="https://api.nodeware.com",
+            ),
+            IntegrationProviderField(
+                key="assets_path",
+                label="Assets path",
+                required=False,
+                placeholder="/api/v1/assets",
+            ),
+            IntegrationProviderField(
+                key="findings_path",
+                label="Findings path",
+                required=False,
+                placeholder="/api/v1/findings",
+            ),
+            IntegrationProviderField(
+                key="api_key",
+                label="API key",
+                required=True,
+                secret=True,
+            ),
+        ],
+    ),
+    "compliancescorecard": IntegrationProviderSummary(
+        provider="compliancescorecard",
+        name="Compliance Scorecard",
+        category="Compliance",
+        description="Two-way sync of compliance findings and remediation status.",
+        auth_type="api_key",
+        fields=[
+            IntegrationProviderField(
+                key="base_url",
+                label="Base URL",
+                required=True,
+                placeholder="https://compliancescorecard.com",
+            ),
+            IntegrationProviderField(
+                key="findings_path",
+                label="Findings path",
+                required=False,
+                placeholder="/api/v1/findings",
+            ),
+            IntegrationProviderField(
+                key="remediation_events_path",
+                label="Remediation events path",
+                required=False,
+                placeholder="/api/v1/remediations/events",
+            ),
+            IntegrationProviderField(
+                key="orchestration_mode",
+                label="Orchestration mode",
+                required=False,
+                placeholder="bidirectional",
+            ),
+            IntegrationProviderField(
+                key="api_key",
+                label="API key",
                 required=True,
                 secret=True,
             ),
@@ -234,6 +385,19 @@ def _missing_required_fields(
         if value is None or (isinstance(value, str) and not value.strip()):
             missing.append(field.key)
     return missing
+
+
+def _decrypted_connection_secrets(connection: TenantIntegrationConnection) -> dict[str, str]:
+    decrypted: dict[str, str] = {}
+    for key, value in dict(connection.secrets_enc or {}).items():
+        secret = str(value or "").strip()
+        if not secret:
+            continue
+        try:
+            decrypted[key] = decrypt_secret(secret).strip()
+        except Exception:
+            decrypted[key] = secret
+    return decrypted
 
 
 def _sync_run_summary(row) -> IntegrationSyncRunSummary:
@@ -649,16 +813,10 @@ def test_integration_connection(
 
     if catalog.provider == "microsoft365":
         config = dict(row.config or {})
-        secrets = dict(row.secrets_enc or {})
+        secrets = _decrypted_connection_secrets(row)
         tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
         client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-        encrypted_secret = str(secrets.get("client_secret") or "").strip()
-        client_secret = ""
-        if encrypted_secret:
-            try:
-                client_secret = decrypt_secret(encrypted_secret).strip()
-            except Exception:
-                client_secret = encrypted_secret
+        client_secret = str(secrets.get("client_secret") or "").strip()
         if not tenant_id or not client_id or not client_secret:
             return ValidateTenantIntegrationConnectionResponse(
                 provider=catalog.provider,
@@ -684,14 +842,28 @@ def test_integration_connection(
                     message=f"Connection test failed: {exc}",
                     missing_fields=[],
                 )
+        return ValidateTenantIntegrationConnectionResponse(
+            provider=catalog.provider,
+            ok=True,
+            message=(
+                "Connection test succeeded."
+                if not settings.integration_worker_stub_mode
+                else "Connection structurally valid (stub mode enabled)."
+            ),
+            missing_fields=[],
+        )
+
+    ok, message = test_external_connection(
+        provider=catalog.provider,
+        config=dict(row.config or {}),
+        secrets=_decrypted_connection_secrets(row),
+        stub_mode=bool(settings.integration_worker_stub_mode),
+        timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
+    )
     return ValidateTenantIntegrationConnectionResponse(
         provider=catalog.provider,
-        ok=True,
-        message=(
-            "Connection test succeeded."
-            if not settings.integration_worker_stub_mode
-            else "Connection structurally valid (stub mode enabled)."
-        ),
+        ok=ok,
+        message=message,
         missing_fields=[],
     )
 
@@ -1006,6 +1178,139 @@ def get_integration_finding_recommended_policies(
 
 
 @router.post(
+    "/admin/integrations/findings/{finding_id}/ticket",
+    response_model=CreateIntegrationFindingTicketResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def create_integration_finding_ticket(
+    request: Request,
+    payload: CreateIntegrationFindingTicketRequest,
+    finding_id: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> CreateIntegrationFindingTicketResponse:
+    try:
+        finding_uuid = uuid.UUID(finding_id)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail="Invalid finding ID") from exc
+
+    finding = db.scalar(
+        select(TenantIntegrationFinding).where(
+            TenantIntegrationFinding.id == finding_uuid,
+            TenantIntegrationFinding.tenant_id == tenant.id,
+        )
+    )
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+    catalog = _provider_or_404(payload.provider)
+    if catalog.provider != "halopsa":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Ticket creation is not supported for provider '{catalog.provider}' yet.",
+        )
+    connection = db.scalar(
+        select(TenantIntegrationConnection).where(
+            TenantIntegrationConnection.tenant_id == tenant.id,
+            TenantIntegrationConnection.provider == catalog.provider,
+            TenantIntegrationConnection.enabled.is_(True),
+        )
+    )
+    if connection is None:
+        raise HTTPException(status_code=404, detail="Ticket provider integration not configured")
+
+    missing = _missing_required_fields(catalog, dict(connection.config or {}), set(connection.secrets_enc or {}))
+    if missing:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "message": "Missing required integration fields",
+                "missing_fields": missing,
+            },
+        )
+
+    title = (payload.title or "").strip() or f"[Baseliner] {finding.title}"
+    description = (payload.description or "").strip()
+    if not description:
+        description = (
+            f"Baseliner finding: {finding.title}\n"
+            f"Key: {finding.finding_key}\n"
+            f"Control: {finding.control_id or 'unknown'}\n"
+            f"Severity: {finding.severity}\n"
+            f"Asset: {finding.asset_external_id or 'unknown'}\n"
+            f"Status: {finding.status}"
+        )
+    severity = (payload.severity or finding.severity or "medium").strip().lower()
+    if severity not in {"low", "medium", "high", "critical"}:
+        severity = "medium"
+
+    try:
+        ticket = create_provider_ticket(
+            provider=catalog.provider,
+            config=dict(connection.config or {}),
+            secrets=_decrypted_connection_secrets(connection),
+            title=title,
+            description=description,
+            severity=severity,
+            finding_key=finding.finding_key,
+            timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Ticket creation failed: {exc}") from exc
+
+    evidence = dict(finding.evidence or {})
+    tickets = evidence.get("tickets")
+    if not isinstance(tickets, list):
+        tickets = []
+    ticket_event = {
+        "provider": ticket.provider,
+        "ticket_id": ticket.ticket_id,
+        "ticket_url": ticket.ticket_url,
+        "status": ticket.status,
+        "title": title,
+        "severity": severity,
+        "created_at": utcnow().isoformat(),
+        "created_by": actor,
+        "raw": ticket.raw,
+    }
+    tickets.append(ticket_event)
+    evidence["tickets"] = tickets[-20:]
+    evidence["last_ticket"] = ticket_event
+    finding.evidence = evidence
+    finding.status = "in_progress" if finding.status == "open" else finding.status
+    finding.last_seen_at = utcnow()
+    db.add(finding)
+
+    emit_admin_audit(
+        db.db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor,
+        action="integration.finding.ticket",
+        target_type="integration_finding",
+        target_id=str(finding.id),
+        data={
+            "provider": catalog.provider,
+            "finding_provider": finding.provider,
+            "finding_key": finding.finding_key,
+            "ticket_id": ticket.ticket_id,
+            "ticket_url": ticket.ticket_url,
+            "ticket_status": ticket.status,
+        },
+    )
+    db.commit()
+
+    return CreateIntegrationFindingTicketResponse(
+        finding_id=str(finding.id),
+        provider=ticket.provider,  # type: ignore[arg-type]
+        ticket_id=ticket.ticket_id,
+        ticket_url=ticket.ticket_url,
+        status=ticket.status,
+    )
+
+
+@router.post(
     "/admin/integrations/findings/{finding_id}/remediate",
     response_model=RemediateIntegrationFindingResponse,
     dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
@@ -1106,23 +1411,82 @@ def remediate_integration_finding(
     if affected_ids:
         _invalidate_device_policies(db.db, affected_ids)
 
+    remediation_started_at = utcnow()
+    compliance_sync: dict[str, Any] | None = None
+    scorecard_connection = db.scalar(
+        select(TenantIntegrationConnection).where(
+            TenantIntegrationConnection.tenant_id == tenant.id,
+            TenantIntegrationConnection.provider == "compliancescorecard",
+            TenantIntegrationConnection.enabled.is_(True),
+        )
+    )
+    if scorecard_connection is not None:
+        scorecard_catalog = _provider_or_404("compliancescorecard")
+        missing_scorecard = _missing_required_fields(
+            scorecard_catalog,
+            dict(scorecard_connection.config or {}),
+            set(scorecard_connection.secrets_enc or {}),
+        )
+        if missing_scorecard:
+            compliance_sync = {
+                "status": "skipped",
+                "reason": "missing_required_fields",
+                "missing_fields": missing_scorecard,
+            }
+        else:
+            try:
+                response = push_compliance_scorecard_remediation_status(
+                    config=dict(scorecard_connection.config or {}),
+                    secrets=_decrypted_connection_secrets(scorecard_connection),
+                    finding_key=finding.finding_key,
+                    payload={
+                        "status": "in_progress",
+                        "provider": finding.provider,
+                        "control_id": finding.control_id,
+                        "policy_id": str(policy.id),
+                        "policy_name": policy.name,
+                        "mode": payload.mode,
+                        "priority": int(payload.priority),
+                        "targeted_device_count": len(devices),
+                        "assigned_count": assigned_count,
+                        "updated_count": updated_count,
+                        "requested_by": actor,
+                        "requested_at": remediation_started_at.isoformat(),
+                    },
+                    timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
+                )
+                compliance_sync = {
+                    "status": "sent",
+                    "provider": "compliancescorecard",
+                    "response": response,
+                }
+            except Exception as exc:
+                compliance_sync = {
+                    "status": "error",
+                    "provider": "compliancescorecard",
+                    "error": str(exc),
+                }
+
     finding.status = "in_progress"
+    remediation_event = {
+        "policy_id": str(policy.id),
+        "policy_name": policy.name,
+        "mode": payload.mode,
+        "priority": int(payload.priority),
+        "reason": payload.reason,
+        "requested_by": actor,
+        "requested_at": remediation_started_at.isoformat(),
+        "targeted_device_count": len(devices),
+        "assigned_count": assigned_count,
+        "updated_count": updated_count,
+        "skipped_unsupported_count": len(unsupported_ids),
+        "skipped_not_found_count": len(skipped_not_found),
+    }
+    if compliance_sync is not None:
+        remediation_event["compliancescorecard"] = compliance_sync
     finding.evidence = {
         **dict(finding.evidence or {}),
-        "last_remediation": {
-            "policy_id": str(policy.id),
-            "policy_name": policy.name,
-            "mode": payload.mode,
-            "priority": int(payload.priority),
-            "reason": payload.reason,
-            "requested_by": actor,
-            "requested_at": utcnow().isoformat(),
-            "targeted_device_count": len(devices),
-            "assigned_count": assigned_count,
-            "updated_count": updated_count,
-            "skipped_unsupported_count": len(unsupported_ids),
-            "skipped_not_found_count": len(skipped_not_found),
-        },
+        "last_remediation": remediation_event,
     }
     db.add(finding)
 
@@ -1146,6 +1510,7 @@ def remediate_integration_finding(
             "updated_count": updated_count,
             "skipped_unsupported_count": len(unsupported_ids),
             "skipped_not_found_count": len(skipped_not_found),
+            "compliancescorecard_sync": compliance_sync,
         },
     )
     db.commit()
