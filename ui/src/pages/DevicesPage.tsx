@@ -56,7 +56,16 @@ import {
 import { notifications } from "@mantine/notifications";
 import RunLibraryScriptModal from "../components/library/RunLibraryScriptModal";
 import QueryStateCard from "../components/states/QueryStateCard";
+import StatusSignal from "../components/status/StatusSignal";
+import {
+  complianceSignalMeta,
+  healthSignalMeta,
+  lifecycleSignalMeta,
+  runSignalMeta,
+  statusLabel,
+} from "../lib/statusSignals";
 import classes from "./DevicesPage.module.css";
+import workspaceClasses from "../styles/workspaceChrome.module.css";
 
 type DeviceRow = {
   id: string;
@@ -166,182 +175,6 @@ function shortValue(value: string | null | undefined, max = 20): string {
   if (!value) return "—";
   if (value.length <= max) return value;
   return `${value.slice(0, max - 1)}…`;
-}
-
-type SignalMeta = {
-  label: string;
-  color: "olive" | "yellow" | "red" | "gray" | "blue";
-  icon: "ok" | "warn" | "bad" | "pending" | "unknown" | "offline";
-  detail: string;
-};
-
-function healthSignalMeta(value: any): SignalMeta {
-  const raw = String(value?.status ?? value ?? "unknown").toLowerCase();
-  if (raw === "ok") {
-    return {
-      label: "Healthy",
-      color: "olive",
-      icon: "ok",
-      detail: "Endpoint health checks are passing.",
-    };
-  }
-  if (raw === "warn") {
-    return {
-      label: "Degraded",
-      color: "yellow",
-      icon: "warn",
-      detail: "Endpoint is reporting warnings that need attention.",
-    };
-  }
-  if (raw === "offline") {
-    return {
-      label: "Offline",
-      color: "gray",
-      icon: "offline",
-      detail: "Endpoint is offline or has not checked in recently.",
-    };
-  }
-  return {
-    label: "Unknown",
-    color: "gray",
-    icon: "unknown",
-    detail: "No recent health signal has been reported.",
-  };
-}
-
-function runSignalMeta(status?: string | null): SignalMeta {
-  const normalized = String(status ?? "").toLowerCase();
-  if (normalized === "succeeded") {
-    return {
-      label: "Run passed",
-      color: "olive",
-      icon: "ok",
-      detail: "Latest policy run completed successfully.",
-    };
-  }
-  if (normalized === "failed") {
-    return {
-      label: "Run failed",
-      color: "red",
-      icon: "bad",
-      detail: "Latest run failed and requires investigation.",
-    };
-  }
-  if (normalized === "running" || normalized === "leased") {
-    return {
-      label: "Running",
-      color: "blue",
-      icon: "pending",
-      detail: "A run or command is currently executing.",
-    };
-  }
-  if (normalized === "pending") {
-    return {
-      label: "Pending",
-      color: "gray",
-      icon: "pending",
-      detail: "A run is queued and waiting for execution.",
-    };
-  }
-  return {
-    label: "No run",
-    color: "gray",
-    icon: "unknown",
-    detail: "No recent run status is available.",
-  };
-}
-
-function lifecycleSignalMeta(status?: string | null): SignalMeta {
-  const normalized = String(status ?? "").toLowerCase();
-  if (normalized === "active") {
-    return {
-      label: "Active",
-      color: "olive",
-      icon: "ok",
-      detail: "Endpoint is enrolled and active.",
-    };
-  }
-  if (normalized === "deleted") {
-    return {
-      label: "Deleted",
-      color: "gray",
-      icon: "offline",
-      detail: "Endpoint is soft-deleted.",
-    };
-  }
-  return {
-    label: statusLabel(status),
-    color: "gray",
-    icon: "unknown",
-    detail: "Lifecycle state is not a standard active/deleted state.",
-  };
-}
-
-function complianceMeta(device: DeviceRow): SignalMeta {
-  const lifecycle = String(device.status ?? "").toLowerCase();
-  const run = String(device.last_run?.status ?? "").toLowerCase();
-  const health = String(device.health?.status ?? device.health ?? "").toLowerCase();
-  if (lifecycle === "deleted" || health === "offline") {
-    return {
-      label: "Offline",
-      color: "gray",
-      icon: "offline",
-      detail: "Endpoint is offline or removed from active coverage.",
-    };
-  }
-  if (run === "failed") {
-    return {
-      label: "Failing",
-      color: "red",
-      icon: "bad",
-      detail: "Latest run failed and endpoint is outside baseline.",
-    };
-  }
-  if (health === "warn") {
-    return {
-      label: "At risk",
-      color: "yellow",
-      icon: "warn",
-      detail: "Health telemetry indicates warnings or stale conditions.",
-    };
-  }
-  if (run === "running" || run === "leased" || run === "pending") {
-    return {
-      label: "In progress",
-      color: "blue",
-      icon: "pending",
-      detail: "Endpoint is actively processing a queued run or command.",
-    };
-  }
-  if (lifecycle === "active" && run === "succeeded" && health === "ok") {
-    return {
-      label: "Compliant",
-      color: "olive",
-      icon: "ok",
-      detail: "",
-    };
-  }
-  return {
-    label: "Unknown",
-    color: "gray",
-    icon: "unknown",
-    detail: "Insufficient telemetry to determine compliance posture.",
-  };
-}
-
-function statusLabel(value?: string | null) {
-  const raw = String(value ?? "").trim();
-  if (!raw) return "UNKNOWN";
-  return raw.replace(/_/g, " ").toUpperCase();
-}
-
-function renderSignalIcon(meta: SignalMeta) {
-  if (meta.icon === "ok") return <IconCircleCheck size={12} stroke={2.4} />;
-  if (meta.icon === "warn") return <IconAlertTriangle size={12} stroke={2.2} />;
-  if (meta.icon === "bad") return <IconX size={12} stroke={2.6} />;
-  if (meta.icon === "pending") return <IconClock size={12} stroke={2.2} />;
-  if (meta.icon === "offline") return <IconDeviceDesktop size={12} stroke={2.2} />;
-  return <IconSearch size={12} stroke={2.2} />;
 }
 
 function formatAbsoluteTimestamp(value?: string | null): string {
@@ -1800,7 +1633,7 @@ export default function DevicesPage() {
             radius="md"
             p="xs"
             mb="md"
-            className={classes.bulkActionBar}
+            className={`${classes.bulkActionBar} ${workspaceClasses.toolbarCard}`}
           >
             <Group justify="space-between" wrap="wrap">
               <Group gap="xs">
@@ -1917,7 +1750,7 @@ export default function DevicesPage() {
               withBorder
               radius="md"
               p={0}
-              className={classes.inventorySurface}
+              className={`${classes.inventorySurface} ${workspaceClasses.tableShell}`}
             >
               <ScrollArea h={540}>
                 <Table
@@ -1975,7 +1808,7 @@ export default function DevicesPage() {
                         : device.device_group_name
                           ? [device.device_group_name]
                           : [];
-                      const compliance = complianceMeta(device);
+                      const compliance = complianceSignalMeta(device);
                       const lifecycle = lifecycleSignalMeta(device.status);
                       const runSignal = runSignalMeta(device.last_run?.status);
                       const healthSignal = healthSignalMeta(device.health);
@@ -1985,19 +1818,11 @@ export default function DevicesPage() {
                         <Table.Tr
                           key={device.id}
                           className={
-                            active ? classes.deviceRowActive : classes.deviceRow
+                            active
+                              ? `${classes.deviceRow} ${classes.deviceRowActive} ${workspaceClasses.interactiveRow} ${workspaceClasses.interactiveRowActive}`
+                              : `${classes.deviceRow} ${workspaceClasses.interactiveRow}`
                           }
                           onClick={() => setSelectedDeviceId(device.id)}
-                          onKeyDown={(event) => {
-                            if (event.key === "Enter" || event.key === " ") {
-                              event.preventDefault();
-                              setSelectedDeviceId(device.id);
-                            }
-                          }}
-                          tabIndex={0}
-                          role="button"
-                          aria-pressed={active}
-                          aria-label={`Inspect ${device.hostname || device.device_key || device.id}`}
                         >
                           <Table.Td
                             onClick={(event) => event.stopPropagation()}
@@ -2050,26 +1875,7 @@ export default function DevicesPage() {
                             </Group>
                           </Table.Td>
                           <Table.Td>
-                            <Stack gap={0}>
-                              <Group gap={6} wrap="nowrap">
-                                <ThemeIcon
-                                  size="sm"
-                                  radius="xl"
-                                  variant="light"
-                                  color={compliance.color}
-                                >
-                                  {renderSignalIcon(compliance)}
-                                </ThemeIcon>
-                                <Text fw={700} size="sm">
-                                  {compliance.label}
-                                </Text>
-                              </Group>
-                              {compliance.detail ? (
-                                <Text size="xs" c="dimmed">
-                                  {compliance.detail}
-                                </Text>
-                              ) : null}
-                            </Stack>
+                            <StatusSignal meta={compliance} mode="inline" withTooltip={false} />
                           </Table.Td>
                           <Table.Td>
                             <Stack gap={0}>
@@ -2087,40 +1893,25 @@ export default function DevicesPage() {
                                 label={`Lifecycle: ${lifecycle.label}. ${lifecycle.detail}`}
                                 withArrow
                               >
-                                <ThemeIcon
-                                  size="sm"
-                                  radius="xl"
-                                  variant="light"
-                                  color={lifecycle.color}
-                                >
-                                  {renderSignalIcon(lifecycle)}
-                                </ThemeIcon>
+                                <span>
+                                  <StatusSignal meta={lifecycle} mode="icon" withTooltip={false} />
+                                </span>
                               </Tooltip>
                               <Tooltip
                                 label={`Run: ${runSignal.label}. ${runSignal.detail}`}
                                 withArrow
                               >
-                                <ThemeIcon
-                                  size="sm"
-                                  radius="xl"
-                                  variant="light"
-                                  color={runSignal.color}
-                                >
-                                  {renderSignalIcon(runSignal)}
-                                </ThemeIcon>
+                                <span>
+                                  <StatusSignal meta={runSignal} mode="icon" withTooltip={false} />
+                                </span>
                               </Tooltip>
                               <Tooltip
                                 label={`Health: ${healthSignal.label}. ${healthSignal.detail}`}
                                 withArrow
                               >
-                                <ThemeIcon
-                                  size="sm"
-                                  radius="xl"
-                                  variant="light"
-                                  color={healthSignal.color}
-                                >
-                                  {renderSignalIcon(healthSignal)}
-                                </ThemeIcon>
+                                <span>
+                                  <StatusSignal meta={healthSignal} mode="icon" withTooltip={false} />
+                                </span>
                               </Tooltip>
                             </Group>
                           </Table.Td>
@@ -2250,7 +2041,7 @@ export default function DevicesPage() {
               radius="md"
               p="md"
               h="100%"
-              className={classes.inspectorSurface}
+              className={`${classes.inspectorSurface} ${workspaceClasses.utilityRailCard}`}
             >
               {!selectedDevice ? (
                 <Stack align="center" justify="center" h="100%">
@@ -2267,56 +2058,24 @@ export default function DevicesPage() {
                         {selectedDevice.id}
                       </Text>
                     </Box>
-                    <Group gap={6}>
-                      <ThemeIcon
-                        size="sm"
-                        radius="xl"
-                        variant="light"
-                        color={complianceMeta(selectedDevice).color}
-                      >
-                        {renderSignalIcon(complianceMeta(selectedDevice))}
-                      </ThemeIcon>
-                      <Text fw={700} size="sm">
-                        {complianceMeta(selectedDevice).label}
-                      </Text>
-                    </Group>
+                    <StatusSignal meta={complianceSignalMeta(selectedDevice)} mode="compact" withTooltip={false} />
                   </Group>
 
                   <SimpleGrid cols={2} spacing="xs">
-                    <Card withBorder radius="md" p="xs">
+                    <Card withBorder radius="md" p="xs" className={workspaceClasses.metricCard}>
                       <Text size="xs" c="dimmed">
                         Health
                       </Text>
                       <Group mt={4} gap={6}>
-                        <ThemeIcon
-                          size="sm"
-                          radius="xl"
-                          variant="light"
-                          color={healthSignalMeta(selectedDevice.health).color}
-                        >
-                          {renderSignalIcon(healthSignalMeta(selectedDevice.health))}
-                        </ThemeIcon>
-                        <Text size="sm" fw={700}>
-                          {healthSignalMeta(selectedDevice.health).label}
-                        </Text>
+                        <StatusSignal meta={healthSignalMeta(selectedDevice.health)} mode="compact" withTooltip={false} />
                       </Group>
                     </Card>
-                    <Card withBorder radius="md" p="xs">
+                    <Card withBorder radius="md" p="xs" className={workspaceClasses.metricCard}>
                       <Text size="xs" c="dimmed">
                         Last run
                       </Text>
                       <Group mt={4} gap={6}>
-                        <ThemeIcon
-                          size="sm"
-                          radius="xl"
-                          variant="light"
-                          color={runSignalMeta(selectedDevice.last_run?.status).color}
-                        >
-                          {renderSignalIcon(runSignalMeta(selectedDevice.last_run?.status))}
-                        </ThemeIcon>
-                        <Text size="sm" fw={700}>
-                          {runSignalMeta(selectedDevice.last_run?.status).label}
-                        </Text>
+                        <StatusSignal meta={runSignalMeta(selectedDevice.last_run?.status)} mode="compact" withTooltip={false} />
                       </Group>
                     </Card>
                     <Card
@@ -2324,6 +2083,7 @@ export default function DevicesPage() {
                       radius="md"
                       p="xs"
                       style={{ gridColumn: "span 2" }}
+                      className={workspaceClasses.metricCard}
                     >
                       <Text size="xs" c="dimmed">
                         Last seen
@@ -2341,6 +2101,7 @@ export default function DevicesPage() {
                       radius="md"
                       p="xs"
                       style={{ gridColumn: "span 2" }}
+                      className={workspaceClasses.metricCard}
                     >
                       <Text size="xs" c="dimmed">
                         Platform
@@ -2357,7 +2118,7 @@ export default function DevicesPage() {
                     </Card>
                   </SimpleGrid>
 
-                  <Card withBorder radius="md" p="xs">
+                  <Card withBorder radius="md" p="xs" className={workspaceClasses.metricCard}>
                     <Text size="xs" c="dimmed" mb={4}>
                       Group membership
                     </Text>

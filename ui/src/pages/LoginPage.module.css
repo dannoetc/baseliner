@@ -1,0 +1,87 @@
+.stage {
+  min-height: calc(100vh - 32px);
+  padding: 16px;
+  background:
+    radial-gradient(640px 220px at 18% 0%, rgba(116, 129, 92, 0.09), transparent 68%),
+    radial-gradient(760px 260px at 100% 100%, rgba(126, 131, 128, 0.08), transparent 72%),
+    var(--mantine-color-gray-1);
+}
+
+.frame {
+  width: min(960px, 100%);
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(360px, 420px);
+  gap: 24px;
+  align-items: stretch;
+}
+
+.brandPanel {
+  border: 1px solid var(--mantine-color-gray-3);
+  border-radius: 24px;
+  padding: 28px;
+  background: rgba(248, 247, 247, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    0 18px 40px rgba(53, 58, 54, 0.08);
+}
+
+.eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mantine-color-gray-7);
+}
+
+.headline {
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  line-height: 0.98;
+  letter-spacing: -0.04em;
+  font-weight: 800;
+  color: var(--mantine-color-gray-9);
+}
+
+.supporting {
+  max-width: 28rem;
+  color: var(--mantine-color-gray-7);
+  font-size: 0.98rem;
+}
+
+.bulletCard {
+  border: 1px solid rgba(81, 87, 81, 0.08);
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.84);
+}
+
+.authCard {
+  border: 1px solid var(--mantine-color-gray-3);
+  border-radius: 24px;
+  padding: 24px;
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    0 18px 40px rgba(53, 58, 54, 0.09);
+}
+
+.sectionLabel {
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--mantine-color-gray-7);
+}
+
+.statusText {
+  font-size: 0.8rem;
+}
+
+@media (max-width: 60em) {
+  .frame {
+    grid-template-columns: 1fr;
+  }
+
+  .brandPanel {
+    padding: 22px;
+  }
+}

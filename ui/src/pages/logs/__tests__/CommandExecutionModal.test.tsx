@@ -1,4 +1,6 @@
-import { afterEach, describe, expect, test, vi } from 'vitest'
+// @vitest-environment jsdom
+
+import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MantineProvider } from '@mantine/core'
@@ -79,6 +81,30 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
+beforeAll(() => {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  })
+
+  class ResizeObserverMock {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+
+  vi.stubGlobal('ResizeObserver', ResizeObserverMock)
+})
+
 function renderModal() {
   const queryClient = new QueryClient({
     defaultOptions: {
@@ -115,16 +141,17 @@ describe('CommandExecutionModal', () => {
 
     renderModal()
 
-    expect(await screen.findByText('Execution timeline')).toBeInTheDocument()
-    expect(screen.getByText('Event inspector')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Copy evidence' })).toBeInTheDocument()
+    expect(await screen.findByText('Execution timeline')).toBeTruthy()
+    expect(screen.getByText('Event inspector')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Copy evidence' })).toBeTruthy()
+    expect(screen.getByText(/Command FAILED/i)).toBeTruthy()
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: /PowerShell parser error\./i }))
 
     expect(screen.getAllByText('PowerShell parser error.').length).toBeGreaterThan(0)
-    expect(screen.getByRole('tab', { name: 'Endpoint output' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'Endpoint output' })).toBeTruthy()
     expect(screen.getAllByText('stalled'.toUpperCase()).length).toBeGreaterThan(0)
   })
 
@@ -146,8 +173,8 @@ describe('CommandExecutionModal', () => {
 
     renderModal()
 
-    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeInTheDocument()
-    expect(screen.getByText('Auto-follow live events')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Cancel' })).toBeTruthy()
+    expect(screen.getByText('Auto-follow live events')).toBeTruthy()
     expect(vi.mocked(listDeviceCommandEvents)).toHaveBeenCalled()
   })
 })

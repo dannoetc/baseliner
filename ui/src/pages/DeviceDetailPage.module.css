@@ -1,21 +1,9 @@
 .detailShell {
-  --detail-olive-700: #61685C;
-  --detail-olive-600: #74815C;
-  --detail-olive-500: #8C9177;
-  --detail-ink: #353A36;
-  --detail-surface: #F8F7F7;
-  --detail-surface-soft: #F1EFF0;
   --detail-border: rgba(81, 87, 81, 0.1);
-  --detail-border-strong: rgba(81, 87, 81, 0.14);
-  --detail-shadow: 0 10px 24px rgba(53, 58, 54, 0.08);
 }
 
 .heroCard {
-  border-color: var(--detail-border-strong);
-  background:
-    radial-gradient(1100px 260px at 90% -50%, rgba(116, 129, 92, 0.14), transparent 60%),
-    linear-gradient(180deg, rgba(248, 247, 247, 0.99) 0%, rgba(241, 239, 240, 0.98) 100%);
-  box-shadow: var(--detail-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  border-color: rgba(81, 87, 81, 0.12);
 }
 
 .heroTop {
@@ -45,12 +33,16 @@
   font-size: clamp(1.4rem, 2vw, 1.9rem);
   line-height: 1.1;
   letter-spacing: -0.02em;
-  color: var(--detail-ink);
+  color: var(--mantine-color-gray-9);
   font-weight: 850;
 }
 
 .heroMeta {
   max-width: 100%;
+}
+
+.signalStrip {
+  row-gap: 8px;
 }
 
 .primaryActionGroup {
@@ -64,7 +56,7 @@
 .pulseTile {
   border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(248, 247, 247, 0.94));
+  background: rgba(248, 247, 247, 0.9);
   padding: 10px 12px;
   min-height: 84px;
 }
@@ -98,7 +90,7 @@
 .tabsList {
   border: 1px solid var(--detail-border);
   border-radius: 999px;
-  background: rgba(241, 239, 240, 0.9);
+  background: rgba(241, 239, 240, 0.94);
   padding: 4px;
 }
 
@@ -133,21 +125,15 @@
 
 .surfaceCard {
   border-color: var(--detail-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 247, 247, 0.96));
-  box-shadow: 0 8px 20px rgba(53, 58, 54, 0.08), inset 0 1px 0 rgba(248, 247, 247, 0.9);
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .signalCard {
-  border-color: rgba(81, 87, 81, 0.12);
-  background:
-    linear-gradient(90deg, rgba(116, 129, 92, 0.08), rgba(116, 129, 92, 0) 30%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 247, 247, 0.96));
+  border-color: rgba(81, 87, 81, 0.1);
 }
 
 .utilityCard {
-  background:
-    radial-gradient(320px 160px at 115% -20%, rgba(116, 129, 92, 0.1), transparent 68%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(248, 247, 247, 0.96));
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .actionCard {
@@ -163,9 +149,6 @@
 }
 
 .metricCell {
-  border: 1px solid rgba(81, 87, 81, 0.08);
-  border-radius: 10px;
-  background: rgba(248, 247, 247, 0.72);
   padding: 10px;
 }
 
@@ -187,8 +170,16 @@
 .activityRow {
   border: 1px solid rgba(81, 87, 81, 0.08);
   border-radius: 10px;
-  background: rgba(248, 247, 247, 0.72);
+  background: rgba(248, 247, 247, 0.82);
   padding: 8px 10px;
+}
+
+.activityMeta {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--mantine-color-gray-7);
 }
 
 .commandLink {
@@ -203,8 +194,7 @@
 }
 
 .historyCard {
-  background:
-    linear-gradient(180deg, rgba(248, 247, 247, 0.97), rgba(235, 231, 232, 0.97));
+  background: rgba(255, 255, 255, 0.98);
 }
 
 .historyFilters {
@@ -252,12 +242,12 @@
 }
 
 .timelineRow:hover {
-  background: rgba(116, 129, 92, 0.08);
+  background: rgba(116, 129, 92, 0.05);
 }
 
 .timelineRowActive {
-  background: rgba(116, 129, 92, 0.12);
-  box-shadow: inset 0 0 0 1px rgba(116, 129, 92, 0.28);
+  background: rgba(116, 129, 92, 0.05);
+  box-shadow: inset 3px 0 0 rgba(116, 129, 92, 0.76);
 }
 
 .timelineRow:focus-visible {
@@ -278,6 +268,33 @@
   padding: 10px;
   margin-top: 6px;
   margin-bottom: 12px;
+}
+
+.summaryLine {
+  row-gap: 8px;
+}
+
+.statusCell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--mantine-color-gray-8);
+}
+
+.statusDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex: 0 0 auto;
+}
+
+.tagChip {
+  border-color: transparent;
+  background: rgba(241, 239, 240, 0.92);
+  color: var(--mantine-color-gray-8);
 }
 
 .motionReveal {
@@ -318,5 +335,11 @@
   .historyFilters {
     width: 100%;
     justify-content: flex-end;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motionReveal {
+    animation: none;
   }
 }

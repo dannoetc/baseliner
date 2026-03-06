@@ -51,6 +51,7 @@ import {
   subscribeNotificationCenter,
   type AppNotification,
 } from '../lib/notificationCenter'
+import SkipLink from '../components/layout/SkipLink'
 
 const HEADER_H = 64
 
@@ -672,16 +673,18 @@ export default function Shell() {
   )
 
   return (
-    <AppShell
-      navbar={{ width: navbarWidth, breakpoint: 'md', collapsed: { mobile: !mobileOpened } }}
-      header={{ height: isMobile ? 112 : HEADER_H }}
-      padding="md"
-      styles={{
-        header: { background: 'transparent', borderBottom: 'none' },
-        navbar: { ...navBg, borderRight: '1px solid rgba(255,255,255,0.06)', overflow: 'hidden', boxShadow: isMobile ? '10px 0 24px rgba(0,0,0,0.18)' : undefined },
-        main: { background: 'var(--mantine-color-gray-1)', backgroundImage: 'none' },
-      }}
-    >
+    <>
+      <SkipLink targetId="main-content" />
+      <AppShell
+        navbar={{ width: navbarWidth, breakpoint: 'md', collapsed: { mobile: !mobileOpened } }}
+        header={{ height: isMobile ? 112 : HEADER_H }}
+        padding="md"
+        styles={{
+          header: { background: 'transparent', borderBottom: 'none' },
+          navbar: { ...navBg, borderRight: '1px solid rgba(255,255,255,0.06)', overflow: 'hidden', boxShadow: isMobile ? '10px 0 24px rgba(0,0,0,0.18)' : undefined },
+          main: { background: 'var(--mantine-color-gray-1)', backgroundImage: 'none' },
+        }}
+      >
       <AppShell.Navbar p={0}>
         <Stack gap="md" style={{ height: '100%' }}>
           <Stack gap={6} px={navCompact ? 'xs' : 'md'} pt="md">
@@ -884,11 +887,12 @@ export default function Shell() {
         </Box>
       </AppShell.Header>
 
-      <AppShell.Main>
+      <AppShell.Main id="main-content">
         <Box className="bl-page-stage">
           <Outlet />
         </Box>
       </AppShell.Main>
-    </AppShell>
+      </AppShell>
+    </>
   )
 }

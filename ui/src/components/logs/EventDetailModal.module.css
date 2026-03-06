@@ -3,8 +3,6 @@
 }
 
 .headerCard {
-  background: linear-gradient(180deg, rgba(246, 247, 244, 0.94) 0%, rgba(251, 252, 249, 0.98) 100%);
-  border-color: rgba(128, 134, 118, 0.34);
 }
 
 .headline {
@@ -14,39 +12,14 @@
   line-height: 1.35;
 }
 
-.meta {
-  font-size: 12px;
-  color: #687062;
-}
-
 .sectionCard {
-  border-color: rgba(128, 134, 118, 0.3);
-  background: linear-gradient(180deg, rgba(251, 252, 249, 0.96) 0%, rgba(247, 248, 243, 0.96) 100%);
-}
-
-.sectionTitle {
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #5d6458;
 }
 
 .payloadViewport {
-  border: 1px solid rgba(128, 134, 118, 0.22);
-  border-radius: 10px;
-  background: linear-gradient(180deg, #eef1e9 0%, #e9ede4 100%);
 }
 
 .codeBlock {
   margin: 0;
-  padding: 12px 14px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: #2f352b;
 }
 
 .empty {

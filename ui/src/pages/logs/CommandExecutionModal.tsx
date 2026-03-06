@@ -24,6 +24,7 @@ import {
   type DeviceCommandEventRecord,
 } from '../../lib/adminApi'
 import classes from './CommandExecutionModal.module.css'
+import modalClasses from '../../styles/modalChrome.module.css'
 
 type Props = {
   opened: boolean
@@ -294,30 +295,43 @@ export default function CommandExecutionModal({
   }
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Command Execution" size="70rem" centered padding="lg">
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title="Command Execution"
+      size="70rem"
+      centered
+      padding="lg"
+      classNames={{ body: modalClasses.modalBody }}
+    >
       {commandQuery.isLoading ? (
         <Group justify="center" py="md">
           <Loader />
         </Group>
       ) : command ? (
-        <Stack className={classes.shell}>
-          <Card withBorder radius="md" className={classes.headerCard}>
+        <Stack className={`${modalClasses.shell} ${classes.shell}`}>
+          <div aria-live="polite" className={modalClasses.srOnly}>
+            Command {statusLabel(command.status)}. {command.progress_state ? `${statusLabel(command.progress_state)}.` : ''}
+            {' '}{command.last_progress_message || 'No progress reported yet.'}
+          </div>
+
+          <Card withBorder radius="md" className={`${modalClasses.headerCard} ${classes.headerCard}`}>
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap={4}>
-                <Text className={classes.headerTitle}>{command.type}</Text>
-                <Text className={classes.headerMeta}>{command.id}</Text>
-                <Text className={classes.headerMeta}>
+                <Text className={modalClasses.headerTitle}>{command.type}</Text>
+                <Text className={modalClasses.headerMeta}>{command.id}</Text>
+                <Text className={modalClasses.headerMeta}>
                   Created {formatLocal(command.created_at)} • Duration:{' '}
                   {durationLabel(command.started_at || command.leased_at, command.finished_at || command.completed_at)}
                 </Text>
-                <Text className={classes.headerMeta}>
+                <Text className={modalClasses.headerMeta}>
                   Last progress: {command.last_progress_message || 'No progress reported yet.'}
                 </Text>
               </Stack>
 
               <Stack align="flex-end" gap={8}>
                 <Group gap={6}>
-                  {commandIsActive ? <span className={classes.liveChip}>Live execution</span> : null}
+                  {commandIsActive ? <span className={modalClasses.liveChip}>Live execution</span> : null}
                   <Badge variant="light" color={statusColor(command.status)}>
                     {statusLabel(command.status)}
                   </Badge>
@@ -364,9 +378,9 @@ export default function CommandExecutionModal({
           </Card>
 
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
-            <Card withBorder radius="md" className={classes.sectionCard}>
+            <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
               <Group justify="space-between" align="center">
-                <Text className={classes.sectionTitle}>Execution timeline</Text>
+                <Text className={modalClasses.sectionTitle}>Execution timeline</Text>
                 <Group gap={6}>
                   <Badge variant="light" color="gray">
                     {events.length} events
@@ -443,8 +457,8 @@ export default function CommandExecutionModal({
               )}
             </Card>
 
-            <Card withBorder radius="md" className={classes.sectionCard}>
-              <Text className={classes.sectionTitle}>Event inspector</Text>
+            <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
+              <Text className={modalClasses.sectionTitle}>Event inspector</Text>
               {selectedEvent ? (
                 <Stack gap="sm" mt={6}>
                   <Group gap={6}>
@@ -462,7 +476,7 @@ export default function CommandExecutionModal({
                   <Text size="sm">{selectedEvent.message}</Text>
                   {selectedEvent.data && Object.keys(selectedEvent.data).length > 0 ? (
                     <Spoiler maxHeight={160} showLabel="Show event data" hideLabel="Hide event data">
-                      <pre className={classes.monoBlock}>{JSON.stringify(selectedEvent.data, null, 2)}</pre>
+                      <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{JSON.stringify(selectedEvent.data, null, 2)}</pre>
                     </Spoiler>
                   ) : (
                     <Text size="sm" c="dimmed">
@@ -478,8 +492,8 @@ export default function CommandExecutionModal({
             </Card>
           </SimpleGrid>
 
-          <Tabs defaultValue="output">
-            <Tabs.List>
+            <Tabs defaultValue="output">
+            <Tabs.List className={modalClasses.tabsList}>
               <Tabs.Tab value="output">Endpoint output</Tabs.Tab>
               <Tabs.Tab value="transport">Transport diagnostics</Tabs.Tab>
               <Tabs.Tab value="raw">Raw payloads</Tabs.Tab>
@@ -488,17 +502,17 @@ export default function CommandExecutionModal({
             <Tabs.Panel value="output" pt="md">
               <Stack gap="sm">
                 <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm">
-                  <div className={classes.summaryGrid}>
-                    <Text className={classes.summaryLabel}>Exit code</Text>
-                    <Text className={classes.summaryValue}>{String(parsedOutput?.exit_code ?? '—')}</Text>
+                  <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                    <Text className={modalClasses.summaryLabel}>Exit code</Text>
+                    <Text className={modalClasses.summaryValue}>{String(parsedOutput?.exit_code ?? '—')}</Text>
                   </div>
-                  <div className={classes.summaryGrid}>
-                    <Text className={classes.summaryLabel}>Engine</Text>
-                    <Text className={classes.summaryValue}>{String(parsedOutput?.engine ?? '—')}</Text>
+                  <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                    <Text className={modalClasses.summaryLabel}>Engine</Text>
+                    <Text className={modalClasses.summaryValue}>{String(parsedOutput?.engine ?? '—')}</Text>
                   </div>
-                  <div className={classes.summaryGrid}>
-                    <Text className={classes.summaryLabel}>Progress</Text>
-                    <Text className={classes.summaryValue}>
+                  <div className={`${modalClasses.summaryTile} ${classes.summaryGrid}`}>
+                    <Text className={modalClasses.summaryLabel}>Progress</Text>
+                    <Text className={modalClasses.summaryValue}>
                       {command.progress_state ? statusLabel(command.progress_state) : '—'}
                     </Text>
                   </div>
@@ -508,14 +522,14 @@ export default function CommandExecutionModal({
                   stdout
                 </Text>
                 <Spoiler maxHeight={120} showLabel="Show stdout" hideLabel="Hide stdout">
-                  <pre className={classes.monoBlock}>{String(parsedOutput?.stdout ?? '—')}</pre>
+                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{String(parsedOutput?.stdout ?? '—')}</pre>
                 </Spoiler>
 
                 <Text fw={600} size="sm">
                   stderr
                 </Text>
                 <Spoiler maxHeight={120} showLabel="Show stderr" hideLabel="Hide stderr">
-                  <pre className={classes.monoBlock}>
+                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>
                     {String(parsedOutput?.stderr ?? command.error ?? '—')}
                   </pre>
                 </Spoiler>
@@ -561,18 +575,18 @@ export default function CommandExecutionModal({
                 <Text fw={600} size="sm">
                   Command payload
                 </Text>
-                <pre className={classes.monoBlock}>{JSON.stringify(command.payload ?? {}, null, 2)}</pre>
+                <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{JSON.stringify(command.payload ?? {}, null, 2)}</pre>
                 <Text fw={600} size="sm">
                   Raw output
                 </Text>
                 <Spoiler maxHeight={160} showLabel="Show raw output" hideLabel="Hide raw output">
-                  <pre className={classes.monoBlock}>{command.output ?? '—'}</pre>
+                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{command.output ?? '—'}</pre>
                 </Spoiler>
                 <Text fw={600} size="sm">
                   Error
                 </Text>
                 <Spoiler maxHeight={120} showLabel="Show error" hideLabel="Hide error">
-                  <pre className={classes.monoBlock}>{command.error ?? '—'}</pre>
+                  <pre className={`${modalClasses.codeBlock} ${classes.monoBlock}`}>{command.error ?? '—'}</pre>
                 </Spoiler>
               </Stack>
             </Tabs.Panel>

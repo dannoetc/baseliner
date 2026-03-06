@@ -18,7 +18,6 @@ import {
   Table,
   Tabs,
   Text,
-  rem,
 } from '@mantine/core'
 
 import { api } from '../lib/api'
@@ -32,9 +31,12 @@ import {
 import { loadSession } from '../lib/auth'
 import PreflightReportViewer from '../components/library/PreflightReportViewer'
 import RunLibraryScriptModal from '../components/library/RunLibraryScriptModal'
+import StatusSignal, { StatusCount } from '../components/status/StatusSignal'
+import { healthSignalMeta, runSignalMeta } from '../lib/statusSignals'
 import CommandExecutionModal from './logs/CommandExecutionModal'
 import RunDetailDrawer from './RunDetailDrawer'
 import classes from './DeviceDetailPage.module.css'
+import workspaceClasses from '../styles/workspaceChrome.module.css'
 
 type DeviceAssignment = {
   assignment_id: string
@@ -184,21 +186,6 @@ function policyStatusColor(status: string) {
   return 'gray'
 }
 
-function runStatusColor(status?: string | null) {
-  const s = String(status ?? '').toLowerCase()
-  if (['succeeded', 'success', 'ok', 'passed'].includes(s)) return 'olive'
-  if (['failed', 'error'].includes(s)) return 'red'
-  if (['running', 'in_progress', 'leased', 'pending'].includes(s)) return 'blue'
-  if (['canceled', 'expired'].includes(s)) return 'gray'
-  return 'gray'
-}
-
-function statusLabel(value?: string | null) {
-  const raw = String(value ?? '').trim()
-  if (!raw) return 'UNKNOWN'
-  return raw.replace(/_/g, ' ').toUpperCase()
-}
-
 function durationLabel(start?: string | null, end?: string | null, durationMs?: number | null): string {
   if (typeof durationMs === 'number') {
     if (durationMs < 1000) return `${durationMs} ms`
@@ -324,6 +311,10 @@ export default function DeviceDetailPage() {
   const preflightData = (preflightParsed.parsed ?? {}) as Record<string, any>
 
   const health = device?.health ?? null
+  const onlineSignal = health?.offline
+    ? healthSignalMeta('offline')
+    : { ...healthSignalMeta('ok'), label: 'Online', detail: 'Endpoint is reachable and checking in.' }
+  const healthSignal = healthSignalMeta(health)
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const tags = coerceStringArray((device as any)?.tags)
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
@@ -335,7 +326,7 @@ export default function DeviceDetailPage() {
     ? new Date(device.last_seen_at).toLocaleString()
     : 'No heartbeat yet'
   const lastSeenRelative = relativeTimeLabel(device?.last_seen_at)
-  const lastRunStatusLabel = statusLabel(data?.last_run?.status)
+  const lastRunSignal = runSignalMeta(data?.last_run?.status)
 
   const effectivePolicyName =
     data?.effective_policy?.policy?.name ??
@@ -453,20 +444,6 @@ export default function DeviceDetailPage() {
     return notes
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
-
-  const pillStyles = {
-    root: {
-      paddingTop: rem(6),
-      paddingBottom: rem(6),
-      paddingLeft: rem(10),
-      paddingRight: rem(10),
-      borderRadius: rem(10),
-      display: 'inline-flex',
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    label: { lineHeight: 1 },
-  } as const
 
   async function queueCommand(
     label: string,
@@ -601,7 +578,7 @@ export default function DeviceDetailPage() {
         }
       />
 
-      <Card withBorder radius="lg" className={`${classes.heroCard} ${classes.motionReveal}`}>
+      <Card withBorder radius="lg" className={`${classes.heroCard} ${workspaceClasses.heroCard} ${classes.motionReveal}`}>
         <Group justify="space-between" align="flex-start" className={classes.heroTop}>
           <Stack gap={4} className={classes.heroIdentity}>
             <Group gap="xs" className={classes.breadcrumbRow}>
@@ -611,23 +588,16 @@ export default function DeviceDetailPage() {
               <Text c="dimmed">›</Text>
               <Text fw={800}>{title}</Text>
             </Group>
-            <Group gap="xs" align="center">
-              <Text className={classes.heroTitle}>{title}</Text>
-              <Badge styles={pillStyles} color={health?.offline ? 'gray' : 'olive'} variant="filled">
-                {health ? (health.offline ? 'OFFLINE' : 'ONLINE') : 'UNKNOWN'}
-              </Badge>
-              <Badge
-                styles={pillStyles}
-                color={health?.status === 'ok' ? 'olive' : health?.status === 'warn' ? 'yellow' : 'red'}
-                variant="filled"
-              >
-                {statusLabel(health?.status)}
-              </Badge>
-            </Group>
+            <Text className={classes.heroTitle}>{title}</Text>
             <Text size="xs" c="dimmed" className={classes.heroMeta}>
               device_key: {device?.device_key ?? '-'} • {device?.os ?? '-'} {device?.os_version ?? '-'} • agent{' '}
               {device?.agent_version ?? '-'}
             </Text>
+            <Group gap="md" className={classes.signalStrip}>
+              <StatusSignal meta={onlineSignal} mode="compact" withTooltip={false} />
+              <StatusSignal meta={healthSignal} mode="compact" withTooltip={false} />
+              <StatusSignal meta={lastRunSignal} mode="compact" withTooltip={false} />
+            </Group>
           </Stack>
 
           <Group gap="xs" className={classes.primaryActionGroup}>
@@ -693,7 +663,7 @@ export default function DeviceDetailPage() {
           </Box>
           <Box className={classes.pulseTile}>
             <Text className={classes.pulseLabel}>Run posture</Text>
-            <Text className={classes.pulseValue}>{lastRunStatusLabel}</Text>
+            <Text className={classes.pulseValue}>{lastRunSignal.label}</Text>
             <Text className={classes.pulseHint}>
               {data?.last_run?.started_at ? new Date(data.last_run.started_at).toLocaleString() : 'No recent run'}
             </Text>
@@ -741,7 +711,7 @@ export default function DeviceDetailPage() {
         <Tabs.Panel value="overview" pt="md">
           <div className={classes.overviewLayout}>
             <Stack gap="lg" className={classes.overviewMain}>
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.signalCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.signalCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" align="flex-start">
                   <Box>
                     <Text className={classes.sectionTitle}>Endpoint posture</Text>
@@ -749,51 +719,43 @@ export default function DeviceDetailPage() {
                       Real-time endpoint identity and health envelope.
                     </Text>
                   </Box>
-                  <Badge variant="light" color={runStatusColor(data?.last_run?.status)}>
-                    Last run {statusLabel(data?.last_run?.status)}
-                  </Badge>
+                  <StatusSignal meta={lastRunSignal} mode="compact" />
                 </Group>
 
                 <Divider my="sm" />
 
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>OS</Text>
                     <Text className={classes.metricValue}>
                       {device?.os ?? '-'} {device?.os_version ?? '-'}
                     </Text>
                   </Box>
 
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Agent version</Text>
                     <Text className={classes.metricValue}>{device?.agent_version ?? '-'}</Text>
                   </Box>
 
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Last seen</Text>
                     <Text className={classes.metricValue}>{lastSeenAbsolute}</Text>
                   </Box>
 
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Run status</Text>
-                    <Text className={classes.metricValue}>{lastRunStatusLabel}</Text>
+                    <Text className={classes.metricValue}>{lastRunSignal.label}</Text>
                   </Box>
                 </SimpleGrid>
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
                   <Text className={classes.sectionTitle}>Policy results</Text>
-                  <Group gap={6}>
-                    <Badge variant="light" color="olive" size="sm">
-                      {policyStatusCounts.passed} passed
-                    </Badge>
-                    <Badge variant="light" color="yellow" size="sm">
-                      {policyStatusCounts.warning} warning
-                    </Badge>
-                    <Badge variant="light" color="red" size="sm">
-                      {policyStatusCounts.failed} failed
-                    </Badge>
+                  <Group gap="md" className={classes.summaryLine}>
+                    <StatusCount count={policyStatusCounts.passed} tone="success" label="passed" />
+                    <StatusCount count={policyStatusCounts.warning} tone="warning" label="warning" />
+                    <StatusCount count={policyStatusCounts.failed} tone="danger" label="failed" />
                   </Group>
                 </Group>
 
@@ -822,9 +784,13 @@ export default function DeviceDetailPage() {
                           </Table.Td>
                           <Table.Td>{row.checks}</Table.Td>
                           <Table.Td style={{ textAlign: 'right' }}>
-                            <Badge styles={pillStyles} color={policyStatusColor(row.status)} variant="filled">
+                            <Text className={classes.statusCell}>
+                              <span
+                                className={classes.statusDot}
+                                style={{ background: `var(--mantine-color-${policyStatusColor(row.status)}-5)` }}
+                              />
                               {row.status}
-                            </Badge>
+                            </Text>
                           </Table.Td>
                         </Table.Tr>
                       ))
@@ -833,7 +799,7 @@ export default function DeviceDetailPage() {
                 </Table>
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
                   <Text className={classes.sectionTitle}>Recent activity</Text>
                   <Button size="compact-xs" variant="subtle" onClick={() => setActiveTab('history')}>
@@ -852,12 +818,8 @@ export default function DeviceDetailPage() {
                         </Text>
                       </Stack>
                       <Group gap={8}>
-                        <Badge variant="light" color={event.source === 'run' ? 'blue' : 'grape'} size="sm">
-                          {event.source.toUpperCase()}
-                        </Badge>
-                        <Badge variant="light" color={runStatusColor(event.status)} size="sm">
-                          {statusLabel(event.status)}
-                        </Badge>
+                        <Text className={classes.activityMeta}>{event.source.toUpperCase()}</Text>
+                        <StatusSignal meta={runSignalMeta(event.status)} mode="compact" withTooltip={false} />
                       </Group>
                     </Group>
                   ))}
@@ -871,7 +833,7 @@ export default function DeviceDetailPage() {
             </Stack>
 
             <Stack gap="lg" className={classes.overviewRail}>
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.utilityCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.utilityCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
                   <Text className={classes.sectionTitle}>Inventory snapshot</Text>
                   <Button
@@ -890,23 +852,23 @@ export default function DeviceDetailPage() {
                   </Button>
                 </Group>
                 <SimpleGrid cols={2} spacing="sm">
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Software</Text>
                     <Text className={classes.metricValue}>{inventorySummary.softwareTotal}</Text>
                   </Box>
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Winget</Text>
                     <Text className={classes.metricValue}>
                       {inventorySummary.wingetAvailable ? 'Available' : 'Unavailable'}
                     </Text>
                   </Box>
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Active adapters</Text>
                     <Text className={classes.metricValue}>
                       {inventorySummary.activeAdapters}/{inventorySummary.totalAdapters}
                     </Text>
                   </Box>
-                  <Box className={classes.metricCell}>
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
                     <Text className={classes.metricLabel}>Primary interface</Text>
                     <Text className={classes.metricValue}>{inventorySummary.primaryInterface ?? '—'}</Text>
                   </Box>
@@ -922,7 +884,7 @@ export default function DeviceDetailPage() {
                 ) : null}
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
                 <Text className={classes.sectionTitle} mb="sm">
                   Endpoint profile
                 </Text>
@@ -941,7 +903,7 @@ export default function DeviceDetailPage() {
                     </Text>
                   ) : (
                     tags.map((t) => (
-                      <Badge key={t} styles={pillStyles} variant="light">
+                      <Badge key={t} className={classes.tagChip} variant="light">
                         {t}
                       </Badge>
                     ))
@@ -949,7 +911,7 @@ export default function DeviceDetailPage() {
                 </Group>
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.actionCard} ${classes.motionReveal}`}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.actionCard} ${classes.motionReveal}`}>
                 <Text className={classes.sectionTitle} mb="sm">
                   Queue summary
                 </Text>
@@ -977,9 +939,7 @@ export default function DeviceDetailPage() {
                       >
                         {cmd.type}
                       </Button>
-                      <Badge variant="light" size="xs" color={runStatusColor(cmd.status)}>
-                        {statusLabel(cmd.status)}
-                      </Badge>
+                      <StatusSignal meta={runSignalMeta(cmd.status)} mode="compact" withTooltip={false} />
                     </Group>
                   ))}
                   {commands.length === 0 ? (
@@ -994,7 +954,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="inventory" pt="md">
-          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
               <Text className={classes.sectionTitle}>Inventory</Text>
               <Button
@@ -1039,7 +999,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="policies" pt="md">
-          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
               <Text className={classes.sectionTitle}>Assignments</Text>
               <Text c="dimmed" fz={12}>
@@ -1074,9 +1034,13 @@ export default function DeviceDetailPage() {
                       <Table.Td>{a.mode}</Table.Td>
                       <Table.Td>{a.priority}</Table.Td>
                       <Table.Td style={{ textAlign: 'right' }}>
-                        <Badge styles={pillStyles} color={a.is_active ? 'olive' : 'gray'} variant="filled">
+                        <Text className={classes.statusCell}>
+                          <span
+                            className={classes.statusDot}
+                            style={{ background: `var(--mantine-color-${a.is_active ? 'olive' : 'gray'}-5)` }}
+                          />
                           {a.is_active ? 'ACTIVE' : 'INACTIVE'}
-                        </Badge>
+                        </Text>
                       </Table.Td>
                     </Table.Tr>
                   ))
@@ -1087,7 +1051,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="history" pt="md">
-          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.historyCard} ${classes.motionReveal}`}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.historyCard} ${classes.motionReveal}`}>
             <Group justify="space-between" mb="sm">
               <Stack gap={2}>
                 <Text className={classes.sectionTitle}>Device history</Text>
@@ -1185,15 +1149,11 @@ export default function DeviceDetailPage() {
                       >
                         <Table.Td className={classes.timelineTime}>{new Date(event.at).toLocaleString()}</Table.Td>
                         <Table.Td>
-                          <Badge variant="light" color={event.source === 'run' ? 'blue' : 'grape'}>
-                            {event.source.toUpperCase()}
-                          </Badge>
+                          <Text className={classes.activityMeta}>{event.source.toUpperCase()}</Text>
                         </Table.Td>
                         <Table.Td>{event.kind}</Table.Td>
                         <Table.Td>
-                          <Badge variant="light" color={runStatusColor(event.status)}>
-                            {statusLabel(event.status)}
-                          </Badge>
+                          <StatusSignal meta={runSignalMeta(event.status)} mode="compact" withTooltip={false} />
                         </Table.Td>
                         <Table.Td>{event.summary || '—'}</Table.Td>
                         <Table.Td>{event.durationLabel}</Table.Td>
@@ -1223,7 +1183,7 @@ export default function DeviceDetailPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="raw" pt="md">
-          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${classes.motionReveal}`}>
+          <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
             <Text className={classes.sectionTitle}>Device Debug (Raw)</Text>
             <Text c="dimmed" mb="sm">
               This page uses GET /api/v1/admin/devices/{deviceId}/debug

@@ -1,0 +1,43 @@
+.root {
+  min-width: 0;
+}
+
+.inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compact {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.iconOnly {
+  display: inline-flex;
+}
+
+.label {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--mantine-color-gray-9);
+}
+
+.detail {
+  font-size: 0.74rem;
+  color: var(--mantine-color-gray-7);
+}
+
+.countDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.countText {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--mantine-color-gray-8);
+  font-variant-numeric: tabular-nums;
+}

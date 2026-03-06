@@ -1,0 +1,152 @@
+.modalBody {
+  background: var(--mantine-color-gray-1);
+}
+
+.shell {
+  gap: 12px;
+}
+
+.headerCard {
+  border-color: var(--mantine-color-gray-3);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.82),
+    0 12px 28px rgba(53, 58, 54, 0.06);
+}
+
+.sectionCard {
+  border-color: var(--mantine-color-gray-3);
+  background: rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 1px 0 rgba(255, 255, 255, 0.76),
+    0 8px 18px rgba(53, 58, 54, 0.04);
+}
+
+.headerTitle {
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--mantine-color-gray-9);
+}
+
+.headerMeta {
+  font-size: 0.75rem;
+  color: var(--mantine-color-gray-7);
+}
+
+.sectionTitle {
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-gray-8);
+}
+
+.codeViewport {
+  border: 1px solid rgba(81, 87, 81, 0.12);
+  border-radius: 0.8rem;
+  background: var(--mantine-color-gray-1);
+  overscroll-behavior: contain;
+}
+
+.codeBlock {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, 'Liberation Mono', 'Courier New', monospace;
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--mantine-color-gray-9);
+}
+
+.tableViewport {
+  border: 1px solid rgba(81, 87, 81, 0.12);
+  border-radius: 0.8rem;
+  background: rgba(248, 247, 247, 0.92);
+  overscroll-behavior: contain;
+}
+
+.tabsList {
+  border: 1px solid var(--mantine-color-gray-3);
+  border-radius: 999px;
+  padding: 4px;
+  background: rgba(241, 239, 240, 0.94);
+}
+
+.liveChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-weight: 700;
+  color: var(--mantine-color-gray-8);
+  border: 1px solid rgba(116, 129, 92, 0.28);
+  background: rgba(244, 245, 241, 0.96);
+}
+
+.liveChip::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--mantine-color-olive-6);
+  box-shadow: 0 0 0 rgba(122, 150, 84, 0.45);
+  animation: livePulse 1.8s infinite ease-out;
+}
+
+.summaryTile {
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: 0.8rem;
+  background: rgba(248, 247, 247, 0.86);
+  padding: 10px 12px;
+}
+
+.summaryLabel {
+  font-size: 0.69rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--mantine-color-gray-7);
+}
+
+.summaryValue {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--mantine-color-gray-9);
+  font-variant-numeric: tabular-nums;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@keyframes livePulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(122, 150, 84, 0.45);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(122, 150, 84, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(122, 150, 84, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .liveChip::before {
+    animation: none;
+  }
+}
