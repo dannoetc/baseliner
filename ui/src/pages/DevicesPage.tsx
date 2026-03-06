@@ -1,6 +1,8 @@
 import {
+  Accordion,
   ActionIcon,
   Alert,
+  Anchor,
   Badge,
   Box,
   Button,
@@ -8,7 +10,6 @@ import {
   Checkbox,
   Divider,
   Group,
-  List,
   Modal,
   NumberInput,
   Paper,
@@ -30,7 +31,6 @@ import {
   IconChecklist,
   IconClock,
   IconAlertTriangle,
-  IconCircleCheck,
   IconDotsVertical,
   IconDeviceDesktop,
   IconKey,
@@ -113,6 +113,8 @@ const VALID_QUICK_VIEWS = new Set<QuickView>([
   "offline",
   "unassigned",
 ]);
+const INSTALLER_BUNDLE_DOCS_URL =
+  "https://docs.baselinerops.com/workflows/devices-inventory-health-actions/#installer-bundle-contents";
 
 function normalizeOffset(value: string | null, limit: number): number {
   const parsed = Number(value);
@@ -967,6 +969,7 @@ export default function DevicesPage() {
           content: classes.addDeviceModal,
           header: classes.addDeviceModalHeader,
           title: classes.addDeviceModalTitle,
+          body: classes.addDeviceModalBody,
         }}
       >
         <Tabs defaultValue="bundle" variant="unstyled">
@@ -980,8 +983,8 @@ export default function DevicesPage() {
           </Tabs.List>
 
           <Tabs.Panel value="bundle" pt="md">
-            <SimpleGrid cols={{ base: 1, md: 12 }} spacing="md">
-              <Stack gap="md" style={{ gridColumn: "span 8" }}>
+            <SimpleGrid cols={{ base: 1, md: 12 }} spacing="sm">
+              <Stack gap="sm" style={{ gridColumn: "span 7" }}>
                 <Card
                   withBorder
                   radius="lg"
@@ -996,12 +999,12 @@ export default function DevicesPage() {
                         <Text fw={700}>Bundle profile</Text>
                       </Group>
                       <Badge color="olive" variant="light">
-                        Filesystem-backed payload
+                        Ready-to-run package
                       </Badge>
                     </Group>
                     <Text size="sm" c="dimmed">
-                      Build a ready-to-run package with agent runtime payload
-                      and tenant enrollment config.
+                      Configure enrollment mode, then download the package for
+                      endpoint install.
                     </Text>
                     <SegmentedControl
                       fullWidth
@@ -1065,92 +1068,116 @@ export default function DevicesPage() {
                         </Alert>
                       )}
                     </Stack>
-                  </Stack>
-                </Card>
-
-                <Card
-                  withBorder
-                  radius="lg"
-                  className={classes.addDeviceSurface}
-                >
-                  <Stack gap="sm">
-                    <Group gap="xs">
-                      <ThemeIcon variant="light" color="gray" radius="xl">
-                        <IconStack2 size={16} />
-                      </ThemeIcon>
-                      <Text fw={700}>Bundle contents</Text>
-                    </Group>
-                    <SimpleGrid cols={{ base: 1, sm: 2 }}>
-                      <Paper
-                        withBorder
-                        p="sm"
-                        radius="md"
-                        className={classes.bundleItem}
-                      >
-                        <Text fw={600} size="sm" ff="monospace">
-                          agent/baseliner-agent.exe
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          Agent executable payload.
-                        </Text>
-                      </Paper>
-                      <Paper
-                        withBorder
-                        p="sm"
-                        radius="md"
-                        className={classes.bundleItem}
-                      >
-                        <Text fw={600} size="sm" ff="monospace">
-                          agent/_internal/*
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          Runtime dependencies and bundled libraries.
-                        </Text>
-                      </Paper>
-                      <Paper
-                        withBorder
-                        p="sm"
-                        radius="md"
-                        className={classes.bundleItem}
-                      >
-                        <Text fw={600} size="sm" ff="monospace">
-                          agent/Install-BaselinerAgent.ps1
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          Installer and enrollment orchestration script.
-                        </Text>
-                      </Paper>
-                      <Paper
-                        withBorder
-                        p="sm"
-                        radius="md"
-                        className={classes.bundleItem}
-                      >
-                        <Text fw={600} size="sm" ff="monospace">
-                          agent.toml + install-tenant.ps1
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          Tenant config plus one-command bootstrap wrapper.
-                        </Text>
-                      </Paper>
-                    </SimpleGrid>
+                    <Accordion variant="separated" className={classes.bundleDisclosure}>
+                      <Accordion.Item value="contents">
+                        <Accordion.Control icon={<IconStack2 size={15} />}>
+                          <Stack gap={2}>
+                            <Text fw={600} size="sm">
+                              Bundle contents
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              4 core artifacts plus runtime libraries.
+                            </Text>
+                          </Stack>
+                        </Accordion.Control>
+                        <Accordion.Panel>
+                          <Stack gap="xs">
+                            <Paper
+                              withBorder
+                              p="xs"
+                              radius="md"
+                              className={classes.bundleItem}
+                            >
+                              <Group justify="space-between" wrap="wrap">
+                                <Text fw={600} size="sm" ff="monospace">
+                                  agent/baseliner-agent.exe
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  Agent executable
+                                </Text>
+                              </Group>
+                            </Paper>
+                            <Paper
+                              withBorder
+                              p="xs"
+                              radius="md"
+                              className={classes.bundleItem}
+                            >
+                              <Group justify="space-between" wrap="wrap">
+                                <Text fw={600} size="sm" ff="monospace">
+                                  agent/_internal/*
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  Runtime dependencies
+                                </Text>
+                              </Group>
+                            </Paper>
+                            <Paper
+                              withBorder
+                              p="xs"
+                              radius="md"
+                              className={classes.bundleItem}
+                            >
+                              <Group justify="space-between" wrap="wrap">
+                                <Text fw={600} size="sm" ff="monospace">
+                                  agent/Install-BaselinerAgent.ps1
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  Install + enroll script
+                                </Text>
+                              </Group>
+                            </Paper>
+                            <Paper
+                              withBorder
+                              p="xs"
+                              radius="md"
+                              className={classes.bundleItem}
+                            >
+                              <Group justify="space-between" wrap="wrap">
+                                <Text fw={600} size="sm" ff="monospace">
+                                  agent.toml + install-tenant.ps1
+                                </Text>
+                                <Text size="xs" c="dimmed">
+                                  Tenant config wrapper
+                                </Text>
+                              </Group>
+                            </Paper>
+                            <Text size="xs" c="dimmed">
+                              Canonical list:{" "}
+                              <Anchor
+                                href={INSTALLER_BUNDLE_DOCS_URL}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                Devices docs
+                              </Anchor>
+                              .
+                            </Text>
+                          </Stack>
+                        </Accordion.Panel>
+                      </Accordion.Item>
+                    </Accordion>
                   </Stack>
                 </Card>
               </Stack>
 
-              <Stack gap="md" style={{ gridColumn: "span 4" }}>
+              <Stack gap="sm" style={{ gridColumn: "span 5" }}>
                 <Card
                   withBorder
                   radius="lg"
-                  className={classes.addDeviceActionRail}
+                  className={`${classes.addDeviceActionRail} ${classes.addDeviceBundleActionRail}`}
                 >
-                  <Stack gap="md">
+                  <Stack gap="sm">
                     <Group gap="xs">
                       <ThemeIcon variant="light" color="teal" radius="xl">
                         <IconDeviceDesktop size={16} />
                       </ThemeIcon>
                       <Text fw={700}>Deployment snapshot</Text>
                     </Group>
+                    <Text size="sm" c="dimmed">
+                      Review enrollment settings before downloading the
+                      installer bundle.
+                    </Text>
                     <Paper
                       withBorder
                       radius="md"
@@ -1206,32 +1233,11 @@ export default function DevicesPage() {
                         </Group>
                       </Group>
                     </Paper>
-                    <List
-                      size="sm"
-                      spacing={6}
-                      icon={
-                        <ThemeIcon
-                          color="olive"
-                          variant="light"
-                          radius="xl"
-                          size={20}
-                        >
-                          <IconCircleCheck size={12} />
-                        </ThemeIcon>
-                      }
-                    >
-                      <List.Item>
-                        Bundle includes runtime payload from secure server path.
-                      </List.Item>
-                      <List.Item>
-                        Bulk bundles use token ID + secret, not a fixed device
-                        identity.
-                      </List.Item>
-                      <List.Item>
-                        Use the wrapper script for consistent endpoint
-                        enrollment.
-                      </List.Item>
-                    </List>
+                    <Alert color="blue" variant="light" title="Enrollment note">
+                      {bundleTokenKind === "bulk"
+                        ? "Bulk mode uses token ID + secret; endpoints are not bound to one fixed device key."
+                        : "Single mode produces one-use enrollment for tightly scoped installs."}
+                    </Alert>
                     <Button
                       fullWidth
                       color="olive"

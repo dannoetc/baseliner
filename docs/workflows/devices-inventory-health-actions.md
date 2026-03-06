@@ -15,6 +15,17 @@ Use Devices to validate enrollment quality and execute scoped actions.
 3. Execute scoped actions only after policy intent is clear.
 4. Recheck outcomes in Runs.
 
+## Installer bundle contents
+
+Use **Devices -> Add device -> Installer bundle** for endpoint onboarding packages.
+
+Canonical bundle artifacts:
+
+- `agent/baseliner-agent.exe`: Windows agent executable payload.
+- `agent/_internal/*`: bundled runtime dependencies required by the executable.
+- `agent/Install-BaselinerAgent.ps1`: installer + enrollment orchestration script.
+- `agent.toml + install-tenant.ps1`: tenant configuration and bootstrap wrapper used at install time.
+
 ## Guardrails
 
 - Avoid broad actions without pilot filtering.
