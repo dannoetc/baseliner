@@ -51,12 +51,57 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-004
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-06 20:36 UTC`
+- Last updated: `2026-03-06 21:01 UTC`
+- Reported by: `live rollout verification`
+- Owner: `codex`
+- Area: `control-plane tenant rollout sync`
+- Environment: `production`, instance `inst-783131dc` (`dbcheck1771548489`)
+
+#### Symptoms
+- Targeted tenant release sync fails even when control-plane rollout defaults update successfully.
+- Control-plane reports tenant feed sync failure with `401 Invalid admin key`.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh --environment prod --instance-id inst-783131dc`.
+2. Allow the script to update rollout defaults and trigger `/instances/sync`.
+3. Observe the sync response for `inst-783131dc` returns failure reason `feed sync failed: tenant admin request failed (POST /api/v1/admin/feed/sync-now, http 401): {"detail":"Invalid admin key"}`.
+
+#### Evidence
+- Reproduced during live rollout attempts for release tags `fe4a790f-20260306203514` and `9b08d36e-20260306204106`.
+- Control-plane rollout defaults updated successfully, but the environment sync step failed only at tenant feed sync.
+
+#### Impact
+- Standard release automation cannot complete tenant rollout for the affected instance.
+- Operators must patch Kubernetes deployments directly to ship urgent fixes.
+
+#### Root Cause
+- The control-plane appears to hold a stale tenant admin credential for `inst-783131dc`, so its feed sync call authenticates with an invalid key.
+
+#### Resolution
+- Workaround used:
+  - updated rollout defaults manually
+  - imported correct images into k3s
+  - patched `baseliner-dbcheck1771548489-api` and `baseliner-dbcheck1771548489-ui` deployments directly
+- Permanent fix pending:
+  - rotate or reconcile the tenant admin key stored in control-plane for `inst-783131dc`
+  - re-run a normal `instances/sync` path and confirm feed sync succeeds
+
+#### Verification
+- Manual:
+  - direct Kubernetes deployment patch succeeded and the tenant rolled forward to `baseliner-api:release-9680219b-hotfix-20260306205830` and `baseliner-ui:release-9680219b-hotfix-20260306205830`
+- Result: `workaround verified`
+
 ### BUG-20260306-003
 
-- Status: `resolved`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-06 20:42 UTC`
-- Last updated: `2026-03-06 20:49 UTC`
+- Last updated: `2026-03-06 21:00 UTC`
 - Reported by: `live rollout verification`
 - Owner: `codex`
 - Area: `tenant image release automation`
@@ -85,15 +130,16 @@ Purpose:
 - In compose projects with repo-specific image names, those `:latest` tags do not necessarily point at the just-built images.
 
 #### Resolution
-- Capture the exact compose-built image IDs via `docker compose images -q api` and `docker compose images -q ui`.
-- Tag those image IDs as the immutable release images instead of relying on `:latest`.
+- Resolve the compose project name from `docker compose config --format json`.
+- Tag the actual compose-built service images (`${project}-api` / `${project}-ui`, or explicit `services.*.image` values when set) as the immutable release images instead of relying on `:latest` or `docker compose images -q`.
 
 #### Verification
 - Manual:
   - manually retagged the actual compose build outputs, imported them into k3s, and recovered the tenant rollout.
+  - confirmed `docker compose config --format json` resolves the repo-specific project name (`baseliner-launch-hardening`) used to derive the correct build image names.
 - Automated:
-  - pending a scripted dry run from the main workspace.
-- Result: `pending`
+  - `bash -n scripts/release_instance_images.sh`
+- Result: `pending scripted release-path verification`
 
 ### BUG-20260306-002
 
