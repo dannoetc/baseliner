@@ -44,21 +44,31 @@ type ScriptApplyMode =
   | 'attach_pre_install'
   | 'attach_post_install'
 
+type TemplateResourceType =
+  | 'winget.package'
+  | 'script.powershell'
+  | 'windows.registry.value'
+  | 'windows.registry.key'
+  | 'windows.service'
+  | 'windows.feature'
+  | 'windows.local_user'
+  | 'windows.local_group'
+  | 'windows.local_group_member'
+  | 'windows.firewall.rule'
+  | 'windows.firewall.profile'
+  | 'windows.defender.preference'
+  | 'windows.bitlocker.volume'
+  | 'windows.audit_policy'
+  | 'windows.user_rights_assignment'
+  | 'baseliner.agent.settings'
+
 type Props = {
   opened: boolean
   onClose: () => void
   onAddSoftware: (resource: { id: string; ensure: 'present' | 'absent' }) => void
   onAddSoftwareBatch?: (resources: Array<{ id: string; ensure: 'present' | 'absent' }>) => void
   onAddScript: (payload: { scriptItem: ScriptLibraryListItem; applyMode: ScriptApplyMode }) => void
-  onAddTemplate?: (
-    resourceType:
-      | 'winget.package'
-      | 'script.powershell'
-      | 'registry.dword'
-      | 'windows.firewall.profile'
-      | 'windows.user_rights_assignment'
-      | 'baseliner.agent.settings'
-  ) => void
+  onAddTemplate?: (resourceType: TemplateResourceType) => void
   selectedResource?: { type: string; resource_id: string; display_name?: string } | null
 }
 
@@ -93,6 +103,155 @@ function applyModeLabel(value: ScriptApplyMode): string {
 }
 
 const join = (...parts: Array<string | undefined | false>) => parts.filter(Boolean).join(' ')
+
+const CREATE_TEMPLATE_SECTIONS: Array<{
+  title: string
+  subtitle: string
+  cards: Array<{
+    resourceType: TemplateResourceType
+    badge: string
+    title: string
+    description: string
+    cta: string
+  }>
+}> = [
+    {
+      title: 'Core resources',
+      subtitle: 'Software lifecycle and script-based remediation.',
+      cards: [
+        {
+          resourceType: 'winget.package',
+          badge: 'WinGet package',
+          title: 'Package install/remove',
+          description: 'Track package presence with optional version pinning and script hooks.',
+          cta: 'Add package',
+        },
+        {
+          resourceType: 'script.powershell',
+          badge: 'PowerShell script',
+          title: 'Detect/remediate script',
+          description: 'Define custom drift checks and remediations when native resources are not enough.',
+          cta: 'Add script',
+        },
+        {
+          resourceType: 'baseliner.agent.settings',
+          badge: 'Agent settings',
+          title: 'Agent runtime override',
+          description: 'Tune polling, queue warning, and remote script command posture per policy.',
+          cta: 'Add agent settings',
+        },
+      ],
+    },
+    {
+      title: 'Network and threat defense',
+      subtitle: 'Windows Firewall and Defender hardening controls.',
+      cards: [
+        {
+          resourceType: 'windows.firewall.profile',
+          badge: 'Firewall profile',
+          title: 'Firewall profile posture',
+          description: 'Set domain/private/public profile enabled state for endpoint network defense.',
+          cta: 'Add firewall profile',
+        },
+        {
+          resourceType: 'windows.firewall.rule',
+          badge: 'Firewall rule',
+          title: 'Explicit rule management',
+          description: 'Define named allow/block rules with direction, protocol, and local port filters.',
+          cta: 'Add firewall rule',
+        },
+        {
+          resourceType: 'windows.defender.preference',
+          badge: 'Defender setting',
+          title: 'Defender preference',
+          description: 'Set security preferences like real-time monitoring and script scanning behavior.',
+          cta: 'Add Defender preference',
+        },
+      ],
+    },
+    {
+      title: 'Platform hardening',
+      subtitle: 'Registry, services, optional features, and disk encryption baselines.',
+      cards: [
+        {
+          resourceType: 'windows.registry.value',
+          badge: 'Registry value',
+          title: 'Registry value enforcement',
+          description: 'Enforce a specific value with canonical hive, key path, type, and data fields.',
+          cta: 'Add registry value',
+        },
+        {
+          resourceType: 'windows.registry.key',
+          badge: 'Registry key',
+          title: 'Registry key presence',
+          description: 'Ensure a registry key path is present or absent with explicit hive targeting.',
+          cta: 'Add registry key',
+        },
+        {
+          resourceType: 'windows.service',
+          badge: 'Windows service',
+          title: 'Service state and startup',
+          description: 'Manage startup mode and running state for security-critical endpoint services.',
+          cta: 'Add service',
+        },
+        {
+          resourceType: 'windows.feature',
+          badge: 'Windows feature',
+          title: 'Optional feature state',
+          description: 'Enable or remove features such as SMB1Protocol as part of hardening baseline.',
+          cta: 'Add feature',
+        },
+        {
+          resourceType: 'windows.bitlocker.volume',
+          badge: 'BitLocker volume',
+          title: 'Volume encryption posture',
+          description: 'Require protection status and minimum encryption percentage on target volumes.',
+          cta: 'Add BitLocker volume',
+        },
+      ],
+    },
+    {
+      title: 'Identity and audit',
+      subtitle: 'Local identity control, user rights, and high-signal audit policy.',
+      cards: [
+        {
+          resourceType: 'windows.local_user',
+          badge: 'Local user',
+          title: 'Local account management',
+          description: 'Ensure specific local accounts are present/absent with optional group associations.',
+          cta: 'Add local user',
+        },
+        {
+          resourceType: 'windows.local_group',
+          badge: 'Local group',
+          title: 'Local group baseline',
+          description: 'Create/remove local groups and maintain their descriptive metadata.',
+          cta: 'Add local group',
+        },
+        {
+          resourceType: 'windows.local_group_member',
+          badge: 'Group membership',
+          title: 'Membership drift control',
+          description: 'Control who can belong to high-risk local groups like Administrators.',
+          cta: 'Add group member rule',
+        },
+        {
+          resourceType: 'windows.user_rights_assignment',
+          badge: 'User rights assignment',
+          title: 'Privilege assignment',
+          description: 'Grant or deny rights like remote interactive logon for specific principals.',
+          cta: 'Add user rights rule',
+        },
+        {
+          resourceType: 'windows.audit_policy',
+          badge: 'Audit policy',
+          title: 'Audit subcategory control',
+          description: 'Set advanced audit subcategory collection to strengthen compliance evidence.',
+          cta: 'Add audit policy',
+        },
+      ],
+    },
+  ]
 
 export default function SoftwareLibraryPicker({
   opened,
@@ -313,118 +472,42 @@ export default function SoftwareLibraryPicker({
               <Text size="sm" c="dimmed">
                 Start quickly with a template, then finish configuration in the details panel.
               </Text>
-              <Text size="sm" fw={600}>
-                Core templates
-              </Text>
-              <div className={classes.templateGrid}>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">WinGet package</Badge>
-                    <Text size="sm" c="dimmed">
-                      Add a package install/removal resource.
+              {CREATE_TEMPLATE_SECTIONS.map((section) => (
+                <Stack key={section.title} gap="xs">
+                  <Group justify="space-between" align="baseline" wrap="wrap">
+                    <Text size="sm" fw={700}>
+                      {section.title}
                     </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('winget.package')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add WinGet package
-                    </Button>
-                  </Stack>
-                </Paper>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">PowerShell script</Badge>
-                    <Text size="sm" c="dimmed">
-                      Add a script resource with detect/remediate fields.
+                    <Text size="xs" c="dimmed">
+                      {section.subtitle}
                     </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('script.powershell')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add script
-                    </Button>
-                  </Stack>
-                </Paper>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">Registry DWORD</Badge>
-                    <Text size="sm" c="dimmed">
-                      Add a registry value enforcement resource.
-                    </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('registry.dword')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add registry item
-                    </Button>
-                  </Stack>
-                </Paper>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">Agent settings</Badge>
-                    <Text size="sm" c="dimmed">
-                      Override runtime polling, queue, and remote-script settings for target endpoints.
-                    </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('baseliner.agent.settings')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add agent settings
-                    </Button>
-                  </Stack>
-                </Paper>
-              </div>
-              <Text size="sm" fw={600}>
-                Windows compliance templates
-              </Text>
-              <div className={classes.templateGrid}>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">Firewall profile</Badge>
-                    <Text size="sm" c="dimmed">
-                      Enforce domain/private/public firewall profile enabled state.
-                    </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('windows.firewall.profile')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add firewall profile
-                    </Button>
-                  </Stack>
-                </Paper>
-                <Paper withBorder radius="md" p="md" className={classes.templateCard}>
-                  <Stack gap="xs">
-                    <Badge variant="light">User rights assignment</Badge>
-                    <Text size="sm" c="dimmed">
-                      Manage privilege rights (e.g., deny RDP/local logon rights).
-                    </Text>
-                    <Button
-                      onClick={() => {
-                        onAddTemplate?.('windows.user_rights_assignment')
-                        onClose()
-                      }}
-                      disabled={!onAddTemplate}
-                    >
-                      Add user rights assignment
-                    </Button>
-                  </Stack>
-                </Paper>
-              </div>
+                  </Group>
+                  <div className={classes.templateGrid}>
+                    {section.cards.map((card) => (
+                      <Paper withBorder radius="md" p="md" className={classes.templateCard} key={card.resourceType}>
+                        <Stack gap="xs">
+                          <Badge variant="light">{card.badge}</Badge>
+                          <Text fw={600} size="sm">
+                            {card.title}
+                          </Text>
+                          <Text size="sm" c="dimmed">
+                            {card.description}
+                          </Text>
+                          <Button
+                            onClick={() => {
+                              onAddTemplate?.(card.resourceType)
+                              onClose()
+                            }}
+                            disabled={!onAddTemplate}
+                          >
+                            {card.cta}
+                          </Button>
+                        </Stack>
+                      </Paper>
+                    ))}
+                  </div>
+                </Stack>
+              ))}
             </Stack>
           </Tabs.Panel>
 

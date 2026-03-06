@@ -48,9 +48,27 @@ export const resourceTypeOptions = () =>
     { value: 'winget.package', label: displayResourceType('winget.package') },
     { value: 'script.powershell', label: displayResourceType('script.powershell') },
     { value: 'registry.dword', label: displayResourceType('registry.dword') },
+    { value: 'windows.registry.value', label: displayResourceType('windows.registry.value') },
+    { value: 'windows.registry.key', label: displayResourceType('windows.registry.key') },
+    { value: 'windows.service', label: displayResourceType('windows.service') },
+    { value: 'windows.feature', label: displayResourceType('windows.feature') },
+    { value: 'windows.local_user', label: displayResourceType('windows.local_user') },
+    { value: 'windows.local_group', label: displayResourceType('windows.local_group') },
+    {
+      value: 'windows.local_group_member',
+      label: displayResourceType('windows.local_group_member'),
+    },
+    { value: 'windows.firewall.rule', label: displayResourceType('windows.firewall.rule') },
     { value: 'windows.firewall.profile', label: displayResourceType('windows.firewall.profile') },
+    {
+      value: 'windows.defender.preference',
+      label: displayResourceType('windows.defender.preference'),
+    },
+    { value: 'windows.bitlocker.volume', label: displayResourceType('windows.bitlocker.volume') },
+    { value: 'windows.audit_policy', label: displayResourceType('windows.audit_policy') },
     {
       value: 'windows.user_rights_assignment',
       label: displayResourceType('windows.user_rights_assignment'),
-    }
+    },
+    { value: 'software.library_item', label: displayResourceType('software.library_item') },
   ] as { value: string; label: string }[]

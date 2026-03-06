@@ -223,7 +223,7 @@ type ScriptResource = {
   remediate_ref?: ScriptRef
 }
 
-type RegistryResource = {
+type LegacyRegistryDwordResource = {
   type: 'registry.dword'
   resource_id: string
   path: string
@@ -232,10 +232,42 @@ type RegistryResource = {
   ensure?: 'present' | 'absent'
 }
 
-type FirewallProfileResource = {
+type WindowsRegistryValueResource = {
+  type: 'windows.registry.value'
+  resource_id: string
+  hive: string
+  key_path: string
+  value_name: string
+  value_type?: 'String' | 'ExpandString' | 'MultiString' | 'Binary' | 'DWord' | 'QWord'
+  data?: string | number | string[]
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsRegistryKeyResource = {
+  type: 'windows.registry.key'
+  resource_id: string
+  hive: string
+  key_path: string
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsFirewallProfileResource = {
   type: 'windows.firewall.profile'
   resource_id: string
   profile: 'domain' | 'private' | 'public' | 'any'
+  enabled?: boolean
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsFirewallRuleResource = {
+  type: 'windows.firewall.rule'
+  resource_id: string
+  rule_name: string
+  direction?: 'inbound' | 'outbound'
+  action?: 'allow' | 'block'
+  protocol?: 'tcp' | 'udp' | 'any'
+  local_port?: string
+  profile?: 'domain' | 'private' | 'public' | 'any'
   enabled?: boolean
   ensure?: 'present' | 'absent'
 }
@@ -257,6 +289,22 @@ type WindowsDefenderPreferenceResource = {
   ensure?: 'present' | 'absent'
 }
 
+type WindowsFeatureResource = {
+  type: 'windows.feature'
+  resource_id: string
+  feature_name: string
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsBitLockerVolumeResource = {
+  type: 'windows.bitlocker.volume'
+  resource_id: string
+  mount_point: string
+  protection_status?: 'on' | 'off'
+  min_encryption_percentage?: number
+  ensure?: 'present' | 'absent'
+}
+
 type WindowsAuditPolicyResource = {
   type: 'windows.audit_policy'
   resource_id: string
@@ -265,7 +313,31 @@ type WindowsAuditPolicyResource = {
   ensure?: 'present' | 'absent'
 }
 
-type UserRightsAssignmentResource = {
+type WindowsLocalUserResource = {
+  type: 'windows.local_user'
+  resource_id: string
+  username: string
+  groups?: string[]
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsLocalGroupResource = {
+  type: 'windows.local_group'
+  resource_id: string
+  group_name: string
+  description?: string
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsLocalGroupMemberResource = {
+  type: 'windows.local_group_member'
+  resource_id: string
+  group_name: string
+  member_name: string
+  ensure?: 'present' | 'absent'
+}
+
+type WindowsUserRightsAssignmentResource = {
   type: 'windows.user_rights_assignment'
   resource_id: string
   right_name: string
@@ -301,17 +373,45 @@ type PolicyDocument = {
   resources?: (
     | WingetResource
     | ScriptResource
-    | RegistryResource
-    | FirewallProfileResource
+    | LegacyRegistryDwordResource
+    | WindowsRegistryValueResource
+    | WindowsRegistryKeyResource
+    | WindowsFirewallProfileResource
+    | WindowsFirewallRuleResource
     | WindowsServiceResource
     | WindowsDefenderPreferenceResource
+    | WindowsFeatureResource
+    | WindowsBitLockerVolumeResource
     | WindowsAuditPolicyResource
-    | UserRightsAssignmentResource
+    | WindowsLocalUserResource
+    | WindowsLocalGroupResource
+    | WindowsLocalGroupMemberResource
+    | WindowsUserRightsAssignmentResource
     | SoftwareLibraryResource
     | AgentSettingsResource
   )[]
   [key: string]: any
 }
+
+type PolicyResource =
+  | WingetResource
+  | ScriptResource
+  | LegacyRegistryDwordResource
+  | WindowsRegistryValueResource
+  | WindowsRegistryKeyResource
+  | WindowsFirewallProfileResource
+  | WindowsFirewallRuleResource
+  | WindowsServiceResource
+  | WindowsDefenderPreferenceResource
+  | WindowsFeatureResource
+  | WindowsBitLockerVolumeResource
+  | WindowsAuditPolicyResource
+  | WindowsLocalUserResource
+  | WindowsLocalGroupResource
+  | WindowsLocalGroupMemberResource
+  | WindowsUserRightsAssignmentResource
+  | SoftwareLibraryResource
+  | AgentSettingsResource
 
 type LibraryItem = SoftwareLibraryListItem & { source?: 'tenant' | 'global' }
 type ScriptApplyMode =
@@ -995,25 +1095,23 @@ export default function PolicyDetailPage() {
     resourceType:
       | 'winget.package'
       | 'script.powershell'
-      | 'registry.dword'
+      | 'windows.registry.value'
+      | 'windows.registry.key'
+      | 'windows.feature'
+      | 'windows.local_user'
+      | 'windows.local_group'
+      | 'windows.local_group_member'
+      | 'windows.firewall.rule'
       | 'windows.firewall.profile'
       | 'windows.service'
       | 'windows.defender.preference'
+      | 'windows.bitlocker.volume'
       | 'windows.audit_policy'
       | 'windows.user_rights_assignment'
       | 'baseliner.agent.settings'
   ) => {
     const resourceId = nextResourceId(resourceType)
-    let resource:
-      | WingetResource
-      | ScriptResource
-      | RegistryResource
-      | FirewallProfileResource
-      | WindowsServiceResource
-      | WindowsDefenderPreferenceResource
-      | WindowsAuditPolicyResource
-      | UserRightsAssignmentResource
-      | AgentSettingsResource
+    let resource: PolicyResource
 
     if (resourceType === 'winget.package') {
       resource = {
@@ -1024,14 +1122,68 @@ export default function PolicyDetailPage() {
         version: '',
         allow_upgrade: true
       }
-    } else if (resourceType === 'registry.dword') {
+    } else if (resourceType === 'windows.registry.value') {
       resource = {
-        type: 'registry.dword',
+        type: 'windows.registry.value',
         resource_id: resourceId,
-        path: '',
-        name: '',
-        value: 0,
+        hive: 'HKLM',
+        key_path: '',
+        value_name: '',
+        value_type: 'DWord',
+        data: 0,
         ensure: 'present'
+      }
+    } else if (resourceType === 'windows.registry.key') {
+      resource = {
+        type: 'windows.registry.key',
+        resource_id: resourceId,
+        hive: 'HKLM',
+        key_path: '',
+        ensure: 'present'
+      }
+    } else if (resourceType === 'windows.feature') {
+      resource = {
+        type: 'windows.feature',
+        resource_id: resourceId,
+        feature_name: '',
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.local_user') {
+      resource = {
+        type: 'windows.local_user',
+        resource_id: resourceId,
+        username: '',
+        groups: [],
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.local_group') {
+      resource = {
+        type: 'windows.local_group',
+        resource_id: resourceId,
+        group_name: '',
+        description: '',
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.local_group_member') {
+      resource = {
+        type: 'windows.local_group_member',
+        resource_id: resourceId,
+        group_name: '',
+        member_name: '',
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.firewall.rule') {
+      resource = {
+        type: 'windows.firewall.rule',
+        resource_id: resourceId,
+        rule_name: '',
+        direction: 'inbound',
+        action: 'allow',
+        protocol: 'tcp',
+        local_port: '',
+        profile: 'domain',
+        enabled: true,
+        ensure: 'present',
       }
     } else if (resourceType === 'windows.firewall.profile') {
       resource = {
@@ -1056,6 +1208,15 @@ export default function PolicyDetailPage() {
         resource_id: resourceId,
         setting_name: 'DisableRealtimeMonitoring',
         value: false,
+        ensure: 'present',
+      }
+    } else if (resourceType === 'windows.bitlocker.volume') {
+      resource = {
+        type: 'windows.bitlocker.volume',
+        resource_id: resourceId,
+        mount_point: 'C:',
+        protection_status: 'on',
+        min_encryption_percentage: 95,
         ensure: 'present',
       }
     } else if (resourceType === 'windows.audit_policy') {
@@ -1127,17 +1288,7 @@ export default function PolicyDetailPage() {
 
   const updateResource = (
     resourceId: string,
-    updates:
-      | Partial<WingetResource>
-      | Partial<ScriptResource>
-      | Partial<RegistryResource>
-      | Partial<FirewallProfileResource>
-      | Partial<WindowsServiceResource>
-      | Partial<WindowsDefenderPreferenceResource>
-      | Partial<WindowsAuditPolicyResource>
-      | Partial<UserRightsAssignmentResource>
-      | Partial<SoftwareLibraryResource>
-      | Partial<AgentSettingsResource>
+    updates: Partial<PolicyResource>
   ) => {
     const nextSelectedId =
       resourceId === selectedResourceId && 'resource_id' in updates && updates.resource_id
@@ -1486,8 +1637,11 @@ export default function PolicyDetailPage() {
     )
   }
 
-  const renderRegistry = (resource: RegistryResource) => (
+  const renderLegacyRegistryDword = (resource: LegacyRegistryDwordResource) => (
     <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Legacy registry template. Prefer <Code>windows.registry.value</Code> for new policies.
+      </Text>
       <TextInput
         label="Resource ID"
         value={resource.resource_id}
@@ -1511,6 +1665,153 @@ export default function PolicyDetailPage() {
       <Select
         label="Ensure"
         data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsRegistryValue = (resource: WindowsRegistryValueResource) => {
+    const valueType = resource.value_type || 'DWord'
+    const renderDataField = () => {
+      if (valueType === 'DWord' || valueType === 'QWord') {
+        return (
+          <NumberInput
+            label="Data"
+            value={typeof resource.data === 'number' ? resource.data : Number(resource.data) || 0}
+            onChange={(value) => updateResource(resource.resource_id, { data: Number(value) || 0 })}
+          />
+        )
+      }
+      if (valueType === 'MultiString') {
+        return (
+          <Textarea
+            label="Data"
+            description="One value per line"
+            minRows={4}
+            value={Array.isArray(resource.data) ? resource.data.join('\n') : ''}
+            onChange={(e) =>
+              updateResource(resource.resource_id, {
+                data: e.currentTarget.value
+                  .split(/\r?\n/g)
+                  .map((value) => value.trim())
+                  .filter(Boolean),
+              })
+            }
+          />
+        )
+      }
+      return (
+        <TextInput
+          label="Data"
+          value={typeof resource.data === 'string' ? resource.data : ''}
+          onChange={(e) => updateResource(resource.resource_id, { data: e.currentTarget.value })}
+        />
+      )
+    }
+
+    return (
+      <Stack gap="sm">
+        <Text size="sm" c="dimmed">
+          Configure a specific registry value using canonical Windows registry fields.
+        </Text>
+        <TextInput
+          label="Resource ID"
+          value={resource.resource_id}
+          onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+        />
+        <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+          <Select
+            label="Hive"
+            data={[
+              { value: 'HKLM', label: 'HKLM' },
+              { value: 'HKCU', label: 'HKCU' },
+              { value: 'HKCR', label: 'HKCR' },
+              { value: 'HKU', label: 'HKU' },
+              { value: 'HKCC', label: 'HKCC' },
+            ]}
+            value={resource.hive || 'HKLM'}
+            onChange={(value) => updateResource(resource.resource_id, { hive: value || 'HKLM' })}
+            searchable
+          />
+          <Select
+            label="Value type"
+            data={[
+              { value: 'String', label: 'String' },
+              { value: 'ExpandString', label: 'ExpandString' },
+              { value: 'MultiString', label: 'MultiString' },
+              { value: 'Binary', label: 'Binary' },
+              { value: 'DWord', label: 'DWord' },
+              { value: 'QWord', label: 'QWord' },
+            ]}
+            value={valueType}
+            onChange={(value) =>
+              updateResource(resource.resource_id, {
+                value_type: (value as WindowsRegistryValueResource['value_type']) || 'DWord',
+              })
+            }
+          />
+        </SimpleGrid>
+        <TextInput
+          label="Key path"
+          placeholder="SOFTWARE\\Vendor\\Product"
+          value={resource.key_path || ''}
+          onChange={(e) => updateResource(resource.resource_id, { key_path: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Value name"
+          value={resource.value_name || ''}
+          onChange={(e) => updateResource(resource.resource_id, { value_name: e.currentTarget.value })}
+        />
+        {renderDataField()}
+        <Select
+          label="Ensure"
+          data={[
+            { value: 'present', label: 'present' },
+            { value: 'absent', label: 'absent' },
+          ]}
+          value={resource.ensure || 'present'}
+          onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+        />
+      </Stack>
+    )
+  }
+
+  const renderWindowsRegistryKey = (resource: WindowsRegistryKeyResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Ensure a registry key exists or is absent.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <Select
+        label="Hive"
+        data={[
+          { value: 'HKLM', label: 'HKLM' },
+          { value: 'HKCU', label: 'HKCU' },
+          { value: 'HKCR', label: 'HKCR' },
+          { value: 'HKU', label: 'HKU' },
+          { value: 'HKCC', label: 'HKCC' },
+        ]}
+        value={resource.hive || 'HKLM'}
+        onChange={(value) => updateResource(resource.resource_id, { hive: value || 'HKLM' })}
+        searchable
+      />
+      <TextInput
+        label="Key path"
+        placeholder="SOFTWARE\\Vendor\\Product"
+        value={resource.key_path || ''}
+        onChange={(e) => updateResource(resource.resource_id, { key_path: e.currentTarget.value })}
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
         value={resource.ensure || 'present'}
         onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
       />
@@ -1592,7 +1893,7 @@ export default function PolicyDetailPage() {
     )
   }
 
-  const renderFirewallProfile = (resource: FirewallProfileResource) => (
+  const renderFirewallProfile = (resource: WindowsFirewallProfileResource) => (
     <Stack gap="sm">
       <Text size="sm" c="dimmed">
         Controls whether Windows Firewall is enabled for a selected network profile.
@@ -1613,7 +1914,7 @@ export default function PolicyDetailPage() {
         value={resource.profile || 'domain'}
         onChange={(value) =>
           updateResource(resource.resource_id, {
-            profile: (value as FirewallProfileResource['profile']) || 'domain',
+            profile: (value as WindowsFirewallProfileResource['profile']) || 'domain',
           })
         }
       />
@@ -1625,6 +1926,104 @@ export default function PolicyDetailPage() {
       <Select
         label="Ensure"
         data={[{ value: 'present', label: 'present' }, { value: 'absent', label: 'absent' }]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsFirewallRule = (resource: WindowsFirewallRuleResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Define an explicit Windows Firewall rule by display name with optional protocol/port constraints.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Rule name"
+        placeholder="e.g. Baseliner Allow 443"
+        value={resource.rule_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { rule_name: e.currentTarget.value })}
+      />
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+        <Select
+          label="Direction"
+          data={[
+            { value: 'inbound', label: 'inbound' },
+            { value: 'outbound', label: 'outbound' },
+          ]}
+          value={resource.direction || 'inbound'}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              direction: (value as WindowsFirewallRuleResource['direction']) || 'inbound',
+            })
+          }
+        />
+        <Select
+          label="Action"
+          data={[
+            { value: 'allow', label: 'allow' },
+            { value: 'block', label: 'block' },
+          ]}
+          value={resource.action || 'allow'}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              action: (value as WindowsFirewallRuleResource['action']) || 'allow',
+            })
+          }
+        />
+      </SimpleGrid>
+      <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
+        <Select
+          label="Protocol"
+          data={[
+            { value: 'tcp', label: 'tcp' },
+            { value: 'udp', label: 'udp' },
+            { value: 'any', label: 'any' },
+          ]}
+          value={resource.protocol || 'tcp'}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              protocol: (value as WindowsFirewallRuleResource['protocol']) || 'tcp',
+            })
+          }
+        />
+        <TextInput
+          label="Local port"
+          placeholder="e.g. 443"
+          value={resource.local_port || ''}
+          onChange={(e) => updateResource(resource.resource_id, { local_port: e.currentTarget.value })}
+        />
+      </SimpleGrid>
+      <Select
+        label="Profile"
+        data={[
+          { value: 'domain', label: 'domain' },
+          { value: 'private', label: 'private' },
+          { value: 'public', label: 'public' },
+          { value: 'any', label: 'any' },
+        ]}
+        value={resource.profile || 'domain'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            profile: (value as WindowsFirewallRuleResource['profile']) || 'domain',
+          })
+        }
+      />
+      <Switch
+        label="Enabled"
+        checked={resource.enabled ?? true}
+        onChange={(e) => updateResource(resource.resource_id, { enabled: e.currentTarget.checked })}
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
         value={resource.ensure || 'present'}
         onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
       />
@@ -1747,6 +2146,190 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
+  const renderWindowsFeature = (resource: WindowsFeatureResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Manage an optional Windows feature (present or absent).
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Feature name"
+        placeholder="e.g. SMB1Protocol"
+        value={resource.feature_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { feature_name: e.currentTarget.value })}
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsBitLockerVolume = (resource: WindowsBitLockerVolumeResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Enforce BitLocker state and minimum encryption level for a drive volume.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Mount point"
+        placeholder="e.g. C:"
+        value={resource.mount_point || ''}
+        onChange={(e) => updateResource(resource.resource_id, { mount_point: e.currentTarget.value })}
+      />
+      <Select
+        label="Protection status"
+        data={[
+          { value: 'on', label: 'on' },
+          { value: 'off', label: 'off' },
+        ]}
+        value={resource.protection_status || 'on'}
+        onChange={(value) =>
+          updateResource(resource.resource_id, {
+            protection_status: (value as WindowsBitLockerVolumeResource['protection_status']) || 'on',
+          })
+        }
+      />
+      <NumberInput
+        label="Minimum encryption percentage"
+        min={0}
+        max={100}
+        value={resource.min_encryption_percentage ?? 95}
+        onChange={(value) =>
+          updateResource(resource.resource_id, { min_encryption_percentage: Number(value) || 0 })
+        }
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsLocalUser = (resource: WindowsLocalUserResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Ensure a local user account and optional group memberships.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Username"
+        value={resource.username || ''}
+        onChange={(e) => updateResource(resource.resource_id, { username: e.currentTarget.value })}
+      />
+      <Textarea
+        label="Groups"
+        description="One local group per line"
+        minRows={3}
+        value={(resource.groups || []).join('\n')}
+        onChange={(e) =>
+          updateResource(resource.resource_id, {
+            groups: e.currentTarget.value
+              .split(/\r?\n/g)
+              .map((value) => value.trim())
+              .filter(Boolean),
+          })
+        }
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsLocalGroup = (resource: WindowsLocalGroupResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Ensure a local group exists with an optional description.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Group name"
+        value={resource.group_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { group_name: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Description"
+        value={resource.description || ''}
+        onChange={(e) => updateResource(resource.resource_id, { description: e.currentTarget.value })}
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
+  const renderWindowsLocalGroupMember = (resource: WindowsLocalGroupMemberResource) => (
+    <Stack gap="sm">
+      <Text size="sm" c="dimmed">
+        Ensure a principal is present in or removed from a local group.
+      </Text>
+      <TextInput
+        label="Resource ID"
+        value={resource.resource_id}
+        onChange={(e) => updateResource(resource.resource_id, { resource_id: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Group name"
+        value={resource.group_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { group_name: e.currentTarget.value })}
+      />
+      <TextInput
+        label="Member name"
+        placeholder="e.g. BUILTIN\\Users"
+        value={resource.member_name || ''}
+        onChange={(e) => updateResource(resource.resource_id, { member_name: e.currentTarget.value })}
+      />
+      <Select
+        label="Ensure"
+        data={[
+          { value: 'present', label: 'present' },
+          { value: 'absent', label: 'absent' },
+        ]}
+        value={resource.ensure || 'present'}
+        onChange={(value) => updateResource(resource.resource_id, { ensure: (value as any) || 'present' })}
+      />
+    </Stack>
+  )
+
   const renderWindowsAuditPolicy = (resource: WindowsAuditPolicyResource) => (
     <Stack gap="sm">
       <Text size="sm" c="dimmed">
@@ -1787,7 +2370,7 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
-  const renderUserRightsAssignment = (resource: UserRightsAssignmentResource) => (
+  const renderUserRightsAssignment = (resource: WindowsUserRightsAssignmentResource) => (
     <Stack gap="sm">
       <Text size="sm" c="dimmed">
         Grants or removes a Windows user right assignment for selected principals.
@@ -1965,19 +2548,7 @@ export default function PolicyDetailPage() {
     </Stack>
   )
 
-  const resourceSubtitle = (
-    resource:
-      | WingetResource
-      | ScriptResource
-      | RegistryResource
-      | FirewallProfileResource
-      | WindowsServiceResource
-      | WindowsDefenderPreferenceResource
-      | WindowsAuditPolicyResource
-      | UserRightsAssignmentResource
-      | SoftwareLibraryResource
-      | AgentSettingsResource
-  ) => {
+  const resourceSubtitle = (resource: PolicyResource) => {
     if (resource.type === 'winget.package') {
       const bits = [resource.package_id || 'Package ID not set', resource.ensure || 'present']
       if (resource.version) bits.push(`v${resource.version}`)
@@ -1986,6 +2557,24 @@ export default function PolicyDetailPage() {
     if (resource.type === 'registry.dword') {
       const pathLabel = [resource.path, resource.name].filter(Boolean).join('\\') || 'Registry entry'
       return [pathLabel, resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.registry.value') {
+      const keyLabel = [resource.hive, resource.key_path, resource.value_name]
+        .filter(Boolean)
+        .join('\\') || 'Registry value'
+      return [keyLabel, resource.value_type || 'DWord', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.registry.key') {
+      const keyLabel = [resource.hive, resource.key_path].filter(Boolean).join('\\') || 'Registry key'
+      return [keyLabel, resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.firewall.rule') {
+      return [
+        resource.rule_name || 'Rule name not set',
+        resource.direction || 'inbound',
+        resource.action || 'allow',
+        resource.ensure || 'present',
+      ].join(' • ')
     }
     if (resource.type === 'windows.firewall.profile') {
       return [resource.profile || 'profile', resource.enabled ? 'enabled' : 'disabled', resource.ensure || 'present'].join(' • ')
@@ -1998,12 +2587,40 @@ export default function PolicyDetailPage() {
         resource.ensure || 'present',
       ].join(' • ')
     }
+    if (resource.type === 'windows.feature') {
+      return [resource.feature_name || 'Feature name not set', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.bitlocker.volume') {
+      return [
+        resource.mount_point || 'Mount point not set',
+        resource.protection_status || 'on',
+        `${resource.min_encryption_percentage ?? 95}%`,
+        resource.ensure || 'present',
+      ].join(' • ')
+    }
     if (resource.type === 'windows.defender.preference') {
       const value = typeof resource.value === 'string' ? resource.value : String(resource.value)
       return [resource.setting_name || 'Setting not set', value, resource.ensure || 'present'].join(' • ')
     }
     if (resource.type === 'windows.audit_policy') {
       return [resource.subcategory || 'Subcategory not set', resource.setting || 'setting', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.local_user') {
+      return [
+        resource.username || 'Username not set',
+        `${(resource.groups || []).length} groups`,
+        resource.ensure || 'present',
+      ].join(' • ')
+    }
+    if (resource.type === 'windows.local_group') {
+      return [resource.group_name || 'Group name not set', resource.ensure || 'present'].join(' • ')
+    }
+    if (resource.type === 'windows.local_group_member') {
+      return [
+        resource.group_name || 'Group not set',
+        resource.member_name || 'Member not set',
+        resource.ensure || 'present',
+      ].join(' • ')
     }
     if (resource.type === 'windows.user_rights_assignment') {
       const principalCount = (resource.principals || []).length
@@ -2032,34 +2649,27 @@ export default function PolicyDetailPage() {
     return Array.isArray(controls) ? controls.length : 0
   }
 
-  const renderResourceDetails = (
-    resource:
-      | WingetResource
-      | ScriptResource
-      | RegistryResource
-      | FirewallProfileResource
-      | WindowsServiceResource
-      | WindowsDefenderPreferenceResource
-      | WindowsAuditPolicyResource
-      | UserRightsAssignmentResource
-      | SoftwareLibraryResource
-      | AgentSettingsResource
-  ) => {
-    if (resource.type === 'winget.package') return renderWinget(resource as WingetResource)
-    if (resource.type === 'registry.dword') return renderRegistry(resource as RegistryResource)
-    if (resource.type === 'windows.firewall.profile')
-      return renderFirewallProfile(resource as FirewallProfileResource)
-    if (resource.type === 'windows.service') return renderWindowsService(resource as WindowsServiceResource)
+  const renderResourceDetails = (resource: PolicyResource) => {
+    if (resource.type === 'winget.package') return renderWinget(resource)
+    if (resource.type === 'registry.dword') return renderLegacyRegistryDword(resource)
+    if (resource.type === 'windows.registry.value') return renderWindowsRegistryValue(resource)
+    if (resource.type === 'windows.registry.key') return renderWindowsRegistryKey(resource)
+    if (resource.type === 'windows.firewall.rule') return renderWindowsFirewallRule(resource)
+    if (resource.type === 'windows.firewall.profile') return renderFirewallProfile(resource)
+    if (resource.type === 'windows.service') return renderWindowsService(resource)
     if (resource.type === 'windows.defender.preference')
-      return renderWindowsDefenderPreference(resource as WindowsDefenderPreferenceResource)
-    if (resource.type === 'windows.audit_policy')
-      return renderWindowsAuditPolicy(resource as WindowsAuditPolicyResource)
+      return renderWindowsDefenderPreference(resource)
+    if (resource.type === 'windows.feature') return renderWindowsFeature(resource)
+    if (resource.type === 'windows.bitlocker.volume') return renderWindowsBitLockerVolume(resource)
+    if (resource.type === 'windows.audit_policy') return renderWindowsAuditPolicy(resource)
+    if (resource.type === 'windows.local_user') return renderWindowsLocalUser(resource)
+    if (resource.type === 'windows.local_group') return renderWindowsLocalGroup(resource)
+    if (resource.type === 'windows.local_group_member') return renderWindowsLocalGroupMember(resource)
     if (resource.type === 'windows.user_rights_assignment')
-      return renderUserRightsAssignment(resource as UserRightsAssignmentResource)
-    if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource as SoftwareLibraryResource)
-    if (resource.type === 'baseliner.agent.settings')
-      return renderAgentSettings(resource as AgentSettingsResource)
-    return renderScript(resource as ScriptResource)
+      return renderUserRightsAssignment(resource)
+    if (resource.type === 'software.library_item') return renderSoftwareLibraryItem(resource)
+    if (resource.type === 'baseliner.agent.settings') return renderAgentSettings(resource)
+    return renderScript(resource)
   }
 
   const filteredResources = (() => {

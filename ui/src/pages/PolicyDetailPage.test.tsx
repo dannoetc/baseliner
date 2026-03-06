@@ -142,6 +142,69 @@ describe('PolicyDetailPage library integration', () => {
     })
   })
 
+  test('Create tab exposes templates for all supported editable resource types', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+
+    renderPage()
+
+    const openButton = (await screen.findAllByRole('button', { name: /add item/i }))[0]
+    await userEvent.click(openButton)
+    await screen.findByText('Add item to policy')
+
+    const expectedButtons = [
+      /add package/i,
+      /add script/i,
+      /add agent settings/i,
+      /add firewall profile/i,
+      /add firewall rule/i,
+      /add defender preference/i,
+      /add registry value/i,
+      /add registry key/i,
+      /add service/i,
+      /add feature/i,
+      /add bitlocker volume/i,
+      /add local user/i,
+      /add local group/i,
+      /add group member rule/i,
+      /add user rights rule/i,
+      /add audit policy/i,
+    ]
+
+    for (const expected of expectedButtons) {
+      expect(screen.getByRole('button', { name: expected })).toBeInTheDocument()
+    }
+  })
+
+  test('Add item modal can add canonical windows.registry.value resource', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+
+    renderPage()
+
+    const openButton = (await screen.findAllByRole('button', { name: /add item/i }))[0]
+    await userEvent.click(openButton)
+
+    await screen.findByText('Add item to policy')
+    await userEvent.click(screen.getByRole('button', { name: /add registry value/i }))
+
+    await waitFor(() => expect(screen.queryByText('Add item to policy')).not.toBeInTheDocument())
+
+    await userEvent.click(screen.getByRole('tab', { name: 'JSON' }))
+    const jsonPanel = screen.getByRole('tabpanel', { name: 'JSON' })
+    const textarea = within(jsonPanel)
+      .getAllByRole('textbox')
+      .find((el) => el.tagName.toLowerCase() === 'textarea') as HTMLTextAreaElement
+
+    await waitFor(() => {
+      expect(textarea?.value).toContain('"type": "windows.registry.value"')
+      expect(textarea?.value).toContain('"hive": "HKLM"')
+      expect(textarea?.value).toContain('"value_type": "DWord"')
+    })
+  })
+
   test('JSON tab shows recovery actions for invalid JSON', async () => {
     mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
