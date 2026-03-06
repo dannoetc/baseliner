@@ -50,7 +50,9 @@
 .timelineCard,
 .recommendationCard,
 .queueCard,
-.queueCardDone {
+.queueCardDone,
+.signalLeadCard,
+.signalPolicyCard {
   border-color: rgba(81, 87, 81, 0.1) !important;
   background: rgba(255, 255, 255, 0.96) !important;
 }
@@ -61,6 +63,34 @@
 
 .queueCardDone {
   opacity: 0.92;
+}
+
+.signalFeedRow {
+  border-color: rgba(81, 87, 81, 0.1) !important;
+  background:
+    linear-gradient(135deg, rgba(246, 248, 241, 0.94), rgba(255, 255, 255, 0.98)) !important;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.signalFeedRow:hover {
+  border-color: var(--mantine-color-olive-4) !important;
+  background:
+    linear-gradient(135deg, rgba(237, 242, 226, 0.98), rgba(255, 255, 255, 0.98)) !important;
+}
+
+.signalFeedRowActive {
+  border-color: var(--mantine-color-olive-4) !important;
+  background:
+    linear-gradient(135deg, rgba(228, 236, 210, 0.98), rgba(255, 255, 255, 0.98)) !important;
+}
+
+.signalSummaryBand {
+  border: 1px solid rgba(116, 129, 92, 0.18);
+  border-radius: 16px;
+  padding: 14px 16px;
+  background:
+    radial-gradient(circle at top left, rgba(214, 223, 190, 0.42), transparent 56%),
+    linear-gradient(145deg, rgba(246, 248, 241, 0.96), rgba(255, 255, 255, 0.98));
 }
 
 :global([data-mantine-color-scheme='dark']) .pageWrap {
@@ -84,11 +114,33 @@
 :global([data-mantine-color-scheme='dark']) .timelineCard,
 :global([data-mantine-color-scheme='dark']) .recommendationCard,
 :global([data-mantine-color-scheme='dark']) .queueCard,
-:global([data-mantine-color-scheme='dark']) .queueCardDone {
+:global([data-mantine-color-scheme='dark']) .queueCardDone,
+:global([data-mantine-color-scheme='dark']) .signalLeadCard,
+:global([data-mantine-color-scheme='dark']) .signalPolicyCard {
   border-color: rgba(125, 211, 252, 0.18) !important;
   background: rgba(10, 36, 48, 0.84) !important;
 }
 
 :global([data-mantine-color-scheme='dark']) .streamRowActive {
   box-shadow: none;
+}
+
+:global([data-mantine-color-scheme='dark']) .signalFeedRow {
+  border-color: rgba(125, 211, 252, 0.18) !important;
+  background:
+    linear-gradient(135deg, rgba(9, 31, 41, 0.92), rgba(12, 42, 54, 0.88)) !important;
+}
+
+:global([data-mantine-color-scheme='dark']) .signalFeedRow:hover,
+:global([data-mantine-color-scheme='dark']) .signalFeedRowActive {
+  border-color: rgba(163, 230, 53, 0.36) !important;
+  background:
+    linear-gradient(135deg, rgba(12, 42, 54, 0.92), rgba(17, 58, 52, 0.88)) !important;
+}
+
+:global([data-mantine-color-scheme='dark']) .signalSummaryBand {
+  border-color: rgba(163, 230, 53, 0.18);
+  background:
+    radial-gradient(circle at top left, rgba(34, 197, 94, 0.12), transparent 48%),
+    linear-gradient(145deg, rgba(9, 31, 41, 0.94), rgba(12, 42, 54, 0.9));
 }

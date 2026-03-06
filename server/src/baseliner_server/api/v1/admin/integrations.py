@@ -88,6 +88,7 @@ from baseliner_server.services.integration_providers import (
     test_external_connection,
 )
 from baseliner_server.services.integration_sync import (
+    claim_sync_job_by_id,
     enqueue_sync_job,
     integration_worker_status,
     list_assets_stmt,
@@ -95,6 +96,7 @@ from baseliner_server.services.integration_sync import (
     list_findings_stmt,
     list_insights_stmt,
     list_sync_runs_stmt,
+    process_claimed_sync_job,
 )
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
 
@@ -837,8 +839,25 @@ def trigger_integration_sync(
         requested_by=actor,
     )
 
-    queue_message = "Sync queued." if created else "Sync already pending/running."
+    queue_message = (
+        "Sync queued."
+        if created
+        else "Sync already running."
+        if job.status == "running"
+        else "Sync already pending."
+    )
     row.last_sync_message = queue_message
+    db.add(row)
+
+    if job.status == "pending":
+        claimed_job = claim_sync_job_by_id(
+            db.db,
+            job_id=job.id,
+            lease_owner=f"tenant-admin:{tenant.id}",
+        )
+        if claimed_job is not None:
+            job = process_claimed_sync_job(db.db, job=claimed_job)
+            row = db.get(TenantIntegrationConnection, row.id) or row
 
     emit_admin_audit(
         db.db,
@@ -851,13 +870,14 @@ def trigger_integration_sync(
         data={
             "provider": row.provider,
             "reason": payload.reason,
-            "status": "queued",
+            "status": job.status,
             "job_id": str(job.id),
             "created": created,
         },
     )
 
     db.commit()
+    db.refresh(row)
     return TriggerTenantIntegrationSyncResponse(connection=_summary(row), job_id=str(job.id))
 
 

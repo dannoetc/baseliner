@@ -141,6 +141,11 @@ class ProvisioningExecutor:
     instance_ui_image_stable: str
     instance_ui_image_beta: str
     instance_ui_image_pull_policy: str
+    integration_worker_replicas: int
+    integration_worker_cpu_request: str
+    integration_worker_memory_request: str
+    integration_worker_cpu_limit: str
+    integration_worker_memory_limit: str
     instance_ingress_class: str
     k8s_dry_run_mode: str
     api_server: str | None
@@ -210,6 +215,21 @@ class ProvisioningExecutor:
             instance_ui_image_beta=(os.getenv("CONTROL_K8S_UI_IMAGE_BETA") or "").strip(),
             instance_ui_image_pull_policy=os.getenv(
                 "CONTROL_K8S_UI_IMAGE_PULL_POLICY", "IfNotPresent"
+            ),
+            integration_worker_replicas=max(
+                1, int(os.getenv("CONTROL_K8S_INTEGRATION_WORKER_REPLICAS", "1") or "1")
+            ),
+            integration_worker_cpu_request=os.getenv(
+                "CONTROL_K8S_INTEGRATION_WORKER_CPU_REQUEST", "100m"
+            ),
+            integration_worker_memory_request=os.getenv(
+                "CONTROL_K8S_INTEGRATION_WORKER_MEMORY_REQUEST", "256Mi"
+            ),
+            integration_worker_cpu_limit=os.getenv(
+                "CONTROL_K8S_INTEGRATION_WORKER_CPU_LIMIT", "500m"
+            ),
+            integration_worker_memory_limit=os.getenv(
+                "CONTROL_K8S_INTEGRATION_WORKER_MEMORY_LIMIT", "512Mi"
             ),
             instance_ingress_class=os.getenv("CONTROL_K8S_INGRESS_CLASS", "nginx"),
             k8s_dry_run_mode=(
@@ -679,6 +699,7 @@ class ProvisioningExecutor:
         namespace = self._namespace_for_slug(slug)
         app_name = f"baseliner-{slug}"[:63].rstrip("-")
         api_deployment_name = f"{app_name}-api"
+        integration_worker_deployment_name = f"{app_name}-integration-worker"
         ui_deployment_name = f"{app_name}-ui"
         api_image, ui_image = self._resolve_images_for_channel(
             channel=channel,
@@ -725,6 +746,21 @@ class ProvisioningExecutor:
             f"deployment/{api_deployment_name}",
             f"api={api_image}",
         ]
+        apply_worker_cmd = [
+            self.kubectl_path,
+            "apply",
+            "-f",
+            "-",
+        ]
+        set_worker_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "set",
+            "image",
+            f"deployment/{integration_worker_deployment_name}",
+            f"integration-worker={api_image}",
+        ]
         set_ui_cmd = [
             self.kubectl_path,
             "-n",
@@ -743,6 +779,15 @@ class ProvisioningExecutor:
             f"deployment/{api_deployment_name}",
             f"--timeout={self.verify_rollout_timeout_seconds}s",
         ]
+        rollout_worker_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{integration_worker_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
         rollout_ui_cmd = [
             self.kubectl_path,
             "-n",
@@ -754,21 +799,31 @@ class ProvisioningExecutor:
         ]
 
         try:
-            commands: tuple[tuple[list[str], str], ...]
+            commands: tuple[tuple[list[str], str, str | None], ...]
+            worker_manifest = self._render_integration_worker_manifest(
+                namespace=namespace,
+                slug=slug,
+                image=api_image,
+            )
             if verify_rollout:
                 commands = (
-                    (set_api_cmd, "set api image"),
-                    (set_ui_cmd, "set ui image"),
-                    (rollout_api_cmd, "wait api rollout"),
-                    (rollout_ui_cmd, "wait ui rollout"),
+                    (apply_worker_cmd, "apply integration worker deployment", worker_manifest),
+                    (set_api_cmd, "set api image", None),
+                    (set_ui_cmd, "set ui image", None),
+                    (set_worker_cmd, "set integration worker image", None),
+                    (rollout_api_cmd, "wait api rollout", None),
+                    (rollout_ui_cmd, "wait ui rollout", None),
+                    (rollout_worker_cmd, "wait integration worker rollout", None),
                 )
             else:
                 commands = (
-                    (set_api_cmd, "set api image"),
-                    (set_ui_cmd, "set ui image"),
+                    (apply_worker_cmd, "apply integration worker deployment", worker_manifest),
+                    (set_api_cmd, "set api image", None),
+                    (set_ui_cmd, "set ui image", None),
+                    (set_worker_cmd, "set integration worker image", None),
                 )
 
-            for command, label in commands:
+            for command, label, payload in commands:
                 proc = run(
                     command,
                     cwd=str(self.workdir),
@@ -776,6 +831,7 @@ class ProvisioningExecutor:
                     capture_output=True,
                     check=False,
                     env=env,
+                    input=payload,
                     timeout=self.command_timeout_seconds,
                 )
                 stdout = (proc.stdout or "").strip()
@@ -808,7 +864,7 @@ class ProvisioningExecutor:
             steps.append(self._step("refresh_images", "error", timeout_error))
             return ProvisionResult(
                 ok=False,
-                command=rollout_ui_cmd,
+                command=rollout_worker_cmd,
                 output="\n".join(output_lines),
                 error=timeout_error,
                 steps=steps,
@@ -828,7 +884,7 @@ class ProvisioningExecutor:
 
         return ProvisionResult(
             ok=True,
-            command=rollout_ui_cmd if verify_rollout else set_ui_cmd,
+            command=rollout_worker_cmd if verify_rollout else set_worker_cmd,
             output="\n".join(output_lines),
             steps=steps,
         )
@@ -1191,6 +1247,7 @@ class ProvisioningExecutor:
                     verify = self._verify_kubernetes_release(
                         namespace=namespace,
                         api_deployment_name=api_deployment_name,
+                        integration_worker_deployment_name=f"{app_name}-integration-worker",
                         ui_deployment_name=ui_deployment_name,
                         host=host,
                         api_host=api_host,
@@ -1293,6 +1350,7 @@ class ProvisioningExecutor:
         self,
         namespace: str,
         api_deployment_name: str,
+        integration_worker_deployment_name: str,
         ui_deployment_name: str,
         host: str,
         api_host: str,
@@ -1380,6 +1438,55 @@ class ProvisioningExecutor:
             )
         steps.append(self._step("verify_rollout", "ok", "ui deployment is available"))
 
+        steps.append(
+            self._step(
+                "verify_rollout",
+                "running",
+                "waiting for integration worker deployment rollout",
+            )
+        )
+        worker_rollout_cmd = [
+            self.kubectl_path,
+            "-n",
+            namespace,
+            "rollout",
+            "status",
+            f"deployment/{integration_worker_deployment_name}",
+            f"--timeout={self.verify_rollout_timeout_seconds}s",
+        ]
+        worker_rollout = run(
+            worker_rollout_cmd,
+            cwd=str(self.workdir),
+            text=True,
+            capture_output=True,
+            check=False,
+            env=env,
+            timeout=self.command_timeout_seconds,
+        )
+        if worker_rollout.stdout.strip():
+            output_lines.append(worker_rollout.stdout.strip())
+        if worker_rollout.returncode != 0:
+            error_blob = (worker_rollout.stderr or "").strip()
+            steps.append(
+                self._step(
+                    "verify_rollout",
+                    "error",
+                    error_blob
+                    or f"worker rollout failed with exit code {worker_rollout.returncode}",
+                )
+            )
+            return ProvisionResult(
+                ok=False,
+                command=worker_rollout_cmd,
+                output="\n".join(output_lines),
+                error=error_blob
+                or f"worker rollout failed with exit code {worker_rollout.returncode}",
+                steps=steps,
+            )
+        steps.append(
+            self._step("verify_rollout", "ok", "integration worker deployment is available")
+        )
+
         should_verify_endpoints = strict_gate or self.verify_endpoints
         if not should_verify_endpoints:
             steps.append(
@@ -1391,7 +1498,7 @@ class ProvisioningExecutor:
             )
             return ProvisionResult(
                 ok=True,
-                command=ui_rollout_cmd,
+                command=worker_rollout_cmd,
                 output="\n".join(output_lines),
                 steps=steps,
             )
@@ -1862,6 +1969,7 @@ class ProvisioningExecutor:
         return {
             "ENV": os.getenv("CONTROL_K8S_INSTANCE_ENV", "production"),
             "DATABASE_URL": database_url,
+            "RUN_EMBEDDED_WORKERS": "false",
             "CORS_ALLOWED_ORIGINS": self._cors_allowed_origins(host),
             # Public auth callback URLs must use the external API hostname/scheme.
             "PUBLIC_BASE_URL": f"https://{api_host}",
@@ -1918,6 +2026,10 @@ class ProvisioningExecutor:
         base_labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/part-of": "baseliner"}
         api_labels = {**base_labels, "app.kubernetes.io/component": "api"}
         ui_labels = {**base_labels, "app.kubernetes.io/component": "ui"}
+        integration_worker_labels = {
+            **base_labels,
+            "app.kubernetes.io/component": "integration-worker",
+        }
         env_vars = self._instance_env(
             slug=slug, database_url=database_url, host=host, api_host=api_host
         )
@@ -1925,6 +2037,7 @@ class ProvisioningExecutor:
         secret_name = f"{app_name}-env"
         api_service_name = f"{app_name}-api"
         api_deployment_name = f"{app_name}-api"
+        integration_worker_deployment_name = f"{app_name}-integration-worker"
         ui_service_name = f"{app_name}-ui"
         ui_deployment_name = f"{app_name}-ui"
         ingress_name = f"{app_name}-ingress"
@@ -2035,6 +2148,56 @@ class ProvisioningExecutor:
                     "apiVersion": "apps/v1",
                     "kind": "Deployment",
                     "metadata": {
+                        "name": integration_worker_deployment_name,
+                        "namespace": namespace,
+                        "labels": integration_worker_labels,
+                    },
+                    "spec": {
+                        "replicas": self.integration_worker_replicas,
+                        "selector": {"matchLabels": integration_worker_labels},
+                        "template": {
+                            "metadata": {"labels": integration_worker_labels},
+                            "spec": {
+                                "imagePullSecrets": (
+                                    [{"name": image_pull_secret_name}]
+                                    if image_pull_secret_name
+                                    else []
+                                ),
+                                "containers": [
+                                    {
+                                        "name": "integration-worker",
+                                        "image": api_image,
+                                        "imagePullPolicy": self.instance_image_pull_policy,
+                                        "command": [
+                                            "bash",
+                                            "-lc",
+                                            (
+                                                "alembic upgrade head && "
+                                                "python -m baseliner_server.worker_runner "
+                                                "--workers integration"
+                                            ),
+                                        ],
+                                        "envFrom": [{"secretRef": {"name": secret_name}}],
+                                        "resources": {
+                                            "requests": {
+                                                "cpu": self.integration_worker_cpu_request,
+                                                "memory": self.integration_worker_memory_request,
+                                            },
+                                            "limits": {
+                                                "cpu": self.integration_worker_cpu_limit,
+                                                "memory": self.integration_worker_memory_limit,
+                                            },
+                                        },
+                                    }
+                                ],
+                            },
+                        },
+                    },
+                },
+                {
+                    "apiVersion": "apps/v1",
+                    "kind": "Deployment",
+                    "metadata": {
                         "name": ui_deployment_name,
                         "namespace": namespace,
                         "labels": ui_labels,
@@ -2122,6 +2285,63 @@ class ProvisioningExecutor:
     def _resolve_profile(self, profile: str) -> ProvisioningProfile:
         normalized = profile.strip().lower()
         return PROVISIONING_PROFILES.get(normalized, PROVISIONING_PROFILES["standard"])
+
+    def _render_integration_worker_manifest(self, *, namespace: str, slug: str, image: str) -> str:
+        app_name = f"baseliner-{slug}"[:63].rstrip("-")
+        base_labels = {"app.kubernetes.io/name": app_name, "app.kubernetes.io/part-of": "baseliner"}
+        worker_labels = {**base_labels, "app.kubernetes.io/component": "integration-worker"}
+        image_pull_secret_name = self._resolved_image_pull_secret_name()
+        secret_name = f"{app_name}-env"
+        return json.dumps(
+            {
+                "apiVersion": "apps/v1",
+                "kind": "Deployment",
+                "metadata": {
+                    "name": f"{app_name}-integration-worker",
+                    "namespace": namespace,
+                    "labels": worker_labels,
+                },
+                "spec": {
+                    "replicas": self.integration_worker_replicas,
+                    "selector": {"matchLabels": worker_labels},
+                    "template": {
+                        "metadata": {"labels": worker_labels},
+                        "spec": {
+                            "imagePullSecrets": (
+                                [{"name": image_pull_secret_name}] if image_pull_secret_name else []
+                            ),
+                            "containers": [
+                                {
+                                    "name": "integration-worker",
+                                    "image": image,
+                                    "imagePullPolicy": self.instance_image_pull_policy,
+                                    "command": [
+                                        "bash",
+                                        "-lc",
+                                        (
+                                            "alembic upgrade head && "
+                                            "python -m baseliner_server.worker_runner "
+                                            "--workers integration"
+                                        ),
+                                    ],
+                                    "envFrom": [{"secretRef": {"name": secret_name}}],
+                                    "resources": {
+                                        "requests": {
+                                            "cpu": self.integration_worker_cpu_request,
+                                            "memory": self.integration_worker_memory_request,
+                                        },
+                                        "limits": {
+                                            "cpu": self.integration_worker_cpu_limit,
+                                            "memory": self.integration_worker_memory_limit,
+                                        },
+                                    },
+                                }
+                            ],
+                        },
+                    },
+                },
+            }
+        )
 
     def _resolve_images_for_channel(
         self,

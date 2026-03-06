@@ -139,16 +139,22 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       if (!tenantId) throw new Error("tenant id required");
       return adminApi.syncIntegrationConnection(tenantId, provider, "manual_admin_dashboard_sync");
     },
-    onSuccess: async (_, provider) => {
+    onSuccess: async (result, provider) => {
+      const status = String(result.connection.last_sync_status || "").toLowerCase();
+      const title = status === "ok" ? "Integration sync completed" : "Integration sync started";
+      const message =
+        status === "ok"
+          ? result.connection.last_sync_message || `${provider} sync completed.`
+          : result.connection.last_sync_message || `${provider} sync has been requested.`;
       notifications.show({
-        title: "Integration sync queued",
-        message: `${provider} sync queued. The run will start when worker capacity is available.`,
-        color: "blue",
+        title,
+        message,
+        color: status === "ok" ? "green" : "blue",
       });
       pushAppNotification({
-        title: "Integration sync queued",
-        message: `${provider} sync requested for this tenant.`,
-        level: "info",
+        title,
+        message,
+        level: status === "ok" ? "success" : "info",
       });
       await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "connections", tenantId] });
       await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "sync-runs", tenantId, providerFilter] });

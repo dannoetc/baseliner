@@ -147,6 +147,7 @@ Verification criteria:
 - `lastSyncAt` reflects the new run
 - `recentEvents` includes the manual sync reason
 - release output reports `failed: 0`
+- tenant namespace shows `api`, `ui`, and `integration-worker` deployments available when dedicated workers are enabled
 
 ## Agent Release Publish Process (Tenant)
 

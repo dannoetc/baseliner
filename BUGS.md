@@ -1177,6 +1177,149 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260306-009
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-06 23:18 UTC`
+- Last updated: `2026-03-06 23:34 UTC`
+- Reported by: `launch hardening follow-up on tenant integration workers`
+- Owner: `codex`
+- Area: `control-plane tenant provisioning / dedicated integration worker coverage`
+- Environment: `control-plane kubernetes provisioning`, tenant instances with `RUN_EMBEDDED_WORKERS=false`
+
+#### Symptoms
+- Scheduled/background integration sync could not run on tenant instances provisioned by the control plane.
+- Tenant kubernetes manifests only created `api` and `ui` deployments even though production topology disabled embedded workers in the API.
+
+#### Reproduction
+1. Provision or refresh a tenant through the control-plane kubernetes backend.
+2. Inspect the rendered tenant resources or live namespace deployments.
+3. Observe only `baseliner-<slug>-api` and `baseliner-<slug>-ui` exist.
+4. Leave embedded workers disabled and wait for scheduled integration sync.
+5. Observe integration jobs require manual execution or manual sync fallback.
+
+#### Evidence
+- `control-plane/src/baseliner_control_plane/provisioning.py` rendered only `api` and `ui` deployments before the fix.
+- `refresh_instance_release()` only rolled `api` and `ui` images.
+- Live DB Check namespace inspection earlier in the session showed no dedicated integration worker deployment.
+
+#### Impact
+- Tenant background integration ingestion was not actually launch-ready under the intended production topology.
+- Defender and other scheduled integrations could drift silently between manual sync requests.
+
+#### Root Cause
+- The control-plane provisioning path never materialized a worker deployment for tenant integration jobs.
+- Release refresh logic assumed the tenant runtime consisted only of `api` and `ui`, so existing tenants had no automatic path to pick up a dedicated integration worker.
+
+#### Resolution
+- Added explicit tenant env wiring for `RUN_EMBEDDED_WORKERS=false` in control-plane manifests.
+- Added a dedicated `integration-worker` deployment to the control-plane kubernetes tenant manifest render path.
+- Updated control-plane refresh rollout logic to apply the worker deployment for existing tenants and verify its rollout alongside `api` and `ui`.
+- Updated docs/environment inventory to track the worker deployment.
+
+#### Verification
+- Automated: `pytest -q control-plane/tests/test_kubernetes_provisioning.py`
+- Automated: `ruff check control-plane/src/baseliner_control_plane/provisioning.py control-plane/tests/test_kubernetes_provisioning.py`
+- Manual: rendered tenant manifests now include `baseliner-<slug>-integration-worker` with `python -m baseliner_server.worker_runner --workers integration`.
+- Result: `pass`
+
+### BUG-20260306-008
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-06 22:43 UTC`
+- Last updated: `2026-03-06 22:47 UTC`
+- Reported by: `local verification while running integration sync regressions`
+- Owner: `codex`
+- Area: `observability metrics / worker runtime imports`
+- Environment: `local test harness`, repo worktree `/home/dn/baseliner`
+
+#### Symptoms
+- Python test startup failed before executing application tests.
+- Importing `baseliner_server.main` raised `ImportError: cannot import name 'record_background_worker_cycle' from baseliner_server.observability.metrics`.
+
+#### Reproduction
+1. Run `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_worker_runtime.py`.
+2. Allow the app import chain to reach `baseliner_server.services.worker_runtime`.
+3. Observe import failure on missing background worker metrics helpers.
+
+#### Evidence
+- `worker_runtime.py` imported:
+  - `record_background_worker_cycle`
+  - `set_background_worker_active`
+- `observability/metrics.py` did not define either symbol before the fix.
+
+#### Impact
+- Worker runtime imports failed.
+- Any pytest suite importing `baseliner_server.main` or the worker runtime crashed before test execution.
+
+#### Root Cause
+- Worker runtime code evolved to emit background worker activity metrics, but matching helper functions and collectors were never added to the observability module.
+
+#### Resolution
+- Added background worker cycle and active-state metrics plus helper functions in:
+  - `server/src/baseliner_server/observability/metrics.py`
+
+#### Verification
+- Automated: `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_worker_runtime.py server/tests/test_admin_integrations_api.py`
+- Result: `pass`
+
+### BUG-20260306-007
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-06 22:30 UTC`
+- Last updated: `2026-03-06 23:15 UTC`
+- Reported by: `live DB Check Defender sync validation`
+- Owner: `codex`
+- Area: `tenant integration sync execution / Incident Center signal surfacing`
+- Environment: `production design + tenant admin flows`, instance `dbcheck1771548489`
+
+#### Symptoms
+- Manual integration syncs from the tenant UI could remain stuck in `pending` with no worker consuming the job.
+- Actionable Defender software insights were only visible inside the integrations panel, not in Incident Center where operators actually triage work.
+
+#### Reproduction
+1. Run a tenant deployment with `RUN_EMBEDDED_WORKERS=false` and no separate integration worker process.
+2. Trigger `POST /api/v1/admin/integrations/connections/{provider}/sync` from the tenant UI.
+3. Observe the sync run is queued but not processed until an operator manually calls `process_pending_sync_jobs()`.
+4. Sync Defender findings and note that resulting insights are only visible under the integrations UI instead of Incident Center.
+
+#### Evidence
+- Live DB Check validation required manual execution of `process_pending_sync_jobs()` from the API pod to complete the queued Defender sync.
+- Production deploy manifests set `RUN_EMBEDDED_WORKERS=false`, and tenant namespaces only exposed `api` and `ui` deployments.
+- Existing Incident Center UI had no query path for `tenant_integration_insights`; only `TenantIntegrationsPanel` rendered them.
+
+#### Impact
+- Tenant operators could click Sync Now and receive no practical result if no worker loop was running.
+- High-signal third-party telemetry landed in a configuration surface instead of the operational response surface, increasing triage latency.
+
+#### Root Cause
+- The manual sync endpoint only enqueued `tenant_integration_sync_runs`; it did not execute the claimed job directly.
+- Tenant production deployments disabled embedded workers without providing a separate continuously running integration worker for those namespaces.
+- Incident Center and integration insights evolved separately, so the actionable insight stream never reached the operator command deck.
+
+#### Resolution
+- Added targeted inline claiming for manual sync jobs in:
+  - `server/src/baseliner_server/services/integration_sync.py`
+  - `server/src/baseliner_server/api/v1/admin/integrations.py`
+- Updated tenant sync UI messaging in:
+  - `ui/src/components/admin/TenantIntegrationsPanel.tsx`
+- Added Incident Center external-signal feed and remediation surface in:
+  - `ui/src/pages/IncidentCenterPage.tsx`
+  - `ui/src/pages/IncidentCenterPage.module.css`
+- Added regression and UI coverage in:
+  - `server/tests/test_admin_integrations_api.py`
+  - `ui/src/pages/IncidentCenterPage.test.tsx`
+
+#### Verification
+- Automated: `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_admin_integrations_api.py`
+- Automated: `cd ui && npm test -- --run src/pages/IncidentCenterPage.test.tsx`
+- Automated: `cd ui && npm run build`
+- Manual: Incident Center `Insights` tab now renders integration signals and policy actions from the same tenant insight API used by the integrations panel.
+- Result: `pass`
+
 ### BUG-20260306-001
 
 - Status: `resolved`

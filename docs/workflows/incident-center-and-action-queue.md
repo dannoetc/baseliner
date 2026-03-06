@@ -2,6 +2,8 @@
 
 Incident Center is your primary response surface for repeated failure patterns.
 
+The `Insights` tab also carries external integration signals such as Defender software exposure insights, with direct accept, dismiss, and policy-remediation actions.
+
 ## Triage board
 
 Use severity, confidence, and priority score to rank incidents for operator action.
@@ -17,3 +19,11 @@ Use queue decisions to enforce human approval for sensitive remediation actions.
 - Dismiss only when incident condition is no longer valid.
 
 ![Incident center action queue](../assets/screenshots/workflow-incident-center-action-queue.png)
+
+## External signals
+
+Use the `Insights` tab to work third-party telemetry into the same response loop:
+
+- review active integration signals by severity, provider, and blast radius
+- inspect matched remediation policies without leaving Incident Center
+- launch policy-backed remediation for software update findings when a recommended policy exists

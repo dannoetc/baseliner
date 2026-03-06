@@ -69,6 +69,18 @@ integration_worker_queue_depth = Gauge(
     labelnames=["status"],
 )
 
+background_worker_cycles_total = Counter(
+    "background_worker_cycles_total",
+    "Background worker polling cycles",
+    labelnames=["worker", "outcome"],
+)
+
+background_workers_active = Gauge(
+    "background_workers_active",
+    "Background worker active state",
+    labelnames=["worker"],
+)
+
 admin_log_streams_active = Gauge(
     "admin_log_streams_active",
     "Active admin live log streams",
@@ -184,6 +196,21 @@ def record_integration_worker_batch(*, outcome: str) -> None:
 def set_integration_worker_queue_depth(*, pending: int, running: int) -> None:
     integration_worker_queue_depth.labels(status="pending").set(max(0, int(pending)))
     integration_worker_queue_depth.labels(status="running").set(max(0, int(running)))
+
+
+def record_background_worker_cycle(*, worker: str, outcome: str) -> None:
+    worker_val = (worker or "unknown").strip().lower() or "unknown"
+    outcome_val = _coerce_label(
+        outcome,
+        allowed=["processed", "idle", "error"],
+        default="error",
+    )
+    background_worker_cycles_total.labels(worker=worker_val, outcome=outcome_val).inc()
+
+
+def set_background_worker_active(*, worker: str, running: bool) -> None:
+    worker_val = (worker or "unknown").strip().lower() or "unknown"
+    background_workers_active.labels(worker=worker_val).set(1 if running else 0)
 
 
 def set_admin_log_streams_active(*, active: int) -> None:

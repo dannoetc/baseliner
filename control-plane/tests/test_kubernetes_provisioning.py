@@ -51,6 +51,9 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
     assert '"kind": "Namespace"' in rendered
     assert '"name": "tenant-acme"' in rendered
     assert '"name": "baseliner-acme-ui"' in rendered
+    assert '"name": "baseliner-acme-integration-worker"' in rendered
+    assert '"RUN_EMBEDDED_WORKERS": "false"' in rendered
+    assert 'worker_runner --workers integration' in rendered
 
     docs = [json.loads(doc) for doc in rendered.strip().split("\n---\n")]
     ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
@@ -221,6 +224,58 @@ def test_kubernetes_backend_verifies_rollout(monkeypatch, tmp_path: Path) -> Non
     args = kubectl_args.read_text()
     assert "rollout status deployment/baseliner-verify-acme-api" in args
     assert "rollout status deployment/baseliner-verify-acme-ui" in args
+    assert "rollout status deployment/baseliner-verify-acme-integration-worker" in args
+
+
+def test_kubernetes_refresh_release_applies_and_rolls_integration_worker(
+    monkeypatch, tmp_path: Path
+) -> None:
+    kubectl_args = tmp_path / "kubectl.args"
+    kubectl_capture = tmp_path / "kubectl.stdin"
+    kubectl_script = tmp_path / "kubectl"
+    kubectl_script.write_text(
+        "#!/usr/bin/env bash\n"
+        'echo \"$@\" >> \"$KUBECTL_ARGS_FILE\"\n'
+        'if [ \"$1\" = \"apply\" ]; then\n'
+        '  cat > \"$KUBECTL_CAPTURE_FILE\"\n'
+        "  echo applied\n"
+        "  exit 0\n"
+        "fi\n"
+        'if [ \"$3\" = \"set\" ] && [ \"$4\" = \"image\" ]; then\n'
+        '  echo \"image updated\"\n'
+        "  exit 0\n"
+        "fi\n"
+        'if [ \"$3\" = \"rollout\" ] && [ \"$4\" = \"status\" ]; then\n'
+        '  echo \"rollout ok\"\n'
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    kubectl_script.chmod(0o755)
+
+    monkeypatch.setenv("CONTROL_PROVISION_BACKEND", "kubernetes")
+    monkeypatch.setenv("CONTROL_K8S_KUBECTL_PATH", str(kubectl_script))
+    monkeypatch.setenv("CONTROL_K8S_NAMESPACE_PREFIX", "tenant")
+    monkeypatch.setenv("KUBECTL_ARGS_FILE", str(kubectl_args))
+    monkeypatch.setenv("KUBECTL_CAPTURE_FILE", str(kubectl_capture))
+
+    executor = ProvisioningExecutor.default()
+    result = executor.refresh_instance_release(
+        slug="refresh-acme",
+        channel="stable",
+        environment="prod",
+        verify_rollout=True,
+    )
+
+    assert result.ok is True
+    args = kubectl_args.read_text()
+    assert "apply -f -" in args
+    assert "set image deployment/baseliner-refresh-acme-integration-worker" in args
+    assert "rollout status deployment/baseliner-refresh-acme-integration-worker" in args
+
+    worker_manifest = json.loads(kubectl_capture.read_text())
+    assert worker_manifest["metadata"]["name"] == "baseliner-refresh-acme-integration-worker"
+    assert worker_manifest["spec"]["template"]["spec"]["containers"][0]["name"] == "integration-worker"
 
 
 def test_kubernetes_backend_fails_when_rollout_fails(monkeypatch, tmp_path: Path) -> None:

@@ -106,21 +106,28 @@ def test_tenant_admin_can_sync_after_secret_set(client, monkeypatch):
     body = sync.json()
     payload = body["connection"]
     assert body["job_id"]
-    assert payload["last_sync_status"] == "pending"
-    assert payload["status"] == "pending"
+    assert payload["last_sync_status"] == "ok"
+    assert payload["status"] == "connected"
+    assert "Synced" in str(payload["last_sync_message"])
 
     runs = client.get("/api/v1/admin/integrations/sync-runs", headers=headers)
     assert runs.status_code == 200, runs.text
     assert runs.json()["total"] == 1
+    assert runs.json()["items"][0]["status"] == "completed"
 
-    duplicate = client.post(
+    rerun = client.post(
         "/api/v1/admin/integrations/connections/syncro/sync",
         headers=headers,
         json={"reason": "duplicate"},
     )
-    assert duplicate.status_code == 200, duplicate.text
-    assert body["job_id"]
-    assert duplicate.json()["job_id"] == body["job_id"]
+    assert rerun.status_code == 200, rerun.text
+    assert rerun.json()["job_id"]
+    assert rerun.json()["job_id"] != body["job_id"]
+
+    reruns = client.get("/api/v1/admin/integrations/sync-runs", headers=headers)
+    assert reruns.status_code == 200, reruns.text
+    assert reruns.json()["total"] == 2
+    assert reruns.json()["items"][0]["status"] == "completed"
 
 
 def test_tenant_integration_worker_status_visible(client):

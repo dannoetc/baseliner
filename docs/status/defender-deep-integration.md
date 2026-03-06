@@ -17,7 +17,10 @@
   - dismiss
   - remediate
 - Added tenant UI support for reviewing and remediating insights.
+- Added Incident Center `Insights` coverage for integration-backed external signals so operators can triage Defender telemetry from the command deck.
 - Insight remediation now defaults to matched affected Baseliner devices when that evidence exists.
+- Manual tenant sync requests now self-execute inline when the requested job is still pending, so `Sync now` does not depend on a separate integration worker being present.
+- Tenant Kubernetes provisioning and image refresh now materialize a dedicated `integration-worker` deployment so scheduled/background sync does not depend on embedded API workers.
 
 ## Current Behavior
 
@@ -32,10 +35,14 @@
   - recommended-policy lookup for insight remediation
   - insight remediation
   - accept/dismiss lifecycle
-- `ui` production build passes with the new insights workflow.
+- manual sync endpoint now returning completed sync state for stub-backed providers
+- `ui/src/pages/IncidentCenterPage.test.tsx` covers the Incident Center external-signal render path.
+- `control-plane/tests/test_kubernetes_provisioning.py` covers integration-worker provisioning and refresh rollout.
+- `ui` typecheck/build passes with the new insights workflow.
 
 ## Remaining Gaps
 
 - Live tenant validation against Defender production APIs is still required outside stub mode.
 - Current insight recommendations prefer existing policies; automatic suggested-policy creation is not implemented yet.
 - Posture/misconfiguration insights such as tamper protection or ASR gaps are not implemented in this slice.
+- Existing production tenants need one refreshed rollout to materialize the new `integration-worker` deployment if they were provisioned before this change.

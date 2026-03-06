@@ -268,6 +268,7 @@ def claim_next_pending_sync_job(
     )
     claimed = db.execute(
         update(TenantIntegrationSyncRun)
+        .execution_options(synchronize_session=False)
         .where(
             TenantIntegrationSyncRun.id == candidate_id,
             TenantIntegrationSyncRun.status == "pending",
@@ -291,6 +292,38 @@ def claim_next_pending_sync_job(
         return None
     db.commit()
     return db.get(TenantIntegrationSyncRun, candidate_id)
+
+
+def claim_sync_job_by_id(
+    db: Session, *, job_id: uuid.UUID, lease_owner: str
+) -> TenantIntegrationSyncRun | None:
+    now = _utcnow()
+    lease_expires_at = datetime.fromtimestamp(
+        now.timestamp() + _lease_seconds(),
+        tz=timezone.utc,
+    )
+    claimed = db.execute(
+        update(TenantIntegrationSyncRun)
+        .execution_options(synchronize_session=False)
+        .where(
+            TenantIntegrationSyncRun.id == job_id,
+            TenantIntegrationSyncRun.status == "pending",
+            TenantIntegrationSyncRun.available_at <= now,
+            or_(
+                TenantIntegrationSyncRun.lease_expires_at.is_(None),
+                TenantIntegrationSyncRun.lease_expires_at < now,
+            ),
+        )
+        .values(
+            lease_owner=(lease_owner or "")[:128] or "worker",
+            lease_expires_at=lease_expires_at,
+        )
+    )
+    if int(claimed.rowcount or 0) == 0:
+        db.rollback()
+        return None
+    db.commit()
+    return db.get(TenantIntegrationSyncRun, job_id)
 
 
 def _upsert_asset(

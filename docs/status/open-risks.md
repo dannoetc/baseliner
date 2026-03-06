@@ -29,6 +29,12 @@
 - Current mitigation: queue metrics exist and monitoring rules now alert on backlog age/depth, but fairness controls still need explicit validation.
 - Owner: backend
 
+### Existing tenants must roll once to pick up dedicated integration-worker deployment
+
+- Impact: tenants provisioned before the control-plane manifest update will keep relying on manual sync fallback until their next rollout applies the new worker deployment.
+- Current mitigation: manual sync self-executes inline, and control-plane refresh/provision paths now create and roll `integration-worker`.
+- Owner: backend + platform
+
 ### Stub or synthetic capability surfaces can still overstate production readiness
 
 - Impact: operators may assume production support for workflows that are still dry-run, mock, or stub-backed.

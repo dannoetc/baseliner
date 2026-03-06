@@ -45,6 +45,7 @@ instances:
       primary_method: "release immutable api/ui image tags and patch k3s deployments"
       k8s_deployments:
         api: "baseliner-dbcheck1771548489-api"
+        integration_worker: "baseliner-dbcheck1771548489-integration-worker"
         ui: "baseliner-dbcheck1771548489-ui"
     verification:
       api_checks:

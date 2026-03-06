@@ -124,6 +124,46 @@ const confidenceTone = (score: number) => {
   return 'orange'
 }
 
+const integrationSeverityColor = (severity: string) => {
+  const value = String(severity || '').toLowerCase()
+  if (value === 'critical' || value === 'high') return 'red'
+  if (value === 'medium' || value === 'warning') return 'orange'
+  if (value === 'low' || value === 'accepted') return 'yellow'
+  return 'blue'
+}
+
+const integrationStatusColor = (status: string) => {
+  const value = String(status || '').toLowerCase()
+  if (value === 'resolved') return 'green'
+  if (value === 'dismissed') return 'gray'
+  if (value === 'accepted' || value === 'remediating' || value === 'in_progress') return 'yellow'
+  return 'red'
+}
+
+const providerLabel = (provider: string) => {
+  const value = String(provider || '').toLowerCase()
+  if (value === 'defender') return 'Microsoft Defender'
+  if (value === 'microsoft365') return 'Microsoft 365'
+  return value ? `${value.charAt(0).toUpperCase()}${value.slice(1)}` : 'Integration'
+}
+
+const formatSoftwareLabel = (insight: adminApi.IntegrationInsightSummary) => {
+  const vendor = String(insight.software_vendor || '').trim()
+  const name = String(insight.software_name || '').trim()
+  if (vendor && name) return `${vendor} ${name}`
+  return name || vendor || insight.title
+}
+
+const formatRecommendationLabel = (insight: adminApi.IntegrationInsightSummary) => {
+  const currentVersion = String(insight.software_version || '').trim()
+  const targetVersion = String(insight.recommended_version || '').trim()
+  if (currentVersion && targetVersion) {
+    return `Update ${formatSoftwareLabel(insight)} from ${currentVersion} to ${targetVersion}`
+  }
+  if (targetVersion) return `Move ${formatSoftwareLabel(insight)} to ${targetVersion}`
+  return insight.summary || 'Review and remediate this signal.'
+}
+
 const defaultScriptAction = (): RemediationActionSpec[] => [
   {
     action_type: 'command',
@@ -187,6 +227,19 @@ export default function IncidentCenterPage() {
       sha256: string
     }>
   >([])
+  const [integrationSignals, setIntegrationSignals] = useState<adminApi.IntegrationInsightSummary[]>(
+    []
+  )
+  const [integrationSignalTotal, setIntegrationSignalTotal] = useState(0)
+  const [selectedIntegrationSignalId, setSelectedIntegrationSignalId] = useState<string | null>(
+    null
+  )
+  const [integrationPolicies, setIntegrationPolicies] = useState<
+    adminApi.IntegrationRemediationPolicySummary[]
+  >([])
+  const [integrationSignalsError, setIntegrationSignalsError] = useState('')
+  const [integrationPoliciesError, setIntegrationPoliciesError] = useState('')
+  const [integrationPoliciesLoading, setIntegrationPoliciesLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
@@ -213,7 +266,8 @@ export default function IncidentCenterPage() {
     setLoading(true)
     setError('')
     try {
-      const [incidentsResp, queueResp, catalogResp, scriptsResp, releasesResp] = await Promise.all([
+      let nextIntegrationSignalsError = ''
+      const [incidentsResp, queueResp, catalogResp, scriptsResp, releasesResp, integrationSignalsResp] = await Promise.all([
         api.listIncidentCenterIncidents({
           window: windowValue,
           status,
@@ -234,11 +288,26 @@ export default function IncidentCenterPage() {
         adminApi
           .listAgentReleases(tenantId, { limit: 200, offset: 0 })
           .catch(() => ({ items: [] as adminApi.AgentReleaseSummary[] })),
+        adminApi
+          .listIntegrationInsights(tenantId, { limit: 30, offset: 0 })
+          .catch((err) => {
+            console.error('Failed to load integration insights for Incident Center', err)
+            nextIntegrationSignalsError = 'Unable to load external integration signals.'
+            return {
+              items: [] as adminApi.IntegrationInsightSummary[],
+              total: 0,
+              limit: 30,
+              offset: 0,
+            }
+          }),
       ])
       setItems(incidentsResp.items || [])
       setSummary(incidentsResp.summary || {})
       setQueueItems(queueResp.items || [])
       setCatalogItems(catalogResp.items || [])
+      setIntegrationSignals(integrationSignalsResp.items || [])
+      setIntegrationSignalTotal(integrationSignalsResp.total || 0)
+      setIntegrationSignalsError(nextIntegrationSignalsError)
       const nextScriptOptions = ((scriptsResp.items || []) as ScriptLibraryListItem[])
         .filter((item) => !!item.active && String(item.language || '').toLowerCase() === 'powershell')
         .map((item) => ({
@@ -276,6 +345,9 @@ export default function IncidentCenterPage() {
       setCatalogItems([])
       setScriptOptions([])
       setAgentReleaseOptions([])
+      setIntegrationSignals([])
+      setIntegrationSignalTotal(0)
+      setIntegrationSignalsError('')
       setError('Unable to load Incident Center.')
     } finally {
       setLoading(false)
@@ -290,6 +362,24 @@ export default function IncidentCenterPage() {
     () => items.find((item) => item.incident_id === selectedIncidentId) || items[0] || null,
     [items, selectedIncidentId]
   )
+
+  const selectedIntegrationSignal = useMemo(
+    () =>
+      integrationSignals.find((item) => item.id === selectedIntegrationSignalId) ||
+      integrationSignals[0] ||
+      null,
+    [integrationSignals, selectedIntegrationSignalId]
+  )
+
+  useEffect(() => {
+    if (!integrationSignals.length) {
+      setSelectedIntegrationSignalId(null)
+      return
+    }
+    setSelectedIntegrationSignalId((current) =>
+      integrationSignals.some((item) => item.id === current) ? current : integrationSignals[0].id
+    )
+  }, [integrationSignals])
 
   useEffect(() => {
     if (!selectedIncident) {
@@ -316,6 +406,37 @@ export default function IncidentCenterPage() {
       }
     })()
   }, [selectedIncident?.incident_id, windowValue])
+
+  useEffect(() => {
+    if (!tenantId || !selectedIntegrationSignal) {
+      setIntegrationPolicies([])
+      setIntegrationPoliciesError('')
+      setIntegrationPoliciesLoading(false)
+      return
+    }
+    let cancelled = false
+    setIntegrationPoliciesLoading(true)
+    setIntegrationPoliciesError('')
+    adminApi
+      .listIntegrationInsightRecommendedPolicies(tenantId, selectedIntegrationSignal.id)
+      .then((resp) => {
+        if (cancelled) return
+        setIntegrationPolicies(resp.items || [])
+      })
+      .catch((err) => {
+        console.error('Failed to load integration insight remediation policies', err)
+        if (cancelled) return
+        setIntegrationPolicies([])
+        setIntegrationPoliciesError('Unable to load recommended policies for this signal.')
+      })
+      .finally(() => {
+        if (cancelled) return
+        setIntegrationPoliciesLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tenantId, selectedIntegrationSignal?.id])
 
   const applyIncidentAction = useCallback(
     async (
@@ -485,6 +606,35 @@ export default function IncidentCenterPage() {
     }
   }, [selectedIncident, noteInput, windowValue, loadCore])
 
+  const applyIntegrationSignalAction = useCallback(
+    async (action: 'accept' | 'dismiss' | 'remediate', policyId?: string) => {
+      if (!tenantId || !selectedIntegrationSignal) return
+      setMutating(true)
+      setError('')
+      try {
+        if (action === 'accept') {
+          await adminApi.acceptIntegrationInsight(tenantId, selectedIntegrationSignal.id)
+        } else if (action === 'dismiss') {
+          await adminApi.dismissIntegrationInsight(tenantId, selectedIntegrationSignal.id)
+        } else if (policyId) {
+          await adminApi.remediateIntegrationInsight(tenantId, selectedIntegrationSignal.id, {
+            policy_id: policyId,
+            mode: 'enforce',
+            priority: Math.max(90, selectedIntegrationSignal.priority_score),
+            reason: 'incident_center_external_signal_remediation',
+          })
+        }
+        await loadCore()
+      } catch (err) {
+        console.error('Integration signal action failed', err)
+        setError('Integration signal action failed.')
+      } finally {
+        setMutating(false)
+      }
+    },
+    [loadCore, selectedIntegrationSignal, tenantId]
+  )
+
   const insights = useMemo(() => {
     const criticalOpen = items.filter(
       (item) =>
@@ -518,6 +668,24 @@ export default function IncidentCenterPage() {
     }
     return { detection, human, remediation }
   }, [timeline])
+
+  const integrationSignalMetrics = useMemo(() => {
+    const actionable = integrationSignals.filter((item) => {
+      const state = String(item.status || '').toLowerCase()
+      return state !== 'resolved' && state !== 'dismissed'
+    })
+    const critical = actionable.filter((item) =>
+      ['critical', 'high'].includes(String(item.severity || '').toLowerCase())
+    ).length
+    const policyReady = actionable.filter((item) => !!String(item.recommended_action_type || '')).length
+    const providers = new Set(actionable.map((item) => item.provider)).size
+    return {
+      actionable: actionable.length,
+      critical,
+      policyReady,
+      providers,
+    }
+  }, [integrationSignals])
 
   return (
     <Stack gap="md" className={classes.pageWrap}>
@@ -1156,32 +1324,250 @@ export default function IncidentCenterPage() {
         <Tabs.Panel value="insights" pt="md">
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
             <Card withBorder radius="md" className={classes.kpiCard}>
-              <Text size="xs" c="gray.6">Critical Open</Text>
-              <Title order={2} c="red.7">{insights.criticalOpen}</Title>
+              <Text size="xs" c="gray.6">Active Signals</Text>
+              <Title order={2} c="red.7">{integrationSignalMetrics.actionable}</Title>
             </Card>
             <Card withBorder radius="md" className={classes.kpiCard}>
-              <Text size="xs" c="gray.6">Pending Queue</Text>
-              <Title order={2} c="orange.7">{insights.pendingQueue}</Title>
+              <Text size="xs" c="gray.6">Critical Exposure</Text>
+              <Title order={2} c="orange.7">{integrationSignalMetrics.critical}</Title>
             </Card>
             <Card withBorder radius="md" className={classes.kpiCard}>
-              <Text size="xs" c="gray.6">Enabled Remediations</Text>
-              <Title order={2} c="olive.7">{insights.enabledCatalog}</Title>
+              <Text size="xs" c="gray.6">Policy-Ready</Text>
+              <Title order={2} c="olive.7">{integrationSignalMetrics.policyReady}</Title>
             </Card>
             <Card withBorder radius="md" className={classes.kpiCard}>
-              <Text size="xs" c="gray.6">Automation Coverage</Text>
-              <Title order={2}>{insights.automatedCoverage}%</Title>
+              <Text size="xs" c="gray.6">Providers Reporting</Text>
+              <Title order={2}>{integrationSignalMetrics.providers}</Title>
+            </Card>
+          </SimpleGrid>
+
+          <SimpleGrid cols={{ base: 1, xl: 2 }} spacing="md" mt="md">
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Group justify="space-between" mb="xs" wrap="wrap">
+                <Stack gap={2}>
+                  <Text fw={700}>External Signal Feed</Text>
+                  <Text size="sm" c="gray.7">
+                    Defender and integration telemetry that merits operator action now lands here.
+                  </Text>
+                </Stack>
+                <Badge variant="light" color="blue">
+                  {integrationSignalTotal} tracked
+                </Badge>
+              </Group>
+              {integrationSignalsError ? (
+                <Card withBorder radius="md" className={classes.errorCard} mb="sm">
+                  <Text size="sm" c="red.7">{integrationSignalsError}</Text>
+                </Card>
+              ) : null}
+              <ScrollArea h="calc(100vh - 420px)">
+                <Stack gap="xs" pt={2}>
+                  {loading ? (
+                    <Text size="sm" c="dimmed">Loading external signals...</Text>
+                  ) : integrationSignals.length === 0 ? (
+                    <Card withBorder radius="md" className={classes.signalLeadCard}>
+                      <Text fw={600}>No external signals right now</Text>
+                      <Text size="sm" c="gray.7" mt={4}>
+                        Integration-backed findings will appear here after a tenant sync.
+                      </Text>
+                    </Card>
+                  ) : (
+                    integrationSignals.map((item) => (
+                      <Card
+                        key={item.id}
+                        withBorder
+                        radius="md"
+                        p="sm"
+                        className={
+                          item.id === selectedIntegrationSignal?.id
+                            ? `${classes.signalFeedRow} ${classes.signalFeedRowActive}`
+                            : classes.signalFeedRow
+                        }
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setSelectedIntegrationSignalId(item.id)}
+                      >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={4} style={{ minWidth: 0 }}>
+                            <Group gap={6} wrap="wrap">
+                              <Badge size="xs" variant="light" color={integrationSeverityColor(item.severity)}>
+                                {item.severity}
+                              </Badge>
+                              <Badge size="xs" variant="light" color={integrationStatusColor(item.status)}>
+                                {item.status}
+                              </Badge>
+                              <Badge size="xs" variant="dot" color="blue">
+                                {providerLabel(item.provider)}
+                              </Badge>
+                            </Group>
+                            <Text fw={600}>{item.title}</Text>
+                            <Text size="sm" c="gray.7">{formatRecommendationLabel(item)}</Text>
+                            <Group gap="md" wrap="wrap">
+                              <Text size="xs" c="gray.6">
+                                {item.affected_asset_count} assets
+                              </Text>
+                              <Text size="xs" c="gray.6">
+                                {item.affected_finding_count} findings
+                              </Text>
+                              <Text size="xs" c="gray.6">
+                                {formatRelativeTime(item.last_seen_at)}
+                              </Text>
+                            </Group>
+                          </Stack>
+                          <Badge variant="light" color={scoreColor(item.priority_score)}>
+                            {item.priority_score}
+                          </Badge>
+                        </Group>
+                      </Card>
+                    ))
+                  )}
+                </Stack>
+              </ScrollArea>
+            </Card>
+
+            <Card withBorder radius="lg" className={classes.panelCard}>
+              <Text fw={700} mb="xs">Signal Detail</Text>
+              {selectedIntegrationSignal ? (
+                <Stack gap="sm">
+                  <Box className={classes.signalSummaryBand}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Stack gap={4} style={{ minWidth: 0 }}>
+                        <Group gap={6} wrap="wrap">
+                          <Badge variant="light" color={integrationSeverityColor(selectedIntegrationSignal.severity)}>
+                            {selectedIntegrationSignal.severity}
+                          </Badge>
+                          <Badge variant="light" color={integrationStatusColor(selectedIntegrationSignal.status)}>
+                            {selectedIntegrationSignal.status}
+                          </Badge>
+                          <Badge variant="dot" color="blue">
+                            {providerLabel(selectedIntegrationSignal.provider)}
+                          </Badge>
+                        </Group>
+                        <Text fw={700}>{selectedIntegrationSignal.title}</Text>
+                        <Text size="sm" c="gray.7">
+                          {selectedIntegrationSignal.summary || formatRecommendationLabel(selectedIntegrationSignal)}
+                        </Text>
+                      </Stack>
+                      <Badge variant="filled" color={scoreColor(selectedIntegrationSignal.priority_score)}>
+                        Priority {selectedIntegrationSignal.priority_score}
+                      </Badge>
+                    </Group>
+                  </Box>
+
+                  <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                    <Card withBorder radius="md" className={classes.signalLeadCard}>
+                      <Text size="xs" c="gray.6">Software</Text>
+                      <Text fw={600}>{formatSoftwareLabel(selectedIntegrationSignal)}</Text>
+                      <Text size="xs" c="gray.6" mt={6}>
+                        Current {selectedIntegrationSignal.software_version || 'unknown'}
+                      </Text>
+                      <Text size="xs" c="gray.6">
+                        Target {selectedIntegrationSignal.recommended_version || 'not provided'}
+                      </Text>
+                    </Card>
+                    <Card withBorder radius="md" className={classes.signalLeadCard}>
+                      <Text size="xs" c="gray.6">Blast radius</Text>
+                      <Text fw={600}>
+                        {selectedIntegrationSignal.affected_asset_count} assets / {selectedIntegrationSignal.affected_finding_count} findings
+                      </Text>
+                      <Text size="xs" c="gray.6" mt={6}>
+                        Category {selectedIntegrationSignal.category}
+                      </Text>
+                      <Text size="xs" c="gray.6">
+                        Last seen {formatDateTime(selectedIntegrationSignal.last_seen_at)}
+                      </Text>
+                    </Card>
+                  </SimpleGrid>
+
+                  <Group gap="xs" wrap="wrap">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      loading={mutating}
+                      onClick={() => applyIntegrationSignalAction('accept')}
+                    >
+                      Accept
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      loading={mutating}
+                      onClick={() => applyIntegrationSignalAction('dismiss')}
+                    >
+                      Dismiss
+                    </Button>
+                    <Button
+                      component={Link}
+                      to="/ops/integrations"
+                      size="xs"
+                      variant="light"
+                      leftSection={<IconArrowUpRight size={12} />}
+                    >
+                      Open integrations
+                    </Button>
+                  </Group>
+
+                  <Divider />
+                  <Group justify="space-between" align="center" wrap="wrap">
+                    <Box>
+                      <Text fw={600} size="sm">Remediation options</Text>
+                      <Text size="xs" c="gray.6">
+                        Apply an existing Baseliner policy directly from the signal feed.
+                      </Text>
+                    </Box>
+                    {integrationPoliciesLoading ? <Badge variant="light">Loading</Badge> : null}
+                  </Group>
+                  {integrationPoliciesError ? (
+                    <Text size="sm" c="red.7">{integrationPoliciesError}</Text>
+                  ) : null}
+                  <Stack gap="xs">
+                    {integrationPolicies.length === 0 && !integrationPoliciesLoading ? (
+                      <Card withBorder radius="md" className={classes.signalPolicyCard}>
+                        <Text fw={600}>No matched remediation policy yet</Text>
+                        <Text size="sm" c="gray.7" mt={4}>
+                          Add or tune a package policy in Integrations to let operators remediate this signal in one step.
+                        </Text>
+                      </Card>
+                    ) : (
+                      integrationPolicies.slice(0, 4).map((policy) => (
+                        <Card key={policy.policy_id} withBorder radius="md" className={classes.signalPolicyCard}>
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={4} style={{ minWidth: 0 }}>
+                              <Text fw={600}>{policy.policy_name}</Text>
+                              <Text size="sm" c="gray.7">{policy.rationale}</Text>
+                              <Badge size="xs" variant="light" color="olive">
+                                Match score {policy.score}
+                              </Badge>
+                            </Stack>
+                            <Button
+                              size="xs"
+                              color="green"
+                              loading={mutating}
+                              onClick={() => applyIntegrationSignalAction('remediate', policy.policy_id)}
+                            >
+                              Apply policy
+                            </Button>
+                          </Group>
+                        </Card>
+                      ))
+                    )}
+                  </Stack>
+                </Stack>
+              ) : (
+                <Text size="sm" c="dimmed">Select an external signal from the feed.</Text>
+              )}
             </Card>
           </SimpleGrid>
 
           <Card withBorder radius="lg" className={classes.panelCard} mt="md">
             <Text fw={700} mb={4}>Signal Posture</Text>
             <Text size="sm" c="gray.7">
-              The command deck fuses incident timeline, queue approvals, and reusable remediations so operators can move from detection to resolution without context switching.
+              Incident Center now carries integration-backed exposure signals so operators can triage third-party telemetry beside native Baseliner incidents and remediation flows.
             </Text>
             <Box mt="sm">
-              <Text size="xs" c="gray.6">Most recent incident event</Text>
+              <Text size="xs" c="gray.6">Most recent external signal</Text>
               <Text size="sm">
-                {items[0]?.evidence?.event_ts ? formatDateTime(items[0].evidence.event_ts) : '—'}
+                {selectedIntegrationSignal?.last_seen_at
+                  ? formatDateTime(selectedIntegrationSignal.last_seen_at)
+                  : '—'}
               </Text>
             </Box>
           </Card>
