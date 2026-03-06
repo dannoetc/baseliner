@@ -58,6 +58,7 @@ class ApiClient:
         self.device_token = device_token
         self.timeout_s = timeout_s
         self.correlation_id = correlation_id
+        self._session = None
 
     def _require_requests(self) -> Any:
         if requests is None:
@@ -66,6 +67,17 @@ class ApiClient:
                 "Install it (pip install requests) or include it in the agent environment."
             )
         return requests
+
+    def _request_callable(self) -> Callable[..., Any]:
+        req = self._require_requests()
+        if self._session is None:
+            try:
+                self._session = req.Session()
+            except Exception:
+                self._session = False
+        if self._session not in (None, False):
+            return self._session.request
+        return req.request
 
     def _headers(
         self,
@@ -99,7 +111,7 @@ class ApiClient:
 
         for attempt in range(retries + 1):
             resp = None
-            req = self._require_requests()
+            request_fn = self._request_callable()
             _emit_log(
                 log_fn,
                 {
@@ -112,7 +124,7 @@ class ApiClient:
                 },
             )
             try:
-                resp = req.request(
+                resp = request_fn(
                     method,
                     url,
                     json=payload,
@@ -197,7 +209,7 @@ class ApiClient:
 
         for attempt in range(retries + 1):
             resp = None
-            req = self._require_requests()
+            request_fn = self._request_callable()
             _emit_log(
                 log_fn,
                 {
@@ -210,7 +222,7 @@ class ApiClient:
                 },
             )
             try:
-                resp = req.request(
+                resp = request_fn(
                     method,
                     url,
                     json=payload,
@@ -327,3 +339,13 @@ class ApiClient:
             correlation_id=correlation_id,
             extra_headers=extra_headers,
         )
+
+    def close(self) -> None:
+        session = self._session
+        self._session = None
+        if session in (None, False):
+            return
+        try:
+            session.close()
+        except Exception:
+            pass

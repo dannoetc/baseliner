@@ -51,6 +51,106 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-06 07:32 UTC`
+- Last updated: `2026-03-06 23:41 UTC`
+- Reported by: `operator report + live host investigation`
+- Owner: `codex`
+- Area: `agent run-loop / winget package execution`
+- Environment: `dbcheck1771548489`, endpoint `DESKTOP-FTVVO4A`, Windows service context
+
+#### Symptoms
+- Device appears to stop syncing fresh compliance state to the server.
+- `status --json` shows a live service loop, but `last_run_status` and `last_reported_policy_hash` remain stale.
+- Application Event Log records repeated `watchdog_stall` restarts.
+
+#### Reproduction
+1. Assign a package-heavy policy containing multiple `winget.package` resources plus baseline resources.
+2. Start the agent service in in-process mode.
+3. Observe successful policy fetches followed by no new report submission.
+
+#### Evidence
+- Local run log `2026-03-06T07-32-11.592087+00-00__49a100ab-8db9-4332-baab-bdb4bf43ed81.jsonl`:
+  - `GET /api/v1/device/policy` returned `304`
+  - run stopped after `policy_fetched`
+- Live child processes under the service included:
+  - `winget list --id AgileBits.1Password --exact ... --scope user --source winget`
+  - `winget show --id Notepad++.Notepad++ --exact ... --source winget`
+- Application Event Log:
+  - `2026-03-06 00:31:20` `watchdog_stall`
+  - `2026-03-06 00:34:36` `watchdog_stall`
+  - `2026-03-06 07:47:31` `watchdog_stall`
+
+#### Impact
+- Policy runs can be restarted before completion.
+- No fresh report is posted, so the control plane appears stale even though policy fetch still works.
+- Package-heavy policies are disproportionately affected.
+
+#### Root Cause
+- `winget.package` performs expensive preflight (`winget show`) and detect/validate (`winget list`) work per resource.
+- The service watchdog only receives liveness ticks at the end of the outer loop, not between resource executions.
+- A long `winget.package` item can therefore make the whole run look stalled, even while the agent is busy.
+
+#### Resolution
+- Agent now bounds `winget.package` item wall-clock time, caches source preflight lookups, and emits watchdog progress ticks between resource executions so long package scans no longer look like a dead loop.
+- Added regression coverage around long package execution and watchdog-friendly progress updates in the agent test suite.
+
+#### Verification
+- Static verification passed on the modified agent modules (`py_compile`, `compileall`, `git diff --check`).
+- Full `pytest` verification remains pending on this Windows host because local pytest temp-directory ACL issues are currently blocking collection/runtime setup.
+
+### BUG-20260306-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-06 18:05 UTC`
+- Last updated: `2026-03-06 23:41 UTC`
+- Reported by: `operator report + local code inspection`
+- Owner: `codex`
+- Area: `agent unchanged-policy scheduling / quick-run fast path`
+- Environment: `dbcheck1771548489`, endpoint `DESKTOP-FTVVO4A`, unchanged policy runs returning HTTP `304`
+
+#### Symptoms
+- Agent runs remain slow even when the effective policy has not changed.
+- Observed durations reached `17+` minutes and later `409s` despite unchanged policy fetches.
+- The run loop frequently performs a full resource apply after `GET /api/v1/device/policy` returns `304 Not Modified`.
+
+#### Reproduction
+1. Apply a package-heavy policy and let the device complete at least one run.
+2. Trigger a later run where the server returns `304 Not Modified`.
+3. Observe the agent skip neither detect nor remediation work and spend most of the wall time in heavy resource validation.
+
+#### Evidence
+- Operator timing report on March 6, 2026:
+  - unchanged-policy runs observed at `17+ minutes`
+  - most recent unchanged-policy run observed at `409s`
+- Local code inspection showed the fast path only executed when `last_applied_policy_hash == policy_hash`, which is too strict after recent drift-aware state changes and any state invalidation.
+
+#### Impact
+- Unchanged-policy runs pay near full-sweep cost.
+- Package-heavy policies amplify the delay and can still trip watchdog behavior or operator confusion even when policy fetch is healthy.
+- The agent looks materially slower after recent hardening despite no server-side policy changes.
+
+#### Root Cause
+- The unchanged-policy decision model relied on `last_applied_policy_hash` equality instead of explicit full-sweep freshness/drift state.
+- Once drift or state recovery invalidated that exact equality, a `304` response still fell through to a full resource run.
+
+#### Resolution
+- Added explicit drift/full-sweep state to `state.json` and changed `304` handling to use a drift-aware quick-run decision:
+  - trusted full sweep hash/time
+  - drift flags and reasons
+  - force-full-sweep pending flag
+  - observed state hash presence
+- Quick runs now emit explicit `validation_mode = "quick"` metadata and only full sweeps clear drift / refresh full-sweep markers.
+- Added regression coverage for `304` plus drift-suspected state forcing a full sweep, while clean unchanged-policy runs use the quick path.
+
+#### Verification
+- Static verification passed on the modified agent modules (`py_compile`, `compileall`, `git diff --check`).
+- Full `pytest` verification remains pending on this Windows host because local pytest temp-directory ACL issues are currently blocking collection/runtime setup.
+
 ### BUG-20260305-001
 
 - Status: `fixed_pending_verify`

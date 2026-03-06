@@ -100,6 +100,59 @@ def test_process_device_commands_trigger_run(monkeypatch, tmp_path):
     assert "output" in body
 
 
+def test_process_device_commands_force_full_sweep_sets_pending_and_runs(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.1.0-dev"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "11111111-1111-1111-1111-111111111112"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={"id": cmd_id, "type": "force_full_sweep", "payload": {"source": "test"}},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "succeeded"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    called: list[tuple[str, str, bool]] = []
+
+    import baseliner_agent.agent as agent_module
+
+    monkeypatch.setattr(
+        agent_module,
+        "run_once",
+        lambda *, server, state_dir, force=False, **kwargs: called.append(
+            (server, state_dir, force)
+        ),
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+    assert called == [("http://example", str(tmp_path), True)]
+
+    state = AgentState.load(tmp_path)
+    assert state.force_full_sweep_pending is True
+    assert state.drift_suspected is True
+    assert "force_full_sweep_requested" in state.drift_reasons
+
+
 def test_process_device_commands_one_off_collect_diagnostics(monkeypatch, tmp_path):
     (tmp_path / "state.json").write_text(
         json.dumps(

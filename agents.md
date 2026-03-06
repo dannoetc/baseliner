@@ -326,6 +326,26 @@ Upgrade to the fixed build; version resolution now falls back to the package `__
 Prevention (optional):
 Keep a regression test that simulates missing metadata (`PackageNotFoundError`) so frozen builds always report the packaged version.
 
+Package-heavy policies can appear unsynced when winget probes stall
+Symptom:
+Agent policy fetch succeeds, but the server shows stale compliance/report state and the Windows Application log records repeated `watchdog_stall` restarts.
+Cause:
+Older agent builds only refreshed the service watchdog tick at the end of the outer run loop. Slow `winget.package` preflight/detect/validate work could keep a run busy long enough to look dead, especially with many package resources.
+Fix:
+Upgrade to the fixed build; `winget.package` now uses bounded per-item wall-clock budgets, caches source preflight lookups, and the policy engine emits progress ticks between resources so slow package items fail fast instead of wedging the entire run.
+Prevention (optional):
+Keep regression coverage for `winget.package` budget exhaustion and ensure service watchdog ticks are updated during long policy runs.
+
+Unchanged-policy runs can silently fall back to full sweeps
+Symptom:
+Agent runs stay slow (`minutes` instead of `seconds`) even when `GET /api/v1/device/policy` returns `304 Not Modified`, especially on package-heavy policies.
+Cause:
+Older agent builds treated the quick path as valid only when `last_applied_policy_hash == policy_hash`, which is too fragile once drift flags, state recovery, or other invalidation paths are introduced.
+Fix:
+Upgrade to the fixed build; unchanged-policy decisions now use explicit drift/full-sweep state (`last_full_sweep_at`, `last_full_sweep_policy_hash`, `drift_suspected`, `force_full_sweep_pending`) and only trusted clean states take the quick path.
+Prevention (optional):
+Keep regression coverage for unchanged-policy quick runs and verify `304` runs remain cheap after any future scheduler/state changes.
+
 Installer picks stale payload from current directory
 Symptom:
 Running `Install-BaselinerAgent.ps1` appears to "succeed" but the service still runs an older agent build.

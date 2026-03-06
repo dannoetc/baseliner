@@ -170,6 +170,17 @@ def _collect_policy_summary(state_dir: Path) -> dict[str, Any]:
             "lastObservedStateHash",
         },
     )
+    last_full_sweep_policy_hash = _find_first_key(
+        state,
+        {
+            "last_full_sweep_policy_hash",
+            "lastFullSweepPolicyHash",
+        },
+    )
+    last_full_sweep_at = _find_first_key(state, {"last_full_sweep_at", "lastFullSweepAt"})
+    last_quick_run_at = _find_first_key(state, {"last_quick_run_at", "lastQuickRunAt"})
+    drift_suspected = state.get("drift_suspected")
+    drift_reasons = state.get("drift_reasons")
     last_run_status = _find_first_key(state, {"last_run_status", "lastRunStatus"})
     last_run_at = _find_first_key(state, {"last_run_at", "lastRunAt"})
     last_server_url = _find_first_key(state, {"last_server_url", "lastServerUrl"})
@@ -189,6 +200,11 @@ def _collect_policy_summary(state_dir: Path) -> dict[str, Any]:
         "last_applied_policy_hash": _norm(last_applied_policy_hash),
         "last_reported_policy_hash": _norm(last_reported_policy_hash),
         "last_observed_state_hash": _norm(last_observed_state_hash),
+        "last_full_sweep_policy_hash": _norm(last_full_sweep_policy_hash),
+        "last_full_sweep_at": _norm(last_full_sweep_at),
+        "last_quick_run_at": _norm(last_quick_run_at),
+        "drift_suspected": bool(drift_suspected) if isinstance(drift_suspected, bool) else None,
+        "drift_reasons": drift_reasons if isinstance(drift_reasons, list) else [],
         "last_run_status": _norm(last_run_status),
         "last_run_at": _norm(last_run_at),
         "last_server_url": _norm(last_server_url),

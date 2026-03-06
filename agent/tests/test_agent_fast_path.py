@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import sys
+import types
+from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 sys.path.insert(0, str(SRC))
+
+dpapi_stub = types.ModuleType("baseliner_agent.security.dpapi")
+dpapi_stub.protect_bytes = lambda b, local_machine=None: b  # type: ignore[attr-defined]
+dpapi_stub.unprotect_bytes = lambda b: b  # type: ignore[attr-defined]
+sys.modules.setdefault("baseliner_agent.security.dpapi", dpapi_stub)
 
 from baseliner_agent import agent as agent_module  # noqa: E402
 from baseliner_agent.http_client import ApiResponse  # noqa: E402
@@ -17,7 +24,16 @@ class _State:
         self.device_key = "host-1"
         self.agent_version = "0.3.1"
         self.last_applied_policy_hash = policy_hash
+        self.last_reported_policy_hash = policy_hash
         self.last_polled_policy_hash = policy_hash
+        self.last_full_sweep_policy_hash = policy_hash
+        self.last_full_sweep_at = datetime.now(timezone.utc).isoformat()
+        self.last_quick_run_at = None
+        self.last_observed_state_hash = "obs-1"
+        self.drift_suspected = False
+        self.drift_reasons: list[str] = []
+        self.force_full_sweep_pending = False
+        self.policy_agent_settings = {"drift_sweep_interval_seconds": 86400}
         self.last_polled_policy_etag: str | None = None
         self.last_policy_poll_at = None
         self.last_server_url = None
@@ -35,6 +51,21 @@ class _State:
 
     def save(self, _state_dir: str) -> None:
         self.saved = True
+
+    def mark_drift(self, reason: str) -> None:
+        self.drift_suspected = True
+        if reason not in self.drift_reasons:
+            self.drift_reasons.append(reason)
+
+    def clear_drift(self) -> None:
+        self.drift_suspected = False
+        self.drift_reasons = []
+
+    def record_subsystem_error(self, *_args, **_kwargs) -> None:
+        return None
+
+    def clear_subsystem_error(self, *_args, **_kwargs) -> None:
+        return None
 
 
 class _Client:
@@ -123,7 +154,8 @@ def test_run_once_fast_path_posts_to_device_reports(monkeypatch, tmp_path: Path)
     assert path == "/api/v1/device/reports"
     assert payload["run_kind"] == "heartbeat"
     assert payload["items"] == []
-    assert payload["summary"]["reason"] == "policy_not_modified"
+    assert payload["summary"]["reason"] == "policy_not_modified_quick"
+    assert payload["summary"]["validation_mode"] == "quick"
     assert "kind" not in payload
     assert state.saved is True
 
@@ -283,3 +315,51 @@ def test_run_once_304_with_stale_local_cache_refetches_policy(monkeypatch, tmp_p
     assert len(client.posts) == 1
     _, payload = client.posts[0]
     assert payload["policy_snapshot"]["effective_policy_hash"] == "hash-new"
+
+
+def test_run_once_304_with_drift_suspected_forces_full_sweep(monkeypatch, tmp_path: Path) -> None:
+    state = _State(policy_hash="hash-new")
+    state.drift_suspected = True
+    state.drift_reasons = ["run_library_script_succeeded"]
+    state.last_polled_policy_etag = '"hash-new"'
+    state.last_polled_policy_hash = "hash-new"
+    client = _Client304Then200()
+    import baseliner_agent.local_logging as local_logging
+    import baseliner_agent.state as state_module
+
+    monkeypatch.setattr(agent_module.AgentState, "load", lambda sd: state)
+    monkeypatch.setattr(agent_module, "ApiClient", lambda *args, **kwargs: client)
+    monkeypatch.setattr(state_module, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(local_logging, "_apply_restrictive_acl", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        agent_module, "prune_run_logs", lambda *args, **kwargs: {"removed_files": 0}
+    )
+    monkeypatch.setattr(agent_module, "log_event", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        agent_module, "new_run_log_path", lambda *args, **kwargs: tmp_path / "run.jsonl"
+    )
+    monkeypatch.setattr(
+        agent_module, "write_health", lambda *args, **kwargs: tmp_path / "health.json"
+    )
+    monkeypatch.setattr(agent_module, "_flush_queue", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        agent_module,
+        "_load_policy_cache",
+        lambda *args, **kwargs: {
+            "mode": "enforce",
+            "policy_id": None,
+            "policy_name": None,
+            "sources": [],
+            "document": {"resources": []},
+            "effective_policy_hash": "hash-new",
+        },
+    )
+
+    agent_module.run_once(server="https://example.test", state_dir=str(tmp_path), force=False)
+
+    assert client.req_calls == 2
+    assert len(client.posts) == 1
+    _, payload = client.posts[0]
+    assert payload["run_kind"] == "apply"
+    assert payload["summary"]["validation_mode"] == "full"
+    assert state.drift_suspected is False

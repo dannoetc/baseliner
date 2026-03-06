@@ -7,7 +7,7 @@ import socket
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .agent_health import write_health
 from .engine import PolicyEngine
@@ -25,6 +25,10 @@ from .reporting import (
 )
 from .resources import default_handlers
 from .state import AgentState
+
+_DEFAULT_DRIFT_SWEEP_INTERVAL_SECONDS = 86400
+_MIN_DRIFT_SWEEP_INTERVAL_SECONDS = 300
+_MAX_DRIFT_SWEEP_INTERVAL_SECONDS = 604800
 
 
 def _as_dict(value: Any) -> dict[str, Any]:
@@ -157,6 +161,50 @@ def _emit_queue_slo_signals(*, state_dir: str, run_log: Path, local_run_id: str)
         pass
 
 
+def _write_health_safely(
+    state_dir: str,
+    *,
+    state: AgentState,
+    subsystem: str,
+    run_log: Path | None = None,
+    local_run_id: str | None = None,
+) -> None:
+    try:
+        write_health(state_dir, state=state)
+        subsystem_status = getattr(state, "subsystem_status", {})
+        status = subsystem_status.get(subsystem) if isinstance(subsystem_status, dict) else None
+        if isinstance(status, dict) and status.get("status") == "error":
+            _clear_subsystem_error(state, subsystem)
+            state.save(state_dir)
+    except Exception as e:
+        _record_subsystem_error(state, subsystem, e)
+        if run_log is not None:
+            log_event(
+                run_log,
+                {
+                    "ts": utcnow_iso(),
+                    "level": "warning",
+                    "event": "health_write_failed",
+                    "local_run_id": local_run_id,
+                    "correlation_id": local_run_id,
+                    "subsystem": subsystem,
+                    "error": str(e),
+                },
+            )
+
+
+def _record_subsystem_error(state: AgentState, subsystem: str, error: Exception | str) -> None:
+    fn = getattr(state, "record_subsystem_error", None)
+    if callable(fn):
+        fn(subsystem, error)
+
+
+def _clear_subsystem_error(state: AgentState, subsystem: str) -> None:
+    fn = getattr(state, "clear_subsystem_error", None)
+    if callable(fn):
+        fn(subsystem)
+
+
 def _canonical_policy_hash(pol: dict[str, Any]) -> str:
     payload = {
         "policy_id": pol.get("policy_id"),
@@ -205,6 +253,69 @@ def _normalize_etag(value: Any | None) -> str | None:
 def _strong_etag_from_sha256(sha256: str) -> str:
     # RFC 9110: entity-tags are quoted strings
     return f'"{sha256}"'
+
+
+def _parse_state_timestamp(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except Exception:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _resolve_drift_sweep_interval_seconds(policy_settings: dict[str, Any]) -> int:
+    raw = policy_settings.get("drift_sweep_interval_seconds")
+    try:
+        interval = int(raw) if raw is not None else _DEFAULT_DRIFT_SWEEP_INTERVAL_SECONDS
+    except Exception:
+        interval = _DEFAULT_DRIFT_SWEEP_INTERVAL_SECONDS
+    return max(_MIN_DRIFT_SWEEP_INTERVAL_SECONDS, min(_MAX_DRIFT_SWEEP_INTERVAL_SECONDS, interval))
+
+
+def _quick_run_decision(
+    *,
+    state: AgentState,
+    policy_hash: str | None,
+    force: bool,
+    policy_settings: dict[str, Any],
+    now: datetime,
+) -> tuple[bool, list[str], int]:
+    interval_seconds = _resolve_drift_sweep_interval_seconds(policy_settings)
+    reasons: list[str] = []
+
+    if force:
+        reasons.append("forced_run")
+    if not policy_hash:
+        reasons.append("policy_hash_missing")
+    if getattr(state, "force_full_sweep_pending", False):
+        reasons.append("force_full_sweep_pending")
+    if getattr(state, "drift_suspected", False):
+        reasons.extend(getattr(state, "drift_reasons", []) or ["drift_suspected"])
+    if not getattr(state, "last_observed_state_hash", None):
+        reasons.append("observed_state_hash_missing")
+
+    full_hash = getattr(state, "last_full_sweep_policy_hash", None)
+    if policy_hash and full_hash != policy_hash:
+        reasons.append("full_sweep_hash_mismatch")
+
+    last_full_sweep_at = _parse_state_timestamp(getattr(state, "last_full_sweep_at", None))
+    if last_full_sweep_at is None:
+        reasons.append("full_sweep_missing")
+    else:
+        age_seconds = int((now - last_full_sweep_at).total_seconds())
+        if age_seconds < 0 or age_seconds > interval_seconds:
+            reasons.append("full_sweep_overdue")
+
+    deduped: list[str] = []
+    for reason in reasons:
+        text = str(reason or "").strip()
+        if text and text not in deduped:
+            deduped.append(text)
+    return len(deduped) == 0, deduped, interval_seconds
 
 
 def _compute_observed_state_hash(items: list[dict[str, Any]]) -> str:
@@ -940,7 +1051,12 @@ def enroll_device(
         pass
 
 
-def run_once(server: str, state_dir: str, force: bool = False) -> None:
+def run_once(
+    server: str,
+    state_dir: str,
+    force: bool = False,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> None:
     prune_run_logs(state_dir)
 
     state = AgentState.load(state_dir)
@@ -989,7 +1105,9 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             local_run_id=local_run_id,
             http_log_fn=http_log,
         )
+        _clear_subsystem_error(state, "queue_flush")
     except Exception as e:
+        _record_subsystem_error(state, "queue_flush", e)
         log_event(
             run_log,
             {
@@ -1008,6 +1126,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     policy_not_modified = False
     policy_etag: str | None = None
     policy_hash: str | None = None
+    quick_run_reasons: list[str] = []
+    cached_policy_settings = (
+        dict(state.policy_agent_settings) if isinstance(state.policy_agent_settings, dict) else {}
+    )
     # Fetch effective policy (MUST NOT hard-crash the whole run)
     try:
         extra = {}
@@ -1056,6 +1178,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 policy_etag = f'"{policy_hash}"'
         if policy_etag:
             state.last_polled_policy_etag = policy_etag
+        _clear_subsystem_error(state, "policy_fetch")
     except Exception as e:
         run_ended_dt = datetime.now(timezone.utc)
         ended = run_ended_dt.isoformat()
@@ -1079,12 +1202,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         state.last_run_exit = 1
         state.last_failed_at = ended
         state.consecutive_failures = int(state.consecutive_failures or 0) + 1
+        _record_subsystem_error(state, "policy_fetch", err)
         state.save(state_dir)
 
-        try:
-            write_health(state_dir, state=state)
-        except Exception:
-            pass
+        _write_health_safely(
+            state_dir,
+            state=state,
+            subsystem="health_write",
+            run_log=run_log,
+            local_run_id=local_run_id,
+        )
 
         # Queue a minimal offline report so backlog/flush can be tested
         try:
@@ -1121,21 +1248,44 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         print(f"[ERROR] {err}")
         return
 
-    # Fast-path: if the server says the policy is Not Modified and we've already
-    # successfully applied that exact policy hash, skip the heavy run entirely.
-    if (
-        policy_not_modified
-        and policy_hash
-        and not force
-        and state.last_applied_policy_hash == policy_hash
-    ):
+    quick_run_allowed = False
+    drift_sweep_interval_seconds = _resolve_drift_sweep_interval_seconds(cached_policy_settings)
+    if policy_not_modified:
+        quick_run_allowed, quick_run_reasons, drift_sweep_interval_seconds = _quick_run_decision(
+            state=state,
+            policy_hash=policy_hash,
+            force=force,
+            policy_settings=cached_policy_settings,
+            now=run_started_dt,
+        )
+
+    if policy_not_modified and not quick_run_allowed:
+        log_event(
+            run_log,
+            {
+                "ts": utcnow_iso(),
+                "level": "info",
+                "event": "policy_not_modified_full_sweep_required",
+                "local_run_id": local_run_id,
+                "correlation_id": local_run_id,
+                "effective_policy_hash": policy_hash,
+                "quick_run_reasons": quick_run_reasons,
+                "drift_sweep_interval_seconds": drift_sweep_interval_seconds,
+                "force_full_sweep_pending": bool(state.force_full_sweep_pending),
+                "drift_suspected": bool(state.drift_suspected),
+            },
+        )
+
+    # Fast-path: if the server says the policy is Not Modified and we recently
+    # completed a trusted full sweep, skip the heavy run entirely.
+    if policy_not_modified and quick_run_allowed:
         used_skip_fast_path = True
         log_event(
             run_log,
             {
                 "ts": utcnow_iso(),
                 "level": "info",
-                "event": "policy_not_modified_skip",
+                "event": "policy_not_modified_quick_run",
                 "local_run_id": local_run_id,
                 "correlation_id": local_run_id,
                 "effective_policy_hash": policy_hash,
@@ -1149,6 +1299,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 "used_skip_fast_path": used_skip_fast_path,
                 "policy_used_local_cache": policy_used_local_cache,
                 "tracked_http_requests": tracked_http_requests,
+                "validation_mode": "quick",
+                "last_full_sweep_at": state.last_full_sweep_at,
+                "last_observed_state_hash": state.last_observed_state_hash,
+                "drift_sweep_interval_seconds": drift_sweep_interval_seconds,
             },
         )
 
@@ -1167,18 +1321,24 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             },
             "summary": {
                 "run_kind": "heartbeat",
-                "reason": "policy_not_modified",
+                "reason": "policy_not_modified_quick",
+                "validation_mode": "quick",
                 "policy_etag": policy_etag,
                 "items_total": 0,
                 "items_failed": 0,
                 "items_changed": 0,
+                "drift_suspected": bool(state.drift_suspected),
+                "drift_reasons": list(state.drift_reasons or []),
+                "last_full_sweep_at": state.last_full_sweep_at,
+                "last_observed_state_hash": state.last_observed_state_hash,
+                "drift_sweep_interval_seconds": drift_sweep_interval_seconds,
             },
             "items": [],
             "logs": [
                 {
                     "ts": ended,
                     "level": "info",
-                    "message": "Policy unchanged; skipped apply run",
+                    "message": "Policy unchanged; skipped full sweep",
                     "data": {"policy_etag": policy_etag, "effective_policy_hash": policy_hash},
                 }
             ],
@@ -1194,7 +1354,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             )
             tracked_http_requests += 1
             state.last_http_ok_at = ended
+            state.last_reported_policy_hash = policy_hash
+            _clear_subsystem_error(state, "report_post")
         except Exception as e:
+            _record_subsystem_error(state, "report_post", e)
             log_event(
                 run_log,
                 {
@@ -1236,8 +1399,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
         state.last_run_at = ended
         state.last_success_at = ended
+        state.last_quick_run_at = ended
         state.last_run_status = "succeeded"
         state.last_run_exit = 0
+        state.consecutive_failures = 0
         state.save(state_dir)
         try:
             write_health(state_dir, state=state)
@@ -1305,6 +1470,16 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     resources = doc.get("resources") or []
     policy_agent_settings = _as_dict(pol_data.get("agent_settings"))
     state.policy_agent_settings = dict(policy_agent_settings)
+    drift_sweep_interval_seconds = _resolve_drift_sweep_interval_seconds(policy_agent_settings)
+
+    if (
+        effective_hash
+        and state.last_full_sweep_policy_hash
+        and effective_hash != state.last_full_sweep_policy_hash
+    ):
+        state.mark_drift("policy_changed")
+    elif effective_hash and not state.last_full_sweep_policy_hash:
+        state.mark_drift("full_sweep_missing")
 
     # Resolve PowerShell script references (software library) into inline scripts.
     if isinstance(resources, list) and resources:
@@ -1350,6 +1525,10 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "used_skip_fast_path": used_skip_fast_path,
             "policy_used_local_cache": policy_used_local_cache,
             "tracked_http_requests": tracked_http_requests,
+            "validation_mode": "full",
+            "drift_suspected": bool(state.drift_suspected),
+            "drift_reasons": list(state.drift_reasons or []),
+            "drift_sweep_interval_seconds": drift_sweep_interval_seconds,
         },
     )
 
@@ -1381,7 +1560,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
     # Execute resources via engine/handlers
     engine = PolicyEngine(default_handlers())
-    eng = engine.run(resources, mode=mode)
+    eng = engine.run(resources, mode=mode, on_progress=on_progress)
 
     items: list[dict[str, Any]] = eng.items
     logs.extend(eng.logs)
@@ -1450,6 +1629,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "items_total": items_total,
         "duration_ms": duration_ms,
         "run_kind": "apply",
+        "validation_mode": "full",
         "items_failed": items_failed,
         "items_changed": items_changed,
         "ok": ok,
@@ -1457,6 +1637,9 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         "itemsTotal": items_total,  # legacy
         "observed_state_hash": observed_state_hash,
         "transition_counts": transition_counts,
+        "last_full_sweep_at": state.last_full_sweep_at,
+        "last_observed_state_hash": observed_state_hash,
+        "drift_sweep_interval_seconds": drift_sweep_interval_seconds,
     }
     if no_policy_assigned:
         summary.setdefault("reason", "no_policy_assigned")
@@ -1473,6 +1656,18 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         summary["reason"] = "unsupported_resource_types"
         summary["unsupported_resource_types"] = unsupported_resource_types
 
+    if status == "succeeded":
+        state.clear_drift()
+        state.force_full_sweep_pending = False
+        state.last_full_sweep_at = ended
+        state.last_full_sweep_policy_hash = effective_hash
+    else:
+        state.mark_drift("last_full_sweep_failed")
+
+    summary["drift_suspected"] = bool(state.drift_suspected)
+    summary["drift_reasons"] = list(state.drift_reasons or [])
+    summary["last_full_sweep_at"] = state.last_full_sweep_at
+
     log_event(
         run_log,
         {
@@ -1486,11 +1681,14 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             "items_total": items_total,
             "duration_ms": duration_ms,
             "run_kind": "apply",
+            "validation_mode": "full",
             "items_failed": items_failed,
             "items_changed": items_changed,
             "observed_state_hash": observed_state_hash,
             "transition_counts": transition_counts,
             "reason": summary.get("reason"),
+            "drift_suspected": summary.get("drift_suspected"),
+            "drift_reasons": summary.get("drift_reasons"),
         },
     )
 
@@ -1576,6 +1774,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
     # Always write health.json
     try:
         hp = write_health(state_dir, state=state)
+        _clear_subsystem_error(state, "health_write")
         log_event(
             run_log,
             {
@@ -1588,6 +1787,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
             },
         )
     except Exception as e:
+        _record_subsystem_error(state, "health_write", e)
         log_event(
             run_log,
             {
@@ -1616,6 +1816,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
 
         state.last_reported_policy_hash = effective_hash
         state.last_http_ok_at = utcnow_iso()
+        _clear_subsystem_error(state, "report_post")
         state.save(state_dir)
 
         try:
@@ -1655,6 +1856,7 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
         except Exception:
             pass
     except Exception as e:
+        _record_subsystem_error(state, "report_post", e)
         mf, mb = queue_limits()
         stats1 = prune_queue(state_dir, max_files=mf, max_bytes=mb)
         if stats1.get("removed_files", 0) > 0:
@@ -1698,10 +1900,13 @@ def run_once(server: str, state_dir: str, force: bool = False) -> None:
                 f"[WARN] Pruned queued reports after enqueue: removed_files={stats2['removed_files']} removed_bytes={stats2['removed_bytes']}"
             )
 
-        try:
-            write_health(state_dir, state=state)
-        except Exception:
-            pass
+        _write_health_safely(
+            state_dir,
+            state=state,
+            subsystem="health_write",
+            run_log=run_log,
+            local_run_id=local_run_id,
+        )
 
     _emit_queue_slo_signals(state_dir=state_dir, run_log=run_log, local_run_id=local_run_id)
 
@@ -1807,10 +2012,13 @@ def _flush_queue(
 
     if changed:
         state.save(state_dir)
-        try:
-            write_health(state_dir, state=state)
-        except Exception:
-            pass
+        _write_health_safely(
+            state_dir,
+            state=state,
+            subsystem="health_write",
+            run_log=run_log,
+            local_run_id=local_run_id,
+        )
 
 
 def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) -> dict[str, Any]:
@@ -1842,11 +2050,9 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
         enroll_err = str(e)
         state.last_heartbeat_at = utcnow_iso()
         state.last_heartbeat_status = "failed"
+        _record_subsystem_error(state, "heartbeat_token", enroll_err)
         state.save(state_dir)
-        try:
-            write_health(state_dir, state=state)
-        except Exception:
-            pass
+        _write_health_safely(state_dir, state=state, subsystem="health_write")
         if log_console:
             print(f"[heartbeat] not enrolled: {enroll_err}")
         return {
@@ -1899,6 +2105,7 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             policy_not_modified = True
             policy_etag = etag
             ok = True
+            _clear_subsystem_error(state, "heartbeat_policy_fetch")
         else:
             pol = pol_resp.data or {}
             effective_hash = pol.get("effective_policy_hash") or None
@@ -1917,16 +2124,15 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
             policy_not_modified = False
             policy_etag = etag
             ok = True
+            _clear_subsystem_error(state, "heartbeat_policy_fetch")
     except Exception as e:
         err = str(e)
         ended = utcnow_iso()
         state.last_heartbeat_at = ended
         state.last_heartbeat_status = "failed"
+        _record_subsystem_error(state, "heartbeat_policy_fetch", err)
         state.save(state_dir)
-        try:
-            write_health(state_dir, state=state)
-        except Exception:
-            pass
+        _write_health_safely(state_dir, state=state, subsystem="health_write")
         if log_console:
             print(f"[heartbeat] failed to fetch policy: {err}")
         return {
@@ -1994,18 +2200,22 @@ def heartbeat_once(*, server: str, state_dir: str, log_console: bool = False) ->
         )
         post_ok = True
         state.last_http_ok_at = utcnow_iso()
+        _clear_subsystem_error(state, "heartbeat_report")
     except Exception as e:
         err = str(e)
         post_ok = False
+        _record_subsystem_error(state, "heartbeat_report", err)
 
     state.last_heartbeat_at = ended
     state.last_heartbeat_status = "succeeded" if post_ok else "failed"
     state.save(state_dir)
     try:
         hp = write_health(state_dir, state=state)
+        _clear_subsystem_error(state, "health_write")
         if log_console:
             print(f"[heartbeat] wrote health to {hp}")
     except Exception as e:
+        _record_subsystem_error(state, "health_write", e)
         if log_console:
             print(f"[heartbeat] failed to write health: {e}")
 
