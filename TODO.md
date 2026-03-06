@@ -34,6 +34,30 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Restore cheap unchanged-policy agent runs with an explicit drift/full-sweep model
+  - Scope:
+    - Rework the agent `304 Not Modified` path so unchanged-policy runs do not fall through to a full resource sweep just because `last_applied_policy_hash` drifted.
+    - Add explicit state for trusted sweep freshness and invalidation, including:
+      - `last_full_sweep_at`
+      - `last_full_sweep_policy_hash`
+      - `last_quick_run_at`
+      - `drift_suspected`
+      - bounded `drift_reasons`
+      - `force_full_sweep_pending`
+    - Make quick runs cheap and explicit in report metadata (`validation_mode=quick`) while reserving deep resource validation for full sweeps or invalidated state.
+    - Ensure mutating device commands, state-file recovery, remediation changes, and validation uncertainty mark drift so the next run performs a full sweep.
+    - Preserve local diagnostics in `status`, `health.json`, support bundles, and command diagnostics so operators can see why a `304` run did or did not take the quick path.
+  - Why:
+    - Recent runs on unchanged policy regressed from seconds to minutes (`17+ min`, later `409s`) even when the server returned `304`, which points to the fast path no longer being trustworthy or cheap.
+  - Acceptance:
+    - Unchanged-policy runs with no drift complete on the quick path without invoking heavy resource handlers.
+    - Drifted or overdue devices take a full sweep and then return to cheap quick runs after success.
+    - Agent tests cover:
+      - clean `304` quick run
+      - `304` with drift forcing a full sweep
+      - overdue sweep forcing a full sweep
+      - mutating command / state recovery invalidation paths
+
 - [ ] Implement centralized secrets manager before production go-live
   - Scope:
     - Integrate a secrets manager (for example: Vault, AWS Secrets Manager, or GCP Secret Manager) for control-plane + tenant runtime secrets.
@@ -164,6 +188,18 @@ Backlog for deferred engineering follow-ups.
     - Device linking telemetry shows parity with Syncro path and conflict handling is explicit.
 
 ## Workflow Model Follow-ups
+
+- [ ] Add control-plane support for agent drift/full-sweep controls after the agent model is stable
+  - Scope:
+    - Add additive policy setting support for `drift_sweep_interval_seconds` in server validation/compiler/API responses.
+    - Add additive device command support for `force_full_sweep`.
+    - Expose the setting and command in the admin UI only after rebasing onto the latest UI work on `main`.
+    - Update run detail/list rendering for additive metadata such as `validation_mode`, `drift_suspected`, `last_full_sweep_at`, and `last_observed_state_hash`.
+    - Keep this work in a separate change from the core agent runtime fix so UI/server changes can be rebased cleanly against ongoing control-plane work.
+  - Acceptance:
+    - Server/UI changes remain backward-compatible and additive.
+    - UI changes are rebased onto current `main` before implementation resumes.
+    - Device details and run views can surface the new fields when present without breaking older reports.
 
 - [ ] Add software library script parity fields (GLOBAL + tenant) for pre-install/post-install/uninstall
   - Scope:
