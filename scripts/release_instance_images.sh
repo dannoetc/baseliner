@@ -161,9 +161,23 @@ API_RELEASE_TAG="baseliner-api:release-${TAG_SUFFIX}"
 UI_RELEASE_TAG="baseliner-ui:release-${TAG_SUFFIX}"
 API_BUILD_IMAGE_ID=""
 UI_BUILD_IMAGE_ID=""
+COMPOSE_PROJECT_NAME=""
+API_BUILD_IMAGE=""
+UI_BUILD_IMAGE=""
 
 if [[ -z "${REASON}" ]]; then
   REASON="Release ${TAG_SUFFIX}: rollout api/ui images"
+fi
+
+compose_project_json="$(docker compose config --format json)"
+COMPOSE_PROJECT_NAME="$(printf '%s\n' "${compose_project_json}" | jq -r '.name')"
+API_BUILD_IMAGE="$(printf '%s\n' "${compose_project_json}" | jq -r '.services.api.image // empty')"
+UI_BUILD_IMAGE="$(printf '%s\n' "${compose_project_json}" | jq -r '.services.ui.image // empty')"
+if [[ -z "${API_BUILD_IMAGE}" ]]; then
+  API_BUILD_IMAGE="${COMPOSE_PROJECT_NAME}-api"
+fi
+if [[ -z "${UI_BUILD_IMAGE}" ]]; then
+  UI_BUILD_IMAGE="${COMPOSE_PROJECT_NAME}-ui"
 fi
 
 instance_ids_json="$(json_array_from_lines "${INSTANCE_IDS[@]}")"
@@ -184,6 +198,8 @@ sync_payload="$(
 echo "Release plan"
 echo "  control_url: ${CONTROL_URL}"
 echo "  environment: ${ENVIRONMENT}"
+echo "  compose_api: ${API_BUILD_IMAGE}"
+echo "  compose_ui:  ${UI_BUILD_IMAGE}"
 echo "  api_tag:     ${API_RELEASE_TAG}"
 echo "  ui_tag:      ${UI_RELEASE_TAG}"
 if [[ "${#INSTANCE_IDS[@]}" -gt 0 ]]; then
@@ -207,8 +223,8 @@ fi
 if [[ "${SKIP_BUILD}" == "false" ]]; then
   echo "[1/5] Building api + ui images"
   docker compose build api ui
-  API_BUILD_IMAGE_ID="$(docker compose images -q api)"
-  UI_BUILD_IMAGE_ID="$(docker compose images -q ui)"
+  API_BUILD_IMAGE_ID="$(docker image inspect "${API_BUILD_IMAGE}" --format '{{.Id}}')"
+  UI_BUILD_IMAGE_ID="$(docker image inspect "${UI_BUILD_IMAGE}" --format '{{.Id}}')"
 else
   echo "[1/5] Skipping build"
 fi
