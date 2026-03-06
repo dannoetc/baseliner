@@ -4,6 +4,7 @@ import {
   Alert,
   Badge,
   Button,
+  Card,
   Divider,
   Group,
   Loader,
@@ -21,6 +22,7 @@ import { notifications } from '@mantine/notifications'
 import LogTable from '../../components/LogTable'
 import type { LogEvent } from '../../api/logs'
 import { getRunDetail, type RunDetailResponse, type RunItemDetail } from '../../lib/api'
+import classes from './RunDetailModal.module.css'
 
 const statusColor: Record<string, string> = {
   succeeded: 'green',
@@ -199,7 +201,15 @@ export default function RunDetailModal({
   }
 
   return (
-    <Modal opened={opened} onClose={onClose} title="Run Detail" size="xl" padding="lg">
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title="Run Detail"
+      size="72rem"
+      padding="lg"
+      classNames={{ body: classes.modalBody }}
+      centered
+    >
       {loading && (
         <Group justify="center" py="md">
           <Loader />
@@ -207,38 +217,38 @@ export default function RunDetailModal({
       )}
       {error && <Alert color="red">{error}</Alert>}
       {data && (
-        <Stack gap="md">
-          <Group justify="space-between" align="flex-start">
-            <Stack gap={2}>
-              <Text fw={600}>{data.id}</Text>
-              <Text fz={12} c="dimmed">
-                {deviceLabel} • {formatTimestamp(data.started_at)}
-              </Text>
-              <Text fz={12} c="dimmed">
-                Ended: {formatTimestamp(data.ended_at)} • Duration: {formatDuration(data.started_at, data.ended_at)}
-              </Text>
-            </Stack>
-            <Group>
-              <Badge color={statusColor[String(data.status ?? 'unknown').toLowerCase()] ?? 'gray'} variant="light">
-                {data.status}
-              </Badge>
-              {durationSeconds !== null && <Badge variant="outline">{durationSeconds}s</Badge>}
+        <Stack gap="md" className={classes.shell}>
+          <Card withBorder radius="md" className={classes.heroCard}>
+            <Group justify="space-between" align="flex-start">
+              <Stack gap={2}>
+                <Text className={classes.heroTitle}>{data.id}</Text>
+                <Text className={classes.heroMeta}>
+                  {deviceLabel} • {formatTimestamp(data.started_at)}
+                </Text>
+                <Text className={classes.heroMeta}>
+                  Ended: {formatTimestamp(data.ended_at)} • Duration: {formatDuration(data.started_at, data.ended_at)}
+                </Text>
+              </Stack>
+              <Group>
+                <Badge color={statusColor[String(data.status ?? 'unknown').toLowerCase()] ?? 'gray'} variant="light">
+                  {data.status}
+                </Badge>
+                {durationSeconds !== null && <Badge variant="outline">{durationSeconds}s</Badge>}
+              </Group>
             </Group>
-          </Group>
+          </Card>
 
-          <Stack gap={4}>
-            <Text fw={600} fz={13}>
-              Policy
-            </Text>
-            <Text fz={12} c="dimmed">
+          <Card withBorder radius="md" className={classes.sectionCard}>
+            <Text className={classes.sectionTitle}>Policy</Text>
+            <Text className={classes.sectionMeta}>
               Effective policy hash: {policyHash ?? 'Not reported'}
             </Text>
-          </Stack>
+          </Card>
 
           <Divider />
 
           <Tabs defaultValue="results">
-            <Tabs.List>
+            <Tabs.List className={classes.tabsList}>
               <Tabs.Tab value="results">Results</Tabs.Tab>
               <Tabs.Tab value="remediation">Remediation timeline</Tabs.Tab>
               <Tabs.Tab value="logs">Logs</Tabs.Tab>
@@ -246,6 +256,7 @@ export default function RunDetailModal({
             </Tabs.List>
 
             <Tabs.Panel value="results" pt="md">
+              <Card withBorder radius="md" className={classes.sectionCard}>
               <Stack gap={6}>
                 <Text fw={600} fz={13}>
                   Run items
@@ -253,7 +264,7 @@ export default function RunDetailModal({
                 {data.items.length === 0 ? (
                   <Text c="dimmed">No run items recorded for this run.</Text>
                 ) : (
-                  <ScrollArea h={320}>
+                  <ScrollArea h={320} className={classes.tableViewport}>
                     <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
                       <Table.Thead>
                         <Table.Tr>
@@ -290,9 +301,11 @@ export default function RunDetailModal({
                   </ScrollArea>
                 )}
               </Stack>
+              </Card>
             </Tabs.Panel>
 
             <Tabs.Panel value="remediation" pt="md">
+              <Card withBorder radius="md" className={classes.sectionCard}>
               <Stack gap="sm">
                 {data.automation_suppressed ? (
                   <Alert color="yellow" variant="light">
@@ -362,7 +375,7 @@ export default function RunDetailModal({
                     <Text size="xs" c="dimmed">
                       Step-by-step execution log
                     </Text>
-                    <ScrollArea h={260}>
+                    <ScrollArea h={260} className={classes.tableViewport}>
                     <Table withTableBorder verticalSpacing="sm" horizontalSpacing="sm">
                       <Table.Thead>
                         <Table.Tr>
@@ -399,9 +412,11 @@ export default function RunDetailModal({
                   </>
                 )}
               </Stack>
+              </Card>
             </Tabs.Panel>
 
             <Tabs.Panel value="logs" pt="md">
+              <Card withBorder radius="md" className={classes.sectionCard}>
               <Stack gap="sm">
                 <Group grow>
                   <TextInput
@@ -430,9 +445,11 @@ export default function RunDetailModal({
                   <LogTable items={filteredLogs} deviceNameById={deviceNameById} />
                 )}
               </Stack>
+              </Card>
             </Tabs.Panel>
 
             <Tabs.Panel value="evidence" pt="md">
+              <Card withBorder radius="md" className={classes.sectionCard}>
               <Stack gap="sm">
                 <Text fz={13} c="dimmed">
                   Download or copy evidence from this run for reporting and audits.
@@ -446,6 +463,7 @@ export default function RunDetailModal({
                   </Button>
                 </Group>
               </Stack>
+              </Card>
             </Tabs.Panel>
           </Tabs>
         </Stack>

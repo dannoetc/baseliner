@@ -4,16 +4,13 @@ import {
   Badge,
   Group,
   Menu,
-  Modal,
-  ScrollArea,
   Table,
   Text,
   Tooltip,
-  Code,
-  Stack
 } from '@mantine/core'
 import { IconArrowsMaximize, IconCopy, IconDotsVertical, IconExternalLink, IconFilter } from '@tabler/icons-react'
 import type { LogEvent } from '../api/logs'
+import EventDetailModal from './logs/EventDetailModal'
 
 const LEVEL_COLORS: Record<string, string> = {
   debug: 'gray',
@@ -25,14 +22,6 @@ const LEVEL_COLORS: Record<string, string> = {
 function truncateMessage(message: string, maxLen = 150) {
   if (message.length <= maxLen) return message
   return `${message.slice(0, maxLen)}…`
-}
-
-function prettyJson(data: unknown) {
-  try {
-    return JSON.stringify(data, null, 2)
-  } catch {
-    return String(data)
-  }
 }
 
 export type LogTableProps = {
@@ -215,19 +204,26 @@ export default function LogTable({ items, onViewRun, buildLogLink: _buildLogLink
         </Table.Tbody>
       </Table>
 
-      <Modal opened={!!expanded} onClose={() => setExpanded(null)} title="Log Event" size="lg">
-        {expanded && (
-          <Stack gap="xs">
-            <Text fw={600}>{expanded.message}</Text>
-            <Text fz={12} c="dimmed">
-              {expanded.level.toUpperCase()} • {new Date(expanded.ts).toLocaleString()} • {expanded.id}
-            </Text>
-            <ScrollArea h={320} type="scroll">
-              <Code block>{prettyJson(expanded.data)}</Code>
-            </ScrollArea>
-          </Stack>
-        )}
-      </Modal>
+      <EventDetailModal
+        opened={!!expanded}
+        onClose={() => setExpanded(null)}
+        title="Log Event"
+        headline={expanded?.message ?? ''}
+        meta={
+          expanded
+            ? `${expanded.level.toUpperCase()} • ${new Date(expanded.ts).toLocaleString()} • ${expanded.id}`
+            : ''
+        }
+        payload={expanded?.data ?? null}
+        payloadLabel="Log payload"
+        headerRight={
+          expanded ? (
+            <Badge variant="light" color={LEVEL_COLORS[expanded.level] ?? 'gray'}>
+              {expanded.level.toUpperCase()}
+            </Badge>
+          ) : null
+        }
+      />
     </>
   )
 }

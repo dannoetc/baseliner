@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Accordion,
   ActionIcon,
+  Badge,
   Button,
   Group,
   Menu,
   Tooltip,
   Loader,
-  Modal,
   Select,
   Stack,
   Table,
@@ -19,6 +19,7 @@ import { useSearchParams } from 'react-router-dom'
 import { IconArrowsMaximize, IconCopy, IconDotsVertical, IconExternalLink, IconFilter } from '@tabler/icons-react'
 import { listAuditEvents, type AuditEvent } from '../../lib/api'
 import QueryStateCard from '../../components/states/QueryStateCard'
+import EventDetailModal from '../../components/logs/EventDetailModal'
 
 const AUDIT_PRESET_STORAGE_KEY = 'audit.filter.presets.v1'
 
@@ -546,22 +547,34 @@ export default function AuditTab() {
         </Button>
       </Group>
 
-      <Modal opened={!!expanded} onClose={() => setExpanded(null)} title="Audit Event" size="lg">
-        {expanded && (
-          <Stack gap="xs">
-            <QueryStateCard
-              title={expanded.action}
-              message={`${expanded.actor_type}:${expanded.actor_id} • ${new Date(expanded.ts).toLocaleString()}`}
-              technicalDetails={expanded.data}
-            />
-            <Group justify="flex-end">
-              <Button variant="light" onClick={handleCopyJson}>
-                Copy JSON
-              </Button>
+      <EventDetailModal
+        opened={!!expanded}
+        onClose={() => setExpanded(null)}
+        title="Audit Event"
+        headline={expanded?.action ?? ''}
+        meta={
+          expanded
+            ? `${expanded.actor_type}:${expanded.actor_id} • ${new Date(expanded.ts).toLocaleString()}`
+            : ''
+        }
+        payload={expanded?.data ?? null}
+        payloadLabel="Audit payload"
+        onCopyJson={expanded ? handleCopyJson : undefined}
+        headerRight={
+          expanded ? (
+            <Group gap={6}>
+              <Badge variant="light" color="olive">
+                {expanded.actor_type}
+              </Badge>
+              {expanded.target_type ? (
+                <Badge variant="outline" color="gray">
+                  {expanded.target_type}
+                </Badge>
+              ) : null}
             </Group>
-          </Stack>
-        )}
-      </Modal>
+          ) : null
+        }
+      />
     </Stack>
   )
 }

@@ -1,0 +1,57 @@
+.modalBody {
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(136, 150, 102, 0.12) 0%, rgba(136, 150, 102, 0) 52%),
+    radial-gradient(120% 140% at 100% 100%, rgba(114, 127, 143, 0.1) 0%, rgba(114, 127, 143, 0) 58%);
+}
+
+.shell {
+  gap: 12px;
+}
+
+.heroCard {
+  background: linear-gradient(180deg, rgba(246, 247, 244, 0.94) 0%, rgba(251, 252, 249, 0.98) 100%);
+  border-color: rgba(128, 134, 118, 0.34);
+}
+
+.heroTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: #343731;
+}
+
+.heroMeta {
+  font-size: 12px;
+  color: #687062;
+}
+
+.sectionCard {
+  border-color: rgba(128, 134, 118, 0.3);
+  background: linear-gradient(180deg, rgba(251, 252, 249, 0.96) 0%, rgba(247, 248, 243, 0.96) 100%);
+}
+
+.sectionTitle {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #5d6458;
+}
+
+.sectionMeta {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #687062;
+}
+
+.tableViewport {
+  border: 1px solid rgba(128, 134, 118, 0.2);
+  border-radius: 10px;
+  background: rgba(241, 244, 236, 0.7);
+}
+
+.tabsList {
+  border: 1px solid rgba(128, 134, 118, 0.24);
+  border-radius: 10px;
+  padding: 4px;
+  background: rgba(245, 247, 241, 0.85);
+}

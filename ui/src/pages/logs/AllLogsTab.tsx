@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Button, Group, Loader, Modal, Stack, Text } from '@mantine/core'
+import { Badge, Button, Group, Loader, Stack, Text } from '@mantine/core'
 import { useDebouncedValue } from '@mantine/hooks'
 import { useSearchParams } from 'react-router-dom'
 import LogFilters, { type LogFilterValues } from '../../components/LogFilters'
@@ -8,6 +8,7 @@ import { getLog, getLogs, tailLogs, type LogEvent, type LogLevel } from '../../a
 import RunDetailModal from './RunDetailModal'
 import { useDeviceMap } from './useDeviceMap'
 import QueryStateCard from '../../components/states/QueryStateCard'
+import EventDetailModal from '../../components/logs/EventDetailModal'
 
 const DEFAULT_LIMIT = 100
 const LOG_PRESET_STORAGE_KEY = 'logs.filter.presets.v1'
@@ -360,15 +361,26 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
         </Button>
       </Group>
 
-      <Modal opened={!!detailLog} onClose={closeDetail} title="Log Detail" size="lg">
-        {detailLog && (
-          <QueryStateCard
-            title={detailLog.message}
-            message={`${detailLog.level.toUpperCase()} • ${new Date(detailLog.ts).toLocaleString()} • ${detailLog.id}`}
-            technicalDetails={detailLog.data}
-          />
-        )}
-      </Modal>
+      <EventDetailModal
+        opened={!!detailLog}
+        onClose={closeDetail}
+        title="Log Detail"
+        headline={detailLog?.message ?? ''}
+        meta={
+          detailLog
+            ? `${detailLog.level.toUpperCase()} • ${new Date(detailLog.ts).toLocaleString()} • ${detailLog.id}`
+            : ''
+        }
+        payload={detailLog?.data ?? null}
+        payloadLabel="Log payload"
+        headerRight={
+          detailLog ? (
+            <Badge variant="light" color={detailLog.level === 'error' ? 'red' : detailLog.level === 'warning' ? 'orange' : detailLog.level === 'info' ? 'blue' : 'gray'}>
+              {detailLog.level.toUpperCase()}
+            </Badge>
+          ) : null
+        }
+      />
 
       <RunDetailModal
         runId={runModalId}
