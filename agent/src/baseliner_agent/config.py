@@ -23,7 +23,6 @@ class AgentConfig:
     # (CLI flags can override; env vars can override config file.)
     poll_interval_seconds: int = 900
     heartbeat_interval_seconds: int = 0
-    drift_sweep_interval_seconds: int = 86400
     # How often to poll the server command queue.
     command_poll_interval_seconds: int = 10
     command_burst_repoll_limit: int = 2
@@ -150,8 +149,6 @@ def load_config(
         cfg.poll_interval_seconds = raw["poll_interval_seconds"]
     if isinstance(raw.get("heartbeat_interval_seconds"), int):
         cfg.heartbeat_interval_seconds = raw["heartbeat_interval_seconds"]
-    if isinstance(raw.get("drift_sweep_interval_seconds"), int):
-        cfg.drift_sweep_interval_seconds = raw["drift_sweep_interval_seconds"]
     if isinstance(raw.get("command_poll_interval_seconds"), int):
         cfg.command_poll_interval_seconds = raw["command_poll_interval_seconds"]
     if isinstance(raw.get("command_burst_repoll_limit"), int):
@@ -234,11 +231,6 @@ def load_config(
     if env.get("BASELINER_HEARTBEAT_INTERVAL_SECONDS"):
         try:
             cfg.heartbeat_interval_seconds = int(env["BASELINER_HEARTBEAT_INTERVAL_SECONDS"])
-        except Exception:
-            pass
-    if env.get("BASELINER_DRIFT_SWEEP_INTERVAL_SECONDS"):
-        try:
-            cfg.drift_sweep_interval_seconds = int(env["BASELINER_DRIFT_SWEEP_INTERVAL_SECONDS"])
         except Exception:
             pass
 

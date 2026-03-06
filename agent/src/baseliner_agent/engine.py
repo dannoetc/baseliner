@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Protocol
+from typing import Any, Protocol
 
 
 def utcnow_iso() -> str:
@@ -168,13 +168,7 @@ class PolicyEngine:
     def __init__(self, handlers: dict[str, ResourceHandler]):
         self._handlers = dict(handlers or {})
 
-    def run(
-        self,
-        resources: list[dict[str, Any]],
-        *,
-        mode: str,
-        on_progress: Callable[[dict[str, Any]], None] | None = None,
-    ) -> EngineResult:
+    def run(self, resources: list[dict[str, Any]], *, mode: str) -> EngineResult:
         results: list[ItemResult] = []
         items: list[dict[str, Any]] = []
         logs: list[dict[str, Any]] = []
@@ -187,39 +181,12 @@ class PolicyEngine:
             normalized_res = _normalize_legacy_resource(res)
             rtype = (normalized_res.get("type") or "").strip()
             rid = (normalized_res.get("id") or "").strip()
-            if on_progress is not None:
-                try:
-                    on_progress(
-                        {
-                            "phase": "resource_start",
-                            "ordinal": ordinal,
-                            "resource_type": rtype or None,
-                            "resource_id": rid or None,
-                            "ts": utcnow_iso(),
-                        }
-                    )
-                except Exception:
-                    pass
             if not rtype or not rid:
                 ir = _invalid_resource(normalized_res, ordinal=ordinal)
                 results.append(ir)
                 items.append(ir.item)
                 logs.extend(ir.logs)
                 failed += 1
-                if on_progress is not None:
-                    try:
-                        on_progress(
-                            {
-                                "phase": "resource_end",
-                                "ordinal": ordinal,
-                                "resource_type": rtype or None,
-                                "resource_id": rid or None,
-                                "success": False,
-                                "ts": utcnow_iso(),
-                            }
-                        )
-                    except Exception:
-                        pass
                 ordinal += 1
                 continue
 
@@ -268,20 +235,6 @@ class PolicyEngine:
                 ok += 1
             else:
                 failed += 1
-            if on_progress is not None:
-                try:
-                    on_progress(
-                        {
-                            "phase": "resource_end",
-                            "ordinal": ordinal,
-                            "resource_type": rtype,
-                            "resource_id": rid,
-                            "success": bool(ir.success),
-                            "ts": utcnow_iso(),
-                        }
-                    )
-                except Exception:
-                    pass
 
             ordinal += 1
 

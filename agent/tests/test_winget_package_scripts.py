@@ -91,7 +91,7 @@ def _patch_winget(monkeypatch, *, installed: bool = False) -> dict[str, int | bo
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package._run_appx_probe",
@@ -139,7 +139,6 @@ def test_scripts_not_run_in_audit_mode(monkeypatch):
 
 
 def test_pre_and_post_scripts_run_when_remediating(monkeypatch):
-    monkeypatch.delenv("BASELINER_DETECT_STRICT_MODE", raising=False)
     state = _patch_winget(monkeypatch, installed=False)
     calls: list[str] = []
 
@@ -224,88 +223,7 @@ def test_post_script_failure_marks_failure(monkeypatch):
     assert result.item["status_remediate"] == "fail"
 
 
-def test_source_preflight_is_cached_per_handler(monkeypatch):
-    _patch_winget(monkeypatch, installed=False)
-    calls = {"count": 0}
-
-    def fake_preflight(package_id, **kwargs):
-        calls["count"] += 1
-        return True, "winget", WingetResult(exit_code=0, stdout="show ok", stderr="")
-
-    monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        fake_preflight,
-    )
-
-    handler = WingetPackageHandler()
-    res = {"id": "pkg", "package_id": "Contoso.App"}
-
-    first = handler.run(res, ordinal=1, mode="audit")
-    second = handler.run(res, ordinal=2, mode="audit")
-
-    assert calls["count"] == 1
-    assert first.item["evidence"]["source_preflight"]["cache_hit"] is False
-    assert second.item["evidence"]["source_preflight"]["cache_hit"] is True
-
-
-def test_preflight_timeout_falls_back_to_default_source(monkeypatch):
-    _patch_winget(monkeypatch, installed=False)
-    monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (
-            False,
-            None,
-            WingetResult(exit_code=124, stdout="", stderr="timeout"),
-        ),
-    )
-
-    handler = WingetPackageHandler()
-    result = handler.run({"id": "pkg", "package_id": "Contoso.App"}, ordinal=1, mode="audit")
-
-    assert result.item["evidence"]["detect"]["source"] == "winget"
-    assert result.item["evidence"]["source_preflight"]["timed_out"] is True
-    assert result.item["evidence"]["source_preflight"]["resolved_source"] == "winget"
-
-
-def test_detect_fails_fast_when_resource_budget_is_exhausted(monkeypatch):
-    monkeypatch.delenv("BASELINER_DETECT_STRICT_MODE", raising=False)
-    monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.time.monotonic",
-        iter([0.0, 31.0]).__next__,
-    )
-    monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (
-            True,
-            "winget",
-            WingetResult(exit_code=0, stdout="show ok", stderr=""),
-        ),
-    )
-    monkeypatch.setattr(
-        "baseliner_agent.resources.winget_package.list_package",
-        lambda *args, **kwargs: (_ for _ in ()).throw(
-            AssertionError("list_package should not run")
-        ),
-    )
-
-    handler = WingetPackageHandler()
-    result = handler.run(
-        {
-            "id": "pkg",
-            "package_id": "Contoso.App",
-            "execution_timeout_seconds": 30,
-        },
-        ordinal=1,
-        mode="enforce",
-    )
-
-    assert result.success is False
-    assert result.item["error"]["type"] == "timeout"
-    assert "resource wall-clock budget exhausted" in result.item["error"]["detail"]
-
-
 def test_script_library_refs_fetch_and_execute(monkeypatch, tmp_path):
-    monkeypatch.delenv("BASELINER_DETECT_STRICT_MODE", raising=False)
     state = _patch_winget(monkeypatch, installed=False)
     script_body = "Write-Host 'from library'"
     sha = hashlib.sha256(script_body.encode("utf-8")).hexdigest()
@@ -424,7 +342,7 @@ def test_detects_stale_registration_as_not_installed(monkeypatch):
     monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
 
     def fake_run_ps(script, timeout_s):
@@ -487,7 +405,7 @@ def test_orphaned_is_suppressed_when_install_location_exists(monkeypatch):
     monkeypatch.setattr("baseliner_agent.resources.winget_package.list_package", fake_list)
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
 
     def fake_run_ps(script, timeout_s):
@@ -575,7 +493,7 @@ def test_uninstall_retries_and_succeeds_when_enabled(monkeypatch):
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
 
     handler = WingetPackageHandler()
@@ -625,7 +543,7 @@ def test_uninstall_retry_exhausted_sets_error_type(monkeypatch):
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
 
     handler = WingetPackageHandler()
@@ -764,7 +682,7 @@ def test_absent_detects_user_scope_install_and_uninstalls(monkeypatch):
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package._run_appx_probe",
@@ -821,7 +739,7 @@ def test_absent_uses_registry_token_fallback_when_scope_checks_miss(monkeypatch)
     )
     monkeypatch.setattr(
         "baseliner_agent.resources.winget_package.package_id_exists_ex",
-        lambda package_id, **kwargs: (True, "winget", None),
+        lambda package_id: (True, "winget", None),
     )
 
     handler = WingetPackageHandler()

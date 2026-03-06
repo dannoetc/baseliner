@@ -897,13 +897,11 @@ def show_package(
     return r
 
 
-def package_id_exists_ex(
-    package_id: str, *, timeout_s: int = _DEFAULT_SHOW_TIMEOUT_S
-) -> tuple[bool, Optional[str], WingetResult]:
+def package_id_exists_ex(package_id: str) -> tuple[bool, Optional[str], WingetResult]:
     last: WingetResult | None = None
 
     for src in _PREFLIGHT_SOURCES:
-        r = show_package(package_id, source=src, timeout_s=timeout_s)
+        r = show_package(package_id, source=src)
         last = r
         combined = f"{r.stdout}\n{r.stderr}".strip()
 

@@ -227,12 +227,6 @@ def collect_ui_snapshot(
             "last_applied_hash": policy.get("last_applied_hash") or state.last_applied_policy_hash,
             "last_reported_hash": policy.get("last_reported_hash")
             or state.last_reported_policy_hash,
-            "last_full_sweep_hash": state.last_full_sweep_policy_hash,
-            "last_full_sweep_at": state.last_full_sweep_at,
-            "last_quick_run_at": state.last_quick_run_at,
-            "drift_suspected": bool(state.drift_suspected),
-            "drift_reasons": list(state.drift_reasons or []),
-            "force_full_sweep_pending": bool(state.force_full_sweep_pending),
             "last_run_at": last_run_at,
             "last_run_age_seconds": _age_seconds(last_run_at, now=now_dt),
             "last_run_status": health_status.get("last_run_status") or state.last_run_status,

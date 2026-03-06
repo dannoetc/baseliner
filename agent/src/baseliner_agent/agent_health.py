@@ -125,13 +125,7 @@ def build_health(state_dir: str | Path, state: AgentState | None = None) -> dict
         "policy": {
             "last_applied_policy_hash": st.last_applied_policy_hash,
             "last_reported_policy_hash": st.last_reported_policy_hash,
-            "last_full_sweep_policy_hash": st.last_full_sweep_policy_hash,
-            "last_full_sweep_at": _to_utc_iso(st.last_full_sweep_at),
-            "last_quick_run_at": _to_utc_iso(st.last_quick_run_at),
             "last_policy_hash_legacy": st.last_policy_hash,
-            "drift_suspected": bool(st.drift_suspected),
-            "drift_reasons": list(st.drift_reasons or []),
-            "force_full_sweep_pending": bool(st.force_full_sweep_pending),
         },
         "state_file": {
             "status": st.state_file_status,
@@ -140,7 +134,6 @@ def build_health(state_dir: str | Path, state: AgentState | None = None) -> dict
             "last_error": st.state_file_last_error,
             "last_corrupt_path": st.state_file_last_corrupt_path,
         },
-        "subsystems": st.subsystem_status if isinstance(st.subsystem_status, dict) else {},
         "observed_state_hash": st.last_observed_state_hash,
         "queue": _queue_stats(state_dir),
         "logging": _latest_run_log(state_dir),

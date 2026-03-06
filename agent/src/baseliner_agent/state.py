@@ -7,11 +7,9 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from . import __version__ as PACKAGE_VERSION
 from .security.dpapi import protect_bytes, unprotect_bytes
@@ -142,17 +140,7 @@ def normalize_version(v: str | None) -> str | None:
     return v.removesuffix("-dev").strip()
 
 
-def _is_frozen_runtime() -> bool:
-    return bool(getattr(sys, "frozen", False) or getattr(sys, "_MEIPASS", None))
-
-
 def get_installed_agent_version() -> str | None:
-    # Frozen builds should trust the embedded package constant first. Importlib metadata
-    # can resolve to an unrelated/stale host-side editable install on the same machine.
-    normalized_package = normalize_version(PACKAGE_VERSION)
-    if _is_frozen_runtime() and normalized_package:
-        return normalized_package
-
     # Preferred for non-frozen installs (pip/editable).
     for dist_name in ("baseliner-agent", "baseliner_agent"):
         try:
@@ -163,29 +151,12 @@ def get_installed_agent_version() -> str | None:
         except Exception:
             continue
     # Frozen builds often do not include distribution metadata; fall back to package constant.
+    normalized_package = normalize_version(PACKAGE_VERSION)
     return normalized_package or None
 
 
 def _utcnow_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
-
-
-def _coerce_str_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
-
-
-def _coerce_reason_list(value: Any, *, limit: int = 16) -> list[str]:
-    if not isinstance(value, list):
-        return []
-    out: list[str] = []
-    for item in value:
-        text = str(item or "").strip()
-        if not text or text in out:
-            continue
-        out.append(text)
-        if len(out) >= limit:
-            break
-    return out
 
 
 def _parse_state_text(text: str) -> dict:
@@ -263,12 +234,6 @@ class AgentState:
     # Hash representing the last observed local state derived from detect/validate evidence.
     # Used for drift-awareness and debugging.
     last_observed_state_hash: str | None = None
-    last_full_sweep_at: str | None = None
-    last_full_sweep_policy_hash: str | None = None
-    last_quick_run_at: str | None = None
-    drift_suspected: bool = True
-    drift_reasons: list[str] = field(default_factory=list)
-    force_full_sweep_pending: bool = False
 
     # ISO timestamp (UTC) of the last local run completion.
     last_run_at: str | None = None
@@ -332,10 +297,7 @@ class AgentState:
     state_file_last_error: str | None = None
     state_file_last_corrupt_path: str | None = None
 
-    # Runtime subsystem diagnostics (best-effort).
-    subsystem_status: dict[str, dict[str, object]] = field(default_factory=dict)
-
-    agent_version: str = "0.17.0"
+    agent_version: str = "0.15.0"
 
     @staticmethod
     def load(state_dir: str | Path) -> "AgentState":
@@ -384,16 +346,6 @@ class AgentState:
         st.last_applied_policy_hash = data.get("last_applied_policy_hash")
         st.last_reported_policy_hash = data.get("last_reported_policy_hash")
         st.last_observed_state_hash = data.get("last_observed_state_hash")
-        st.last_full_sweep_at = data.get("last_full_sweep_at")
-        st.last_full_sweep_policy_hash = data.get("last_full_sweep_policy_hash")
-        st.last_quick_run_at = data.get("last_quick_run_at")
-        drift_suspected = data.get("drift_suspected")
-        st.drift_suspected = bool(drift_suspected) if isinstance(drift_suspected, bool) else True
-        st.drift_reasons = _coerce_reason_list(data.get("drift_reasons"))
-        force_full_sweep_pending = data.get("force_full_sweep_pending")
-        st.force_full_sweep_pending = (
-            bool(force_full_sweep_pending) if isinstance(force_full_sweep_pending, bool) else False
-        )
         st.last_run_at = data.get("last_run_at")
 
         # Health fields (all optional)
@@ -418,12 +370,6 @@ class AgentState:
         st.state_file_last_recovery_source = data.get("state_file_last_recovery_source")
         st.state_file_last_error = data.get("state_file_last_error")
         st.state_file_last_corrupt_path = data.get("state_file_last_corrupt_path")
-        subsystem_status = data.get("subsystem_status")
-        st.subsystem_status = (
-            {str(k): v for k, v in subsystem_status.items() if isinstance(v, dict)}
-            if isinstance(subsystem_status, dict)
-            else {}
-        )
 
         # Scheduler metadata (all optional)
         try:
@@ -493,17 +439,12 @@ class AgentState:
             st.state_file_last_error = state_file_error or st.state_file_last_error
             if state_file_corrupt_path is not None:
                 st.state_file_last_corrupt_path = str(state_file_corrupt_path)
-            st.mark_drift(
-                "state_file_recovered" if state_file_status == "recovered" else "state_file_reset"
-            )
 
         # Backfill: older state.json only had last_policy_hash. Treat it as both applied+reported.
         if st.last_policy_hash and not st.last_applied_policy_hash:
             st.last_applied_policy_hash = st.last_policy_hash
         if st.last_policy_hash and not st.last_reported_policy_hash:
             st.last_reported_policy_hash = st.last_policy_hash
-        if st.last_policy_hash and not st.last_full_sweep_policy_hash:
-            st.last_full_sweep_policy_hash = st.last_policy_hash
 
         # Keep legacy alias in sync for older tooling.
         if not st.last_policy_hash:
@@ -516,54 +457,6 @@ class AgentState:
             installed or stored or normalize_version(st.agent_version) or st.agent_version
         )
         return st
-
-    def mark_drift(self, reason: str) -> None:
-        text = str(reason or "").strip()
-        if not text:
-            return
-        self.drift_suspected = True
-        reasons = list(self.drift_reasons or [])
-        if text in reasons:
-            reasons = [item for item in reasons if item != text]
-        reasons.append(text)
-        self.drift_reasons = reasons[-16:]
-
-    def clear_drift(self) -> None:
-        self.drift_suspected = False
-        self.drift_reasons = []
-
-    def record_subsystem_error(self, subsystem: str, error: Exception | str) -> None:
-        name = str(subsystem or "").strip()
-        if not name:
-            return
-        current = _coerce_str_dict(self.subsystem_status.get(name))
-        count = 0
-        try:
-            count = int(current.get("failure_count") or 0)
-        except Exception:
-            count = 0
-        self.subsystem_status[name] = {
-            "status": "error",
-            "last_error": str(error),
-            "last_error_at": _utcnow_iso(),
-            "last_ok_at": current.get("last_ok_at"),
-            "failure_count": count + 1,
-        }
-
-    def clear_subsystem_error(self, subsystem: str) -> None:
-        name = str(subsystem or "").strip()
-        if not name:
-            return
-        current = _coerce_str_dict(self.subsystem_status.get(name))
-        if not current:
-            return
-        self.subsystem_status[name] = {
-            "status": "ok",
-            "last_error": current.get("last_error"),
-            "last_error_at": current.get("last_error_at"),
-            "last_ok_at": _utcnow_iso(),
-            "failure_count": int(current.get("failure_count") or 0),
-        }
 
     def save(self, state_dir: str | Path) -> None:
         sd = Path(state_dir)

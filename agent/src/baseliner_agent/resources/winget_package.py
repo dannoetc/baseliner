@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 import re
-import time
 from typing import Any
 
 from baseliner_agent.engine import ItemResult
@@ -38,10 +37,6 @@ _DEFAULT_REMEDIATE_TIMEOUT_S = 900
 _DEFAULT_SCRIPT_TIMEOUT_S = 120
 _MIN_SCRIPT_TIMEOUT_S = 30
 _MAX_SCRIPT_TIMEOUT_S = 7200
-_DEFAULT_SOURCE_PREFLIGHT_TIMEOUT_S = 15
-_DEFAULT_RESOURCE_WALL_TIMEOUT_S = 120
-_MIN_RESOURCE_WALL_TIMEOUT_S = 30
-_MAX_RESOURCE_WALL_TIMEOUT_S = 1800
 _DETECT_STRICT_MODE_ENV = "BASELINER_DETECT_STRICT_MODE"
 _DETECT_STRICT_MODE_SHADOW = "shadow"
 _DETECT_STRICT_MODE_ENFORCE = "enforce"
@@ -362,61 +357,6 @@ def _verify_sha(script: str, expected: str | None) -> tuple[bool, str]:
     if expected and actual != expected:
         return False, actual
     return True, actual
-
-
-def _get_resource_wall_timeout_seconds(
-    res: dict[str, Any], *, remediation_timeout_seconds: int
-) -> int:
-    candidates = [
-        res.get("execution_timeout_seconds"),
-        res.get("executionTimeoutSeconds"),
-        res.get("item_timeout_seconds"),
-        res.get("itemTimeoutSeconds"),
-        res.get("resource_timeout_seconds"),
-        res.get("resourceTimeoutSeconds"),
-        res.get("max_runtime_seconds"),
-        res.get("maxRuntimeSeconds"),
-    ]
-
-    value = None
-    for candidate in candidates:
-        if candidate is None:
-            continue
-        value = candidate
-        break
-
-    try:
-        timeout_s = (
-            int(float(value))
-            if value is not None
-            else min(remediation_timeout_seconds, _DEFAULT_RESOURCE_WALL_TIMEOUT_S)
-        )
-    except Exception:
-        timeout_s = min(remediation_timeout_seconds, _DEFAULT_RESOURCE_WALL_TIMEOUT_S)
-
-    return max(_MIN_RESOURCE_WALL_TIMEOUT_S, min(_MAX_RESOURCE_WALL_TIMEOUT_S, timeout_s))
-
-
-def _remaining_budget_timeout(
-    deadline_monotonic: float, requested_timeout_s: int, *, minimum_timeout_s: int = 5
-) -> int:
-    remaining_s = int(deadline_monotonic - time.monotonic())
-    if remaining_s <= 0:
-        return 0
-    if remaining_s < minimum_timeout_s:
-        return remaining_s
-    return max(1, min(int(requested_timeout_s), remaining_s))
-
-
-def _budget_exhausted_result(label: str, *, wall_timeout_seconds: int) -> WingetResult:
-    return WingetResult(
-        exit_code=124,
-        stdout="",
-        stderr=(
-            f"{label} skipped: resource wall-clock budget exhausted "
-            f"(budget={wall_timeout_seconds}s)"
-        ),
-    )
 
 
 def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] | None:
@@ -799,38 +739,6 @@ def _get_policy_source_hint(res: dict[str, Any]) -> str | None:
 class WingetPackageHandler:
     resource_type = "winget.package"
 
-    def __init__(self) -> None:
-        self._source_preflight_cache: dict[str, tuple[bool, str | None]] = {}
-
-    def _resolve_source_preflight(
-        self,
-        package_id: str,
-        *,
-        timeout_s: int,
-    ) -> tuple[bool, str | None, WingetResult | None, bool]:
-        cache_key = package_id.strip().lower()
-        if cache_key in self._source_preflight_cache:
-            exists, source = self._source_preflight_cache[cache_key]
-            return exists, source, None, True
-        exists, source, result = package_id_exists_ex(package_id, timeout_s=timeout_s)
-        if result is None or result.exit_code != 124:
-            self._source_preflight_cache[cache_key] = (exists, source)
-        return exists, source, result, False
-
-    def _run_budgeted_winget(
-        self,
-        *,
-        label: str,
-        deadline_monotonic: float,
-        wall_timeout_seconds: int,
-        requested_timeout_s: int,
-        operation,
-    ) -> WingetResult:
-        effective_timeout_s = _remaining_budget_timeout(deadline_monotonic, requested_timeout_s)
-        if effective_timeout_s <= 0:
-            return _budget_exhausted_result(label, wall_timeout_seconds=wall_timeout_seconds)
-        return operation(effective_timeout_s)
-
     def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
         # Stable identifier (for reports / hashing / debugging)
         rid = str(res.get("id") or "").strip() or "winget"
@@ -900,89 +808,44 @@ class WingetPackageHandler:
         if uninstall_override == "":
             uninstall_override = None
 
+        # Determine which catalog source to use (winget vs msstore).
+        # Policy can override; otherwise try preflight.
+        source = _get_policy_source_hint(res)
+        if not source:
+            exists, src, _pre = package_id_exists_ex(package_id)
+            if exists and src:
+                source = src
+            else:
+                source = src or "winget"
+
         log_entries: list[dict[str, Any]] = []
         started_at = utcnow_iso()
 
         remediate_timeout_s = _get_timeout_seconds(res)
-        resource_wall_timeout_s = _get_resource_wall_timeout_seconds(
-            res, remediation_timeout_seconds=remediate_timeout_s
-        )
-        item_deadline_monotonic = time.monotonic() + resource_wall_timeout_s
         uninstall_policy = build_uninstall_policy(res, fallback_timeout_seconds=remediate_timeout_s)
-        detect_timeout_s = min(45, remediate_timeout_s, resource_wall_timeout_s)
+        detect_timeout_s = min(120, remediate_timeout_s)
         validate_timeout_s = detect_timeout_s
         absent_scopes = ["machine", "user"] if resource_scope == "any" else [resource_scope]
         present_scope = resource_scope if resource_scope in {"machine", "user"} else "machine"
-        preflight_timeout_s = min(
-            _DEFAULT_SOURCE_PREFLIGHT_TIMEOUT_S,
-            detect_timeout_s,
-            resource_wall_timeout_s,
-        )
-
-        # Determine which catalog source to use (winget vs msstore).
-        # Policy can override; otherwise do a short cached preflight.
-        source = _get_policy_source_hint(res)
-        source_preflight: dict[str, Any] | None = None
-        if not source:
-            exists, src, preflight_result, cache_hit = self._resolve_source_preflight(
-                package_id,
-                timeout_s=preflight_timeout_s,
-            )
-            source = src or "winget"
-            source_preflight = {
-                "cache_hit": cache_hit,
-                "exists": bool(exists),
-                "resolved_source": source,
-                "timeout_seconds": preflight_timeout_s,
-            }
-            if preflight_result is not None:
-                source_preflight.update(
-                    {
-                        "exit_code": preflight_result.exit_code,
-                        "stdout": truncate(preflight_result.stdout),
-                        "stderr": truncate(preflight_result.stderr),
-                        "timed_out": preflight_result.exit_code == 124,
-                    }
-                )
-        else:
-            source_preflight = {
-                "cache_hit": False,
-                "exists": True,
-                "resolved_source": source,
-                "timeout_seconds": 0,
-                "policy_hint": True,
-            }
 
         detect_scope_results: list[dict[str, Any]] = []
         if ensure == "absent":
             for sc in absent_scopes:
-                r = self._run_budgeted_winget(
-                    label=f"winget detect ({sc})",
-                    deadline_monotonic=item_deadline_monotonic,
-                    wall_timeout_seconds=resource_wall_timeout_s,
-                    requested_timeout_s=detect_timeout_s,
-                    operation=lambda timeout_s, scope=sc: list_package_in_scope(
-                        package_id,
-                        source=source,
-                        scope=scope,
-                        timeout_s=timeout_s,
-                    ),
+                r = list_package_in_scope(
+                    package_id,
+                    source=source,
+                    scope=sc,
+                    timeout_s=detect_timeout_s,
                 )
                 detect_scope_results.append({"scope": sc, "result": r})
         else:
             detect_scope_results.append(
                 {
                     "scope": present_scope,
-                    "result": self._run_budgeted_winget(
-                        label="winget detect",
-                        deadline_monotonic=item_deadline_monotonic,
-                        wall_timeout_seconds=resource_wall_timeout_s,
-                        requested_timeout_s=detect_timeout_s,
-                        operation=lambda timeout_s: list_package(
-                            package_id,
-                            source=source,
-                            timeout_s=timeout_s,
-                        ),
+                    "result": list_package(
+                        package_id,
+                        source=source,
+                        timeout_s=detect_timeout_s,
                     ),
                 }
             )
@@ -1145,13 +1008,10 @@ class WingetPackageHandler:
                 "allow_upgrade": allow_upgrade,
                 "uninstall_override": uninstall_override,
                 "timeout_seconds": detect_timeout_s,
-                "resource_wall_timeout_seconds": resource_wall_timeout_s,
                 "signals": detect_signals,
                 "confidence": detect_confidence,
             },
         }
-        if source_preflight is not None:
-            evidence["source_preflight"] = source_preflight
         if ensure == "absent":
             evidence["detect"]["scopes"] = [
                 entry.get("evidence")
@@ -1379,14 +1239,7 @@ class WingetPackageHandler:
                 if proceed_with_winget:
                     if action == "install":
                         rem = install_package(
-                            package_id,
-                            source=source,
-                            timeout_s=max(
-                                1,
-                                _remaining_budget_timeout(
-                                    item_deadline_monotonic, remediate_timeout_s
-                                ),
-                            ),
+                            package_id, source=source, timeout_s=remediate_timeout_s
                         )
 
                     elif action == "install_pinned":
@@ -1395,12 +1248,7 @@ class WingetPackageHandler:
                             source=source,
                             version=pinned_version,
                             force=True,
-                            timeout_s=max(
-                                1,
-                                _remaining_budget_timeout(
-                                    item_deadline_monotonic, remediate_timeout_s
-                                ),
-                            ),
+                            timeout_s=remediate_timeout_s,
                         )
 
                     elif action == "reinstall_pinned":
@@ -1409,15 +1257,7 @@ class WingetPackageHandler:
                                 package_id,
                                 source=source,
                                 override=uninstall_override,
-                                timeout_s=min(
-                                    timeout_s,
-                                    max(
-                                        1,
-                                        _remaining_budget_timeout(
-                                            item_deadline_monotonic, timeout_s
-                                        ),
-                                    ),
-                                ),
+                                timeout_s=timeout_s,
                             ),
                             policy=uninstall_policy,
                             get_exit_code=lambda r: r.exit_code,
@@ -1431,12 +1271,7 @@ class WingetPackageHandler:
                             source=source,
                             version=pinned_version,
                             force=True,
-                            timeout_s=max(
-                                1,
-                                _remaining_budget_timeout(
-                                    item_deadline_monotonic, remediate_timeout_s
-                                ),
-                            ),
+                            timeout_s=remediate_timeout_s,
                         )
 
                         rem = WingetResult(
@@ -1488,14 +1323,7 @@ class WingetPackageHandler:
 
                     elif action == "upgrade":
                         rem = upgrade_package(
-                            package_id,
-                            source=source,
-                            timeout_s=max(
-                                1,
-                                _remaining_budget_timeout(
-                                    item_deadline_monotonic, remediate_timeout_s
-                                ),
-                            ),
+                            package_id, source=source, timeout_s=remediate_timeout_s
                         )
 
                     elif action == "uninstall":
@@ -1509,22 +1337,13 @@ class WingetPackageHandler:
                         final_classifications: list[str] = []
                         for target_scope in target_scopes:
                             uninstall_exec_scope = execute_with_retry(
-                                operation=lambda timeout_s, s=target_scope: (
-                                    uninstall_package_in_scope(
-                                        package_id,
-                                        source=source,
-                                        override=uninstall_override,
-                                        scope=s,
-                                        timeout_s=min(
-                                            timeout_s,
-                                            max(
-                                                1,
-                                                _remaining_budget_timeout(
-                                                    item_deadline_monotonic, timeout_s
-                                                ),
-                                            ),
-                                        ),
-                                    )
+                                operation=lambda timeout_s,
+                                s=target_scope: uninstall_package_in_scope(
+                                    package_id,
+                                    source=source,
+                                    override=uninstall_override,
+                                    scope=s,
+                                    timeout_s=timeout_s,
                                 ),
                                 policy=uninstall_policy,
                                 get_exit_code=lambda r: r.exit_code,
@@ -1709,32 +1528,16 @@ class WingetPackageHandler:
         validate_scope_results: list[dict[str, Any]] = []
         if ensure == "absent":
             for sc in absent_scopes:
-                vr = self._run_budgeted_winget(
-                    label=f"winget validate ({sc})",
-                    deadline_monotonic=item_deadline_monotonic,
-                    wall_timeout_seconds=resource_wall_timeout_s,
-                    requested_timeout_s=validate_timeout_s,
-                    operation=lambda timeout_s, scope=sc: list_package_in_scope(
-                        package_id,
-                        source=source,
-                        scope=scope,
-                        timeout_s=timeout_s,
-                    ),
+                vr = list_package_in_scope(
+                    package_id,
+                    source=source,
+                    scope=sc,
+                    timeout_s=validate_timeout_s,
                 )
                 validate_scope_results.append({"scope": sc, "result": vr})
             val = validate_scope_results[0]["result"]
         else:
-            val = self._run_budgeted_winget(
-                label="winget validate",
-                deadline_monotonic=item_deadline_monotonic,
-                wall_timeout_seconds=resource_wall_timeout_s,
-                requested_timeout_s=validate_timeout_s,
-                operation=lambda timeout_s: list_package(
-                    package_id,
-                    source=source,
-                    timeout_s=timeout_s,
-                ),
-            )
+            val = list_package(package_id, source=source, timeout_s=validate_timeout_s)
         val_list_entry = parse_list_entry_output(val.stdout, package_id) or {}
         val_display_name = val_list_entry.get("name")
         ver_after = parse_version_from_list_output(val.stdout, package_id)
@@ -1897,7 +1700,6 @@ class WingetPackageHandler:
             "min_version": min_version,
             "allow_upgrade": allow_upgrade,
             "timeout_seconds": validate_timeout_s,
-            "resource_wall_timeout_seconds": resource_wall_timeout_s,
             "signals": validate_signals,
             "confidence": validate_confidence,
             "strict_mode": strict_mode,

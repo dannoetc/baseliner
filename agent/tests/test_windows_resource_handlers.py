@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import ctypes
-import sys
-import types
 from types import SimpleNamespace
 
 
@@ -16,11 +14,6 @@ def _dummy_windll(*_args, **_kwargs) -> _DummyWinDLL:
 
 
 ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
-
-dpapi_stub = types.ModuleType("baseliner_agent.security.dpapi")
-dpapi_stub.protect_bytes = lambda b, local_machine=None: b  # type: ignore[attr-defined]
-dpapi_stub.unprotect_bytes = lambda b: b  # type: ignore[attr-defined]
-sys.modules.setdefault("baseliner_agent.security.dpapi", dpapi_stub)
 
 from baseliner_agent.resources.registry import default_handlers  # noqa: E402
 from baseliner_agent.resources.windows_resources import (  # noqa: E402
@@ -417,44 +410,3 @@ def test_windows_user_rights_assignment_handler_missing_principals_fails() -> No
     )
     assert result.success is False
     assert result.item["error"]["type"] == "invalid_resource"
-
-
-def test_windows_user_rights_assignment_normalizes_named_principals_to_sids(monkeypatch) -> None:
-    scripts: list[str] = []
-    sequence = iter(
-        [
-            _Result(
-                exit_code=1,
-                stdout='{"right_name":"SeDenyRemoteInteractiveLogonRight","current":[],"desired":["Guests"],"compliant":false}',
-            ),
-            _Result(exit_code=0, stdout='{"changed":true,"command_exit_code":0}'),
-            _Result(
-                exit_code=0,
-                stdout='{"right_name":"SeDenyRemoteInteractiveLogonRight","current":["*S-1-5-32-546"],"desired":["Guests"],"compliant":true}',
-            ),
-        ]
-    )
-
-    def _fake_run_ps(script, timeout_s):
-        scripts.append(script)
-        return next(sequence)
-
-    monkeypatch.setattr("baseliner_agent.resources.windows_resources.run_ps", _fake_run_ps)
-
-    handler = WindowsUserRightsAssignmentHandler()
-    result = handler.run(
-        {
-            "id": "rights-deny-rdp",
-            "right_name": "SeDenyRemoteInteractiveLogonRight",
-            "principals": ["Guests"],
-            "ensure": "present",
-        },
-        ordinal=14,
-        mode="enforce",
-    )
-
-    assert result.success is True
-    assert result.item["status_validate"] == "ok"
-    assert any("Resolve-PrincipalCanonical" in script for script in scripts)
-    assert any("Resolve-PrincipalInfValue" in script for script in scripts)
-    assert any("TrimStart('*')" in script for script in scripts)
