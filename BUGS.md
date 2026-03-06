@@ -63,8 +63,9 @@ Purpose:
 - Environment: `production`, instance `inst-783131dc` (`dbcheck1771548489`)
 
 #### Symptoms
-- New API pod for release `a7c50bce` crashloops on startup with:
+- New API pods for release `a7c50bce` crashloop on startup with import errors:
   - `ImportError: cannot import name 'record_admin_log_stream_event' from baseliner_server.observability.metrics`.
+  - `ModuleNotFoundError: No module named 'baseliner_server.services.log_streams'`.
 
 #### Reproduction
 1. Deploy API image built from commit `a7c50bce`.
@@ -84,10 +85,13 @@ Purpose:
   - `record_admin_log_stream_event`
   - `record_admin_log_stream_session`
 - Matching functions were not present in committed `observability/metrics.py`.
+- `api/v1/admin/devices.py` also imported `baseliner_server.services.log_streams`, but that module was not present in the release commit.
 
 #### Resolution
 - Added missing admin log stream metrics definitions and helper functions to:
   - `server/src/baseliner_server/observability/metrics.py`
+- Added missing service module:
+  - `server/src/baseliner_server/services/log_streams.py`
 - Added regression import test:
   - `server/tests/test_admin_devices_import.py`
 - Prepared hotfix release to roll corrected API image.
