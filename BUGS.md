@@ -51,6 +51,54 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-010
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-06 22:56 UTC`
+- Last updated: `2026-03-06 23:02 UTC`
+- Reported by: `DB Check rollout attempt from clean release worktree`
+- Owner: `codex`
+- Area: `control-plane release auth / operator workflow`
+- Environment: `local control-plane release path`, `scripts/release_instance_images.sh`, target instance `inst-783131dc`
+
+#### Symptoms
+- Standard instance release flow fails before rollout defaults or instance sync can be applied.
+- `PUT /settings/rollout` and `POST /instances/sync` return `{"detail":"unauthorized"}` even when the control admin key is fetched from the documented BitWarden path.
+
+#### Reproduction
+1. Create a clean worktree at commit `d7160baf`.
+2. Resolve `CONTROL_ADMIN_KEY` using the repo-documented BitWarden CLI flow from `/etc/baseliner/secrets/control_bitwarden_access_token`.
+3. Run:
+   - `./scripts/release_instance_images.sh --environment prod --instance-id inst-783131dc`
+4. Observe the build/import completes but both control-plane API calls return `unauthorized`.
+
+#### Evidence
+- Live script output:
+  - `[4/5] Updating rollout defaults (stable + beta)` -> `{"detail":"unauthorized"}`
+  - `[5/5] Triggering environment sync` -> `{"detail":"unauthorized"}`
+
+#### Impact
+- Standard release automation from this host cannot currently drive control-plane rollouts.
+- Operators must keep using direct Kubernetes patching for urgent tenant releases.
+
+#### Root Cause
+- Under investigation.
+- Most likely scope is stale/incorrect BitWarden control admin key material or a mismatch between the documented secret source and the live control-plane auth configuration.
+
+#### Resolution
+- Workaround used:
+  - built and imported immutable tenant images from a clean worktree
+  - patched DB Check namespace deployments directly with `kubectl`
+- Permanent fix pending:
+  - verify the authoritative control-plane admin key source and BitWarden mapping
+  - re-run `scripts/release_instance_images.sh` successfully end-to-end
+
+#### Verification
+- Manual:
+  - reproduced twice during the DB Check rollout workflow
+- Result: `workaround required`
+
 ### BUG-20260306-006
 
 - Status: `resolved`
@@ -1176,6 +1224,50 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260306-011
+
+- Status: `in_progress`
+- Severity: `S2`
+- First seen: `2026-03-06 23:00 UTC`
+- Last updated: `2026-03-06 23:12 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `worker runtime packaging / tenant integration worker startup`
+- Environment: `production`, namespace `baseliner-dbcheck1771548489`
+
+#### Symptoms
+- Newly created tenant `integration-worker` deployment crashloops immediately.
+- Worker pod exits with `ModuleNotFoundError: No module named 'baseliner_server.services.worker_runtime'`.
+
+#### Reproduction
+1. Build API image from commit `d7160baf`.
+2. Deploy `python -m baseliner_server.worker_runner --workers integration` in a tenant worker pod.
+3. Observe startup crash before the worker loop begins polling.
+
+#### Evidence
+- Live worker pod logs:
+  - `File "/app/server/src/baseliner_server/worker_runner.py", line 5, in <module>`
+  - `ModuleNotFoundError: No module named 'baseliner_server.services.worker_runtime'`
+
+#### Impact
+- Dedicated tenant integration worker cannot start.
+- Scheduled/background integration sync remains broken even though the deployment object exists.
+
+#### Root Cause
+- `worker_runner.py` already imported `baseliner_server.services.worker_runtime`, but `server/src/baseliner_server/services/worker_runtime.py` had never been committed into the repo or packaged into the release image.
+
+#### Resolution
+- Added the missing runtime module:
+  - `server/src/baseliner_server/services/worker_runtime.py`
+- Rebuilt API/UI tenant images and rolled DB Check again.
+
+#### Verification
+- Automated:
+  - `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_worker_runtime.py`
+- Live:
+  - pending DB Check re-rollout on an image that includes `worker_runtime.py`
+- Result: `automated pass, live verification pending`
 
 ### BUG-20260306-009
 
