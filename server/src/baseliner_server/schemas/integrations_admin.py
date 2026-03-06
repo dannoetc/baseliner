@@ -206,6 +206,12 @@ class IntegrationFindingListResponse(BaseModel):
     offset: int
 
 
+class IntegrationInsightAffectedAsset(BaseModel):
+    device_id: str | None = None
+    asset_external_id: str | None = None
+    display_name: str | None = None
+
+
 class IntegrationInsightSummary(BaseModel):
     id: str
     tenant_id: str
@@ -220,6 +226,7 @@ class IntegrationInsightSummary(BaseModel):
     status: str
     affected_asset_count: int
     affected_finding_count: int
+    affected_assets: list[IntegrationInsightAffectedAsset] = Field(default_factory=list)
     software_vendor: str | None = None
     software_name: str | None = None
     software_version: str | None = None

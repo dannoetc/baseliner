@@ -1225,6 +1225,50 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260306-012
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-06 23:10 UTC`
+- Last updated: `2026-03-06 23:13 UTC`
+- Reported by: `user report during Incident Center review`
+- Owner: `codex`
+- Area: `integration insights API / Incident Center / admin integrations UI`
+- Environment: `tenant admin UI`, `Incident Center insights`, `Tenant Integrations insights`
+
+#### Symptoms
+- Integration insights summarized blast radius numerically but did not show which devices were actually affected.
+- Example: `visual_studio_code requires an update on 1 device` provided no impacted endpoint names in either Incident Center or Integrations.
+
+#### Reproduction
+1. Open a tenant with Defender software-update insights.
+2. Navigate to `Incident Center -> Insights` or `Integrations -> Insights`.
+3. Select a software update insight with affected devices.
+4. Observe that only the count is visible, not the impacted device roster.
+
+#### Evidence
+- Existing Defender insight evidence already carried device identifiers and machine names in JSON (`matched_device_ids`, `sample_machine_names`), but the API response exposed only aggregate counts.
+
+#### Impact
+- Operators cannot quickly judge whether an update signal hits a test device, a VIP workstation, or a broad rollout ring.
+- Triage quality suffers because the user has to leave the insight flow and reconstruct the blast radius elsewhere.
+
+#### Root Cause
+- The insight schema treated affected-device evidence as opaque JSON instead of a first-class field, and the UI never rendered the device roster even when the evidence existed.
+
+#### Resolution
+- Added `affected_assets` to the integration insight API summary and derived it from stored evidence with backward-compatible fallback parsing.
+- Updated Defender normalization to persist explicit `sample_assets` entries for new insights.
+- Surfaced affected device chips in both Incident Center and Tenant Integrations.
+
+#### Verification
+- Automated:
+  - `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_admin_integrations_api.py`
+  - `cd ui && npm test -- --run src/pages/IncidentCenterPage.test.tsx`
+- Manual:
+  - Incident Center and Integrations now show impacted device labels for software-update insights, plus `+N more` when telemetry includes additional affected endpoints.
+- Result: `pass`
+
 ### BUG-20260306-011
 
 - Status: `resolved`

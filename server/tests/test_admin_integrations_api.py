@@ -674,3 +674,74 @@ def test_defender_insight_accept_and_dismiss(client, db):
     )
     assert dismiss_resp.status_code == 200, dismiss_resp.text
     assert dismiss_resp.json()["status"] == "dismissed"
+
+
+def test_defender_insights_include_affected_assets(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.flush()
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:chrome",
+        category="software_update",
+        title="Google Chrome requires update on 2 devices",
+        summary="Chrome is outdated.",
+        severity="high",
+        priority_score=80,
+        status="open",
+        affected_asset_count=2,
+        affected_finding_count=2,
+        software_vendor="Google",
+        software_name="Google Chrome",
+        software_version="134.0.0",
+        recommended_version="135.0.1",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={"package_id": "Google.Chrome"},
+        evidence={
+            "sample_assets": [
+                {
+                    "device_id": "device-1",
+                    "asset_external_id": "defender-machine-1",
+                    "display_name": "DBCHECK-LT-01",
+                }
+            ],
+            "matched_device_ids": ["device-1", "device-2"],
+            "sample_machine_names": ["DBCHECK-LT-01", "DBCHECK-LT-02"],
+        },
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(insight)
+    db.commit()
+
+    listed = client.get("/api/v1/admin/integrations/insights", headers=headers)
+    assert listed.status_code == 200, listed.text
+    payload = listed.json()["items"][0]
+    assert payload["affected_assets"] == [
+        {
+            "device_id": "device-1",
+            "asset_external_id": "defender-machine-1",
+            "display_name": "DBCHECK-LT-01",
+        },
+        {
+            "device_id": "device-2",
+            "asset_external_id": None,
+            "display_name": "DBCHECK-LT-02",
+        },
+    ]

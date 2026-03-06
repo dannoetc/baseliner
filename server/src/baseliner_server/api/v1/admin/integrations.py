@@ -50,6 +50,7 @@ from baseliner_server.schemas.integrations_admin import (
     IntegrationDirectoryGroupSummary,
     IntegrationFindingListResponse,
     IntegrationFindingSummary,
+    IntegrationInsightAffectedAsset,
     IntegrationInsightListResponse,
     IntegrationInsightRemediationPolicyListResponse,
     IntegrationInsightSummary,
@@ -470,6 +471,7 @@ def _finding_summary(row: TenantIntegrationFinding) -> IntegrationFindingSummary
 
 
 def _insight_summary(row: TenantIntegrationInsight) -> IntegrationInsightSummary:
+    evidence = dict(row.evidence or {})
     return IntegrationInsightSummary(
         id=str(row.id),
         tenant_id=str(row.tenant_id),
@@ -484,17 +486,102 @@ def _insight_summary(row: TenantIntegrationInsight) -> IntegrationInsightSummary
         status=row.status,
         affected_asset_count=int(row.affected_asset_count or 0),
         affected_finding_count=int(row.affected_finding_count or 0),
+        affected_assets=_insight_affected_assets(evidence),
         software_vendor=row.software_vendor,
         software_name=row.software_name,
         software_version=row.software_version,
         recommended_version=row.recommended_version,
         recommended_action_type=row.recommended_action_type,
         recommended_action_payload=dict(row.recommended_action_payload or {}),
-        evidence=dict(row.evidence or {}),
+        evidence=evidence,
         first_seen_at=row.first_seen_at,
         last_seen_at=row.last_seen_at,
         resolved_at=row.resolved_at,
     )
+
+
+def _normalize_insight_asset(
+    *,
+    device_id: Any = None,
+    asset_external_id: Any = None,
+    display_name: Any = None,
+) -> IntegrationInsightAffectedAsset | None:
+    normalized_device_id = str(device_id or "").strip() or None
+    normalized_asset_external_id = str(asset_external_id or "").strip() or None
+    normalized_display_name = str(display_name or "").strip() or None
+    if not (normalized_device_id or normalized_asset_external_id or normalized_display_name):
+        return None
+    return IntegrationInsightAffectedAsset(
+        device_id=normalized_device_id,
+        asset_external_id=normalized_asset_external_id,
+        display_name=normalized_display_name,
+    )
+
+
+def _insight_affected_assets(evidence: dict[str, Any]) -> list[IntegrationInsightAffectedAsset]:
+    items: list[IntegrationInsightAffectedAsset] = []
+    seen_device_ids: set[str] = set()
+    seen_asset_external_ids: set[str] = set()
+    seen_display_names: set[str] = set()
+
+    def add_item(
+        *,
+        device_id: Any = None,
+        asset_external_id: Any = None,
+        display_name: Any = None,
+    ) -> None:
+        asset = _normalize_insight_asset(
+            device_id=device_id,
+            asset_external_id=asset_external_id,
+            display_name=display_name,
+        )
+        if asset is None:
+            return
+        if asset.device_id and asset.device_id in seen_device_ids:
+            return
+        if not asset.device_id and asset.asset_external_id and asset.asset_external_id in seen_asset_external_ids:
+            return
+        if (
+            not asset.device_id
+            and not asset.asset_external_id
+            and asset.display_name
+            and asset.display_name in seen_display_names
+        ):
+            return
+        if asset.device_id:
+            seen_device_ids.add(asset.device_id)
+        if asset.asset_external_id:
+            seen_asset_external_ids.add(asset.asset_external_id)
+        if asset.display_name:
+            seen_display_names.add(asset.display_name)
+        items.append(asset)
+
+    raw_sample_assets = evidence.get("sample_assets")
+    if isinstance(raw_sample_assets, list):
+        for raw_asset in raw_sample_assets[:10]:
+            if not isinstance(raw_asset, dict):
+                continue
+            add_item(
+                device_id=raw_asset.get("device_id") or raw_asset.get("matched_device_id"),
+                asset_external_id=raw_asset.get("asset_external_id"),
+                display_name=raw_asset.get("display_name")
+                or raw_asset.get("machine_name")
+                or raw_asset.get("name"),
+            )
+
+    raw_names = evidence.get("sample_machine_names")
+    machine_names = [str(item).strip() for item in raw_names if str(item).strip()] if isinstance(raw_names, list) else []
+    raw_device_ids = evidence.get("matched_device_ids")
+    matched_device_ids = [str(item).strip() for item in raw_device_ids if str(item).strip()] if isinstance(raw_device_ids, list) else []
+
+    fallback_count = min(10, max(len(machine_names), len(matched_device_ids)))
+    for idx in range(fallback_count):
+        add_item(
+            device_id=matched_device_ids[idx] if idx < len(matched_device_ids) else None,
+            display_name=machine_names[idx] if idx < len(machine_names) else None,
+        )
+
+    return items
 
 
 def _policy_matches_package(policy: Policy, *, package_id: str) -> bool:

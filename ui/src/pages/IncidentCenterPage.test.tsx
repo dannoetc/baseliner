@@ -84,6 +84,18 @@ describe('IncidentCenterPage integration insights', () => {
           status: 'open',
           affected_asset_count: 4,
           affected_finding_count: 12,
+          affected_assets: [
+            {
+              device_id: 'device-1',
+              asset_external_id: 'defender-machine-1',
+              display_name: 'DBCHECK-LT-01',
+            },
+            {
+              device_id: 'device-2',
+              asset_external_id: 'defender-machine-2',
+              display_name: 'DBCHECK-LT-02',
+            },
+          ],
           software_vendor: 'Google',
           software_name: 'Chrome',
           software_version: '134.0.0',
@@ -131,6 +143,9 @@ describe('IncidentCenterPage integration insights', () => {
     expect(await screen.findByText('External Signal Feed')).toBeInTheDocument()
     expect((await screen.findAllByText('Chrome is out of date')).length).toBeGreaterThan(0)
     expect(await screen.findByText('Chrome Stable Update Ring')).toBeInTheDocument()
+    expect((await screen.findAllByText('DBCHECK-LT-01')).length).toBeGreaterThan(0)
+    expect((await screen.findAllByText('DBCHECK-LT-02')).length).toBeGreaterThan(0)
+    expect(await screen.findByText('+2 more')).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Apply policy' }))
 

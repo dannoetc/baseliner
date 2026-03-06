@@ -43,6 +43,10 @@ import {
 } from '../lib/api'
 import * as adminApi from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
+import {
+  getIntegrationInsightAffectedAssetLabels,
+  getIntegrationInsightAffectedAssets,
+} from '../lib/integrationInsights'
 import RemediationActionBuilderModal from '../components/remediation/RemediationActionBuilderModal'
 import {
   buildIncidentCenterHref,
@@ -163,6 +167,9 @@ const formatRecommendationLabel = (insight: adminApi.IntegrationInsightSummary) 
   if (targetVersion) return `Move ${formatSoftwareLabel(insight)} to ${targetVersion}`
   return insight.summary || 'Review and remediate this signal.'
 }
+
+const formatAffectedAssetLabel = (asset: adminApi.IntegrationInsightAffectedAsset) =>
+  asset.display_name || asset.device_id || asset.asset_external_id || 'Unnamed device'
 
 const defaultScriptAction = (): RemediationActionSpec[] => [
   {
@@ -1371,53 +1378,85 @@ export default function IncidentCenterPage() {
                       </Text>
                     </Card>
                   ) : (
-                    integrationSignals.map((item) => (
-                      <Card
-                        key={item.id}
-                        withBorder
-                        radius="md"
-                        p="sm"
-                        className={
-                          item.id === selectedIntegrationSignal?.id
-                            ? `${classes.signalFeedRow} ${classes.signalFeedRowActive}`
-                            : classes.signalFeedRow
-                        }
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setSelectedIntegrationSignalId(item.id)}
-                      >
-                        <Group justify="space-between" align="flex-start" wrap="nowrap">
-                          <Stack gap={4} style={{ minWidth: 0 }}>
-                            <Group gap={6} wrap="wrap">
-                              <Badge size="xs" variant="light" color={integrationSeverityColor(item.severity)}>
-                                {item.severity}
-                              </Badge>
-                              <Badge size="xs" variant="light" color={integrationStatusColor(item.status)}>
-                                {item.status}
-                              </Badge>
-                              <Badge size="xs" variant="dot" color="blue">
-                                {providerLabel(item.provider)}
-                              </Badge>
-                            </Group>
-                            <Text fw={600}>{item.title}</Text>
-                            <Text size="sm" c="gray.7">{formatRecommendationLabel(item)}</Text>
-                            <Group gap="md" wrap="wrap">
-                              <Text size="xs" c="gray.6">
-                                {item.affected_asset_count} assets
-                              </Text>
-                              <Text size="xs" c="gray.6">
-                                {item.affected_finding_count} findings
-                              </Text>
-                              <Text size="xs" c="gray.6">
-                                {formatRelativeTime(item.last_seen_at)}
-                              </Text>
-                            </Group>
-                          </Stack>
-                          <Badge variant="light" color={scoreColor(item.priority_score)}>
-                            {item.priority_score}
-                          </Badge>
-                        </Group>
-                      </Card>
-                    ))
+                    integrationSignals.map((item) => {
+                      const affectedAssetLabels = getIntegrationInsightAffectedAssetLabels(item, 3)
+                      const remainingAssetCount = Math.max(
+                        0,
+                        item.affected_asset_count - affectedAssetLabels.length
+                      )
+                      return (
+                        <Card
+                          key={item.id}
+                          withBorder
+                          radius="md"
+                          p="sm"
+                          className={
+                            item.id === selectedIntegrationSignal?.id
+                              ? `${classes.signalFeedRow} ${classes.signalFeedRowActive}`
+                              : classes.signalFeedRow
+                          }
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setSelectedIntegrationSignalId(item.id)}
+                        >
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={4} style={{ minWidth: 0 }}>
+                              <Group gap={6} wrap="wrap">
+                                <Badge size="xs" variant="light" color={integrationSeverityColor(item.severity)}>
+                                  {item.severity}
+                                </Badge>
+                                <Badge size="xs" variant="light" color={integrationStatusColor(item.status)}>
+                                  {item.status}
+                                </Badge>
+                                <Badge size="xs" variant="dot" color="blue">
+                                  {providerLabel(item.provider)}
+                                </Badge>
+                              </Group>
+                              <Text fw={600}>{item.title}</Text>
+                              <Text size="sm" c="gray.7">{formatRecommendationLabel(item)}</Text>
+                              {affectedAssetLabels.length > 0 ? (
+                                <Group gap={6} wrap="wrap">
+                                  {affectedAssetLabels.map((label) => (
+                                    <Badge
+                                      key={`${item.id}-${label}`}
+                                      size="xs"
+                                      variant="light"
+                                      color="gray"
+                                      className={classes.signalEvidenceChip}
+                                    >
+                                      {label}
+                                    </Badge>
+                                  ))}
+                                  {remainingAssetCount > 0 ? (
+                                    <Badge
+                                      size="xs"
+                                      variant="outline"
+                                      color="gray"
+                                      className={classes.signalEvidenceMore}
+                                    >
+                                      +{remainingAssetCount} more
+                                    </Badge>
+                                  ) : null}
+                                </Group>
+                              ) : null}
+                              <Group gap="md" wrap="wrap">
+                                <Text size="xs" c="gray.6">
+                                  {item.affected_asset_count} assets
+                                </Text>
+                                <Text size="xs" c="gray.6">
+                                  {item.affected_finding_count} findings
+                                </Text>
+                                <Text size="xs" c="gray.6">
+                                  {formatRelativeTime(item.last_seen_at)}
+                                </Text>
+                              </Group>
+                            </Stack>
+                            <Badge variant="light" color={scoreColor(item.priority_score)}>
+                              {item.priority_score}
+                            </Badge>
+                          </Group>
+                        </Card>
+                      )
+                    })
                   )}
                 </Stack>
               </ScrollArea>
@@ -1476,6 +1515,45 @@ export default function IncidentCenterPage() {
                       </Text>
                     </Card>
                   </SimpleGrid>
+
+                  <Card withBorder radius="md" className={classes.signalLeadCard}>
+                    <Group justify="space-between" align="center" wrap="wrap" mb={8}>
+                      <Box>
+                        <Text size="xs" c="gray.6">Affected devices</Text>
+                        <Text fw={600}>
+                          {selectedIntegrationSignal.affected_asset_count} impacted endpoint
+                          {selectedIntegrationSignal.affected_asset_count === 1 ? '' : 's'}
+                        </Text>
+                      </Box>
+                      {selectedIntegrationSignal.affected_asset_count >
+                      getIntegrationInsightAffectedAssets(selectedIntegrationSignal).length ? (
+                        <Badge variant="light" color="gray">
+                          +
+                          {selectedIntegrationSignal.affected_asset_count -
+                            getIntegrationInsightAffectedAssets(selectedIntegrationSignal).length}{' '}
+                          more in telemetry
+                        </Badge>
+                      ) : null}
+                    </Group>
+                    {getIntegrationInsightAffectedAssets(selectedIntegrationSignal).length > 0 ? (
+                      <Group gap={8} wrap="wrap">
+                        {getIntegrationInsightAffectedAssets(selectedIntegrationSignal).map((asset, idx) => (
+                          <Badge
+                            key={`${selectedIntegrationSignal.id}-${asset.device_id || asset.asset_external_id || asset.display_name || idx}`}
+                            variant="light"
+                            color="gray"
+                            className={classes.signalDeviceChip}
+                          >
+                            {formatAffectedAssetLabel(asset)}
+                          </Badge>
+                        ))}
+                      </Group>
+                    ) : (
+                      <Text size="sm" c="gray.6">
+                        Device names were not included in the provider telemetry for this signal yet.
+                      </Text>
+                    )}
+                  </Card>
 
                   <Group gap="xs" wrap="wrap">
                     <Button

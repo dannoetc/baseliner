@@ -195,6 +195,27 @@ def build_defender_insights(*, findings: list[Any]) -> list[dict[str, Any]]:
             for row in grouped_findings
             if str(dict(getattr(row, "evidence", {}) or {}).get("machine_name") or "").strip()
         ]
+        sample_assets: list[dict[str, str]] = []
+        seen_sample_assets: set[tuple[str, str, str]] = set()
+        for row in grouped_findings:
+            row_evidence = dict(getattr(row, "evidence", {}) or {})
+            device_id = str(row_evidence.get("matched_device_id") or "").strip()
+            machine_name = str(row_evidence.get("machine_name") or "").strip()
+            asset_external_id = str(getattr(row, "asset_external_id", "") or "").strip()
+            dedupe_key = (device_id, asset_external_id, machine_name)
+            if dedupe_key in seen_sample_assets:
+                continue
+            if not any(dedupe_key):
+                continue
+            seen_sample_assets.add(dedupe_key)
+            sample_asset: dict[str, str] = {}
+            if device_id:
+                sample_asset["device_id"] = device_id
+            if asset_external_id:
+                sample_asset["asset_external_id"] = asset_external_id
+            if machine_name:
+                sample_asset["display_name"] = machine_name
+            sample_assets.append(sample_asset)
         version_samples = {
             str(dict(getattr(row, "evidence", {}) or {}).get("product_version") or "").strip()
             for row in grouped_findings
@@ -276,6 +297,7 @@ def build_defender_insights(*, findings: list[Any]) -> list[dict[str, Any]]:
                     "finding_ids": [str(getattr(row, "id")) for row in grouped_findings][:100],
                     "cves": sorted(cves)[:20],
                     "matched_device_ids": sorted(matched_device_ids)[:200],
+                    "sample_assets": sample_assets[:10],
                     "sample_machine_names": machine_names[:10],
                     "version_samples": sorted(version_samples)[:10],
                 },

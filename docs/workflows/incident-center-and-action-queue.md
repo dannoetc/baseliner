@@ -25,5 +25,6 @@ Use queue decisions to enforce human approval for sensitive remediation actions.
 Use the `Insights` tab to work third-party telemetry into the same response loop:
 
 - review active integration signals by severity, provider, and blast radius
+- inspect the impacted device roster directly from the signal feed and detail pane
 - inspect matched remediation policies without leaving Incident Center
 - launch policy-backed remediation for software update findings when a recommended policy exists

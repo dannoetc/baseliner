@@ -533,6 +533,12 @@ export interface IntegrationFindingSummary {
   last_seen_at: string;
 }
 
+export interface IntegrationInsightAffectedAsset {
+  device_id?: string | null;
+  asset_external_id?: string | null;
+  display_name?: string | null;
+}
+
 export interface IntegrationInsightSummary {
   id: string;
   tenant_id: string;
@@ -547,6 +553,7 @@ export interface IntegrationInsightSummary {
   status: string;
   affected_asset_count: number;
   affected_finding_count: number;
+  affected_assets: IntegrationInsightAffectedAsset[];
   software_vendor?: string | null;
   software_name?: string | null;
   software_version?: string | null;

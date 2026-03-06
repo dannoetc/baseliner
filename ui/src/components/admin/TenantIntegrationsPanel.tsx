@@ -27,6 +27,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { notifications } from "@mantine/notifications";
 import * as adminApi from "../../lib/adminApi";
+import { getIntegrationInsightAffectedAssetLabels } from "../../lib/integrationInsights";
 import { pushAppNotification } from "../../lib/notificationCenter";
 
 function statusColor(status: string): string {
@@ -1103,7 +1104,28 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                               <Badge variant="light">{item.status}</Badge>
                             </Group>
                           </Table.Td>
-                          <Table.Td>{item.affected_asset_count}</Table.Td>
+                          <Table.Td>
+                            <Stack gap={4}>
+                              <Text size="sm">{item.affected_asset_count}</Text>
+                              {getIntegrationInsightAffectedAssetLabels(item, 2).length > 0 ? (
+                                <Group gap={4}>
+                                  {getIntegrationInsightAffectedAssetLabels(item, 2).map((label) => (
+                                    <Badge key={`${item.id}-${label}`} size="xs" variant="light" color="gray">
+                                      {label}
+                                    </Badge>
+                                  ))}
+                                  {item.affected_asset_count >
+                                  getIntegrationInsightAffectedAssetLabels(item, 2).length ? (
+                                    <Badge size="xs" variant="outline" color="gray">
+                                      +
+                                      {item.affected_asset_count -
+                                        getIntegrationInsightAffectedAssetLabels(item, 2).length}
+                                    </Badge>
+                                  ) : null}
+                                </Group>
+                              ) : null}
+                            </Stack>
+                          </Table.Td>
                           <Table.Td>
                             <Group gap="xs">
                               <Button
