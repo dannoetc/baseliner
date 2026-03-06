@@ -159,6 +159,8 @@ fi
 
 API_RELEASE_TAG="baseliner-api:release-${TAG_SUFFIX}"
 UI_RELEASE_TAG="baseliner-ui:release-${TAG_SUFFIX}"
+API_BUILD_IMAGE_ID=""
+UI_BUILD_IMAGE_ID=""
 
 if [[ -z "${REASON}" ]]; then
   REASON="Release ${TAG_SUFFIX}: rollout api/ui images"
@@ -205,13 +207,20 @@ fi
 if [[ "${SKIP_BUILD}" == "false" ]]; then
   echo "[1/5] Building api + ui images"
   docker compose build api ui
+  API_BUILD_IMAGE_ID="$(docker compose images -q api)"
+  UI_BUILD_IMAGE_ID="$(docker compose images -q ui)"
 else
   echo "[1/5] Skipping build"
 fi
 
 echo "[2/5] Tagging immutable release images"
-docker tag baseliner-api:latest "${API_RELEASE_TAG}"
-docker tag baseliner-ui:latest "${UI_RELEASE_TAG}"
+if [[ -n "${API_BUILD_IMAGE_ID}" && -n "${UI_BUILD_IMAGE_ID}" ]]; then
+  docker tag "${API_BUILD_IMAGE_ID}" "${API_RELEASE_TAG}"
+  docker tag "${UI_BUILD_IMAGE_ID}" "${UI_RELEASE_TAG}"
+else
+  docker tag baseliner-api:latest "${API_RELEASE_TAG}"
+  docker tag baseliner-ui:latest "${UI_RELEASE_TAG}"
+fi
 
 if [[ "${SKIP_IMPORT}" == "false" ]]; then
   echo "[3/5] Importing images into k3s containerd"

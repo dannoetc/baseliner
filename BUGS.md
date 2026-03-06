@@ -51,6 +51,113 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-003
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-06 20:42 UTC`
+- Last updated: `2026-03-06 20:49 UTC`
+- Reported by: `live rollout verification`
+- Owner: `codex`
+- Area: `tenant image release automation`
+- Environment: `prod release workflow from /tmp/baseliner-launch-hardening`
+
+#### Symptoms
+- `scripts/release_instance_images.sh` reports a successful build and import, but the immutable `baseliner-api:release-*` and `baseliner-ui:release-*` tags can still resolve to older images.
+- Tenant rollouts then deploy stale API/UI images even though the release output looks correct.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh --environment prod --instance-id <id>` from a non-default compose project path.
+2. Compare the built compose image ID from `docker compose images -q api` with `docker image inspect baseliner-api:release-<suffix> --format '{{.Id}}'`.
+3. Observe the immutable release tag points at a different image than the one just built.
+
+#### Evidence
+- The live `release-9b08d36e-20260306204106` tenant API tag resolved to `sha256:06b37b3b70601db153adf65e7d941e8de0639fb4b40eb2d53a533a513a7464f8`.
+- The freshly built compose API image was `sha256:837b0def2216381903758e021cd98532dac36c2f94d49e17ef507c9c278e5f4e`.
+- The stale tag crashlooped the tenant API because that image did not contain migration `e6f7a8b9c0d1`.
+
+#### Impact
+- Release automation can silently import and deploy stale tenant API/UI images.
+- Production rollouts can appear successful while actually running the wrong code.
+
+#### Root Cause
+- The script tagged `baseliner-api:latest` and `baseliner-ui:latest` after `docker compose build`.
+- In compose projects with repo-specific image names, those `:latest` tags do not necessarily point at the just-built images.
+
+#### Resolution
+- Capture the exact compose-built image IDs via `docker compose images -q api` and `docker compose images -q ui`.
+- Tag those image IDs as the immutable release images instead of relying on `:latest`.
+
+#### Verification
+- Manual:
+  - manually retagged the actual compose build outputs, imported them into k3s, and recovered the tenant rollout.
+- Automated:
+  - pending a scripted dry run from the main workspace.
+- Result: `pending`
+
+### BUG-20260306-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S3`
+- First seen: `2026-03-05 00:00 UTC`
+- Last updated: `2026-03-06 00:00 UTC`
+- Reported by: `live security review`
+- Owner: `codex`
+- Area: `tenant api + control-plane public surface hardening`
+- Environment: `production control-plane and DB Check tenant origins`
+
+#### Symptoms
+- Production API/docs responses were missing baseline security headers.
+- FastAPI docs UIs were publicly reachable in production on control-plane and tenant API origins.
+
+#### Reproduction
+1. Request production API/doc routes such as:
+   - `https://baseliner.online/api/docs`
+   - `https://api-dbcheck1771548489.baseliner.online/docs`
+   - `https://api-dbcheck1771548489.baseliner.online/redoc`
+2. Observe docs UIs returned `200`.
+3. Inspect response headers and observe the absence of expected hardening headers such as CSP, `X-Content-Type-Options`, `Referrer-Policy`, and `Permissions-Policy`.
+
+#### Evidence
+- Recorded in `SECURITY.md` live findings:
+  - `SEC-LIVE-20260305-005` confirmed missing production security headers.
+  - `SEC-LIVE-20260305-007` confirmed public docs UI exposure in production.
+
+#### Impact
+- Increases public attack-surface exposure for production environments.
+- Weakens baseline browser hardening for operator/API surfaces.
+- Leaves documentation UIs available on production systems without explicit enablement.
+
+#### Root Cause
+- Both FastAPI apps were created with default public docs UI routes enabled.
+- App responses did not apply a baseline security-header middleware.
+- Nginx edge config only added HSTS and did not emit the rest of the expected response headers.
+
+#### Resolution
+- Code changes:
+  - `server/src/baseliner_server/main.py`
+    - added `create_app()` bootstrap path and disabled `/docs` + `/redoc` by default outside dev/test-like environments.
+    - added app-level security headers middleware.
+  - `server/src/baseliner_server/middleware/security_headers.py`
+    - new middleware for CSP, permissions, referrer, frame, content-type, and HTTPS HSTS headers.
+  - `control-plane/src/baseliner_control_plane/main.py`
+    - disabled `/docs` + `/redoc` by default in production-like environments and added equivalent app-level security headers.
+  - `deploy/nginx/templates/baseliner.conf.template`
+    - added edge response headers for frame, referrer, permissions, content-type, and CSP baseline directives.
+  - `server/tests/test_app_surface_hardening.py`
+  - `control-plane/tests/test_app_surface_hardening.py`
+    - added regression coverage for docs lockdown and security headers.
+- Docs/ops changes:
+  - updated `server/README.md`, `control-plane/README.md`, `ops/k8s/monitoring/README.md`
+  - added `docs/ops/performance-probe.md` and `docs/status/open-risks.md`
+
+#### Verification
+- Automated:
+  - targeted app-surface regression tests added for tenant API and control-plane.
+- Manual:
+  - pending live verification against production origins after deploy.
+- Result: `pending`
+
 ### BUG-20260305-001
 
 - Status: `fixed_pending_verify`
