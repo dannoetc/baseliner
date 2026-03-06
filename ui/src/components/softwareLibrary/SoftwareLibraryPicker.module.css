@@ -1,8 +1,8 @@
 .modalContent {
   --picker-bg: var(--mantine-color-white);
-  --picker-border: rgba(164, 163, 160, 0.42);
+  --picker-border: rgba(81, 87, 81, 0.12);
   --picker-section: var(--mantine-color-white);
-  --picker-section-border: rgba(164, 163, 160, 0.32);
+  --picker-section-border: rgba(81, 87, 81, 0.1);
   --picker-title: var(--mantine-color-gray-9);
   --picker-muted: var(--mantine-color-gray-7);
 
@@ -119,7 +119,7 @@
 }
 
 .catalogCard {
-  border: 1px solid rgba(164, 163, 160, 0.26);
+  border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 0.85rem;
   background: var(--mantine-color-white);
   transition: transform 120ms ease, border-color 120ms ease;
@@ -127,12 +127,12 @@
 
 .catalogCard:hover {
   transform: translateY(-1px);
-  border-color: rgba(116, 129, 92, 0.44);
+  border-color: rgba(116, 129, 92, 0.22);
 }
 
 .catalogCardChecked {
-  border-color: rgba(116, 129, 92, 0.56);
-  background: var(--mantine-color-olive-0);
+  border-color: rgba(116, 129, 92, 0.24);
+  background: rgba(244, 245, 241, 0.72);
 }
 
 .detailsToggle {
@@ -141,13 +141,13 @@
 
 .modeSwitch {
   background: var(--mantine-color-white);
-  border: 1px solid rgba(164, 163, 160, 0.3);
+  border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 0.65rem;
   padding: 0.2rem;
 }
 
 .detailsPanel {
-  border: 1px solid rgba(164, 163, 160, 0.28);
+  border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 0.7rem;
   background: var(--mantine-color-white);
 }
@@ -163,19 +163,19 @@
   width: 360px;
   position: sticky;
   top: 0;
-  border: 1px solid rgba(116, 129, 92, 0.4);
+  border: 1px solid rgba(116, 129, 92, 0.16);
   border-radius: 0.9rem;
-  background: var(--mantine-color-olive-0);
+  background: rgba(244, 245, 241, 0.7);
 }
 
 .stagedRow {
-  border: 1px solid rgba(164, 163, 160, 0.3);
+  border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 0.68rem;
   background: var(--mantine-color-white);
 }
 
 .actionBar {
-  border-top: 1px solid rgba(164, 163, 160, 0.3);
+  border-top: 1px solid rgba(81, 87, 81, 0.1);
   padding-top: 0.52rem;
 }
 

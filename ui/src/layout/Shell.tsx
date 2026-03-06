@@ -679,7 +679,7 @@ export default function Shell() {
       styles={{
         header: { background: 'transparent', borderBottom: 'none' },
         navbar: { ...navBg, borderRight: '1px solid rgba(255,255,255,0.06)', overflow: 'hidden', boxShadow: isMobile ? '10px 0 24px rgba(0,0,0,0.18)' : undefined },
-        main: { background: 'var(--mantine-color-gray-2)', backgroundImage: 'none', },
+        main: { background: 'var(--mantine-color-gray-1)', backgroundImage: 'none' },
       }}
     >
       <AppShell.Navbar p={0}>

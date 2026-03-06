@@ -1,11 +1,11 @@
 .pageWrap {
   --ic-shell-bg: var(--mantine-color-gray-0);
-  --ic-shell-border: rgba(164, 163, 160, 0.36);
+  --ic-shell-border: rgba(81, 87, 81, 0.12);
   --ic-panel-bg: var(--mantine-color-white);
-  --ic-panel-border: rgba(164, 163, 160, 0.32);
-  --ic-panel-soft: var(--mantine-color-white);
-  --ic-row-hover: rgba(231, 233, 220, 0.45);
-  --ic-row-active: var(--mantine-color-olive-0);
+  --ic-panel-border: rgba(81, 87, 81, 0.1);
+  --ic-panel-soft: rgba(255, 255, 255, 0.96);
+  --ic-row-hover: rgba(116, 129, 92, 0.06);
+  --ic-row-active: rgba(116, 129, 92, 0.12);
   --ic-kpi-bg: var(--mantine-color-white);
 }
 
@@ -25,12 +25,12 @@
 }
 
 .errorCard {
-  border-color: rgba(198, 63, 52, 0.4) !important;
-  background: rgba(255, 240, 239, 0.86);
+  border-color: rgba(198, 63, 52, 0.2) !important;
+  background: rgba(255, 240, 239, 0.74);
 }
 
 .streamRow {
-  border-color: rgba(164, 163, 160, 0.24) !important;
+  border-color: rgba(81, 87, 81, 0.1) !important;
   background: var(--ic-panel-soft) !important;
   transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
 }
@@ -51,8 +51,8 @@
 .recommendationCard,
 .queueCard,
 .queueCardDone {
-  border-color: rgba(164, 163, 160, 0.25) !important;
-  background: var(--mantine-color-white) !important;
+  border-color: rgba(81, 87, 81, 0.1) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
 }
 
 .queueCard {

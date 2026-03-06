@@ -1,15 +1,15 @@
 .canvas {
   --policy-bg: var(--mantine-color-gray-0);
-  --policy-shell-border: rgba(164, 163, 160, 0.32);
+  --policy-shell-border: rgba(81, 87, 81, 0.12);
   --policy-panel-bg: var(--mantine-color-white);
-  --policy-panel-border: rgba(164, 163, 160, 0.27);
-  --policy-panel-header: var(--mantine-color-gray-0);
+  --policy-panel-border: rgba(81, 87, 81, 0.1);
+  --policy-panel-header: rgba(248, 247, 247, 0.92);
   --policy-panel-muted: var(--mantine-color-gray-7);
   --policy-panel-title: var(--mantine-color-gray-9);
-  --policy-table-head: var(--mantine-color-gray-0);
-  --policy-table-hover: rgba(212, 216, 183, 0.18);
-  --policy-table-selected: rgba(212, 216, 183, 0.3);
-  --policy-row-border: rgba(164, 163, 160, 0.24);
+  --policy-table-head: rgba(248, 247, 247, 0.96);
+  --policy-table-hover: rgba(116, 129, 92, 0.06);
+  --policy-table-selected: rgba(116, 129, 92, 0.12);
+  --policy-row-border: rgba(81, 87, 81, 0.1);
 
   position: relative;
   border: 1px solid var(--policy-shell-border);
@@ -44,11 +44,11 @@
 }
 
 .heroPanel {
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .heroPanel .panelHeader {
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.94);
 }
 
 .eyebrow {
@@ -67,7 +67,7 @@
   position: relative;
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
   padding: 0.75rem;
   min-height: 96px;
   transition: transform 160ms ease, border-color 160ms ease;
@@ -84,7 +84,7 @@
 
 .stepCard:hover {
   transform: translateY(-1px);
-  border-color: rgba(116, 129, 92, 0.32);
+  border-color: rgba(116, 129, 92, 0.2);
 }
 
 .stepBody {
@@ -93,7 +93,7 @@
 
 .metricTile {
   border: 1px solid var(--policy-panel-border);
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
 }
 
 .metricValue {
@@ -102,36 +102,36 @@
 }
 
 .metricWarning {
-  border-color: rgba(201, 111, 44, 0.44);
-  background: var(--mantine-color-orange-0);
+  border-color: rgba(201, 111, 44, 0.22);
+  background: rgba(255, 246, 236, 0.72);
 }
 
 .metricCritical {
-  border-color: rgba(198, 63, 52, 0.45);
-  background: var(--mantine-color-red-0);
+  border-color: rgba(198, 63, 52, 0.24);
+  background: rgba(255, 240, 239, 0.74);
 }
 
 .metricSuccess {
-  border-color: rgba(116, 129, 92, 0.34);
-  background: var(--mantine-color-olive-0);
+  border-color: rgba(116, 129, 92, 0.18);
+  background: rgba(244, 245, 241, 0.72);
 }
 
 .actionStrip {
-  border: 1px solid rgba(116, 129, 92, 0.3);
+  border: 1px solid rgba(116, 129, 92, 0.16);
   border-radius: 0.86rem;
-  background: var(--mantine-color-olive-0);
+  background: rgba(244, 245, 241, 0.7);
 }
 
 .filterBar {
   border: 1px solid var(--policy-panel-border);
   border-radius: 0.86rem;
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
   padding: 0.8rem;
 }
 
 .tableShell {
   border: 1px solid var(--policy-panel-border);
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
   overflow: hidden;
 }
 
@@ -141,7 +141,7 @@
   gap: 0.75rem;
   padding: 0.9rem;
   border-bottom: 1px solid var(--policy-row-border);
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
 }
 
 .tableFooter {
@@ -151,7 +151,7 @@
   gap: 0.75rem;
   padding: 0.75rem 0.9rem;
   border-top: 1px solid var(--policy-row-border);
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
 }
 
 .tableShell :global(thead th) {
@@ -186,9 +186,9 @@
 }
 
 .confirmModal :global(.mantine-Modal-content) {
-  border: 1px solid rgba(198, 63, 52, 0.34);
+  border: 1px solid rgba(198, 63, 52, 0.2);
   border-radius: 0.85rem;
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.98);
 }
 
 @media (max-width: 64em) {

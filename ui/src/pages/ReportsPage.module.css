@@ -1,10 +1,10 @@
 .pageWrap {
   --reports-shell-bg: var(--mantine-color-gray-0);
-  --reports-shell-border: rgba(164, 163, 160, 0.34);
+  --reports-shell-border: rgba(81, 87, 81, 0.12);
   --reports-panel-bg: var(--mantine-color-white);
-  --reports-panel-border: rgba(164, 163, 160, 0.28);
-  --reports-row-hover: rgba(212, 216, 183, 0.2);
-  --reports-row-active: rgba(212, 216, 183, 0.32);
+  --reports-panel-border: rgba(81, 87, 81, 0.1);
+  --reports-row-hover: rgba(116, 129, 92, 0.06);
+  --reports-row-active: rgba(116, 129, 92, 0.12);
   --reports-muted: var(--mantine-color-gray-7);
 }
 
@@ -58,7 +58,7 @@
 .navButton {
   border: 1px solid var(--reports-panel-border);
   border-radius: 0.8rem;
-  background: var(--mantine-color-white);
+  background: rgba(255, 255, 255, 0.96);
   padding: 0.58rem 0.65rem;
   transition: border-color 120ms ease, background-color 120ms ease;
 }
@@ -132,9 +132,9 @@
 }
 
 .errorCard {
-  border: 1px solid rgba(198, 63, 52, 0.35);
+  border: 1px solid rgba(198, 63, 52, 0.2);
   border-radius: 0.75rem;
-  background: rgba(255, 240, 239, 0.84);
+  background: rgba(255, 240, 239, 0.74);
   padding: 0.6rem 0.7rem;
 }
 
