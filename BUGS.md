@@ -903,6 +903,76 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260306-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-06 19:05 UTC`
+- Last updated: `2026-03-06 19:31 UTC`
+- Reported by: `operator report + live DB Check verification`
+- Owner: `codex`
+- Area: `server/incident-center workflow state`
+- Environment: `dbcheck1771548489`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`, device `DESKTOP-B0L3E30`
+
+#### Symptoms
+- Repeated failed apply runs for `DESKTOP-B0L3E30` were not visible on the Incident Center active triage board.
+- The device was clearly failing, but Incident Center active queries returned no matching incident.
+
+#### Reproduction
+1. Resolve an existing device-risk incident in Incident Center.
+2. Allow new failed runs for the same device to arrive after the resolve action.
+3. Open Incident Center with `status=active`.
+4. Observe the incident remains hidden even though fresh evidence exists.
+
+#### Evidence
+- Live DB Check device/run data on `2026-03-06` showed `DESKTOP-B0L3E30` with many failed `apply` runs inside the last 24 hours.
+- Database inspection showed:
+  - incident key `device:1a043866-3c79-4bd7-9a80-641ee4e52a0b:triage`
+  - refreshed `incident_records` evidence and `last_seen_at`
+  - stale `dashboard_triage_state.status = resolved`
+- Pre-fix tenant-scoped Incident Center API behavior:
+  - `status=resolved` returned the incident
+  - `status=active` did not return the incident
+
+#### Impact
+- Critical device-risk incidents could disappear from the active triage workflow after an operator resolved an older occurrence.
+- Operators could miss ongoing endpoint failure loops because stale workflow state overrode fresh evidence.
+
+#### Root Cause
+- Incident synthesis and materialization correctly refreshed evidence for the existing logical incident key.
+- Incident Center read paths re-applied `dashboard_triage_state` without reopen semantics.
+- A resolved workflow state continued to win even when `IncidentRecord.last_seen_at` was newer than the resolve action timestamp.
+- Relevant code paths:
+  - `server/src/baseliner_server/services/incident_center.py`
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+
+#### Resolution
+- Code changes:
+  - `server/src/baseliner_server/services/incident_center.py`
+    - added shared effective workflow resolution
+    - resolved incidents now reopen when fresh evidence arrives after `last_action_at`
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+    - list/detail payload assembly now uses the same shared workflow resolver
+  - `server/tests/test_incident_center_api.py`
+    - added regression test for resolved incident + fresh failed run => active/open incident
+- Release:
+  - commit `f152faf3`
+  - deployed to DB Check with:
+    - `baseliner-api:release-f152faf3-20260306192921`
+    - `baseliner-ui:release-f152faf3-20260306192921`
+
+#### Verification
+- Automated:
+  - `pytest server/tests/test_dashboard_triage_api.py server/tests/test_incident_center_api.py server/tests/test_incidents_api.py` -> `8 passed`
+- Manual/live:
+  - Post-fix tenant-scoped Incident Center API on DB Check returned `DESKTOP-B0L3E30` in `status=active`
+  - `workflow.status` now returns `open`
+  - `status=resolved` no longer returns that incident for the same search
+- Result: `pass`
+
+#### Follow-ups
+- None.
+
 ### BUG-20260304-001
 
 - Status: `resolved`

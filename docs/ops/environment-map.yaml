@@ -1,0 +1,80 @@
+version: 1
+last_updated_utc: "2026-03-06T19:45:00Z"
+owner: "engineering"
+purpose: "Machine-readable source of truth for environments, tenants, and verification paths."
+
+global:
+  repo_root: "/home/dn/baseliner"
+  control_plane_host_role: "control-plane"
+  notes:
+    - "This host is a control-plane host, not a default tenant runtime."
+    - "Prefer releasing tenant updates through control-plane or k3s deployment workflows."
+
+environments:
+  local_control_plane:
+    role: "control-plane"
+    urls:
+      control_api_base: "https://baseliner.online/api"
+    auth:
+      control_admin_key_env: "CONTROL_ADMIN_KEY"
+      tenant_admin_header: "X-Admin-Key"
+    deployment:
+      preferred_method: "scripts/release_instance_images.sh"
+      alternate_method: "k3s deployment image patch for tenant instances"
+    verification:
+      required_checks:
+        - "deployment image tag matches intended release"
+        - "instance syncStatus is synced when using control-plane release path"
+        - "live API/UI endpoint verification completes on target tenant"
+
+instances:
+  dbcheck1771548489:
+    instance_id: "inst-783131dc"
+    environment: "prod"
+    role: "tenant-validation"
+    namespace: "baseliner-dbcheck1771548489"
+    tenant_id: "b1002faf-9dae-4f94-a233-e9d51224d0aa"
+    urls:
+      tenant_ui: "https://dbcheck1771548489.baseliner.online"
+      tenant_api: "https://api-dbcheck1771548489.baseliner.online"
+    auth:
+      admin_header: "X-Admin-Key"
+      tenant_header: "X-Tenant-ID"
+      admin_key_source: "k8s secret baseliner-dbcheck1771548489-env -> BASELINER_ADMIN_KEY"
+    deployment:
+      primary_method: "release immutable api/ui image tags and patch k3s deployments"
+      k8s_deployments:
+        api: "baseliner-dbcheck1771548489-api"
+        ui: "baseliner-dbcheck1771548489-ui"
+    verification:
+      api_checks:
+        - "/version"
+        - "/openapi.json"
+        - "target workflow/API query relevant to the change"
+      ui_checks:
+        - "root asset hash changed when UI code changes"
+        - "route chunk contains expected strings for changed UI"
+        - "page-level live verification on the affected route"
+    notes:
+      - "Primary DB Check instance used for end-to-end validation."
+      - "Use tenant-scoped requests when reproducing tenant data issues."
+
+known_tenants:
+  default:
+    tenant_id: "00000000-0000-0000-0000-000000000001"
+    usage: "test fixtures and local default tenancy"
+  dbcheck_test_tenant:
+    tenant_id: "b1002faf-9dae-4f94-a233-e9d51224d0aa"
+    usage: "DB Check tenant live validation"
+
+verification_defaults:
+  bug_fix:
+    required:
+      - "update BUGS.md"
+      - "add or adjust regression tests"
+      - "verify the exact failure mode"
+  deploy_request:
+    required:
+      - "commit or identify exact commit SHA"
+      - "deploy immutable image tags"
+      - "verify target instance live behavior"
