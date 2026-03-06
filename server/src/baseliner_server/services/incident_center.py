@@ -92,15 +92,64 @@ def _workflow_status_for_filters(
     state: DashboardTriageState | None,
     now: datetime,
 ) -> str:
-    if state is not None:
-        status = (state.status or "").strip().lower()
-        if status == "snoozed":
-            snoozed_until = _coerce_naive_utc(state.snoozed_until)
-            if snoozed_until is not None and snoozed_until > now:
-                return "silenced"
-            return "open"
-        return _normalize_state_bucket(status)
-    return _normalize_state_bucket(row.state)
+    return resolve_incident_workflow(
+        row=row,
+        state=state,
+        now=now,
+    )["status"]
+
+
+def _incident_has_fresh_evidence(
+    *,
+    row: IncidentRecord,
+    state: DashboardTriageState,
+) -> bool:
+    last_seen_at = _coerce_naive_utc(row.last_seen_at)
+    last_action_at = _coerce_naive_utc(state.last_action_at)
+    if last_seen_at is None or last_action_at is None:
+        return False
+    return last_seen_at > last_action_at
+
+
+def resolve_incident_workflow(
+    *,
+    row: IncidentRecord,
+    state: DashboardTriageState | None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    current_time = now or _utcnow_naive()
+    if state is None:
+        return {
+            "status": _normalize_state_bucket(row.state),
+            "assignee": None,
+            "silenced_until": None,
+            "note": None,
+            "last_action_by": None,
+            "last_action_at": None,
+        }
+
+    status = (state.status or "").strip().lower()
+    if status == "snoozed":
+        snoozed_until = _coerce_naive_utc(state.snoozed_until)
+        effective_status = (
+            "silenced"
+            if snoozed_until is not None and snoozed_until > current_time
+            else "open"
+        )
+    else:
+        effective_status = _normalize_state_bucket(status)
+        # Reopen the same logical incident when new evidence arrives after resolution.
+        if effective_status == "resolved" and _incident_has_fresh_evidence(row=row, state=state):
+            effective_status = "open"
+
+    return {
+        "status": effective_status,
+        "assignee": state.assignee,
+        "silenced_until": state.snoozed_until,
+        "note": state.note,
+        "last_action_by": state.last_action_by,
+        "last_action_at": state.last_action_at,
+    }
 
 
 def _confidence_score(item: dict[str, Any]) -> int:

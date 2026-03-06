@@ -68,6 +68,7 @@ from baseliner_server.services.incident_center import (
     materialize_incident_records,
     queue_playbook_run,
     recommend_playbooks_for_incident,
+    resolve_incident_workflow,
 )
 from baseliner_server.services.incidents import patch_incident_state
 from baseliner_server.services.remediation_actions import (
@@ -91,28 +92,7 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
             DashboardTriageState.incident_key == incident.incident_key,
         )
     )
-    if state is None:
-        return {
-            "status": "open"
-            if incident.state in {"new", "triaging", "in_progress"}
-            else incident.state,
-            "assignee": None,
-            "silenced_until": None,
-            "note": None,
-            "last_action_by": None,
-            "last_action_at": None,
-        }
-    status = state.status
-    if status == "snoozed":
-        status = "silenced"
-    return {
-        "status": status,
-        "assignee": state.assignee,
-        "silenced_until": state.snoozed_until,
-        "note": state.note,
-        "last_action_by": state.last_action_by,
-        "last_action_at": state.last_action_at,
-    }
+    return resolve_incident_workflow(row=incident, state=state)
 
 
 def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenterIncident:

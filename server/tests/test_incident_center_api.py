@@ -314,3 +314,63 @@ def test_incident_center_filters_support_assignee_silenced_and_sort(client, db, 
     )
     assert silenced.status_code == 200, silenced.text
     assert incident_id in {item["incident_id"] for item in silenced.json()["items"]}
+
+
+def test_incident_center_reopens_resolved_incident_when_new_evidence_arrives(
+    client, db, admin_headers
+):
+    device = _mk_device(db, "C4", seen_minutes_ago=40)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=30)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=20)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=10)
+    db.commit()
+
+    listed = client.get("/api/v1/admin/incident-center/incidents?window=24h", headers=admin_headers)
+    assert listed.status_code == 200, listed.text
+    incident = listed.json()["items"][0]
+    incident_id = incident["incident_id"]
+    assert incident["workflow"]["status"] == "open"
+
+    resolved = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={"action_type": "resolve", "note": "Temporarily closed"},
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["incident"]["workflow"]["status"] == "resolved"
+
+    active_before = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&status=active&limit=50",
+        headers=admin_headers,
+    )
+    assert active_before.status_code == 200, active_before.text
+    assert incident_id not in {item["incident_id"] for item in active_before.json()["items"]}
+
+    _mk_failed_run(db, device_id=device.id, minutes_ago=0)
+    db.commit()
+
+    active_after = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&status=active&limit=50",
+        headers=admin_headers,
+    )
+    assert active_after.status_code == 200, active_after.text
+    active_item = next(
+        (item for item in active_after.json()["items"] if item["incident_id"] == incident_id),
+        None,
+    )
+    assert active_item is not None
+    assert active_item["workflow"]["status"] == "open"
+    assert active_item["evidence"]["failed_runs_24h"] >= 4
+
+    detail_after = client.get(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}", headers=admin_headers
+    )
+    assert detail_after.status_code == 200, detail_after.text
+    assert detail_after.json()["incident"]["workflow"]["status"] == "open"
+
+    resolved_after = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&status=resolved&limit=50",
+        headers=admin_headers,
+    )
+    assert resolved_after.status_code == 200, resolved_after.text
+    assert incident_id not in {item["incident_id"] for item in resolved_after.json()["items"]}
