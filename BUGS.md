@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260306-005
 
-- Status: `fixed_pending_verify`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 21:49 UTC`
-- Last updated: `2026-03-06 22:10 UTC`
+- Last updated: `2026-03-06 21:56 UTC`
 - Reported by: `live rollout verification`
 - Owner: `codex`
 - Area: `tenant api startup / observability imports`
@@ -99,10 +99,11 @@ Purpose:
 #### Verification
 - Automated:
   - `ruff check server/src/baseliner_server/observability/metrics.py server/tests/test_admin_devices_import.py`
-  - `pytest server/tests/test_admin_devices_import.py`
+  - `python -c "import baseliner_server.api.v1.admin.devices"` (local regression import check; full pytest run blocked by unrelated local in-progress files importing non-committed modules)
 - Live:
-  - pending rollout verification on DB Check after publishing hotfix image.
-- Result: `pending`
+  - release `baseliner-api:release-cdb22785-20260306215442` + `baseliner-ui:release-cdb22785-20260306215442` deployed to `baseliner-dbcheck1771548489` and both deployments reached `1/1 Ready`.
+  - `GET https://api-dbcheck1771548489.baseliner.online/version` returned `200` after rollout.
+- Result: `pass`
 
 ### BUG-20260306-004
 
