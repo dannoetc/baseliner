@@ -51,6 +51,55 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-005
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-06 21:49 UTC`
+- Last updated: `2026-03-06 22:10 UTC`
+- Reported by: `live rollout verification`
+- Owner: `codex`
+- Area: `tenant api startup / observability imports`
+- Environment: `production`, instance `inst-783131dc` (`dbcheck1771548489`)
+
+#### Symptoms
+- New API pod for release `a7c50bce` crashloops on startup with:
+  - `ImportError: cannot import name 'record_admin_log_stream_event' from baseliner_server.observability.metrics`.
+
+#### Reproduction
+1. Deploy API image built from commit `a7c50bce`.
+2. Pod starts `uvicorn baseliner_server.main:app`.
+3. Import chain reaches `api/v1/admin/devices.py` and fails due missing symbol in `observability/metrics.py`.
+
+#### Evidence
+- Crashing pod logs in namespace `baseliner-dbcheck1771548489`:
+  - `baseliner-dbcheck1771548489-api-7b7c98b466-mh8p5` shows the ImportError stack trace during startup.
+
+#### Impact
+- API rollout cannot complete for tenant releases using commit `a7c50bce`.
+- Release remains partially deployed and operators must keep old pod serving traffic.
+
+#### Root Cause
+- Commit `a7c50bce` introduced imports in `api/v1/admin/devices.py` for:
+  - `record_admin_log_stream_event`
+  - `record_admin_log_stream_session`
+- Matching functions were not present in committed `observability/metrics.py`.
+
+#### Resolution
+- Added missing admin log stream metrics definitions and helper functions to:
+  - `server/src/baseliner_server/observability/metrics.py`
+- Added regression import test:
+  - `server/tests/test_admin_devices_import.py`
+- Prepared hotfix release to roll corrected API image.
+
+#### Verification
+- Automated:
+  - `ruff check server/src/baseliner_server/observability/metrics.py server/tests/test_admin_devices_import.py`
+  - `pytest server/tests/test_admin_devices_import.py`
+- Live:
+  - pending rollout verification on DB Check after publishing hotfix image.
+- Result: `pending`
+
 ### BUG-20260306-004
 
 - Status: `triaged`

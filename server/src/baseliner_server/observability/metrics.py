@@ -69,6 +69,23 @@ integration_worker_queue_depth = Gauge(
     labelnames=["status"],
 )
 
+admin_log_streams_active = Gauge(
+    "admin_log_streams_active",
+    "Active admin live log streams",
+)
+
+admin_log_stream_events_total = Counter(
+    "admin_log_stream_events_total",
+    "Admin live log stream lifecycle events",
+    labelnames=["outcome", "reason"],
+)
+
+admin_log_stream_session_duration_seconds = Histogram(
+    "admin_log_stream_session_duration_seconds",
+    "Admin live log stream session duration in seconds",
+    labelnames=["reason"],
+)
+
 device_command_queue_depth = Gauge(
     "device_command_queue_depth",
     "Device command queue depth by state",
@@ -167,6 +184,35 @@ def record_integration_worker_batch(*, outcome: str) -> None:
 def set_integration_worker_queue_depth(*, pending: int, running: int) -> None:
     integration_worker_queue_depth.labels(status="pending").set(max(0, int(pending)))
     integration_worker_queue_depth.labels(status="running").set(max(0, int(running)))
+
+
+def set_admin_log_streams_active(*, active: int) -> None:
+    admin_log_streams_active.set(max(0, int(active)))
+
+
+def record_admin_log_stream_event(*, outcome: str, reason: str) -> None:
+    outcome_val = _coerce_label(
+        outcome,
+        allowed=["opened", "closed", "rejected"],
+        default="closed",
+    )
+    reason_val = _coerce_label(
+        reason,
+        allowed=["accepted", "client_disconnect", "session_limit", "error", "global_limit", "tenant_limit"],
+        default="error",
+    )
+    admin_log_stream_events_total.labels(outcome=outcome_val, reason=reason_val).inc()
+
+
+def record_admin_log_stream_session(*, reason: str, duration_seconds: float) -> None:
+    reason_val = _coerce_label(
+        reason,
+        allowed=["client_disconnect", "session_limit", "error"],
+        default="error",
+    )
+    admin_log_stream_session_duration_seconds.labels(reason=reason_val).observe(
+        max(0.0, float(duration_seconds))
+    )
 
 
 def set_device_command_queue_depth(*, pending: int, leased: int) -> None:
