@@ -92,6 +92,8 @@ logs/
 # Allow UI logs page directory
 !ui/src/pages/logs/
 !ui/src/pages/logs/**
+!ui/src/components/logs/
+!ui/src/components/logs/**
 
 # ------------------------------------------------------------
 # Databases / local state
