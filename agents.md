@@ -350,6 +350,21 @@ chmod 775 /tmp/baseliner-exports
 Prevention (optional):
 Avoid mixing root and non-root test runs in the same workspace.
 
+Build-Agent.ps1 fails during ensurepip on this Windows host
+Symptom:
+`pwsh -File .\agent\packaging\Build-Agent.ps1` fails early with `ensurepip failed` or `PermissionError` under `%LOCALAPPDATA%\Temp`, and `py -3.12` may also report `No installed Python found!` even though `python` works.
+Cause:
+This admin session can hit temp-directory ACL issues during venv bootstrap, and the `py` launcher resolution is less reliable than the direct `python.exe` path on this host.
+Fix:
+Build with a repo-local temp directory and explicitly pass `-Python python`:
+```powershell
+$env:TEMP = "$PWD\.tmp\build-temp"
+$env:TMP = $env:TEMP
+pwsh -File .\agent\packaging\Build-Agent.ps1 -Python python
+```
+Prevention (optional):
+On this host, prefer the direct `python` interpreter for agent packaging and keep build temp files under the repo when running as Administrator.
+
 When to update this file
 Update agents.md when:
 
