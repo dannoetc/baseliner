@@ -132,6 +132,18 @@ class Settings(BaseSettings):
     )
     report_export_retention_days: int = Field(default=90, alias="REPORT_EXPORT_RETENTION_DAYS")
     report_cache_ttl_seconds: int = Field(default=600, alias="REPORT_CACHE_TTL_SECONDS")
+    run_detail_preview_items_limit: int = Field(
+        default=100, alias="RUN_DETAIL_PREVIEW_ITEMS_LIMIT"
+    )
+    run_detail_preview_logs_limit: int = Field(
+        default=200, alias="RUN_DETAIL_PREVIEW_LOGS_LIMIT"
+    )
+    run_detail_items_page_limit_max: int = Field(
+        default=500, alias="RUN_DETAIL_ITEMS_PAGE_LIMIT_MAX"
+    )
+    run_detail_logs_page_limit_max: int = Field(
+        default=500, alias="RUN_DETAIL_LOGS_PAGE_LIMIT_MAX"
+    )
 
     # --- Compliance jobs worker ---
     compliance_worker_enabled: bool = True

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from baseliner_server.db.models import Device, Run, RunStatus
+from baseliner_server.core.config import settings
+from baseliner_server.db.models import Device, LogEvent, LogLevel, Run, RunItem, RunStatus, StepStatus
 
 
 def utcnow() -> datetime:
@@ -48,6 +49,55 @@ def _create_run(
     db.add(r)
     db.flush()
     return r
+
+
+def _create_run_item(
+    db,
+    *,
+    run_id,
+    ordinal: int,
+    resource_id: str,
+    changed: bool = False,
+    status_validate: StepStatus = StepStatus.ok,
+) -> RunItem:
+    item = RunItem(
+        run_id=run_id,
+        resource_type="script.powershell",
+        resource_id=resource_id,
+        name=f"Item {ordinal}",
+        ordinal=ordinal,
+        changed=changed,
+        reboot_required=False,
+        status_detect=StepStatus.ok,
+        status_remediate=StepStatus.ok,
+        status_validate=status_validate,
+        evidence={},
+        controls_json=[],
+        error={"message": f"detail-{ordinal}"} if status_validate == StepStatus.fail else {},
+    )
+    db.add(item)
+    db.flush()
+    return item
+
+
+def _create_log_event(
+    db,
+    *,
+    run_id,
+    ts: datetime,
+    message: str,
+    level: LogLevel = LogLevel.info,
+) -> LogEvent:
+    row = LogEvent(
+        run_id=run_id,
+        ts=ts,
+        level=level,
+        message=message,
+        data={"message": message},
+    )
+    db.add(row)
+    db.flush()
+    return row
 
 
 def test_runs_total_and_pagination(client, db):
@@ -177,3 +227,71 @@ def test_runs_status_field_is_stable_string(client, db):
     assert j["total"] == 1
     assert len(j["items"]) == 1
     assert j["items"][0]["status"] == "running"
+
+
+def test_run_detail_returns_preview_metadata_and_paginated_children(client, db, monkeypatch):
+    monkeypatch.setattr(settings, "run_detail_preview_items_limit", 2)
+    monkeypatch.setattr(settings, "run_detail_preview_logs_limit", 3)
+    monkeypatch.setattr(settings, "run_detail_items_page_limit_max", 50)
+    monkeypatch.setattr(settings, "run_detail_logs_page_limit_max", 50)
+
+    device = _create_device(db, device_key="D4")
+    started_at = utcnow() - timedelta(minutes=5)
+    run = _create_run(
+        db,
+        device_id=device.id,
+        started_at=started_at,
+        ended_at=started_at + timedelta(seconds=10),
+        status=RunStatus.failed,
+    )
+
+    for ordinal in range(5):
+        _create_run_item(
+            db,
+            run_id=run.id,
+            ordinal=ordinal,
+            resource_id=f"item-{ordinal}",
+            changed=ordinal % 2 == 0,
+            status_validate=StepStatus.fail if ordinal == 4 else StepStatus.ok,
+        )
+
+    for idx in range(6):
+        _create_log_event(
+            db,
+            run_id=run.id,
+            ts=started_at + timedelta(seconds=idx),
+            message=f"log-message-{idx}",
+            level=LogLevel.error if idx % 2 else LogLevel.info,
+        )
+
+    db.commit()
+
+    detail = client.get(f"/api/v1/admin/runs/{run.id}")
+    assert detail.status_code == 200, detail.text
+    payload = detail.json()
+    assert payload["items_total"] == 5
+    assert payload["logs_total"] == 6
+    assert payload["items_limit"] == 2
+    assert payload["logs_limit"] == 3
+    assert payload["items_truncated"] is True
+    assert payload["logs_truncated"] is True
+    assert len(payload["items"]) == 2
+    assert len(payload["logs"]) == 3
+
+    items_page = client.get(f"/api/v1/admin/runs/{run.id}/items?limit=2&offset=2")
+    assert items_page.status_code == 200, items_page.text
+    items_payload = items_page.json()
+    assert items_payload["total"] == 5
+    assert items_payload["limit"] == 2
+    assert items_payload["offset"] == 2
+    assert items_payload["truncated"] is True
+    assert [row["resource_id"] for row in items_payload["items"]] == ["item-2", "item-3"]
+
+    logs_page = client.get(f"/api/v1/admin/runs/{run.id}/logs?limit=2&offset=1&level=error&q=message")
+    assert logs_page.status_code == 200, logs_page.text
+    logs_payload = logs_page.json()
+    assert logs_payload["total"] == 3
+    assert logs_payload["limit"] == 2
+    assert logs_payload["offset"] == 1
+    assert logs_payload["truncated"] is False
+    assert [row["message"] for row in logs_payload["items"]] == ["log-message-3", "log-message-5"]

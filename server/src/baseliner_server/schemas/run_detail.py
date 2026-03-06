@@ -37,6 +37,22 @@ class LogEventDetail(BaseModel):
     run_item_id: str | None = None
 
 
+class RunItemPageResponse(BaseModel):
+    items: list[RunItemDetail] = []
+    total: int
+    limit: int
+    offset: int
+    truncated: bool = False
+
+
+class RunLogPageResponse(BaseModel):
+    items: list[LogEventDetail] = []
+    total: int
+    limit: int
+    offset: int
+    truncated: bool = False
+
+
 class RunDetailResponse(BaseModel):
     id: str
     device_id: str
@@ -56,6 +72,12 @@ class RunDetailResponse(BaseModel):
 
     items: list[RunItemDetail] = []
     logs: list[LogEventDetail] = []
+    items_total: int = 0
+    logs_total: int = 0
+    items_limit: int = 0
+    logs_limit: int = 0
+    items_truncated: bool = False
+    logs_truncated: bool = False
     remediation_timeline: list[dict[str, Any]] = []
     automation_suppressed: bool = False
 

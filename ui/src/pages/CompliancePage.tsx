@@ -135,7 +135,16 @@ export default function CompliancePage() {
       const runDetails = await Promise.all(
         candidateRuns.map(async (run) => {
           try {
-            return await api.getRunDetail(run.id)
+            const detail = await api.getRunDetail(run.id)
+            const allItems = []
+            let offset = 0
+            while (true) {
+              const page = await api.listRunItems(run.id, { limit: 200, offset })
+              allItems.push(...(page.items || []))
+              offset += page.items.length
+              if (!page.items.length || offset >= page.total) break
+            }
+            return { ...detail, items: allItems }
           } catch {
             return null
           }

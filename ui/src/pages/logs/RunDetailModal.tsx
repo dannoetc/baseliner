@@ -21,7 +21,13 @@ import { useDebouncedValue } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
 import LogTable from '../../components/LogTable'
 import type { LogEvent } from '../../api/logs'
-import { getRunDetail, type RunDetailResponse, type RunItemDetail } from '../../lib/api'
+import {
+  getRunDetail,
+  listRunItems,
+  listRunLogs,
+  type RunDetailResponse,
+  type RunItemDetail,
+} from '../../lib/api'
 import classes from './RunDetailModal.module.css'
 import modalClasses from '../../styles/modalChrome.module.css'
 
@@ -38,6 +44,8 @@ const statusColor: Record<string, string> = {
 }
 
 const failureStatuses = new Set(['failed', 'fail', 'error'])
+const RUN_ITEMS_PAGE_LIMIT = 100
+const RUN_LOGS_PAGE_LIMIT = 100
 
 const formatTimestamp = (value?: string | null) => {
   if (!value) return '—'
@@ -77,8 +85,15 @@ const buildSummaryText = (
   deviceLabel: string,
   policyHash: string | null
 ) => {
-  const totalItems = data.items.length
-  const failedItems = data.items.filter((item) => failureStatuses.has(String(item.status_validate ?? '').toLowerCase()))
+  const totalItems = data.items_total ?? data.items.length
+  const summaryFailedCount = Number(data.summary?.items_failed ?? data.summary?.failed_items ?? 0)
+  const previewFailedItems = data.items.filter((item) =>
+    failureStatuses.has(String(item.status_validate ?? '').toLowerCase())
+  )
+  const failedCount = Number.isFinite(summaryFailedCount) && summaryFailedCount > 0
+    ? summaryFailedCount
+    : previewFailedItems.length
+  const failedItems = previewFailedItems
   const failedList = failedItems
     .map((item) => `${item.resource_type}:${item.resource_id}`)
     .slice(0, 20)
@@ -92,8 +107,8 @@ const buildSummaryText = (
     `Ended: ${formatTimestamp(data.ended_at)}`,
     `Duration: ${formatDuration(data.started_at, data.ended_at)}`,
     `Policy hash: ${policyHash ?? 'Not reported'}`,
-    `Items: ${totalItems} total, ${failedItems.length} failed`,
-    `Failed items: ${failedItems.length ? `${failedList}${failureSuffix}` : 'None'}`,
+    `Items: ${totalItems} total, ${failedCount} failed`,
+    `Failed items preview: ${failedItems.length ? `${failedList}${failureSuffix}` : 'None'}`,
   ].join('\n')
 }
 
@@ -111,6 +126,15 @@ export default function RunDetailModal({
   const [data, setData] = useState<RunDetailResponse | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [downloading, setDownloading] = useState(false)
+  const [itemRows, setItemRows] = useState<RunItemDetail[]>([])
+  const [itemTotal, setItemTotal] = useState(0)
+  const [itemOffset, setItemOffset] = useState(0)
+  const [itemsLoading, setItemsLoading] = useState(false)
+  const [logsLoading, setLogsLoading] = useState(false)
+  const [logRows, setLogRows] = useState<LogEvent[]>([])
+  const [logTotal, setLogTotal] = useState(0)
+  const [logOffset, setLogOffset] = useState(0)
   const [logSearch, setLogSearch] = useState('')
   const [logLevel, setLogLevel] = useState<string | null>(null)
 
@@ -122,9 +146,27 @@ export default function RunDetailModal({
     const load = async () => {
       setLoading(true)
       setError(null)
+      setData(null)
       try {
         const resp = await getRunDetail(runId)
-        if (mounted) setData(resp)
+        if (mounted) {
+          setData(resp)
+          setItemRows(resp.items || [])
+          setItemTotal(resp.items_total ?? resp.items.length)
+          setLogRows(
+            (resp.logs || []).map((log) => ({
+              id: log.id,
+              ts: log.ts,
+              level: log.level as LogEvent['level'],
+              message: log.message,
+              data: log.data,
+              run_id: resp.id,
+              run_item_id: log.run_item_id ?? null,
+              device_id: resp.device_id,
+            }))
+          )
+          setLogTotal(resp.logs_total ?? resp.logs.length)
+        }
       } catch (err) {
         if (mounted) setError('Unable to load run detail.')
       } finally {
@@ -141,33 +183,82 @@ export default function RunDetailModal({
     if (!opened) {
       setLogSearch('')
       setLogLevel(null)
+      setItemOffset(0)
+      setLogOffset(0)
     }
   }, [opened])
 
-  const logItems = useMemo<LogEvent[]>(() => {
-    if (!data) return []
-    return data.logs.map((log) => ({
-      id: log.id,
-      ts: log.ts,
-      level: log.level as LogEvent['level'],
-      message: log.message,
-      data: log.data,
-      run_id: data.id,
-      run_item_id: log.run_item_id ?? null,
-      device_id: data.device_id,
-    }))
-  }, [data])
+  useEffect(() => {
+    setItemOffset(0)
+    setLogOffset(0)
+  }, [runId])
 
-  const filteredLogs = useMemo(() => {
-    if (!logItems.length) return []
-    const searchTerm = debouncedLogSearch.trim().toLowerCase()
-    return logItems.filter((log) => {
-      if (logLevel && log.level !== logLevel) return false
-      if (!searchTerm) return true
-      const haystack = `${log.message} ${JSON.stringify(log.data)}`.toLowerCase()
-      return haystack.includes(searchTerm)
-    })
-  }, [debouncedLogSearch, logItems, logLevel])
+  useEffect(() => {
+    if (!runId || !opened) return
+    let mounted = true
+    const loadItems = async () => {
+      setItemsLoading(true)
+      try {
+        const resp = await listRunItems(runId, {
+          limit: RUN_ITEMS_PAGE_LIMIT,
+          offset: itemOffset,
+        })
+        if (!mounted) return
+        setItemRows(resp.items || [])
+        setItemTotal(resp.total || 0)
+      } catch {
+        if (mounted) setError('Unable to load run items.')
+      } finally {
+        if (mounted) setItemsLoading(false)
+      }
+    }
+    loadItems()
+    return () => {
+      mounted = false
+    }
+  }, [itemOffset, opened, runId])
+
+  useEffect(() => {
+    if (!runId || !opened) return
+    let mounted = true
+    const loadLogs = async () => {
+      setLogsLoading(true)
+      try {
+        const resp = await listRunLogs(runId, {
+          q: debouncedLogSearch || undefined,
+          level: logLevel || undefined,
+          limit: RUN_LOGS_PAGE_LIMIT,
+          offset: logOffset,
+        })
+        if (!mounted || !data) return
+        setLogRows(
+          (resp.items || []).map((log) => ({
+            id: log.id,
+            ts: log.ts,
+            level: log.level as LogEvent['level'],
+            message: log.message,
+            data: log.data,
+            run_id: data.id,
+            run_item_id: log.run_item_id ?? null,
+            device_id: data.device_id,
+          }))
+        )
+        setLogTotal(resp.total || 0)
+      } catch {
+        if (mounted) setError('Unable to load run logs.')
+      } finally {
+        if (mounted) setLogsLoading(false)
+      }
+    }
+    loadLogs()
+    return () => {
+      mounted = false
+    }
+  }, [data, debouncedLogSearch, logLevel, logOffset, opened, runId])
+
+  useEffect(() => {
+    setLogOffset(0)
+  }, [debouncedLogSearch, logLevel, runId])
 
   const durationSeconds = useMemo(() => {
     if (!data?.started_at) return null
@@ -176,18 +267,67 @@ export default function RunDetailModal({
     return Math.max(0, Math.round((end - start) / 1000))
   }, [data])
 
+  const itemsFailedCount = useMemo(() => {
+    if (!data) return 0
+    const summaryFailed = Number(data.summary?.items_failed ?? data.summary?.failed_items ?? 0)
+    if (Number.isFinite(summaryFailed) && summaryFailed > 0) return summaryFailed
+    return itemRows.filter((item) => failureStatuses.has(String(item.status_validate ?? '').toLowerCase())).length
+  }, [data, itemRows])
+
   const policyHash = resolvePolicyHash(data)
   const deviceLabel = data ? deviceNameById[data.device_id] ?? data.device_id : '—'
 
-  const handleDownload = () => {
+  const handleDownload = async () => {
     if (!data) return
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `run-${data.id}.json`
-    link.click()
-    URL.revokeObjectURL(url)
+    setDownloading(true)
+    try {
+      const allItems: RunItemDetail[] = []
+      let nextItemOffset = 0
+      while (true) {
+        const page = await listRunItems(data.id, { limit: RUN_ITEMS_PAGE_LIMIT, offset: nextItemOffset })
+        allItems.push(...(page.items || []))
+        nextItemOffset += page.items.length
+        if (!page.items.length || nextItemOffset >= page.total) break
+      }
+
+      const allLogs: LogEvent[] = []
+      let nextLogOffset = 0
+      while (true) {
+        const page = await listRunLogs(data.id, { limit: RUN_LOGS_PAGE_LIMIT, offset: nextLogOffset })
+        const mapped = (page.items || []).map((log) => ({
+          id: log.id,
+          ts: log.ts,
+          level: log.level as LogEvent['level'],
+          message: log.message,
+          data: log.data,
+          run_id: data.id,
+          run_item_id: log.run_item_id ?? null,
+          device_id: data.device_id,
+        }))
+        allLogs.push(...mapped)
+        nextLogOffset += page.items.length
+        if (!page.items.length || nextLogOffset >= page.total) break
+      }
+
+      const downloadPayload = {
+        ...data,
+        items: allItems,
+        logs: allLogs,
+        items_truncated: false,
+        logs_truncated: false,
+      }
+      const blob = new Blob([JSON.stringify(downloadPayload, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `run-${data.id}.json`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch {
+      notifications.show({ message: 'Unable to build full run export.', color: 'red' })
+    } finally {
+      setDownloading(false)
+    }
   }
 
   const handleCopySummary = async () => {
@@ -234,6 +374,12 @@ export default function RunDetailModal({
                 <Badge color={statusColor[String(data.status ?? 'unknown').toLowerCase()] ?? 'gray'} variant="light">
                   {data.status}
                 </Badge>
+                <Badge variant="outline">
+                  {data.items_total ?? data.items.length} items
+                </Badge>
+                <Badge variant="outline">
+                  {data.logs_total ?? data.logs.length} logs
+                </Badge>
                 {durationSeconds !== null && <Badge variant="outline">{durationSeconds}s</Badge>}
               </Group>
             </Group>
@@ -259,10 +405,40 @@ export default function RunDetailModal({
             <Tabs.Panel value="results" pt="md">
               <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
               <Stack gap={6}>
-                <Text fw={600} fz={13}>
-                  Run items
-                </Text>
-                {data.items.length === 0 ? (
+                <Group justify="space-between" align="center">
+                  <Stack gap={2}>
+                    <Text fw={600} fz={13}>
+                      Run items
+                    </Text>
+                    <Text size="xs" c="dimmed">
+                      Showing {itemRows.length === 0 ? 0 : itemOffset + 1}-{Math.min(itemOffset + itemRows.length, itemTotal)} of {itemTotal}
+                    </Text>
+                  </Stack>
+                  <Group gap="xs">
+                    <Badge variant="light" color={itemsFailedCount > 0 ? 'red' : 'gray'}>
+                      {itemsFailedCount} failed
+                    </Badge>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      disabled={itemOffset === 0 || itemsLoading}
+                      onClick={() => setItemOffset((current) => Math.max(0, current - RUN_ITEMS_PAGE_LIMIT))}
+                    >
+                      Prev
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      disabled={itemOffset + itemRows.length >= itemTotal || itemsLoading}
+                      onClick={() => setItemOffset((current) => current + RUN_ITEMS_PAGE_LIMIT)}
+                    >
+                      Next
+                    </Button>
+                  </Group>
+                </Group>
+                {itemsLoading ? (
+                  <Group justify="center" py="md"><Loader size="sm" /></Group>
+                ) : itemRows.length === 0 ? (
                   <Text c="dimmed">No run items recorded for this run.</Text>
                 ) : (
                   <ScrollArea h={320} className={`${modalClasses.tableViewport} ${classes.tableViewport}`}>
@@ -276,7 +452,7 @@ export default function RunDetailModal({
                         </Table.Tr>
                       </Table.Thead>
                       <Table.Tbody>
-                        {data.items.map((item) => (
+                        {itemRows.map((item) => (
                           <Table.Tr key={item.id}>
                             <Table.Td>
                               <Stack gap={0}>
@@ -440,10 +616,35 @@ export default function RunDetailModal({
                     onChange={setLogLevel}
                   />
                 </Group>
-                {filteredLogs.length === 0 ? (
+                <Group justify="space-between" align="center">
+                  <Text size="xs" c="dimmed">
+                    Showing {logRows.length === 0 ? 0 : logOffset + 1}-{Math.min(logOffset + logRows.length, logTotal)} of {logTotal}
+                  </Text>
+                  <Group gap="xs">
+                    <Button
+                      size="xs"
+                      variant="default"
+                      disabled={logOffset === 0 || logsLoading}
+                      onClick={() => setLogOffset((current) => Math.max(0, current - RUN_LOGS_PAGE_LIMIT))}
+                    >
+                      Prev
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="default"
+                      disabled={logOffset + logRows.length >= logTotal || logsLoading}
+                      onClick={() => setLogOffset((current) => current + RUN_LOGS_PAGE_LIMIT)}
+                    >
+                      Next
+                    </Button>
+                  </Group>
+                </Group>
+                {logsLoading ? (
+                  <Group justify="center" py="md"><Loader size="sm" /></Group>
+                ) : logRows.length === 0 ? (
                   <Text c="dimmed">No logs match the selected filters.</Text>
                 ) : (
-                  <LogTable items={filteredLogs} deviceNameById={deviceNameById} />
+                  <LogTable items={logRows} deviceNameById={deviceNameById} />
                 )}
               </Stack>
               </Card>
@@ -456,7 +657,7 @@ export default function RunDetailModal({
                   Download or copy evidence from this run for reporting and audits.
                 </Text>
                 <Group>
-                  <Button variant="light" onClick={handleDownload}>
+                  <Button variant="light" onClick={() => void handleDownload()} loading={downloading}>
                     Download JSON
                   </Button>
                   <Button variant="default" onClick={handleCopySummary}>

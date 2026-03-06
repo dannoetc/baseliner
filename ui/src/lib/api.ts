@@ -979,6 +979,12 @@ export type RunDetailResponse = {
   policy_snapshot?: Record<string, unknown>
   items: RunItemDetail[]
   logs: RunLogEvent[]
+  items_total?: number
+  logs_total?: number
+  items_limit?: number
+  logs_limit?: number
+  items_truncated?: boolean
+  logs_truncated?: boolean
   remediation_timeline?: Array<{
     id: string
     status: string
@@ -1007,6 +1013,22 @@ export type RunDetailResponse = {
     }>
   }>
   automation_suppressed?: boolean
+}
+
+export type RunItemPageResponse = {
+  items: RunItemDetail[]
+  total: number
+  limit: number
+  offset: number
+  truncated?: boolean
+}
+
+export type RunLogPageResponse = {
+  items: RunLogEvent[]
+  total: number
+  limit: number
+  offset: number
+  truncated?: boolean
 }
 
 export type AuditEvent = {
@@ -1429,6 +1451,22 @@ export function getRunDetail(runId: string): Promise<RunDetailResponse> {
   return apiFetch<RunDetailResponse>(`/api/v1/admin/runs/${runId}`)
 }
 
+export function listRunItems(
+  runId: string,
+  params: { limit?: number; offset?: number } = {}
+): Promise<RunItemPageResponse> {
+  if (!runId) throw new Error('runId is required')
+  return apiFetch<RunItemPageResponse>(`/api/v1/admin/runs/${runId}/items${buildQueryString(params)}`)
+}
+
+export function listRunLogs(
+  runId: string,
+  params: { q?: string; level?: string; limit?: number; offset?: number } = {}
+): Promise<RunLogPageResponse> {
+  if (!runId) throw new Error('runId is required')
+  return apiFetch<RunLogPageResponse>(`/api/v1/admin/runs/${runId}/logs${buildQueryString(params)}`)
+}
+
 export function listAuditEvents(params: AuditListParams = {}): Promise<AuditListResponse> {
   return apiFetch<AuditListResponse>(`/api/v1/admin/audit${buildQueryString(params)}`)
 }
@@ -1806,6 +1844,12 @@ export const api = {
       }
     ),
   getRunDetail: (runId: string) => getRunDetail(runId),
+  listRunItems: (runId: string, params: { limit?: number; offset?: number } = {}) =>
+    listRunItems(runId, params),
+  listRunLogs: (
+    runId: string,
+    params: { q?: string; level?: string; limit?: number; offset?: number } = {}
+  ) => listRunLogs(runId, params),
   searchAdmin: (q: string) =>
     apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
   deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),
