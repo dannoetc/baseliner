@@ -318,7 +318,7 @@ function complianceMeta(device: DeviceRow): SignalMeta {
       label: "Compliant",
       color: "olive",
       icon: "ok",
-      detail: "Endpoint is active, healthy, and latest run passed.",
+      detail: "",
     };
   }
   return {
@@ -2064,9 +2064,11 @@ export default function DevicesPage() {
                                   {compliance.label}
                                 </Text>
                               </Group>
-                              <Text size="xs" c="dimmed">
-                                {compliance.detail}
-                              </Text>
+                              {compliance.detail ? (
+                                <Text size="xs" c="dimmed">
+                                  {compliance.detail}
+                                </Text>
+                              ) : null}
                             </Stack>
                           </Table.Td>
                           <Table.Td>
