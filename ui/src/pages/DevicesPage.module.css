@@ -1,10 +1,10 @@
 .addDeviceModal {
-  background: var(--mantine-color-white);
-  border: 1px solid rgba(164, 163, 160, 0.34);
+  background: var(--mantine-color-gray-0);
+  border: 1px solid var(--mantine-color-gray-3);
 }
 
 .addDeviceModalHeader {
-  border-bottom: 1px solid rgba(164, 163, 160, 0.24);
+  border-bottom: 1px solid var(--mantine-color-gray-3);
   background: var(--mantine-color-gray-0);
 }
 
@@ -19,7 +19,7 @@
   gap: 8px;
   padding: 6px;
   border-radius: 999px;
-  border: 1px solid rgba(164, 163, 160, 0.3);
+  border: 1px solid var(--mantine-color-gray-3);
   background: var(--mantine-color-gray-0);
 }
 
@@ -27,54 +27,54 @@
   border-radius: 999px;
   border: 1px solid transparent;
   font-weight: 600;
-  color: #4a5742;
+  color: var(--mantine-color-gray-8);
   transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
 .addDeviceTab[data-active='true'] {
-  border-color: rgba(164, 163, 160, 0.4);
-  background: var(--mantine-color-white);
+  border-color: var(--mantine-color-gray-4);
+  background: var(--mantine-color-gray-0);
   color: var(--mantine-color-gray-9);
 }
 
 .addDeviceSurface {
-  background: var(--mantine-color-white);
-  border-color: rgba(164, 163, 160, 0.24);
+  background: var(--mantine-color-gray-0);
+  border-color: var(--mantine-color-gray-3);
 }
 
 .addDeviceActionRail {
   background: var(--mantine-color-gray-0);
-  border-color: rgba(164, 163, 160, 0.3);
+  border-color: var(--mantine-color-gray-3);
 }
 
 .bundleItem {
-  background: var(--mantine-color-white);
-  border-color: rgba(164, 163, 160, 0.26);
+  background: var(--mantine-color-gray-0);
+  border-color: var(--mantine-color-gray-3);
 }
 
 .snapshotRow {
-  background: var(--mantine-color-white);
-  border-color: rgba(164, 163, 160, 0.26);
+  background: var(--mantine-color-gray-0);
+  border-color: var(--mantine-color-gray-3);
 }
 
 .bulkActionBar {
   position: sticky;
   top: 70px;
   z-index: 10;
-  background: linear-gradient(180deg, rgba(251, 248, 243, 0.97) 0%, rgba(247, 243, 236, 0.95) 100%);
-  border-color: rgba(169, 154, 129, 0.32);
-  box-shadow: 0 8px 22px rgba(73, 65, 52, 0.08);
+  background: linear-gradient(180deg, rgba(248, 247, 247, 0.97) 0%, rgba(241, 239, 240, 0.95) 100%);
+  border-color: var(--mantine-color-gray-4);
+  box-shadow: 0 8px 22px rgba(53, 58, 54, 0.08);
 }
 
 .inventorySurface {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(250, 247, 242, 0.99) 100%);
-  border-color: rgba(164, 163, 160, 0.3);
+  background: linear-gradient(180deg, rgba(248, 247, 247, 0.99) 0%, rgba(241, 239, 240, 0.99) 100%);
+  border-color: var(--mantine-color-gray-3);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .inspectorSurface {
-  background: linear-gradient(160deg, rgba(252, 249, 244, 0.99) 0%, rgba(246, 241, 233, 0.99) 100%);
-  border-color: rgba(169, 154, 129, 0.34);
+  background: linear-gradient(160deg, rgba(248, 247, 247, 0.99) 0%, rgba(235, 231, 232, 0.99) 100%);
+  border-color: var(--mantine-color-gray-4);
 }
 
 .deviceRow {
@@ -83,40 +83,40 @@
 }
 
 .deviceRow:hover {
-  background: rgba(173, 151, 112, 0.06);
+  background: rgba(116, 129, 92, 0.08);
 }
 
 .deviceRow:focus-visible {
-  outline: 2px solid rgba(145, 128, 93, 0.58);
+  outline: 2px solid rgba(116, 129, 92, 0.56);
   outline-offset: -2px;
 }
 
 .deviceRowActive {
   cursor: pointer;
-  background: rgba(194, 173, 134, 0.14);
-  box-shadow: inset 0 0 0 1px rgba(166, 143, 107, 0.34);
+  background: rgba(116, 129, 92, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(116, 129, 92, 0.34);
 }
 
 .deviceRowActive > td:first-child {
-  border-left: 3px solid rgba(140, 116, 81, 0.92);
+  border-left: 3px solid rgba(116, 129, 92, 0.92);
 }
 
 .deviceRowActive > td {
-  background: rgba(196, 176, 139, 0.11);
+  background: rgba(116, 129, 92, 0.1);
 }
 
 .deviceLink {
   text-decoration: none;
-  color: #2f352d;
+  color: var(--mantine-color-gray-9);
 }
 
 .deviceLink:hover {
   text-decoration: underline;
-  color: #1f241e;
+  color: var(--mantine-color-gray-8);
 }
 
 .deviceLink:focus-visible {
-  outline: 2px solid rgba(145, 128, 93, 0.5);
+  outline: 2px solid rgba(116, 129, 92, 0.5);
   outline-offset: 2px;
   border-radius: 4px;
 }

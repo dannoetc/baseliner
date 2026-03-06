@@ -32,12 +32,12 @@
   font-weight: 700;
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  color: #343731;
+  color: #353A36;
 }
 
 .headerMeta {
   font-size: 12px;
-  color: #687062;
+  color: #7E8380;
 }
 
 .liveChip {
@@ -50,7 +50,7 @@
   letter-spacing: 0.06em;
   text-transform: uppercase;
   font-weight: 700;
-  color: #344424;
+  color: #515751;
   border: 1px solid rgba(112, 131, 71, 0.38);
   background: rgba(232, 241, 211, 0.8);
 }
@@ -60,7 +60,7 @@
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background: #7a9654;
+  background: #74815C;
   box-shadow: 0 0 0 rgba(122, 150, 84, 0.45);
   animation: livePulse 1.8s infinite ease-out;
 }
@@ -78,7 +78,7 @@
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #3a3f36;
+  color: #353A36;
 }
 
 .timelineViewport {
@@ -99,7 +99,7 @@
   border: 1px solid rgba(128, 134, 118, 0.2);
   border-radius: 10px;
   padding: 10px 12px 10px 14px;
-  background: linear-gradient(180deg, #fdfdfa 0%, #f8f9f4 100%);
+  background: linear-gradient(180deg, #F8F7F7 0%, #F1EFF0 100%);
   box-shadow: 0 2px 8px rgba(47, 55, 39, 0.05);
   transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
 }
@@ -116,14 +116,14 @@
 }
 
 .timelineRow:hover {
-  background: #f6f8ee;
+  background: #EBE7E8;
   border-color: rgba(118, 131, 86, 0.45);
   box-shadow: 0 6px 14px rgba(45, 53, 37, 0.09);
 }
 
 .timelineRowActive {
   border-color: rgba(118, 131, 86, 0.72);
-  background: linear-gradient(180deg, #edf3de 0%, #e9f0d9 100%);
+  background: linear-gradient(180deg, #E7E9DC 0%, #D4D8B7 100%);
   box-shadow: 0 8px 18px rgba(69, 86, 43, 0.12);
 }
 
@@ -146,18 +146,18 @@
 .timelineMessage {
   font-size: 13px;
   font-weight: 600;
-  color: #2e322c;
+  color: #353A36;
   line-height: 1.35;
 }
 
 .timelineSubline {
   font-size: 11px;
-  color: #71786a;
+  color: #7E8380;
 }
 
 .inspectorMeta {
   font-size: 12px;
-  color: #5f6659;
+  color: #515751;
 }
 
 .monoBlock {
@@ -168,7 +168,7 @@
   padding: 10px 12px;
   border-radius: 8px;
   border: 1px solid rgba(128, 134, 118, 0.22);
-  background: linear-gradient(180deg, #eff1eb 0%, #eaede5 100%);
+  background: linear-gradient(180deg, #EBE7E8 0%, #E2E2DD 100%);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -176,7 +176,7 @@
 .summaryGrid {
   border: 1px solid rgba(128, 134, 118, 0.24);
   border-radius: 10px;
-  background: linear-gradient(180deg, #f4f6ef 0%, #eff2e8 100%);
+  background: linear-gradient(180deg, #F1EFF0 0%, #EBE7E8 100%);
   padding: 10px 12px;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.62);
 }
@@ -186,20 +186,20 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #737a6c;
+  color: #7E8380;
 }
 
 .summaryValue {
   font-size: 14px;
   font-weight: 700;
-  color: #343a31;
+  color: #353A36;
 }
 
 .transportRow {
   border: 1px solid rgba(128, 134, 118, 0.2);
   border-radius: 10px;
   padding: 8px 10px 8px 12px;
-  background: linear-gradient(180deg, #f8f9f4 0%, #f4f6ef 100%);
+  background: linear-gradient(180deg, #F1EFF0 0%, #F1EFF0 100%);
   box-shadow: 0 2px 9px rgba(53, 60, 46, 0.05);
 }
 
