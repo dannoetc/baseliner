@@ -290,6 +290,7 @@ class Tenant(Base):
     )
     remediation_bindings: Mapped[list["RemediationBinding"]] = relationship(back_populates="tenant")
     report_presets: Mapped[list["ReportPreset"]] = relationship(back_populates="tenant")
+    report_cache_entries: Mapped[list["ReportCacheEntry"]] = relationship(back_populates="tenant")
 
     __table_args__ = (Index("ix_tenants_name", "name"),)
 
@@ -2673,6 +2674,41 @@ class ReportPreset(Base):
         UniqueConstraint("tenant_id", "name", name="uq_report_presets_tenant_name"),
         Index("ix_report_presets_tenant_slug", "tenant_id", "report_slug"),
         Index("ix_report_presets_tenant_default", "tenant_id", "is_default"),
+    )
+
+
+class ReportCacheEntry(Base):
+    __tablename__ = "report_cache_entries"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    report_family: Mapped[str] = mapped_column(String(64), nullable=False)
+    report_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    filters_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    payload_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    data_as_of: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="report_cache_entries")
+
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "report_key", name="uq_report_cache_entries_tenant_key"),
+        Index("ix_report_cache_entries_tenant_family", "tenant_id", "report_family"),
+        Index("ix_report_cache_entries_tenant_expires", "tenant_id", "expires_at"),
     )
 
 

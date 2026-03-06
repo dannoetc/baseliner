@@ -295,6 +295,72 @@ def _snapshot_date_key(day: datetime) -> str:
     return day.date().isoformat()
 
 
+def enqueue_reporting_snapshot_jobs_for_days(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    days: list[datetime],
+    max_enqueues: int,
+) -> int:
+    if max_enqueues <= 0 or not days:
+        return 0
+
+    existing_jobs = db.scalars(
+        select(ComplianceJob).where(
+            ComplianceJob.tenant_id == tenant_id,
+            ComplianceJob.job_type == ComplianceJobType.snapshot,
+            ComplianceJob.requested_by == REPORTING_SNAPSHOT_REQUESTED_BY,
+            ComplianceJob.status.in_(
+                [
+                    ComplianceJobStatus.pending,
+                    ComplianceJobStatus.running,
+                    ComplianceJobStatus.completed,
+                ]
+            ),
+        )
+    ).all()
+    existing_keys: set[tuple[str, str]] = set()
+    for job in existing_jobs:
+        payload = dict(job.request_payload or {})
+        baseline_id = str(payload.get("baseline_pack_id") or "").strip()
+        snapshot_date = str(payload.get("reporting_snapshot_date") or "").strip()
+        if baseline_id and snapshot_date:
+            existing_keys.add((baseline_id, snapshot_date))
+
+    enqueued = 0
+    ordered_days = sorted({_snapshot_date_key(day): day for day in days}.values(), reverse=True)
+    for day in ordered_days:
+        day_key = _snapshot_date_key(day)
+        key = (str(baseline_pack_id), day_key)
+        if key in existing_keys:
+            continue
+        db.add(
+            ComplianceJob(
+                tenant_id=tenant_id,
+                job_type=ComplianceJobType.snapshot,
+                status=ComplianceJobStatus.pending,
+                requested_by=REPORTING_SNAPSHOT_REQUESTED_BY,
+                request_payload={
+                    "baseline_pack_id": str(baseline_pack_id),
+                    "as_of": _snapshot_day_as_of(day).isoformat(),
+                    "include_exceptions": True,
+                    "level": "both",
+                    "page": 1,
+                    "per_page": 100000,
+                    "reporting_snapshot_date": day_key,
+                },
+            )
+        )
+        existing_keys.add(key)
+        enqueued += 1
+        if enqueued >= max_enqueues:
+            break
+    if enqueued > 0:
+        db.commit()
+    return enqueued
+
+
 def enqueue_reporting_daily_snapshots(
     db: Session,
     *,

@@ -32,6 +32,17 @@ class Settings(BaseSettings):
     # If unset, defaults to the incoming request's base URL.
     public_base_url: str | None = None
 
+    # If unset, production should prefer dedicated worker processes over
+    # embedding worker loops into every API process.
+    run_embedded_workers: bool | None = Field(default=None, alias="RUN_EMBEDDED_WORKERS")
+
+    # --- Database pooling / query safety ---
+    database_pool_size: int = Field(default=10, alias="DATABASE_POOL_SIZE")
+    database_max_overflow: int = Field(default=20, alias="DATABASE_MAX_OVERFLOW")
+    database_pool_timeout_seconds: int = Field(default=30, alias="DATABASE_POOL_TIMEOUT_SECONDS")
+    database_pool_recycle_seconds: int = Field(default=1800, alias="DATABASE_POOL_RECYCLE_SECONDS")
+    database_statement_timeout_ms: int | None = Field(default=None, alias="DATABASE_STATEMENT_TIMEOUT_MS")
+
     # Filesystem-backed payload directory for generated installer bundles.
     # Relative paths are resolved from the repository root.
     agent_installer_payload_dir: str = Field(
@@ -120,6 +131,7 @@ class Settings(BaseSettings):
         default=300, alias="REPORT_EXPORT_PRESIGN_TTL_SECONDS"
     )
     report_export_retention_days: int = Field(default=90, alias="REPORT_EXPORT_RETENTION_DAYS")
+    report_cache_ttl_seconds: int = Field(default=600, alias="REPORT_CACHE_TTL_SECONDS")
 
     # --- Compliance jobs worker ---
     compliance_worker_enabled: bool = True
@@ -160,6 +172,12 @@ class Settings(BaseSettings):
     device_command_worker_enabled: bool = True
     device_command_worker_poll_interval_seconds: int = 15
     device_command_worker_batch_size: int = 200
+
+    # When zero, the runtime chooses a conservative default based on ENV:
+    # full fallback in dev/test, bounded fallback in production.
+    compliance_reports_max_live_backfill_points: int = Field(
+        default=0, alias="COMPLIANCE_REPORTS_MAX_LIVE_BACKFILL_POINTS"
+    )
 
     # --- Global feed sync ---
     feed_base_url: str = Field(

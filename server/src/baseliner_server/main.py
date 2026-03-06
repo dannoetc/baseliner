@@ -1,3 +1,4 @@
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -25,6 +26,14 @@ from baseliner_server.services.dynamic_group_worker import DynamicGroupRecompute
 from baseliner_server.services.integration_worker import IntegrationSyncWorker
 from baseliner_server.services.remediation_worker import RemediationAutomationWorker
 from baseliner_server.services.webhooks import WebhookWorker
+
+logger = logging.getLogger(__name__)
+
+
+def _embedded_workers_enabled() -> bool:
+    if settings.run_embedded_workers is not None:
+        return bool(settings.run_embedded_workers)
+    return settings.env.lower() in {"dev", "development", "test", "ci", "local"}
 
 
 @asynccontextmanager
@@ -56,27 +65,30 @@ async def lifespan(_: FastAPI):
     dynamic_group_worker: DynamicGroupRecomputeWorker | None = None
     agent_rollout_worker: AgentRolloutWorker | None = None
     device_command_worker: DeviceCommandWorker | None = None
-    if settings.webhook_worker_enabled:
-        worker = WebhookWorker()
-        await worker.start()
-    if settings.compliance_worker_enabled:
-        compliance_worker = ComplianceJobWorker()
-        await compliance_worker.start()
-    if settings.integration_worker_enabled:
-        integration_worker = IntegrationSyncWorker()
-        await integration_worker.start()
-    if settings.remediation_worker_enabled:
-        remediation_worker = RemediationAutomationWorker()
-        await remediation_worker.start()
-    if settings.dynamic_group_recompute_worker_enabled:
-        dynamic_group_worker = DynamicGroupRecomputeWorker()
-        await dynamic_group_worker.start()
-    if settings.agent_rollout_worker_enabled:
-        agent_rollout_worker = AgentRolloutWorker()
-        await agent_rollout_worker.start()
-    if settings.device_command_worker_enabled:
-        device_command_worker = DeviceCommandWorker()
-        await device_command_worker.start()
+    if _embedded_workers_enabled():
+        if settings.webhook_worker_enabled:
+            worker = WebhookWorker()
+            await worker.start()
+        if settings.compliance_worker_enabled:
+            compliance_worker = ComplianceJobWorker()
+            await compliance_worker.start()
+        if settings.integration_worker_enabled:
+            integration_worker = IntegrationSyncWorker()
+            await integration_worker.start()
+        if settings.remediation_worker_enabled:
+            remediation_worker = RemediationAutomationWorker()
+            await remediation_worker.start()
+        if settings.dynamic_group_recompute_worker_enabled:
+            dynamic_group_worker = DynamicGroupRecomputeWorker()
+            await dynamic_group_worker.start()
+        if settings.agent_rollout_worker_enabled:
+            agent_rollout_worker = AgentRolloutWorker()
+            await agent_rollout_worker.start()
+        if settings.device_command_worker_enabled:
+            device_command_worker = DeviceCommandWorker()
+            await device_command_worker.start()
+    else:
+        logger.info("Embedded worker loops disabled for API process")
 
     try:
         yield

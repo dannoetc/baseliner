@@ -1,8 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+
+class ReportFreshnessFields(BaseModel):
+    generated_at: datetime
+    data_as_of: datetime | None = None
+    freshness_state: Literal["fresh", "stale", "building"] = "fresh"
+    snapshot_source: Literal["precomputed", "cached", "live_fallback"] | None = None
 
 
 class OpsSoftwareFailureItem(BaseModel):
@@ -14,8 +22,7 @@ class OpsSoftwareFailureItem(BaseModel):
     top_error: str | None = None
 
 
-class OpsSoftwareFailureReportResponse(BaseModel):
-    generated_at: datetime
+class OpsSoftwareFailureReportResponse(ReportFreshnessFields):
     window_days: int
     total: int
     items: list[OpsSoftwareFailureItem] = Field(default_factory=list)
@@ -29,8 +36,7 @@ class OpsDriftHotspotItem(BaseModel):
     last_seen_at: datetime | None = None
 
 
-class OpsDriftHotspotReportResponse(BaseModel):
-    generated_at: datetime
+class OpsDriftHotspotReportResponse(ReportFreshnessFields):
     window_days: int
     total: int
     items: list[OpsDriftHotspotItem] = Field(default_factory=list)
@@ -46,8 +52,7 @@ class OpsEndpointInstabilityItem(BaseModel):
     last_seen_at: datetime | None = None
 
 
-class OpsEndpointInstabilityReportResponse(BaseModel):
-    generated_at: datetime
+class OpsEndpointInstabilityReportResponse(ReportFreshnessFields):
     window_days: int
     total: int
     items: list[OpsEndpointInstabilityItem] = Field(default_factory=list)
@@ -69,8 +74,7 @@ class OpsSoftwareFailureDetailItem(BaseModel):
     started_at: datetime | None = None
 
 
-class OpsSoftwareFailureDetailResponse(BaseModel):
-    generated_at: datetime
+class OpsSoftwareFailureDetailResponse(ReportFreshnessFields):
     window_days: int
     resource_type: str
     resource_id: str
@@ -87,8 +91,7 @@ class OpsDriftTrendPoint(BaseModel):
     affected_devices: int
 
 
-class OpsDriftTrendResponse(BaseModel):
-    generated_at: datetime
+class OpsDriftTrendResponse(ReportFreshnessFields):
     window_days: int
     resource_type: str
     resource_id: str
@@ -103,8 +106,7 @@ class OpsEndpointInstabilityTimelinePoint(BaseModel):
     instability_score: int
 
 
-class OpsEndpointInstabilityTimelineResponse(BaseModel):
-    generated_at: datetime
+class OpsEndpointInstabilityTimelineResponse(ReportFreshnessFields):
     window_days: int
     bucket: str
     device_id: str
@@ -117,8 +119,7 @@ class InventoryCoverageDistributionItem(BaseModel):
     count: int
 
 
-class InventoryCoverageResponse(BaseModel):
-    generated_at: datetime
+class InventoryCoverageResponse(ReportFreshnessFields):
     window_days: int
     managed_devices: int
     stale_devices: int
@@ -138,8 +139,7 @@ class EndpointIssueItem(BaseModel):
     last_seen_at: datetime | None = None
 
 
-class EndpointIssueReportResponse(BaseModel):
-    generated_at: datetime
+class EndpointIssueReportResponse(ReportFreshnessFields):
     window_days: int
     total: int
     items: list[EndpointIssueItem] = Field(default_factory=list)

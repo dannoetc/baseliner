@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import logging
 import uuid
 import zipfile
 from dataclasses import dataclass
@@ -37,15 +38,20 @@ from baseliner_server.schemas.compliance_reports import (
     WaiverControlAgingItem,
 )
 from baseliner_server.services.compliance import compute_compliance_snapshot
-from baseliner_server.services.compliance_jobs import REPORTING_SNAPSHOT_REQUESTED_BY
+from baseliner_server.services.compliance_jobs import (
+    enqueue_reporting_snapshot_jobs_for_days,
+)
 from baseliner_server.services.report_export_storage import get_report_export_storage
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
-class _DeviceAggregate:
-    compliant: int = 0
-    noncompliant: int = 0
-    unknown: int = 0
+class _ReportState:
+    generated_at: datetime
+    data_as_of: datetime | None
+    freshness_state: str
+    snapshot_source: str | None
 
 
 def _utc_now() -> datetime:
@@ -70,16 +76,228 @@ def _validate_policy_exists(
         raise ValueError("baseline pack not found")
 
 
-def build_compliance_scorecard(
+def _is_default_reporting_filter_set(
+    *,
+    framework: str | None,
+    severity: str | None,
+    include_exceptions: bool,
+) -> bool:
+    return framework is None and severity is None and include_exceptions
+
+
+def _max_live_backfill_points() -> int:
+    configured = int(settings.compliance_reports_max_live_backfill_points or 0)
+    if configured > 0:
+        return configured
+    return 365 if settings.env.lower() in {"dev", "development", "test", "ci", "local"} else 3
+
+
+def _snapshot_as_of_from_payload(payload: dict[str, Any]) -> datetime | None:
+    raw = payload.get("as_of")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        return _normalize_as_utc(datetime.fromisoformat(raw.strip()))
+    except Exception:
+        return None
+
+
+def _trend_point_from_snapshot(snapshot: dict[str, Any], *, date_key: str) -> ComplianceTrendPoint | None:
+    control_rows = snapshot.get("control_summary")
+    device_rows = snapshot.get("device_summary")
+    if not isinstance(control_rows, list) or not isinstance(device_rows, list):
+        return None
+
+    controls_total = len(control_rows)
+    controls_compliant = 0
+    for item in control_rows:
+        if not isinstance(item, dict):
+            continue
+        noncompliant = int(item.get("noncompliant") or 0)
+        unknown = int(item.get("unknown") or 0)
+        if noncompliant == 0 and unknown == 0:
+            controls_compliant += 1
+    control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+
+    devices_compliant = 0
+    devices_noncompliant = 0
+    devices_unknown = 0
+    for device in device_rows:
+        if not isinstance(device, dict):
+            continue
+        controls = device.get("controls")
+        if not isinstance(controls, list):
+            continue
+        statuses = [
+            str(item.get("status") or "").lower()
+            for item in controls
+            if isinstance(item, dict)
+        ]
+        if any(status == "noncompliant" for status in statuses):
+            devices_noncompliant += 1
+        elif statuses and all(status in {"compliant", "waived"} for status in statuses):
+            devices_compliant += 1
+        else:
+            devices_unknown += 1
+
+    return ComplianceTrendPoint(
+        date=date_key,
+        devices_compliant=devices_compliant,
+        devices_noncompliant=devices_noncompliant,
+        devices_unknown=devices_unknown,
+        control_pass_rate=control_pass_rate,
+    )
+
+
+def _state_from_job(job: ComplianceJob) -> _ReportState:
+    payload = dict(job.request_payload or {})
+    return _ReportState(
+        generated_at=_normalize_as_utc(job.completed_at) or _utc_now(),
+        data_as_of=_snapshot_as_of_from_payload(payload),
+        freshness_state="fresh",
+        snapshot_source="precomputed",
+    )
+
+
+def _find_completed_snapshot_jobs(
     db: Session,
     *,
     tenant_id: uuid.UUID,
     baseline_pack_id: uuid.UUID,
-    framework: str | None = None,
-    severity: str | None = None,
-    include_exceptions: bool = True,
+    framework: str | None,
+    severity: str | None,
+    include_exceptions: bool,
+) -> list[ComplianceJob]:
+    jobs = db.scalars(
+        select(ComplianceJob).where(
+            ComplianceJob.tenant_id == tenant_id,
+            ComplianceJob.job_type == ComplianceJobType.snapshot,
+            ComplianceJob.status == ComplianceJobStatus.completed,
+        )
+    ).all()
+
+    matched: list[ComplianceJob] = []
+    for job in jobs:
+        payload = dict(job.request_payload or {})
+        if str(payload.get("baseline_pack_id") or "") != str(baseline_pack_id):
+            continue
+        payload_framework = payload.get("framework")
+        payload_severity = payload.get("severity")
+        payload_include_exceptions = bool(payload.get("include_exceptions", True))
+        if (payload_framework or None) != framework:
+            continue
+        if (payload_severity or None) != severity:
+            continue
+        if payload_include_exceptions != include_exceptions:
+            continue
+        matched.append(job)
+    matched.sort(
+        key=lambda job: (
+            (_normalize_as_utc(job.completed_at) or _utc_now()),
+            (_snapshot_as_of_from_payload(dict(job.request_payload or {})) or datetime.min.replace(tzinfo=UTC)),
+        ),
+        reverse=True,
+    )
+    return matched
+
+
+def _enqueue_missing_default_reporting_days(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    missing_days: list[datetime],
+) -> None:
+    if not missing_days:
+        return
+    try:
+        enqueue_reporting_snapshot_jobs_for_days(
+            db,
+            tenant_id=tenant_id,
+            baseline_pack_id=baseline_pack_id,
+            days=missing_days,
+            max_enqueues=max(1, int(settings.compliance_reporting_max_enqueues_per_cycle)),
+        )
+    except Exception:
+        logger.exception("Failed to enqueue compliance reporting snapshot backfill")
+
+
+def _scorecard_from_snapshot_dict(
+    snapshot: dict[str, Any],
+    *,
+    baseline_pack_id: uuid.UUID,
+    state: _ReportState,
 ) -> ComplianceScorecardResponse:
-    _validate_policy_exists(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    control_rows = snapshot.get("control_summary")
+    device_rows = snapshot.get("device_summary")
+    if not isinstance(control_rows, list) or not isinstance(device_rows, list):
+        raise ValueError("invalid compliance snapshot payload")
+
+    controls_total = len(control_rows)
+    controls_compliant = 0
+    controls_noncompliant = 0
+    controls_unknown = 0
+    controls_waived = 0
+    for item in control_rows:
+        if not isinstance(item, dict):
+            continue
+        noncompliant = int(item.get("noncompliant") or 0)
+        unknown = int(item.get("unknown") or 0)
+        exceptions = int(item.get("exceptions") or 0)
+        controls_waived += exceptions
+        if noncompliant > 0:
+            controls_noncompliant += 1
+        elif unknown > 0:
+            controls_unknown += 1
+        else:
+            controls_compliant += 1
+
+    devices_compliant = 0
+    devices_at_risk = 0
+    devices_unknown = 0
+    for device in device_rows:
+        if not isinstance(device, dict):
+            continue
+        controls = device.get("controls")
+        if not isinstance(controls, list):
+            continue
+        statuses = [str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)]
+        if any(status == "noncompliant" for status in statuses):
+            devices_at_risk += 1
+        elif statuses and all(status in {"compliant", "waived"} for status in statuses):
+            devices_compliant += 1
+        else:
+            devices_unknown += 1
+
+    control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+    return ComplianceScorecardResponse(
+        baseline_pack_id=str(baseline_pack_id),
+        generated_at=state.generated_at,
+        data_as_of=state.data_as_of,
+        freshness_state=state.freshness_state,  # type: ignore[arg-type]
+        snapshot_source=state.snapshot_source,  # type: ignore[arg-type]
+        controls_total=controls_total,
+        controls_compliant=controls_compliant,
+        controls_noncompliant=controls_noncompliant,
+        controls_unknown=controls_unknown,
+        controls_waived=controls_waived,
+        control_pass_rate=control_pass_rate,
+        devices_total=devices_compliant + devices_at_risk + devices_unknown,
+        devices_compliant=devices_compliant,
+        devices_at_risk=devices_at_risk,
+        devices_unknown=devices_unknown,
+    )
+
+
+def _scorecard_from_live_snapshot(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    framework: str | None,
+    severity: str | None,
+    include_exceptions: bool,
+) -> ComplianceScorecardResponse:
     snapshot = compute_compliance_snapshot(
         db,
         tenant_id=tenant_id,
@@ -92,56 +310,65 @@ def build_compliance_scorecard(
         page=1,
         per_page=100000,
     )
-
-    controls_total = len(snapshot.control_summary)
-    controls_compliant = sum(
-        1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0
-    )
-    controls_noncompliant = sum(1 for item in snapshot.control_summary if item.noncompliant > 0)
-    controls_unknown = sum(
-        1 for item in snapshot.control_summary if item.unknown > 0 and item.noncompliant == 0
-    )
-    controls_waived = sum(item.exceptions for item in snapshot.control_summary)
-
-    device_counts: dict[str, _DeviceAggregate] = {}
-    for device in snapshot.device_summary:
-        agg = _DeviceAggregate()
-        for control in device.controls:
-            status = str(control.status).lower()
-            if status == "noncompliant":
-                agg.noncompliant += 1
-            elif status in {"waived", "compliant"}:
-                agg.compliant += 1
-            else:
-                agg.unknown += 1
-        device_counts[device.device_id] = agg
-
-    devices_total = len(device_counts)
-    devices_compliant = sum(
-        1 for agg in device_counts.values() if agg.noncompliant == 0 and agg.unknown == 0
-    )
-    devices_at_risk = sum(1 for agg in device_counts.values() if agg.noncompliant > 0)
-    devices_unknown = sum(
-        1 for agg in device_counts.values() if agg.unknown > 0 and agg.noncompliant == 0
-    )
-
-    control_pass_rate = 0.0
-    if controls_total > 0:
-        control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2)
-
-    return ComplianceScorecardResponse(
-        baseline_pack_id=str(baseline_pack_id),
+    state = _ReportState(
         generated_at=_utc_now(),
-        controls_total=controls_total,
-        controls_compliant=controls_compliant,
-        controls_noncompliant=controls_noncompliant,
-        controls_unknown=controls_unknown,
-        controls_waived=controls_waived,
-        control_pass_rate=control_pass_rate,
-        devices_total=devices_total,
-        devices_compliant=devices_compliant,
-        devices_at_risk=devices_at_risk,
-        devices_unknown=devices_unknown,
+        data_as_of=_utc_now(),
+        freshness_state="fresh",
+        snapshot_source="live_fallback",
+    )
+    return _scorecard_from_snapshot_dict(
+        snapshot.model_dump(mode="json"),
+        baseline_pack_id=baseline_pack_id,
+        state=state,
+    )
+
+
+def build_compliance_scorecard(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    framework: str | None = None,
+    severity: str | None = None,
+    include_exceptions: bool = True,
+) -> ComplianceScorecardResponse:
+    _validate_policy_exists(db, tenant_id=tenant_id, baseline_pack_id=baseline_pack_id)
+    matched_jobs = _find_completed_snapshot_jobs(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    )
+    if matched_jobs:
+        latest = matched_jobs[0]
+        snapshot = dict(latest.result_payload or {}).get("snapshot")
+        if isinstance(snapshot, dict):
+            return _scorecard_from_snapshot_dict(
+                snapshot,
+                baseline_pack_id=baseline_pack_id,
+                state=_state_from_job(latest),
+            )
+
+    if _is_default_reporting_filter_set(
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    ):
+        _enqueue_missing_default_reporting_days(
+            db,
+            tenant_id=tenant_id,
+            baseline_pack_id=baseline_pack_id,
+            missing_days=[_utc_now()],
+        )
+    return _scorecard_from_live_snapshot(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
     )
 
 
@@ -160,83 +387,52 @@ def build_device_posture_trend(
     today = _utc_now().date()
 
     points: list[ComplianceTrendPoint] = []
-
     precomputed_by_day: dict[str, ComplianceTrendPoint] = {}
-    if framework is None and severity is None and include_exceptions:
-        jobs = db.scalars(
-            select(ComplianceJob).where(
-                ComplianceJob.tenant_id == tenant_id,
-                ComplianceJob.job_type == ComplianceJobType.snapshot,
-                ComplianceJob.status == ComplianceJobStatus.completed,
-                ComplianceJob.requested_by == REPORTING_SNAPSHOT_REQUESTED_BY,
-            )
-        ).all()
-        for job in jobs:
-            payload = dict(job.request_payload or {})
-            if str(payload.get("baseline_pack_id") or "") != str(baseline_pack_id):
-                continue
-            snapshot_day_key = str(payload.get("reporting_snapshot_date") or "").strip()
-            if not snapshot_day_key:
-                continue
-            snapshot = dict(job.result_payload or {}).get("snapshot")
-            if not isinstance(snapshot, dict):
-                continue
-            control_rows = snapshot.get("control_summary")
-            device_rows = snapshot.get("device_summary")
-            if not isinstance(control_rows, list) or not isinstance(device_rows, list):
-                continue
-
-            controls_total = len(control_rows)
-            controls_compliant = 0
-            for item in control_rows:
-                if not isinstance(item, dict):
-                    continue
-                noncompliant = int(item.get("noncompliant") or 0)
-                unknown = int(item.get("unknown") or 0)
-                if noncompliant == 0 and unknown == 0:
-                    controls_compliant += 1
-            control_pass_rate = (
-                round((controls_compliant / controls_total) * 100.0, 2)
-                if controls_total > 0
-                else 0.0
-            )
-
-            devices_compliant = 0
-            devices_noncompliant = 0
-            devices_unknown = 0
-            for device in device_rows:
-                if not isinstance(device, dict):
-                    continue
-                controls = device.get("controls")
-                if not isinstance(controls, list):
-                    continue
-                statuses = [
-                    str(item.get("status") or "").lower()
-                    for item in controls
-                    if isinstance(item, dict)
-                ]
-                if any(status == "noncompliant" for status in statuses):
-                    devices_noncompliant += 1
-                elif statuses and all(status in {"compliant", "waived"} for status in statuses):
-                    devices_compliant += 1
-                else:
-                    devices_unknown += 1
-
-            precomputed_by_day[snapshot_day_key] = ComplianceTrendPoint(
-                date=snapshot_day_key,
-                devices_compliant=devices_compliant,
-                devices_noncompliant=devices_noncompliant,
-                devices_unknown=devices_unknown,
-                control_pass_rate=control_pass_rate,
-            )
-
-    for idx in range(window_days):
-        snapshot_day = today - timedelta(days=(window_days - idx - 1))
-        day_key = snapshot_day.isoformat()
-        precomputed = precomputed_by_day.get(day_key)
-        if precomputed is not None:
-            points.append(precomputed)
+    matched_jobs = _find_completed_snapshot_jobs(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    )
+    for job in matched_jobs:
+        payload = dict(job.request_payload or {})
+        snapshot_day_key = str(payload.get("reporting_snapshot_date") or "").strip()
+        if not snapshot_day_key:
             continue
+        snapshot = dict(job.result_payload or {}).get("snapshot")
+        if not isinstance(snapshot, dict):
+            continue
+        point = _trend_point_from_snapshot(snapshot, date_key=snapshot_day_key)
+        if point is not None:
+            precomputed_by_day[snapshot_day_key] = point
+
+    day_sequence = [
+        datetime.combine(today - timedelta(days=(window_days - idx - 1)), datetime.min.time(), tzinfo=UTC)
+        for idx in range(window_days)
+    ]
+    missing_days = [
+        day for day in day_sequence if day.date().isoformat() not in precomputed_by_day
+    ]
+    used_live_fallback = False
+    if _is_default_reporting_filter_set(
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    ):
+        _enqueue_missing_default_reporting_days(
+            db,
+            tenant_id=tenant_id,
+            baseline_pack_id=baseline_pack_id,
+            missing_days=missing_days,
+        )
+
+    live_budget = _max_live_backfill_points()
+    live_days = missing_days[-live_budget:] if live_budget > 0 else []
+    live_points: dict[str, ComplianceTrendPoint] = {}
+    for snapshot_day in live_days:
+        day_key = snapshot_day.date().isoformat()
         as_of = datetime(
             snapshot_day.year,
             snapshot_day.month,
@@ -258,39 +454,61 @@ def build_device_posture_trend(
             page=1,
             per_page=100000,
         )
+        point = _trend_point_from_snapshot(snapshot.model_dump(mode="json"), date_key=day_key)
+        if point is not None:
+            live_points[day_key] = point
+            used_live_fallback = True
 
-        devices_compliant = 0
-        devices_noncompliant = 0
-        devices_unknown = 0
-        for device in snapshot.device_summary:
-            statuses = [str(c.status).lower() for c in device.controls]
-            if any(status == "noncompliant" for status in statuses):
-                devices_noncompliant += 1
-            elif statuses and all(status in {"compliant", "waived"} for status in statuses):
-                devices_compliant += 1
-            else:
-                devices_unknown += 1
-
-        controls_total = len(snapshot.control_summary)
-        controls_compliant = sum(
-            1 for item in snapshot.control_summary if item.noncompliant == 0 and item.unknown == 0
-        )
-        control_pass_rate = (
-            round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
-        )
-        points.append(
-            ComplianceTrendPoint(
-                date=day_key,
-                devices_compliant=devices_compliant,
-                devices_noncompliant=devices_noncompliant,
-                devices_unknown=devices_unknown,
-                control_pass_rate=control_pass_rate,
+    latest_known: ComplianceTrendPoint | None = None
+    stale = False
+    for snapshot_day in day_sequence:
+        day_key = snapshot_day.date().isoformat()
+        point = precomputed_by_day.get(day_key) or live_points.get(day_key)
+        if point is not None:
+            latest_known = point
+            points.append(point)
+            continue
+        stale = True
+        if latest_known is not None:
+            points.append(
+                ComplianceTrendPoint(
+                    date=day_key,
+                    devices_compliant=latest_known.devices_compliant,
+                    devices_noncompliant=latest_known.devices_noncompliant,
+                    devices_unknown=latest_known.devices_unknown,
+                    control_pass_rate=latest_known.control_pass_rate,
+                )
             )
-        )
+        else:
+            points.append(
+                ComplianceTrendPoint(
+                    date=day_key,
+                    devices_compliant=0,
+                    devices_noncompliant=0,
+                    devices_unknown=0,
+                    control_pass_rate=0.0,
+                )
+            )
+
+    latest_completed_job = matched_jobs[0] if matched_jobs else None
+    freshness_state = "stale" if stale else "fresh"
+    if stale and _is_default_reporting_filter_set(
+        framework=framework,
+        severity=severity,
+        include_exceptions=include_exceptions,
+    ):
+        freshness_state = "building"
 
     return ComplianceDevicePostureTrendResponse(
         baseline_pack_id=str(baseline_pack_id),
-        generated_at=_utc_now(),
+        generated_at=(_normalize_as_utc(latest_completed_job.completed_at) if latest_completed_job else _utc_now()) or _utc_now(),
+        data_as_of=(
+            _snapshot_as_of_from_payload(dict(latest_completed_job.request_payload or {}))
+            if latest_completed_job is not None
+            else (_utc_now() if used_live_fallback else None)
+        ),
+        freshness_state=freshness_state,  # type: ignore[arg-type]
+        snapshot_source=("live_fallback" if used_live_fallback else ("precomputed" if matched_jobs else None)),  # type: ignore[arg-type]
         window_days=window_days,
         points=points,
     )
@@ -366,6 +584,9 @@ def build_waiver_aging(
     return ComplianceWaiverAgingResponse(
         baseline_pack_id=str(baseline_pack_id),
         generated_at=now,
+        data_as_of=now,
+        freshness_state="fresh",
+        snapshot_source="live_fallback",
         active_total=active_total,
         expiring_7d=expiring_7d,
         expiring_30d=expiring_30d,

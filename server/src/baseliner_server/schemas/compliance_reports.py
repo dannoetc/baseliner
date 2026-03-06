@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class ReportFreshnessFields(BaseModel):
+    generated_at: datetime
+    data_as_of: datetime | None = None
+    freshness_state: Literal["fresh", "stale", "building"] = "fresh"
+    snapshot_source: Literal["precomputed", "cached", "live_fallback"] | None = None
 
 
 class ComplianceReportFilters(BaseModel):
@@ -13,9 +20,8 @@ class ComplianceReportFilters(BaseModel):
     include_exceptions: bool = True
 
 
-class ComplianceScorecardResponse(BaseModel):
+class ComplianceScorecardResponse(ReportFreshnessFields):
     baseline_pack_id: str
-    generated_at: datetime
     controls_total: int
     controls_compliant: int
     controls_noncompliant: int
@@ -36,9 +42,8 @@ class ComplianceTrendPoint(BaseModel):
     control_pass_rate: float
 
 
-class ComplianceDevicePostureTrendResponse(BaseModel):
+class ComplianceDevicePostureTrendResponse(ReportFreshnessFields):
     baseline_pack_id: str
-    generated_at: datetime
     window_days: int
     points: list[ComplianceTrendPoint] = Field(default_factory=list)
 
@@ -57,9 +62,8 @@ class WaiverControlAgingItem(BaseModel):
     expired_open: int
 
 
-class ComplianceWaiverAgingResponse(BaseModel):
+class ComplianceWaiverAgingResponse(ReportFreshnessFields):
     baseline_pack_id: str
-    generated_at: datetime
     active_total: int
     expiring_7d: int
     expiring_30d: int

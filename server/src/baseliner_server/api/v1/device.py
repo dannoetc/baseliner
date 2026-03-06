@@ -56,6 +56,7 @@ from baseliner_server.services.policy_cache import (
     policy_snapshot_cache,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.report_cache import invalidate_cached_reports
 from baseliner_server.services.remediation_automation import enqueue_playbook_for_repeated_failures
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
@@ -68,6 +69,19 @@ from baseliner_server.services.webhooks import enqueue_run_events
 
 router = APIRouter(tags=["device"])
 logger = logging.getLogger(__name__)
+
+REPORT_CACHE_FAMILIES_AFFECTED_BY_DEVICE_TELEMETRY = [
+    "ops_software_failures",
+    "ops_drift_hotspots",
+    "ops_endpoint_instability",
+    "inventory_coverage",
+    "inventory_endpoints_with_issues",
+    "ops_software_failure_details",
+    "ops_drift_hotspot_trend",
+    "ops_endpoint_instability_timeline",
+    "compliance_scorecard",
+    "compliance_device_posture_trend",
+]
 
 
 def utcnow() -> datetime:
@@ -660,6 +674,16 @@ def _submit_report_impl(
             record_report_ingest(outcome="success", reason="other")
             return SubmitReportResponse(run_id=str(existing_run.id))
         raise
+
+    try:
+        invalidate_cached_reports(
+            db,
+            tenant_id=run.tenant_id,
+            families=REPORT_CACHE_FAMILIES_AFFECTED_BY_DEVICE_TELEMETRY,
+        )
+    except Exception:
+        db.rollback()
+        logger.exception("Failed to invalidate report cache for tenant %s", run.tenant_id)
 
     try:
         enqueue_playbook_for_repeated_failures(db, run_id=run.id)

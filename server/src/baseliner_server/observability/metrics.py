@@ -91,6 +91,18 @@ device_command_completed_total = Counter(
     labelnames=["status"],
 )
 
+report_requests_total = Counter(
+    "report_requests_total",
+    "Report requests by family and source",
+    labelnames=["family", "source", "freshness_state", "outcome"],
+)
+
+report_request_duration_seconds = Histogram(
+    "report_request_duration_seconds",
+    "Report request latency in seconds",
+    labelnames=["family", "source"],
+)
+
 
 def _coerce_label(value: str, allowed: Iterable[str], *, default: str) -> str:
     value = (value or "").strip().lower()
@@ -194,6 +206,32 @@ def record_device_command_completion(*, status: str) -> None:
         default="failed",
     )
     device_command_completed_total.labels(status=status_val).inc()
+
+
+def record_report_request(
+    *, family: str, source: str, freshness_state: str, duration_seconds: float, outcome: str = "success"
+) -> None:
+    family_val = (family or "unknown").strip().lower() or "unknown"
+    source_val = _coerce_label(
+        source,
+        allowed=["precomputed", "cached", "live_fallback", "unknown"],
+        default="unknown",
+    )
+    freshness_val = _coerce_label(
+        freshness_state,
+        allowed=["fresh", "stale", "building", "unknown"],
+        default="unknown",
+    )
+    outcome_val = _coerce_label(outcome, allowed=["success", "error"], default="error")
+    report_requests_total.labels(
+        family=family_val,
+        source=source_val,
+        freshness_state=freshness_val,
+        outcome=outcome_val,
+    ).inc()
+    report_request_duration_seconds.labels(family=family_val, source=source_val).observe(
+        max(0.0, float(duration_seconds))
+    )
 
 
 def generate_metrics_response() -> tuple[bytes, str]:

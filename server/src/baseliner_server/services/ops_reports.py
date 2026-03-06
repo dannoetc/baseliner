@@ -100,6 +100,16 @@ def _serialize_bucket_start(ts: datetime, bucket: str) -> str:
     return ts.date().isoformat()
 
 
+def _report_meta(*, data_as_of: datetime | None = None) -> dict[str, Any]:
+    generated_at = _utc_now()
+    return {
+        "generated_at": generated_at,
+        "data_as_of": data_as_of or generated_at,
+        "freshness_state": "fresh",
+        "snapshot_source": "live_fallback",
+    }
+
+
 def build_software_failures_report(
     db: Session,
     *,
@@ -137,7 +147,7 @@ def build_software_failures_report(
         ).all()
     )
     return OpsSoftwareFailureReportResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         total=total,
         items=[
@@ -210,7 +220,7 @@ def build_software_failure_details_report(
 
     paged = _paginate(items, limit=limit, offset=offset)
     return OpsSoftwareFailureDetailResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         resource_type=resource_type,
         resource_id=resource_id,
@@ -256,7 +266,7 @@ def build_drift_hotspots_report(
         ).all()
     )
     return OpsDriftHotspotReportResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         total=total,
         items=[
@@ -341,7 +351,7 @@ def build_drift_hotspot_trend_report(
         cursor += timedelta(days=1)
 
     return OpsDriftTrendResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         resource_type=resource_type,
         resource_id=resource_id,
@@ -492,7 +502,7 @@ def build_endpoint_instability_report(
     )
     page = _paginate(items, limit=limit, offset=offset)
     return OpsEndpointInstabilityReportResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         total=len(items),
         items=page,
@@ -600,7 +610,7 @@ def build_endpoint_instability_timeline_report(
         )
 
     return OpsEndpointInstabilityTimelineResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         bucket=normalized_bucket,
         device_id=str(device_id),
@@ -666,7 +676,7 @@ def build_inventory_coverage_report(
     )
 
     return InventoryCoverageResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         managed_devices=managed_devices,
         stale_devices=stale_devices,
@@ -715,7 +725,7 @@ def build_endpoints_with_issues_report(
     ]
     page = _paginate(issue_items, limit=limit, offset=offset)
     return EndpointIssueReportResponse(
-        generated_at=_utc_now(),
+        **_report_meta(),
         window_days=max(1, int(window_days)),
         total=len(issue_items),
         items=page,

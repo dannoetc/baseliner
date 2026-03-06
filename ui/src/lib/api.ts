@@ -574,6 +574,9 @@ export type ComplianceJobsListResponse = {
 export type ComplianceReportScorecard = {
   baseline_pack_id: string
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   controls_total: number
   controls_compliant: number
   controls_noncompliant: number
@@ -597,6 +600,9 @@ export type ComplianceReportTrendPoint = {
 export type ComplianceReportDevicePostureTrend = {
   baseline_pack_id: string
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   points: ComplianceReportTrendPoint[]
 }
@@ -613,6 +619,9 @@ export type ComplianceReportWaiverAgingControl = {
 export type ComplianceReportWaiverAging = {
   baseline_pack_id: string
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   active_total: number
   expiring_7d: number
   expiring_30d: number
@@ -666,6 +675,9 @@ export type OpsSoftwareFailureReportItem = {
 
 export type OpsSoftwareFailureReportResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   total: number
   items: OpsSoftwareFailureReportItem[]
@@ -681,6 +693,9 @@ export type OpsDriftHotspotReportItem = {
 
 export type OpsDriftHotspotReportResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   total: number
   items: OpsDriftHotspotReportItem[]
@@ -698,6 +713,9 @@ export type OpsEndpointInstabilityReportItem = {
 
 export type OpsEndpointInstabilityReportResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   total: number
   items: OpsEndpointInstabilityReportItem[]
@@ -721,6 +739,9 @@ export type OpsSoftwareFailureDetailItem = {
 
 export type OpsSoftwareFailureDetailResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   resource_type: string
   resource_id: string
@@ -739,6 +760,9 @@ export type OpsDriftTrendPoint = {
 
 export type OpsDriftTrendResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   resource_type: string
   resource_id: string
@@ -755,6 +779,9 @@ export type OpsEndpointInstabilityTimelinePoint = {
 
 export type OpsEndpointInstabilityTimelineResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   bucket: 'day' | 'week' | string
   device_id: string
@@ -769,6 +796,9 @@ export type InventoryCoverageDistributionItem = {
 
 export type InventoryCoverageResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   managed_devices: number
   stale_devices: number
@@ -790,9 +820,29 @@ export type EndpointIssueItem = {
 
 export type EndpointIssueReportResponse = {
   generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
   window_days: number
   total: number
   items: EndpointIssueItem[]
+}
+
+export type ReportsDashboardSummaryResponse = {
+  generated_at: string
+  data_as_of?: string | null
+  freshness_state?: 'fresh' | 'stale' | 'building' | string
+  snapshot_source?: 'precomputed' | 'cached' | 'live_fallback' | string | null
+  window_days: number
+  software_failures: OpsSoftwareFailureReportResponse
+  drift_hotspots: OpsDriftHotspotReportResponse
+  endpoint_instability: OpsEndpointInstabilityReportResponse
+  inventory_coverage: InventoryCoverageResponse
+  endpoints_with_issues: EndpointIssueReportResponse
+  scorecard?: ComplianceReportScorecard | null
+  device_posture_trend?: ComplianceReportDevicePostureTrend | null
+  waiver_aging?: ComplianceReportWaiverAging | null
+  latest_export?: ComplianceReportExportListItem | null
 }
 
 export type ReportPreset = {
@@ -1889,6 +1939,25 @@ export const api = {
     apiFetch<ComplianceReportWaiverAging>(
       `/api/v1/tenants/${tenantId}/reports/compliance/waiver-aging${buildQueryString({
         baseline_pack_id: baselinePackId,
+      })}`
+    ),
+  getReportsDashboardSummary: (
+    tenantId: string,
+    params: {
+      baseline_pack_id?: string
+      window_days?: number
+      framework?: string
+      severity?: string
+      include_exceptions?: boolean
+    } = {}
+  ) =>
+    apiFetch<ReportsDashboardSummaryResponse>(
+      `/api/v1/tenants/${tenantId}/reports/summary${buildQueryString({
+        baseline_pack_id: params.baseline_pack_id,
+        window_days: params.window_days,
+        framework: params.framework,
+        severity: params.severity,
+        include_exceptions: params.include_exceptions,
       })}`
     ),
   getOpsSoftwareFailuresReport: (

@@ -38,6 +38,7 @@ import {
   type OpsEndpointInstabilityReportItem,
   type OpsSoftwareFailureReportItem,
   type ReportPreset,
+  type ReportsDashboardSummaryResponse,
 } from '../lib/api'
 import { loadSession } from '../lib/auth'
 import classes from './ReportsPage.module.css'
@@ -174,86 +175,17 @@ export default function ReportsPage() {
 
   const selectedBaseline = baselinePackId || baselineOptions[0]?.value || ''
 
-  const softwareFailuresQ = useQuery({
-    queryKey: ['reports', 'ops', 'software-failures', tenantId, windowDays],
+  const summaryQ = useQuery({
+    queryKey: ['reports', 'summary', tenantId, windowDays, selectedBaseline, framework, severity],
     enabled: !!tenantId,
     queryFn: () =>
-      api.getOpsSoftwareFailuresReport(tenantId, {
-        window_days: Number(windowDays),
-        limit: 100,
-        offset: 0,
-      }),
-  })
-
-  const driftHotspotsQ = useQuery({
-    queryKey: ['reports', 'ops', 'drift-hotspots', tenantId, windowDays],
-    enabled: !!tenantId,
-    queryFn: () =>
-      api.getOpsDriftHotspotsReport(tenantId, {
-        window_days: Number(windowDays),
-        limit: 100,
-        offset: 0,
-      }),
-  })
-
-  const endpointInstabilityQ = useQuery({
-    queryKey: ['reports', 'ops', 'endpoint-instability', tenantId, windowDays],
-    enabled: !!tenantId,
-    queryFn: () =>
-      api.getOpsEndpointInstabilityReport(tenantId, {
-        window_days: Number(windowDays),
-        limit: 100,
-        offset: 0,
-      }),
-  })
-
-  const inventoryCoverageQ = useQuery({
-    queryKey: ['reports', 'inventory', 'coverage', tenantId, windowDays],
-    enabled: !!tenantId,
-    queryFn: () =>
-      api.getInventoryCoverageReport(tenantId, {
-        window_days: Number(windowDays),
-      }),
-  })
-
-  const endpointsWithIssuesQ = useQuery({
-    queryKey: ['reports', 'inventory', 'endpoints-with-issues', tenantId, windowDays],
-    enabled: !!tenantId,
-    queryFn: () =>
-      api.getEndpointsWithIssuesReport(tenantId, {
-        window_days: Number(windowDays),
-        limit: 100,
-        offset: 0,
-      }),
-  })
-
-  const scorecardQ = useQuery({
-    queryKey: ['reports', 'scorecard', tenantId, selectedBaseline, framework, severity],
-    enabled: !!tenantId && !!selectedBaseline,
-    queryFn: () =>
-      api.getComplianceReportScorecard(tenantId, selectedBaseline, {
-        framework: framework || undefined,
-        severity: severity || undefined,
-        include_exceptions: true,
-      }),
-  })
-
-  const trendQ = useQuery({
-    queryKey: ['reports', 'trend', tenantId, selectedBaseline, framework, severity, windowDays],
-    enabled: !!tenantId && !!selectedBaseline,
-    queryFn: () =>
-      api.getComplianceReportDevicePostureTrend(tenantId, selectedBaseline, {
+      api.getReportsDashboardSummary(tenantId, {
+        baseline_pack_id: selectedBaseline || undefined,
         window_days: Number(windowDays),
         framework: framework || undefined,
         severity: severity || undefined,
         include_exceptions: true,
       }),
-  })
-
-  const waiverQ = useQuery({
-    queryKey: ['reports', 'waiver-aging', tenantId, selectedBaseline],
-    enabled: !!tenantId && !!selectedBaseline,
-    queryFn: () => api.getComplianceReportWaiverAging(tenantId, selectedBaseline),
   })
 
   const exportsQ = useQuery({
@@ -273,11 +205,68 @@ export default function ReportsPage() {
     queryFn: () => api.listReportPresets(tenantId),
   })
 
-  const softwareFailures = (softwareFailuresQ.data?.items || []) as OpsSoftwareFailureReportItem[]
-  const driftHotspots = (driftHotspotsQ.data?.items || []) as OpsDriftHotspotReportItem[]
-  const endpointInstability = (endpointInstabilityQ.data?.items || []) as OpsEndpointInstabilityReportItem[]
-  const endpointsWithIssues = (endpointsWithIssuesQ.data?.items || []) as EndpointIssueItem[]
+  const softwareFailuresListQ = useQuery({
+    queryKey: ['reports', 'ops', 'software-failures', tenantId, windowDays],
+    enabled: !!tenantId && activeReport === 'software-failures',
+    queryFn: () =>
+      api.getOpsSoftwareFailuresReport(tenantId, {
+        window_days: Number(windowDays),
+        limit: 100,
+        offset: 0,
+      }),
+  })
+
+  const driftHotspotsListQ = useQuery({
+    queryKey: ['reports', 'ops', 'drift-hotspots', tenantId, windowDays],
+    enabled: !!tenantId && activeReport === 'drift-hotspots',
+    queryFn: () =>
+      api.getOpsDriftHotspotsReport(tenantId, {
+        window_days: Number(windowDays),
+        limit: 100,
+        offset: 0,
+      }),
+  })
+
+  const endpointInstabilityListQ = useQuery({
+    queryKey: ['reports', 'ops', 'endpoint-instability', tenantId, windowDays],
+    enabled: !!tenantId && activeReport === 'endpoint-instability',
+    queryFn: () =>
+      api.getOpsEndpointInstabilityReport(tenantId, {
+        window_days: Number(windowDays),
+        limit: 100,
+        offset: 0,
+      }),
+  })
+
+  const endpointsWithIssuesListQ = useQuery({
+    queryKey: ['reports', 'inventory', 'endpoints-with-issues', tenantId, windowDays],
+    enabled: !!tenantId && activeReport === 'inventory-coverage',
+    queryFn: () =>
+      api.getEndpointsWithIssuesReport(tenantId, {
+        window_days: Number(windowDays),
+        limit: 100,
+        offset: 0,
+      }),
+  })
+
+  const reportsSummary = summaryQ.data as ReportsDashboardSummaryResponse | undefined
+  const softwareFailuresSource =
+    activeReport === 'software-failures' ? softwareFailuresListQ.data : reportsSummary?.software_failures
+  const driftHotspotsSource =
+    activeReport === 'drift-hotspots' ? driftHotspotsListQ.data : reportsSummary?.drift_hotspots
+  const endpointInstabilitySource =
+    activeReport === 'endpoint-instability' ? endpointInstabilityListQ.data : reportsSummary?.endpoint_instability
+  const endpointsWithIssuesSource =
+    activeReport === 'inventory-coverage' ? endpointsWithIssuesListQ.data : reportsSummary?.endpoints_with_issues
+  const softwareFailures = (softwareFailuresSource?.items || []) as OpsSoftwareFailureReportItem[]
+  const driftHotspots = (driftHotspotsSource?.items || []) as OpsDriftHotspotReportItem[]
+  const endpointInstability = (endpointInstabilitySource?.items || []) as OpsEndpointInstabilityReportItem[]
+  const endpointsWithIssues = (endpointsWithIssuesSource?.items || []) as EndpointIssueItem[]
   const exports = (exportsQ.data?.items || []) as ComplianceReportExportListItem[]
+  const inventoryCoverage = reportsSummary?.inventory_coverage
+  const scorecard = reportsSummary?.scorecard
+  const trend = reportsSummary?.device_posture_trend
+  const waiver = reportsSummary?.waiver_aging
   const searchNeedle = search.trim().toLowerCase()
 
   const softwareFailuresFiltered = useMemo(
@@ -598,14 +587,14 @@ export default function ReportsPage() {
 
   const navCounts: Record<ReportSlug, number> = {
     'ops-health':
-      (softwareFailuresQ.data?.total || 0) +
-      (driftHotspotsQ.data?.total || 0) +
-      (endpointInstabilityQ.data?.total || 0),
-    'software-failures': softwareFailuresQ.data?.total || 0,
-    'drift-hotspots': driftHotspotsQ.data?.total || 0,
-    'endpoint-instability': endpointInstabilityQ.data?.total || 0,
-    'inventory-coverage': endpointsWithIssuesQ.data?.total || 0,
-    'compliance-posture': scorecardQ.data?.controls_noncompliant || 0,
+      (reportsSummary?.software_failures.total || 0) +
+      (reportsSummary?.drift_hotspots.total || 0) +
+      (reportsSummary?.endpoint_instability.total || 0),
+    'software-failures': reportsSummary?.software_failures.total || 0,
+    'drift-hotspots': reportsSummary?.drift_hotspots.total || 0,
+    'endpoint-instability': reportsSummary?.endpoint_instability.total || 0,
+    'inventory-coverage': reportsSummary?.endpoints_with_issues.total || 0,
+    'compliance-posture': scorecard?.controls_noncompliant || 0,
     exports: exportsQ.data?.total || 0,
   }
 
@@ -654,30 +643,30 @@ export default function ReportsPage() {
   }, [selectedEndpoint, selectedIssue, selectedExport, tenantId])
 
   const reportLoading =
-    softwareFailuresQ.isLoading ||
-    driftHotspotsQ.isLoading ||
-    endpointInstabilityQ.isLoading ||
-    endpointsWithIssuesQ.isLoading ||
-    inventoryCoverageQ.isLoading
+    summaryQ.isLoading ||
+    softwareFailuresListQ.isLoading ||
+    driftHotspotsListQ.isLoading ||
+    endpointInstabilityListQ.isLoading ||
+    endpointsWithIssuesListQ.isLoading
 
   const renderOpsHealth = () => (
     <Stack gap="md">
       <div className={classes.metricGrid}>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Software failures</Text>
-          <div className={classes.metricValue}>{softwareFailuresQ.data?.total || 0}</div>
+          <div className={classes.metricValue}>{reportsSummary?.software_failures.total || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Drift hotspots</Text>
-          <div className={classes.metricValue}>{driftHotspotsQ.data?.total || 0}</div>
+          <div className={classes.metricValue}>{reportsSummary?.drift_hotspots.total || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Unstable endpoints</Text>
-          <div className={classes.metricValue}>{endpointInstabilityQ.data?.total || 0}</div>
+          <div className={classes.metricValue}>{reportsSummary?.endpoint_instability.total || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Stale devices</Text>
-          <div className={classes.metricValue}>{inventoryCoverageQ.data?.stale_devices || 0}</div>
+          <div className={classes.metricValue}>{inventoryCoverage?.stale_devices || 0}</div>
         </Paper>
       </div>
 
@@ -685,7 +674,7 @@ export default function ReportsPage() {
         <div className={classes.panelHeader}>
           <Group justify="space-between">
             <Text fw={700}>Top endpoints with repeated issues</Text>
-            <Badge variant="light">{endpointsWithIssuesQ.data?.total || 0}</Badge>
+            <Badge variant="light">{reportsSummary?.endpoints_with_issues.total || 0}</Badge>
           </Group>
         </div>
         <div className={classes.panelBody}>
@@ -734,7 +723,7 @@ export default function ReportsPage() {
         <div className={classes.panelHeader}>
           <Group justify="space-between">
             <Text fw={700}>Software failure hotspots</Text>
-            <Badge color="red" variant="light">{softwareFailuresQ.data?.total || 0}</Badge>
+            <Badge color="red" variant="light">{reportsSummary?.software_failures.total || 0}</Badge>
           </Group>
         </div>
         <div className={classes.panelBody}>
@@ -840,7 +829,7 @@ export default function ReportsPage() {
           <div className={classes.panelHeader}>
             <Group justify="space-between">
               <Text fw={700}>Drift hotspot board</Text>
-              <Badge color="orange" variant="light">{driftHotspotsQ.data?.total || 0}</Badge>
+              <Badge color="orange" variant="light">{reportsSummary?.drift_hotspots.total || 0}</Badge>
             </Group>
           </div>
           <div className={classes.panelBody}>
@@ -917,7 +906,7 @@ export default function ReportsPage() {
         <div className={classes.panelHeader}>
           <Group justify="space-between">
             <Text fw={700}>Endpoint instability rankings</Text>
-            <Badge color="orange" variant="light">{endpointInstabilityQ.data?.total || 0}</Badge>
+            <Badge color="orange" variant="light">{reportsSummary?.endpoint_instability.total || 0}</Badge>
           </Group>
         </div>
         <div className={classes.panelBody}>
@@ -999,19 +988,19 @@ export default function ReportsPage() {
       <div className={classes.metricGrid}>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Managed devices</Text>
-          <div className={classes.metricValue}>{inventoryCoverageQ.data?.managed_devices || 0}</div>
+          <div className={classes.metricValue}>{inventoryCoverage?.managed_devices || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Stale devices</Text>
-          <div className={classes.metricValue}>{inventoryCoverageQ.data?.stale_devices || 0}</div>
+          <div className={classes.metricValue}>{inventoryCoverage?.stale_devices || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">External assets</Text>
-          <div className={classes.metricValue}>{inventoryCoverageQ.data?.external_device_assets || 0}</div>
+          <div className={classes.metricValue}>{inventoryCoverage?.external_device_assets || 0}</div>
         </Paper>
         <Paper className={classes.metricTile}>
           <Text size="xs" c="dimmed">Unmanaged estimate</Text>
-          <div className={classes.metricValue}>{inventoryCoverageQ.data?.unmanaged_estimate || 0}</div>
+          <div className={classes.metricValue}>{inventoryCoverage?.unmanaged_estimate || 0}</div>
         </Paper>
       </div>
 
@@ -1019,13 +1008,13 @@ export default function ReportsPage() {
         <Card withBorder radius="lg" className={classes.panelCard}>
           <Text fw={700} mb="xs">OS distribution</Text>
           <Stack gap="xs">
-            {(inventoryCoverageQ.data?.by_os || []).map((row) => (
+            {(inventoryCoverage?.by_os || []).map((row) => (
               <Group key={row.key} justify="space-between">
                 <Text size="sm">{row.key}</Text>
                 <Badge variant="light">{row.count}</Badge>
               </Group>
             ))}
-            {(inventoryCoverageQ.data?.by_os || []).length === 0 ? (
+            {(inventoryCoverage?.by_os || []).length === 0 ? (
               <Text size="sm" c="dimmed">No OS distribution data.</Text>
             ) : null}
           </Stack>
@@ -1033,13 +1022,13 @@ export default function ReportsPage() {
         <Card withBorder radius="lg" className={classes.panelCard}>
           <Text fw={700} mb="xs">Agent version distribution</Text>
           <Stack gap="xs">
-            {(inventoryCoverageQ.data?.by_agent_version || []).map((row) => (
+            {(inventoryCoverage?.by_agent_version || []).map((row) => (
               <Group key={row.key} justify="space-between">
                 <Text size="sm">{row.key}</Text>
                 <Badge variant="light">{row.count}</Badge>
               </Group>
             ))}
-            {(inventoryCoverageQ.data?.by_agent_version || []).length === 0 ? (
+            {(inventoryCoverage?.by_agent_version || []).length === 0 ? (
               <Text size="sm" c="dimmed">No agent distribution data.</Text>
             ) : null}
           </Stack>
@@ -1050,7 +1039,7 @@ export default function ReportsPage() {
         <div className={classes.panelHeader}>
           <Group justify="space-between">
             <Text fw={700}>Endpoints with frequent issues</Text>
-            <Badge variant="light">{endpointsWithIssuesQ.data?.total || 0}</Badge>
+            <Badge variant="light">{reportsSummary?.endpoints_with_issues.total || 0}</Badge>
           </Group>
         </div>
         <div className={classes.panelBody}>
@@ -1090,7 +1079,7 @@ export default function ReportsPage() {
     </Stack>
   )
 
-  const complianceLoading = scorecardQ.isLoading || trendQ.isLoading || waiverQ.isLoading
+  const complianceLoading = summaryQ.isLoading
 
   const renderCompliancePosture = () => (
     <Stack gap="md">
@@ -1101,19 +1090,19 @@ export default function ReportsPage() {
           <div className={classes.metricGrid}>
             <Paper className={classes.metricTile}>
               <Text size="xs" c="dimmed">Control pass rate</Text>
-              <div className={classes.metricValue}>{pct(scorecardQ.data?.control_pass_rate || 0)}</div>
+              <div className={classes.metricValue}>{pct(scorecard?.control_pass_rate || 0)}</div>
             </Paper>
             <Paper className={classes.metricTile}>
               <Text size="xs" c="dimmed">Controls at risk</Text>
-              <div className={classes.metricValue}>{scorecardQ.data?.controls_noncompliant || 0}</div>
+              <div className={classes.metricValue}>{scorecard?.controls_noncompliant || 0}</div>
             </Paper>
             <Paper className={classes.metricTile}>
               <Text size="xs" c="dimmed">Devices at risk</Text>
-              <div className={classes.metricValue}>{scorecardQ.data?.devices_at_risk || 0}</div>
+              <div className={classes.metricValue}>{scorecard?.devices_at_risk || 0}</div>
             </Paper>
             <Paper className={classes.metricTile}>
               <Text size="xs" c="dimmed">Active waivers</Text>
-              <div className={classes.metricValue}>{waiverQ.data?.active_total || 0}</div>
+              <div className={classes.metricValue}>{waiver?.active_total || 0}</div>
             </Paper>
           </div>
 
@@ -1131,7 +1120,7 @@ export default function ReportsPage() {
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {(trendQ.data?.points || []).map((row) => (
+                    {(trend?.points || []).map((row) => (
                       <Table.Tr key={row.date}>
                         <Table.Td>{row.date}</Table.Td>
                         <Table.Td>{row.devices_compliant}</Table.Td>
@@ -1147,7 +1136,7 @@ export default function ReportsPage() {
             <Card withBorder radius="lg" className={classes.panelCard}>
               <Text fw={700} mb="xs">Waiver aging</Text>
               <Group mb="sm">
-                {(waiverQ.data?.buckets || []).map((bucket) => (
+                {(waiver?.buckets || []).map((bucket) => (
                   <Badge key={bucket.bucket} color={bucketColor(bucket.bucket)} variant="light">
                     {bucket.bucket.replace('_', ' ')}: {bucket.count}
                   </Badge>
@@ -1164,7 +1153,7 @@ export default function ReportsPage() {
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
-                    {(waiverQ.data?.controls || []).map((row) => (
+                    {(waiver?.controls || []).map((row) => (
                       <Table.Tr key={`${row.framework}:${row.control_id}`}>
                         <Table.Td>{row.framework} / {row.control_id}</Table.Td>
                         <Table.Td>{row.active}</Table.Td>

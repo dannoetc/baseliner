@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import uuid
+from datetime import datetime, timezone
 
+from baseliner_server.api.deps import hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     ComplianceException,
     ComplianceExceptionStatus,
+    ComplianceJob,
+    ComplianceJobStatus,
+    ComplianceJobType,
     ComplianceWaiverType,
     Device,
     Policy,
@@ -123,6 +128,9 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert scorecard.status_code == 200, scorecard.text
     assert scorecard.json()["controls_total"] == 1
+    assert scorecard.json()["freshness_state"] == "fresh"
+    assert scorecard.json()["snapshot_source"] == "live_fallback"
+    assert scorecard.headers.get("x-baseliner-report-source") == "live_fallback"
 
     trend = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/device-posture-trend",
@@ -132,6 +140,7 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     assert trend.status_code == 200, trend.text
     assert trend.json()["window_days"] == 7
     assert len(trend.json()["points"]) == 7
+    assert trend.json()["snapshot_source"] == "live_fallback"
 
     waiver = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/waiver-aging",
@@ -140,6 +149,7 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert waiver.status_code == 200, waiver.text
     assert waiver.json()["active_total"] >= 1
+    assert waiver.json()["snapshot_source"] == "live_fallback"
 
     software_failures = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/software-failures",
@@ -214,6 +224,7 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert endpoints_with_issues.status_code == 200, endpoints_with_issues.text
     assert endpoints_with_issues.json()["total"] >= 1
+    assert endpoints_with_issues.json()["freshness_state"] == "fresh"
 
     create_preset = client.post(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/presets",
@@ -286,3 +297,197 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     )
     assert download.status_code == 200
     assert download.headers.get("content-type") == "application/zip"
+
+
+def test_compliance_scorecard_prefers_precomputed_snapshot(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    d1 = _mk_device(db, "C")
+    _mk_run(db, device=d1, policy_id=policy.id, compliant_after=True)
+
+    completed_at = datetime.now(timezone.utc)
+    db.add(
+        ComplianceJob(
+            tenant_id=DEFAULT_TENANT_ID,
+            job_type=ComplianceJobType.snapshot,
+            status=ComplianceJobStatus.completed,
+            requested_by="system:compliance-reports",
+            request_payload={
+                "baseline_pack_id": str(policy.id),
+                "as_of": completed_at.isoformat(),
+                "include_exceptions": True,
+                "level": "both",
+                "page": 1,
+                "per_page": 100000,
+                "reporting_snapshot_date": completed_at.date().isoformat(),
+            },
+            result_payload={
+                "snapshot": {
+                    "control_summary": [
+                        {
+                            "framework": "CIS-Controls-v8",
+                            "control_id": "4.1",
+                            "noncompliant": 0,
+                            "unknown": 0,
+                            "exceptions": 0,
+                        }
+                    ],
+                    "device_summary": [
+                        {
+                            "device_id": str(d1.id),
+                            "controls": [{"status": "compliant"}],
+                        }
+                    ],
+                }
+            },
+            completed_at=completed_at,
+        )
+    )
+    db.commit()
+
+    scorecard = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/scorecard",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert scorecard.status_code == 200, scorecard.text
+    assert scorecard.json()["snapshot_source"] == "precomputed"
+    assert scorecard.headers.get("x-baseliner-report-source") == "precomputed"
+
+
+def test_ops_endpoint_instability_is_materialized_in_report_cache(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    d1 = _mk_device(db, "D")
+    d2 = _mk_device(db, "E")
+    _mk_run(db, device=d1, policy_id=policy.id, compliant_after=False)
+    _mk_run(db, device=d2, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    first = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["total"] >= 1
+    assert first.headers.get("x-baseliner-report-source") == "live_fallback"
+
+    second = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["total"] == first.json()["total"]
+    assert second.json()["snapshot_source"] == "cached"
+    assert second.headers.get("x-baseliner-report-source") == "cached"
+
+
+def test_reports_summary_endpoint_returns_combined_payload(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    d1 = _mk_device(db, "SUM-A")
+    _mk_run(db, device=d1, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    resp = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/summary",
+        params={"baseline_pack_id": str(policy.id), "window_days": 30},
+        headers=admin_headers,
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["window_days"] == 30
+    assert "software_failures" in body
+    assert "drift_hotspots" in body
+    assert "inventory_coverage" in body
+    assert "endpoint_instability" in body
+    assert "scorecard" in body
+    assert resp.headers.get("x-baseliner-report-source") in {"live_fallback", "unknown"}
+
+
+def test_report_refresh_endpoint_warms_cache(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    d1 = _mk_device(db, "RF-A")
+    _mk_run(db, device=d1, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    refresh = client.post(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/cache/refresh",
+        headers=admin_headers,
+        json={"families": ["ops_endpoint_instability"], "window_days": 30, "limit": 20, "offset": 0},
+    )
+    assert refresh.status_code == 202, refresh.text
+    assert refresh.json()["scheduled_families"] == ["ops_endpoint_instability"]
+
+    report = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert report.status_code == 200, report.text
+    assert report.json()["snapshot_source"] == "cached"
+
+
+def test_device_report_invalidates_materialized_ops_cache(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device_token = "invalidate-token"
+    device = Device(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_key="invalidate-device",
+        hostname="invalidate-host",
+        auth_token_hash=hash_token(device_token),
+        agent_version="1.0.0",
+    )
+    db.add(device)
+    db.flush()
+    _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    first = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert first.status_code == 200, first.text
+
+    second = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["snapshot_source"] == "cached"
+
+    submit = client.post(
+        "/api/v1/device/reports",
+        headers={"Authorization": f"Bearer {device_token}"},
+        json={
+            "started_at": datetime.now(timezone.utc).isoformat(),
+            "status": "failed",
+            "policy_snapshot": {"policy_id": str(policy.id), "policy_name": "ReportPack"},
+            "items": [
+                {
+                    "resource_type": "winget.package",
+                    "resource_id": "notepad++.notepad++",
+                    "ordinal": 0,
+                    "compliant_before": False,
+                    "compliant_after": False,
+                    "changed": False,
+                    "status_detect": "ok",
+                    "status_remediate": "ok",
+                    "status_validate": "fail",
+                    "evidence": {},
+                    "error": {},
+                }
+            ],
+            "summary": {},
+        },
+    )
+    assert submit.status_code == 200, submit.text
+
+    third = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/ops/endpoint-instability",
+        params={"window_days": 30, "limit": 20, "offset": 0},
+        headers=admin_headers,
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["snapshot_source"] == "live_fallback"

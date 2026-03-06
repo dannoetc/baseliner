@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from fastapi import Path as ApiPath
 from sqlalchemy import desc, select
 from starlette.responses import RedirectResponse
@@ -66,6 +67,12 @@ from baseliner_server.schemas.report_presets import (
     ReportPresetResponse,
     ReportPresetUpdateRequest,
 )
+from baseliner_server.schemas.report_summary import (
+    ReportRefreshAcceptedResponse,
+    ReportRefreshRequest,
+    ReportsDashboardSummaryResponse,
+)
+from baseliner_server.observability.metrics import record_report_request
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.compliance import (
     build_monthly_audit_pack,
@@ -97,6 +104,17 @@ from baseliner_server.services.ops_reports import (
     build_software_failures_report,
 )
 from baseliner_server.services.report_export_storage import get_report_export_storage
+from baseliner_server.services.report_cache import (
+    build_report_cache_key,
+    get_cached_report,
+    get_or_materialize_report,
+)
+from baseliner_server.services.report_materialization import (
+    build_empty_report_placeholder,
+    canonical_report_filters,
+    materialize_report_family,
+    materialize_report_family_in_new_session,
+)
 from baseliner_server.services.report_presets import (
     create_report_preset,
     delete_report_preset,
@@ -118,6 +136,43 @@ def _normalize_as_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+def _finalize_report_response(response: Response, report: object, *, family: str, start: float) -> None:
+    snapshot_source = getattr(report, "snapshot_source", None) or "unknown"
+    freshness_state = getattr(report, "freshness_state", None) or "unknown"
+    data_as_of = getattr(report, "data_as_of", None)
+    response.headers["X-Baseliner-Report-Source"] = str(snapshot_source)
+    response.headers["X-Baseliner-Report-Freshness"] = str(freshness_state)
+    if data_as_of is not None:
+        response.headers["X-Baseliner-Data-As-Of"] = _normalize_as_utc(data_as_of).isoformat()
+    record_report_request(
+        family=family,
+        source=str(snapshot_source),
+        freshness_state=str(freshness_state),
+        duration_seconds=time.perf_counter() - start,
+        outcome="success",
+    )
+
+
+def _schedule_report_refresh(
+    background_tasks: BackgroundTasks,
+    *,
+    db: TenantScopedSession | None,
+    tenant_id: uuid.UUID,
+    family: str,
+    filters: dict,
+) -> None:
+    filters = canonical_report_filters(family=family, filters=filters)
+    if settings.env.lower() in {"test", "ci", "local"} and db is not None:
+        materialize_report_family(db, tenant_id=tenant_id, family=family, filters=filters)
+        return
+    background_tasks.add_task(
+        materialize_report_family_in_new_session,
+        tenant_id=tenant_id,
+        family=family,
+        filters=filters,
+    )
 
 
 def _to_exception_summary(exc: ComplianceException) -> ExceptionSummary:
@@ -658,6 +713,7 @@ def retry_compliance_job(
 )
 def get_compliance_scorecard(
     tenant_id: uuid.UUID,
+    response: Response,
     baseline_pack_id: uuid.UUID = Query(...),
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
@@ -666,8 +722,9 @@ def get_compliance_scorecard(
     include_exceptions: bool = Query(default=True),
 ) -> ComplianceScorecardResponse:
     _require_tenant_match(tenant_id, tenant)
+    start = time.perf_counter()
     try:
-        return build_compliance_scorecard(
+        report = build_compliance_scorecard(
             db,
             tenant_id=tenant.id,
             baseline_pack_id=baseline_pack_id,
@@ -675,6 +732,8 @@ def get_compliance_scorecard(
             severity=severity,
             include_exceptions=include_exceptions,
         )
+        _finalize_report_response(response, report, family="compliance_scorecard", start=start)
+        return report
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -686,6 +745,7 @@ def get_compliance_scorecard(
 )
 def get_compliance_device_posture_trend(
     tenant_id: uuid.UUID,
+    response: Response,
     baseline_pack_id: uuid.UUID = Query(...),
     window_days: int = Query(default=30, ge=1, le=365),
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -695,8 +755,9 @@ def get_compliance_device_posture_trend(
     include_exceptions: bool = Query(default=True),
 ) -> ComplianceDevicePostureTrendResponse:
     _require_tenant_match(tenant_id, tenant)
+    start = time.perf_counter()
     try:
-        return build_device_posture_trend(
+        report = build_device_posture_trend(
             db,
             tenant_id=tenant.id,
             baseline_pack_id=baseline_pack_id,
@@ -705,6 +766,8 @@ def get_compliance_device_posture_trend(
             severity=severity,
             include_exceptions=include_exceptions,
         )
+        _finalize_report_response(response, report, family="compliance_device_posture_trend", start=start)
+        return report
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -716,17 +779,21 @@ def get_compliance_device_posture_trend(
 )
 def get_compliance_waiver_aging(
     tenant_id: uuid.UUID,
+    response: Response,
     baseline_pack_id: uuid.UUID = Query(...),
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
 ) -> ComplianceWaiverAgingResponse:
     _require_tenant_match(tenant_id, tenant)
+    start = time.perf_counter()
     try:
-        return build_waiver_aging(
+        report = build_waiver_aging(
             db,
             tenant_id=tenant.id,
             baseline_pack_id=baseline_pack_id,
         )
+        _finalize_report_response(response, report, family="compliance_waiver_aging", start=start)
+        return report
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -738,6 +805,7 @@ def get_compliance_waiver_aging(
 )
 def get_ops_software_failures_report(
     tenant_id: uuid.UUID,
+    response: Response,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     window_days: int = Query(default=30, ge=1, le=365),
@@ -745,13 +813,16 @@ def get_ops_software_failures_report(
     offset: int = Query(default=0, ge=0),
 ) -> OpsSoftwareFailureReportResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_software_failures_report(
+    start = time.perf_counter()
+    report = build_software_failures_report(
         db,
         tenant_id=tenant.id,
         window_days=window_days,
         limit=limit,
         offset=offset,
     )
+    _finalize_report_response(response, report, family="ops_software_failures", start=start)
+    return report
 
 
 @router.get(
@@ -761,6 +832,7 @@ def get_ops_software_failures_report(
 )
 def get_ops_drift_hotspots_report(
     tenant_id: uuid.UUID,
+    response: Response,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     window_days: int = Query(default=30, ge=1, le=365),
@@ -768,13 +840,16 @@ def get_ops_drift_hotspots_report(
     offset: int = Query(default=0, ge=0),
 ) -> OpsDriftHotspotReportResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_drift_hotspots_report(
+    start = time.perf_counter()
+    report = build_drift_hotspots_report(
         db,
         tenant_id=tenant.id,
         window_days=window_days,
         limit=limit,
         offset=offset,
     )
+    _finalize_report_response(response, report, family="ops_drift_hotspots", start=start)
+    return report
 
 
 @router.get(
@@ -784,6 +859,7 @@ def get_ops_drift_hotspots_report(
 )
 def get_ops_endpoint_instability_report(
     tenant_id: uuid.UUID,
+    response: Response,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     window_days: int = Query(default=30, ge=1, le=365),
@@ -791,13 +867,23 @@ def get_ops_endpoint_instability_report(
     offset: int = Query(default=0, ge=0),
 ) -> OpsEndpointInstabilityReportResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_endpoint_instability_report(
+    start = time.perf_counter()
+    report = get_or_materialize_report(
         db,
         tenant_id=tenant.id,
-        window_days=window_days,
-        limit=limit,
-        offset=offset,
+        family="ops_endpoint_instability",
+        filters={"window_days": window_days, "limit": limit, "offset": offset},
+        response_model=OpsEndpointInstabilityReportResponse,
+        build=lambda: build_endpoint_instability_report(
+            db,
+            tenant_id=tenant.id,
+            window_days=window_days,
+            limit=limit,
+            offset=offset,
+        ),
     )
+    _finalize_report_response(response, report, family="ops_endpoint_instability", start=start)
+    return report
 
 
 @router.get(
@@ -807,6 +893,7 @@ def get_ops_endpoint_instability_report(
 )
 def get_ops_software_failure_details_report(
     tenant_id: uuid.UUID,
+    response: Response,
     resource_type: str = Query(..., min_length=1, max_length=120),
     resource_id: str = Query(..., min_length=1, max_length=255),
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -816,15 +903,31 @@ def get_ops_software_failure_details_report(
     offset: int = Query(default=0, ge=0),
 ) -> OpsSoftwareFailureDetailResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_software_failure_details_report(
+    start = time.perf_counter()
+    report = get_or_materialize_report(
         db,
         tenant_id=tenant.id,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        window_days=window_days,
-        limit=limit,
-        offset=offset,
+        family="ops_software_failure_details",
+        filters={
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "window_days": window_days,
+            "limit": limit,
+            "offset": offset,
+        },
+        response_model=OpsSoftwareFailureDetailResponse,
+        build=lambda: build_software_failure_details_report(
+            db,
+            tenant_id=tenant.id,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            window_days=window_days,
+            limit=limit,
+            offset=offset,
+        ),
     )
+    _finalize_report_response(response, report, family="ops_software_failure_details", start=start)
+    return report
 
 
 @router.get(
@@ -834,6 +937,7 @@ def get_ops_software_failure_details_report(
 )
 def get_ops_drift_hotspot_trend_report(
     tenant_id: uuid.UUID,
+    response: Response,
     resource_type: str = Query(..., min_length=1, max_length=120),
     resource_id: str = Query(..., min_length=1, max_length=255),
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -841,13 +945,27 @@ def get_ops_drift_hotspot_trend_report(
     window_days: int = Query(default=30, ge=1, le=365),
 ) -> OpsDriftTrendResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_drift_hotspot_trend_report(
+    start = time.perf_counter()
+    report = get_or_materialize_report(
         db,
         tenant_id=tenant.id,
-        resource_type=resource_type,
-        resource_id=resource_id,
-        window_days=window_days,
+        family="ops_drift_hotspot_trend",
+        filters={
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "window_days": window_days,
+        },
+        response_model=OpsDriftTrendResponse,
+        build=lambda: build_drift_hotspot_trend_report(
+            db,
+            tenant_id=tenant.id,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            window_days=window_days,
+        ),
     )
+    _finalize_report_response(response, report, family="ops_drift_hotspot_trend", start=start)
+    return report
 
 
 @router.get(
@@ -857,6 +975,7 @@ def get_ops_drift_hotspot_trend_report(
 )
 def get_ops_endpoint_instability_timeline_report(
     tenant_id: uuid.UUID,
+    response: Response,
     device_id: uuid.UUID = Query(...),
     bucket: str = Query(default="day", pattern="^(day|week)$"),
     tenant: TenantContext = Depends(get_admin_tenant_context),
@@ -864,13 +983,23 @@ def get_ops_endpoint_instability_timeline_report(
     window_days: int = Query(default=30, ge=1, le=365),
 ) -> OpsEndpointInstabilityTimelineResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_endpoint_instability_timeline_report(
+    start = time.perf_counter()
+    report = get_or_materialize_report(
         db,
         tenant_id=tenant.id,
-        device_id=device_id,
-        window_days=window_days,
-        bucket=bucket,
+        family="ops_endpoint_instability_timeline",
+        filters={"device_id": str(device_id), "window_days": window_days, "bucket": bucket},
+        response_model=OpsEndpointInstabilityTimelineResponse,
+        build=lambda: build_endpoint_instability_timeline_report(
+            db,
+            tenant_id=tenant.id,
+            device_id=device_id,
+            window_days=window_days,
+            bucket=bucket,
+        ),
     )
+    _finalize_report_response(response, report, family="ops_endpoint_instability_timeline", start=start)
+    return report
 
 
 @router.get(
@@ -880,16 +1009,20 @@ def get_ops_endpoint_instability_timeline_report(
 )
 def get_inventory_coverage_report(
     tenant_id: uuid.UUID,
+    response: Response,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     window_days: int = Query(default=30, ge=1, le=365),
 ) -> InventoryCoverageResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_inventory_coverage_report(
+    start = time.perf_counter()
+    report = build_inventory_coverage_report(
         db,
         tenant_id=tenant.id,
         window_days=window_days,
     )
+    _finalize_report_response(response, report, family="inventory_coverage", start=start)
+    return report
 
 
 @router.get(
@@ -899,6 +1032,7 @@ def get_inventory_coverage_report(
 )
 def get_endpoints_with_issues_report(
     tenant_id: uuid.UUID,
+    response: Response,
     tenant: TenantContext = Depends(get_admin_tenant_context),
     db: TenantScopedSession = Depends(get_scoped_session),
     window_days: int = Query(default=30, ge=1, le=365),
@@ -906,13 +1040,241 @@ def get_endpoints_with_issues_report(
     offset: int = Query(default=0, ge=0),
 ) -> EndpointIssueReportResponse:
     _require_tenant_match(tenant_id, tenant)
-    return build_endpoints_with_issues_report(
+    start = time.perf_counter()
+    report = get_or_materialize_report(
+        db,
+        tenant_id=tenant.id,
+        family="inventory_endpoints_with_issues",
+        filters={"window_days": window_days, "limit": limit, "offset": offset},
+        response_model=EndpointIssueReportResponse,
+        build=lambda: build_endpoints_with_issues_report(
+            db,
+            tenant_id=tenant.id,
+            window_days=window_days,
+            limit=limit,
+            offset=offset,
+        ),
+    )
+    _finalize_report_response(response, report, family="inventory_endpoints_with_issues", start=start)
+    return report
+
+
+@router.post(
+    "/tenants/{tenant_id}/reports/cache/refresh",
+    response_model=ReportRefreshAcceptedResponse,
+    status_code=202,
+)
+def refresh_report_cache(
+    tenant_id: uuid.UUID,
+    payload: ReportRefreshRequest,
+    background_tasks: BackgroundTasks,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    _db: TenantScopedSession = Depends(get_scoped_session),
+    _admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ReportRefreshAcceptedResponse:
+    _require_tenant_match(tenant_id, tenant)
+    scheduled: list[str] = []
+    for family in payload.families:
+        filters = {
+            "window_days": payload.window_days,
+            "baseline_pack_id": payload.baseline_pack_id,
+            "framework": payload.framework,
+            "severity": payload.severity,
+            "include_exceptions": payload.include_exceptions,
+            "limit": payload.limit,
+            "offset": payload.offset,
+            "resource_type": payload.resource_type,
+            "resource_id": payload.resource_id,
+            "device_id": payload.device_id,
+            "bucket": payload.bucket,
+        }
+        _schedule_report_refresh(
+            background_tasks,
+            db=_db,
+            tenant_id=tenant.id,
+            family=family,
+            filters=filters,
+        )
+        scheduled.append(family)
+    return ReportRefreshAcceptedResponse(scheduled_families=scheduled)
+
+
+@router.get(
+    "/tenants/{tenant_id}/reports/summary",
+    response_model=ReportsDashboardSummaryResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_reports_dashboard_summary(
+    tenant_id: uuid.UUID,
+    response: Response,
+    background_tasks: BackgroundTasks,
+    baseline_pack_id: uuid.UUID | None = Query(default=None),
+    window_days: int = Query(default=30, ge=1, le=365),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    framework: str | None = Query(default=None),
+    severity: str | None = Query(default=None),
+    include_exceptions: bool = Query(default=True),
+) -> ReportsDashboardSummaryResponse:
+    _require_tenant_match(tenant_id, tenant)
+    start = time.perf_counter()
+
+    software_failures = build_software_failures_report(
         db,
         tenant_id=tenant.id,
         window_days=window_days,
-        limit=limit,
-        offset=offset,
+        limit=10,
+        offset=0,
     )
+    drift_hotspots = build_drift_hotspots_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+        limit=10,
+        offset=0,
+    )
+    inventory_coverage = build_inventory_coverage_report(
+        db,
+        tenant_id=tenant.id,
+        window_days=window_days,
+    )
+
+    endpoint_filters = {"window_days": window_days, "limit": 10, "offset": 0}
+    endpoint_instability = get_cached_report(
+        db,
+        tenant_id=tenant.id,
+        family="ops_endpoint_instability",
+        report_key=build_report_cache_key(family="ops_endpoint_instability", filters=endpoint_filters),
+        response_model=OpsEndpointInstabilityReportResponse,
+    )
+    if endpoint_instability is None:
+        _schedule_report_refresh(
+            background_tasks,
+            db=db,
+            tenant_id=tenant.id,
+            family="ops_endpoint_instability",
+            filters=endpoint_filters,
+        )
+        endpoint_instability = build_empty_report_placeholder(
+            family="ops_endpoint_instability", filters=endpoint_filters
+        )
+
+    issue_filters = {"window_days": window_days, "limit": 10, "offset": 0}
+    endpoints_with_issues = get_cached_report(
+        db,
+        tenant_id=tenant.id,
+        family="inventory_endpoints_with_issues",
+        report_key=build_report_cache_key(family="inventory_endpoints_with_issues", filters=issue_filters),
+        response_model=EndpointIssueReportResponse,
+    )
+    if endpoints_with_issues is None:
+        _schedule_report_refresh(
+            background_tasks,
+            db=db,
+            tenant_id=tenant.id,
+            family="inventory_endpoints_with_issues",
+            filters=issue_filters,
+        )
+        endpoints_with_issues = build_empty_report_placeholder(
+            family="inventory_endpoints_with_issues", filters=issue_filters
+        )
+
+    scorecard = None
+    trend = None
+    waiver_aging = None
+    if baseline_pack_id is not None:
+        compliance_filters = {
+            "baseline_pack_id": str(baseline_pack_id),
+            "window_days": window_days,
+            "framework": framework,
+            "severity": severity,
+            "include_exceptions": include_exceptions,
+        }
+        scorecard = get_cached_report(
+            db,
+            tenant_id=tenant.id,
+            family="compliance_scorecard",
+            report_key=build_report_cache_key(family="compliance_scorecard", filters=compliance_filters),
+            response_model=ComplianceScorecardResponse,
+        )
+        if scorecard is None:
+            _schedule_report_refresh(
+                background_tasks,
+                db=db,
+                tenant_id=tenant.id,
+                family="compliance_scorecard",
+                filters=compliance_filters,
+            )
+            scorecard = build_empty_report_placeholder(
+                family="compliance_scorecard", filters=compliance_filters
+            )
+
+        trend = get_cached_report(
+            db,
+            tenant_id=tenant.id,
+            family="compliance_device_posture_trend",
+            report_key=build_report_cache_key(
+                family="compliance_device_posture_trend", filters=compliance_filters
+            ),
+            response_model=ComplianceDevicePostureTrendResponse,
+        )
+        if trend is None:
+            _schedule_report_refresh(
+                background_tasks,
+                db=db,
+                tenant_id=tenant.id,
+                family="compliance_device_posture_trend",
+                filters=compliance_filters,
+            )
+            trend = build_empty_report_placeholder(
+                family="compliance_device_posture_trend", filters=compliance_filters
+            )
+
+        waiver_aging = build_waiver_aging(
+            db,
+            tenant_id=tenant.id,
+            baseline_pack_id=baseline_pack_id,
+        )
+
+    latest_export = None
+    export_list = list_compliance_report_exports(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        limit=1,
+        offset=0,
+    )
+    if export_list.items:
+        latest_export = export_list.items[0]
+
+    summary = ReportsDashboardSummaryResponse(
+        generated_at=datetime.now(timezone.utc),
+        data_as_of=datetime.now(timezone.utc),
+        freshness_state=(
+            "building"
+            if (
+                getattr(endpoint_instability, "freshness_state", "fresh") == "building"
+                or getattr(endpoints_with_issues, "freshness_state", "fresh") == "building"
+                or getattr(scorecard, "freshness_state", "fresh") == "building"
+                or getattr(trend, "freshness_state", "fresh") == "building"
+            )
+            else "fresh"
+        ),
+        snapshot_source="live_fallback",
+        window_days=window_days,
+        software_failures=software_failures,
+        drift_hotspots=drift_hotspots,
+        endpoint_instability=endpoint_instability,
+        inventory_coverage=inventory_coverage,
+        endpoints_with_issues=endpoints_with_issues,
+        scorecard=scorecard,
+        device_posture_trend=trend,
+        waiver_aging=waiver_aging,
+        latest_export=latest_export,
+    )
+    _finalize_report_response(response, summary, family="reports_summary", start=start)
+    return summary
 
 
 @router.post(
