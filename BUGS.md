@@ -51,6 +51,58 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260306-006
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-06 22:08 UTC`
+- Last updated: `2026-03-06 22:18 UTC`
+- Reported by: `live DB Check Defender integration validation`
+- Owner: `codex`
+- Area: `defender integration auth`
+- Environment: `production`, instance `dbcheck1771548489`, tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Defender integration connection test fails with `403 Forbidden` against `GET https://api.security.microsoft.com/api/machines?$top=1`.
+- Baseliner cannot validate or sync the tenant Defender integration despite Entra app permissions appearing configured.
+
+#### Reproduction
+1. Configure tenant Defender integration with valid `tenant_id`, `client_id`, and `client_secret`.
+2. Grant Defender for Endpoint application permissions in Entra.
+3. Run `POST /api/v1/admin/integrations/connections/defender/test`.
+4. Observe `403 Forbidden` from the Defender `machines` API.
+
+#### Evidence
+- Live DB Check connection test returned:
+  - `Connection test failed: Client error '403 Forbidden' for url 'https://api.security.microsoft.com/api/machines?$top=1'`
+- Fresh token requested from inside the DB Check API pod returned:
+  - `aud=https://api.security.microsoft.com`
+  - `roles=[]`
+- Defender API response body:
+  - `Missing application roles. API required roles: Machine.Read.All,Machine.ReadWrite.All, application roles: .`
+
+#### Impact
+- Tenant Defender integration cannot be validated or synced in production.
+- Software insights and remediation recommendations from Defender remain unavailable.
+
+#### Root Cause
+- Baseliner requested app-only tokens for `https://api.security.microsoft.com/.default`.
+- Microsoft Defender for Endpoint still expects the legacy `https://api.securitycenter.microsoft.com/.default` token audience for the machine and vulnerability APIs Baseliner is calling.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/defender_client.py` to request the legacy Defender token scope:
+  - `https://api.securitycenter.microsoft.com/.default`
+- Added regression coverage in:
+  - `server/tests/test_defender_client.py`
+
+#### Verification
+- Automated:
+  - `ruff check server/src/baseliner_server/services/defender_client.py server/tests/test_defender_client.py`
+  - `pytest -q server/tests/test_defender_client.py`
+- Live:
+  - pending DB Check rollout and live connection re-test.
+- Result: `pending`
+
 ### BUG-20260306-005
 
 - Status: `resolved`

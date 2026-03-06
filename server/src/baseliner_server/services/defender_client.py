@@ -25,6 +25,9 @@ class DefenderClient:
         self._creds = creds
         self._timeout = max(5, int(timeout_seconds))
         self._base = base_url.rstrip("/")
+        # Defender for Endpoint still expects the legacy securitycenter audience
+        # for these app-only machine and vulnerability APIs.
+        self._token_scope = "https://api.securitycenter.microsoft.com/.default"
         self._retryable_statuses = {429, 500, 502, 503, 504}
 
     def _retry_schedule_seconds(self) -> list[int]:
@@ -97,7 +100,7 @@ class DefenderClient:
         payload = {
             "client_id": self._creds.client_id,
             "client_secret": self._creds.client_secret,
-            "scope": "https://api.security.microsoft.com/.default",
+            "scope": self._token_scope,
             "grant_type": "client_credentials",
         }
         with httpx.Client(timeout=self._timeout) as client:
