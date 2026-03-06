@@ -280,6 +280,9 @@ class Tenant(Base):
     integration_findings: Mapped[list["TenantIntegrationFinding"]] = relationship(
         back_populates="tenant"
     )
+    integration_insights: Mapped[list["TenantIntegrationInsight"]] = relationship(
+        back_populates="tenant"
+    )
     onboarding_plans: Mapped[list["OnboardingPlan"]] = relationship(back_populates="tenant")
     dashboard_triage_states: Mapped[list["DashboardTriageState"]] = relationship(
         back_populates="tenant"
@@ -513,6 +516,71 @@ class TenantIntegrationFinding(Base):
             "tenant_id",
             "provider",
             "status",
+        ),
+    )
+
+
+class TenantIntegrationInsight(Base):
+    __tablename__ = "tenant_integration_insights"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenant_integration_connections.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(String(64), nullable=False)
+    insight_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="software_update")
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    severity: Mapped[str] = mapped_column(String(32), nullable=False, default="medium")
+    priority_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="open")
+    affected_asset_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    affected_finding_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    software_vendor: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    software_name: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    software_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    recommended_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    recommended_action_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    recommended_action_payload: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    evidence: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    first_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="integration_insights")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "provider",
+            "insight_key",
+            name="uq_tenant_integration_insights_tenant_provider_key",
+        ),
+        Index("ix_tenant_integration_insights_tenant_provider", "tenant_id", "provider"),
+        Index(
+            "ix_tenant_integration_insights_tenant_provider_status",
+            "tenant_id",
+            "provider",
+            "status",
+        ),
+        Index(
+            "ix_tenant_integration_insights_tenant_provider_priority",
+            "tenant_id",
+            "provider",
+            "priority_score",
         ),
     )
 

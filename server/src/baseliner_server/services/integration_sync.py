@@ -20,9 +20,19 @@ from baseliner_server.db.models import (
     TenantIntegrationAsset,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
+    TenantIntegrationInsight,
     TenantIntegrationSyncRun,
 )
 from baseliner_server.observability.metrics import record_integration_sync_job
+from baseliner_server.services.defender_client import (
+    DefenderClient,
+    DefenderClientCredentials,
+)
+from baseliner_server.services.defender_normalization import (
+    build_defender_insights,
+    normalize_defender_assets,
+    normalize_defender_findings,
+)
 from baseliner_server.services.integration_providers import fetch_external_inventory
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
 
@@ -73,6 +83,17 @@ def list_findings_stmt(*, tenant_id: uuid.UUID) -> Select[tuple[TenantIntegratio
         select(TenantIntegrationFinding)
         .where(TenantIntegrationFinding.tenant_id == tenant_id)
         .order_by(desc(TenantIntegrationFinding.last_seen_at))
+    )
+
+
+def list_insights_stmt(*, tenant_id: uuid.UUID) -> Select[tuple[TenantIntegrationInsight]]:
+    return (
+        select(TenantIntegrationInsight)
+        .where(TenantIntegrationInsight.tenant_id == tenant_id)
+        .order_by(
+            desc(TenantIntegrationInsight.priority_score),
+            desc(TenantIntegrationInsight.last_seen_at),
+        )
     )
 
 
@@ -493,6 +514,88 @@ def _upsert_finding(
     return row, False
 
 
+def _upsert_insight(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    connection_id: uuid.UUID,
+    provider: str,
+    insight_key: str,
+    category: str,
+    title: str,
+    summary: str | None,
+    severity: str,
+    priority_score: int,
+    status: str,
+    affected_asset_count: int,
+    affected_finding_count: int,
+    software_vendor: str | None,
+    software_name: str | None,
+    software_version: str | None,
+    recommended_version: str | None,
+    recommended_action_type: str | None,
+    recommended_action_payload: dict[str, Any],
+    evidence: dict[str, Any],
+) -> tuple[TenantIntegrationInsight, bool]:
+    row = db.scalar(
+        select(TenantIntegrationInsight).where(
+            TenantIntegrationInsight.tenant_id == tenant_id,
+            TenantIntegrationInsight.provider == provider,
+            TenantIntegrationInsight.insight_key == insight_key,
+        )
+    )
+    now = _utcnow()
+    if row is None:
+        row = TenantIntegrationInsight(
+            tenant_id=tenant_id,
+            connection_id=connection_id,
+            provider=provider,
+            insight_key=insight_key,
+            category=category,
+            title=title,
+            summary=summary,
+            severity=severity,
+            priority_score=priority_score,
+            status=status,
+            affected_asset_count=affected_asset_count,
+            affected_finding_count=affected_finding_count,
+            software_vendor=software_vendor,
+            software_name=software_name,
+            software_version=software_version,
+            recommended_version=recommended_version,
+            recommended_action_type=recommended_action_type,
+            recommended_action_payload=recommended_action_payload,
+            evidence=evidence,
+            first_seen_at=now,
+            last_seen_at=now,
+            resolved_at=None,
+        )
+        db.add(row)
+        return row, True
+
+    row.connection_id = connection_id
+    row.category = category
+    row.title = title
+    row.summary = summary
+    row.severity = severity
+    row.priority_score = priority_score
+    if row.status not in {"accepted", "remediating"}:
+        row.status = status
+    row.affected_asset_count = affected_asset_count
+    row.affected_finding_count = affected_finding_count
+    row.software_vendor = software_vendor
+    row.software_name = software_name
+    row.software_version = software_version
+    row.recommended_version = recommended_version
+    row.recommended_action_type = recommended_action_type
+    row.recommended_action_payload = recommended_action_payload
+    row.evidence = evidence
+    row.last_seen_at = now
+    row.resolved_at = None
+    db.add(row)
+    return row, False
+
+
 def _synthetic_inventory() -> dict[str, list[dict[str, Any]]]:
     now = _utcnow().isoformat()
     return {
@@ -555,6 +658,53 @@ def _synthetic_inventory() -> dict[str, list[dict[str, Any]]]:
                 "displayName": "Windows Compliance Policy",
                 "lastModifiedDateTime": now,
             }
+        ],
+    }
+
+
+def _synthetic_defender_inventory() -> dict[str, list[dict[str, Any]]]:
+    return {
+        "defender_machines": [
+            {
+                "id": "defender-machine-1",
+                "computerDnsName": "DBCHECK-WS-01.example.local",
+                "healthStatus": "active",
+                "riskScore": "high",
+                "aadDeviceId": "aad-device-1",
+            },
+            {
+                "id": "defender-machine-2",
+                "computerDnsName": "DBCHECK-WS-02.example.local",
+                "healthStatus": "active",
+                "riskScore": "medium",
+                "aadDeviceId": "aad-device-2",
+            },
+        ],
+        "defender_machine_vulnerabilities": [
+            {
+                "id": "stub-vuln-1",
+                "machineId": "defender-machine-1",
+                "computerDnsName": "DBCHECK-WS-01.example.local",
+                "productVendor": "Google",
+                "productName": "Google Chrome",
+                "productVersion": "132.0.6834.84",
+                "recommendedVersion": "133.0.6943.127",
+                "cveId": "CVE-2025-12345",
+                "severity": "high",
+                "exploitabilityLevel": "ExploitationDetected",
+            },
+            {
+                "id": "stub-vuln-2",
+                "machineId": "defender-machine-2",
+                "computerDnsName": "DBCHECK-WS-02.example.local",
+                "productVendor": "Google",
+                "productName": "Google Chrome",
+                "productVersion": "132.0.6834.84",
+                "recommendedVersion": "133.0.6943.127",
+                "cveId": "CVE-2025-12346",
+                "severity": "medium",
+                "exploitabilityLevel": "PublicExploit",
+            },
         ],
     }
 
@@ -749,6 +899,77 @@ def _member_identity_candidates(member: dict[str, Any]) -> list[str]:
             if normalized:
                 candidates.append(normalized)
     return candidates
+
+
+def _device_lookup_maps(devices: list[Device]) -> tuple[dict[str, list[Device]], dict[str, list[Device]]]:
+    device_by_guid: dict[str, list[Device]] = {}
+    device_by_hostname: dict[str, list[Device]] = {}
+    for device in devices:
+        for candidate in _device_identity_candidates(device):
+            device_by_guid.setdefault(candidate, []).append(device)
+        normalized_hostname = _normalize_hostname(device.hostname)
+        if normalized_hostname:
+            device_by_hostname.setdefault(normalized_hostname, []).append(device)
+    return device_by_guid, device_by_hostname
+
+
+def _match_defender_machines_to_devices(
+    db: Session, *, tenant_id: uuid.UUID, inventory: dict[str, list[dict[str, Any]]]
+) -> dict[str, dict[str, Any]]:
+    devices = db.scalars(
+        select(Device).where(
+            Device.tenant_id == tenant_id,
+            Device.status != DeviceStatus.deleted,
+        )
+    ).all()
+    device_by_guid, device_by_hostname = _device_lookup_maps(devices)
+
+    matches: dict[str, dict[str, Any]] = {}
+    for row in inventory.get("defender_machines", []):
+        if not isinstance(row, dict):
+            continue
+        machine_id = str(row.get("id") or row.get("machineId") or "").strip()
+        if not machine_id:
+            continue
+        matched_device: Device | None = None
+        match_strategy: str | None = None
+
+        for candidate_value in (
+            row.get("aadDeviceId"),
+            row.get("azureAdDeviceId"),
+            row.get("deviceId"),
+            row.get("machineId"),
+        ):
+            candidate = _normalize_identity(str(candidate_value or ""))
+            if not candidate:
+                continue
+            found = device_by_guid.get(candidate, [])
+            if len(found) == 1:
+                matched_device = found[0]
+                match_strategy = "guid"
+                break
+
+        if matched_device is None:
+            for host_value in (
+                row.get("computerDnsName"),
+                row.get("deviceName"),
+                row.get("computerName"),
+            ):
+                candidate = _normalize_hostname(str(host_value or ""))
+                if not candidate:
+                    continue
+                found = device_by_hostname.get(candidate, [])
+                if len(found) == 1:
+                    matched_device = found[0]
+                    match_strategy = "hostname"
+                    break
+
+        matches[machine_id] = {
+            "device_id": str(matched_device.id) if matched_device is not None else None,
+            "hostname": matched_device.hostname if matched_device is not None else None,
+            "match_strategy": match_strategy,
+        }
+    return matches
 
 
 def _next_managed_group_name(base_name: str, used_names: set[str]) -> str:
@@ -1110,6 +1331,8 @@ def process_claimed_sync_job(
         "assets_updated": 0,
         "findings_upserted": 0,
         "findings_updated": 0,
+        "insights_upserted": 0,
+        "insights_updated": 0,
     }
 
     try:
@@ -1138,6 +1361,30 @@ def process_claimed_sync_job(
                 inventory = client.fetch_inventory(
                     page_limit=settings.integration_worker_m365_page_limit
                 )
+        elif connection.provider == "defender":
+            if settings.integration_worker_stub_mode:
+                inventory = _synthetic_defender_inventory()
+            else:
+                config = dict(connection.config or {})
+                secrets = _decrypted_secrets(connection.secrets_enc)
+                tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
+                client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
+                client_secret = str(secrets.get("client_secret") or "").strip()
+                if not tenant_id or not client_id or not client_secret:
+                    raise RuntimeError(
+                        "defender connection missing tenant_id/client_id/client_secret"
+                    )
+                client = DefenderClient(
+                    creds=DefenderClientCredentials(
+                        tenant_id=tenant_id,
+                        client_id=client_id,
+                        client_secret=client_secret,
+                    ),
+                    timeout_seconds=settings.integration_worker_m365_timeout_seconds,
+                )
+                inventory = client.fetch_inventory(
+                    page_limit=settings.integration_worker_m365_page_limit
+                )
         else:
             inventory = fetch_external_inventory(
                 provider=connection.provider,
@@ -1147,7 +1394,18 @@ def process_claimed_sync_job(
                 timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
             )
 
-        assets = _inventory_to_assets(inventory=inventory)
+        if connection.provider == "defender":
+            machine_matches = _match_defender_machines_to_devices(
+                db,
+                tenant_id=job.tenant_id,
+                inventory=inventory,
+            )
+            assets = normalize_defender_assets(
+                inventory=inventory,
+                machine_matches=machine_matches,
+            )
+        else:
+            assets = _inventory_to_assets(inventory=inventory)
         stats["assets_fetched"] = len(assets)
         for item in assets:
             _, created = _upsert_asset(
@@ -1166,12 +1424,19 @@ def process_claimed_sync_job(
             else:
                 stats["assets_updated"] += 1
 
-        findings = _inventory_to_findings(inventory=inventory)
+        if connection.provider == "defender":
+            findings = normalize_defender_findings(
+                inventory=inventory,
+                machine_matches=machine_matches,
+            )
+        else:
+            findings = _inventory_to_findings(inventory=inventory)
         seen_finding_keys: set[str] = set()
+        persisted_findings: list[TenantIntegrationFinding] = []
         for finding in findings:
             finding_key = str(finding["finding_key"])
             seen_finding_keys.add(finding_key)
-            _, created = _upsert_finding(
+            row, created = _upsert_finding(
                 db,
                 tenant_id=job.tenant_id,
                 connection_id=connection.id,
@@ -1188,28 +1453,88 @@ def process_claimed_sync_job(
                 stats["findings_upserted"] += 1
             else:
                 stats["findings_updated"] += 1
+            persisted_findings.append(row)
 
         stats["findings_resolved"] = 0
-        if seen_finding_keys:
-            existing_open = db.scalars(
-                select(TenantIntegrationFinding).where(
-                    TenantIntegrationFinding.tenant_id == job.tenant_id,
-                    TenantIntegrationFinding.provider == connection.provider,
-                    TenantIntegrationFinding.status.in_(["open", "in_progress"]),
+        existing_open = db.scalars(
+            select(TenantIntegrationFinding).where(
+                TenantIntegrationFinding.tenant_id == job.tenant_id,
+                TenantIntegrationFinding.provider == connection.provider,
+                TenantIntegrationFinding.status.in_(["open", "in_progress"]),
+            )
+        ).all()
+        for row in existing_open:
+            if row.finding_key in seen_finding_keys:
+                continue
+            row.status = "resolved"
+            row.last_seen_at = _utcnow()
+            row.evidence = {
+                **dict(row.evidence or {}),
+                "resolved_by_sync_job_id": str(job.id),
+                "resolved_reason": "not_observed_in_latest_sync",
+            }
+            db.add(row)
+            stats["findings_resolved"] += 1
+
+        stats["insights_resolved"] = 0
+        if connection.provider == "defender":
+            seen_insight_keys: set[str] = set()
+            insights = build_defender_insights(findings=persisted_findings)
+            for insight in insights:
+                seen_insight_keys.add(str(insight["insight_key"]))
+                _, created = _upsert_insight(
+                    db,
+                    tenant_id=job.tenant_id,
+                    connection_id=connection.id,
+                    provider=connection.provider,
+                    insight_key=str(insight["insight_key"]),
+                    category=str(insight["category"]),
+                    title=str(insight["title"]),
+                    summary=str(insight.get("summary") or "") or None,
+                    severity=str(insight["severity"]),
+                    priority_score=int(insight.get("priority_score") or 0),
+                    status=str(insight.get("status") or "open"),
+                    affected_asset_count=int(insight.get("affected_asset_count") or 0),
+                    affected_finding_count=int(insight.get("affected_finding_count") or 0),
+                    software_vendor=str(insight.get("software_vendor") or "") or None,
+                    software_name=str(insight.get("software_name") or "") or None,
+                    software_version=str(insight.get("software_version") or "") or None,
+                    recommended_version=str(insight.get("recommended_version") or "") or None,
+                    recommended_action_type=(
+                        str(insight.get("recommended_action_type") or "") or None
+                    ),
+                    recommended_action_payload=dict(
+                        insight.get("recommended_action_payload") or {}
+                    ),
+                    evidence=dict(insight.get("evidence") or {}),
+                )
+                if created:
+                    stats["insights_upserted"] += 1
+                else:
+                    stats["insights_updated"] += 1
+
+            existing_open_insights = db.scalars(
+                select(TenantIntegrationInsight).where(
+                    TenantIntegrationInsight.tenant_id == job.tenant_id,
+                    TenantIntegrationInsight.provider == connection.provider,
+                    TenantIntegrationInsight.status.in_(
+                        ["open", "accepted", "remediating", "in_progress"]
+                    ),
                 )
             ).all()
-            for row in existing_open:
-                if row.finding_key in seen_finding_keys:
+            for row in existing_open_insights:
+                if row.insight_key in seen_insight_keys:
                     continue
                 row.status = "resolved"
                 row.last_seen_at = _utcnow()
+                row.resolved_at = row.last_seen_at
                 row.evidence = {
                     **dict(row.evidence or {}),
                     "resolved_by_sync_job_id": str(job.id),
                     "resolved_reason": "not_observed_in_latest_sync",
                 }
                 db.add(row)
-                stats["findings_resolved"] += 1
+                stats["insights_resolved"] += 1
 
         if connection.provider == "microsoft365":
             stats.update(
@@ -1226,7 +1551,12 @@ def process_claimed_sync_job(
         connection.last_sync_at = now
         connection.last_sync_status = "ok"
         connection.last_sync_message = (
-            f"Synced {stats['assets_fetched']} assets, {len(findings)} findings."
+            f"Synced {stats['assets_fetched']} assets, {len(findings)} findings"
+            + (
+                f", {stats['insights_upserted'] + stats['insights_updated']} insights."
+                if connection.provider == "defender"
+                else "."
+            )
         )
         job.status = "completed"
         job.stats = stats

@@ -206,6 +206,39 @@ class IntegrationFindingListResponse(BaseModel):
     offset: int
 
 
+class IntegrationInsightSummary(BaseModel):
+    id: str
+    tenant_id: str
+    connection_id: str
+    provider: IntegrationProvider
+    insight_key: str
+    category: str
+    title: str
+    summary: str | None = None
+    severity: str
+    priority_score: int
+    status: str
+    affected_asset_count: int
+    affected_finding_count: int
+    software_vendor: str | None = None
+    software_name: str | None = None
+    software_version: str | None = None
+    recommended_version: str | None = None
+    recommended_action_type: str | None = None
+    recommended_action_payload: dict = Field(default_factory=dict)
+    evidence: dict = Field(default_factory=dict)
+    first_seen_at: datetime
+    last_seen_at: datetime
+    resolved_at: datetime | None = None
+
+
+class IntegrationInsightListResponse(BaseModel):
+    items: list[IntegrationInsightSummary] = Field(default_factory=list)
+    total: int
+    limit: int
+    offset: int
+
+
 class IntegrationControlMappingSummary(BaseModel):
     provider: IntegrationProvider
     control_id: str
@@ -264,6 +297,34 @@ class IntegrationRemediationPolicySummary(BaseModel):
 class IntegrationRemediationPolicyListResponse(BaseModel):
     finding_id: str
     items: list[IntegrationRemediationPolicySummary] = Field(default_factory=list)
+
+
+class IntegrationInsightRemediationPolicyListResponse(BaseModel):
+    insight_id: str
+    items: list[IntegrationRemediationPolicySummary] = Field(default_factory=list)
+
+
+class RemediateIntegrationInsightRequest(BaseModel):
+    policy_id: str
+    mode: Literal["enforce", "audit"] = "enforce"
+    priority: int = Field(default=100, ge=0, le=1000)
+    target_device_ids: list[str] = Field(default_factory=list)
+    reason: str | None = Field(default=None, max_length=256)
+
+
+class RemediateIntegrationInsightResponse(BaseModel):
+    insight_id: str
+    policy_id: str
+    mode: Literal["enforce", "audit"]
+    priority: int
+    targeted_device_count: int
+    assigned_count: int
+    updated_count: int
+    skipped_unsupported_count: int
+    skipped_not_found_count: int
+    affected_device_ids: list[str] = Field(default_factory=list)
+    skipped_unsupported_device_ids: list[str] = Field(default_factory=list)
+    skipped_not_found_device_ids: list[str] = Field(default_factory=list)
 
 
 class CreateIntegrationFindingTicketRequest(BaseModel):

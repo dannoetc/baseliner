@@ -3,7 +3,15 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from baseliner_server.core.config import settings
-from baseliner_server.db.models import Device, LogEvent, LogLevel, Run, RunItem, RunStatus, StepStatus
+from baseliner_server.db.models import (
+    Device,
+    LogEvent,
+    LogLevel,
+    Run,
+    RunItem,
+    RunStatus,
+    StepStatus,
+)
 
 
 def utcnow() -> datetime:

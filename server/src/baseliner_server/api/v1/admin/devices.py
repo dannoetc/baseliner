@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import secrets
-import time
 import uuid
 import zipfile
 from datetime import datetime, timedelta, timezone
@@ -67,6 +67,8 @@ from baseliner_server.dynamic_groups.services import (
     refresh_group_field_index,
 )
 from baseliner_server.observability.metrics import (
+    record_admin_log_stream_event,
+    record_admin_log_stream_session,
     set_device_command_oldest_pending_age_seconds,
     set_device_command_queue_depth,
 )
@@ -122,6 +124,7 @@ from baseliner_server.services.device_capabilities import (
 )
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
+from baseliner_server.services.log_streams import LogTailStreamLimitExceeded, LogTailStreamRegistry
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
@@ -3253,6 +3256,153 @@ def list_logs(
 
     return LogsListResponse(items=items, limit=limit, next_cursor=next_cursor)
 
+@router.get(
+    "/admin/logs/tail",
+    dependencies=[Depends(require_admin)],
+)
+async def tail_log_events(
+    request: Request,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    run_id: uuid.UUID | None = Query(None),
+    run_item_id: uuid.UUID | None = Query(None),
+    device_id: uuid.UUID | None = Query(None),
+    correlation_id: str | None = Query(None),
+    level: list[str] | None = Query(None),
+    q: str | None = Query(None),
+    start_ts: datetime | None = Query(None),
+    after_id: uuid.UUID | None = Query(None),
+    end_ts: datetime | None = Query(None),
+    interval_ms: int = Query(2000, ge=250, le=10000),
+    batch_limit: int = Query(200, ge=1),
+) -> StreamingResponse:
+    """Stream log events over SSE (newest events only)."""
+
+    cursor_ts = start_ts or utcnow()
+    cursor_id = after_id or uuid.UUID(int=0)
+    parsed_levels: list[LogLevel] | None = None
+    effective_batch_limit = min(batch_limit, settings.admin_log_stream_batch_limit_max)
+    if level:
+        try:
+            parsed_levels = [LogLevel(level_value) for level_value in level]
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Invalid level")
+
+    def _serialize(event: LogEventOut) -> str:
+        return json.dumps(event.model_dump(), default=str)
+
+    registry = getattr(request.app.state, "log_tail_stream_registry", None)
+    if not isinstance(registry, LogTailStreamRegistry):
+        registry = LogTailStreamRegistry(
+            max_global=settings.admin_log_stream_max_connections_global,
+            max_per_tenant=settings.admin_log_stream_max_connections_per_tenant,
+        )
+        request.app.state.log_tail_stream_registry = registry
+
+    try:
+        lease = await registry.acquire(str(tenant.id))
+    except LogTailStreamLimitExceeded as exc:
+        raise HTTPException(status_code=429, detail=exc.detail) from exc
+
+    async def _event_stream():
+        nonlocal cursor_ts, cursor_id
+        started_at = asyncio.get_running_loop().time()
+        heartbeat_interval = max(5, int(settings.admin_log_stream_heartbeat_seconds))
+        next_heartbeat_at = started_at + heartbeat_interval
+        termination_reason = "client_disconnect"
+
+        try:
+            while True:
+                if await request.is_disconnected():
+                    termination_reason = "client_disconnect"
+                    break
+
+                now = asyncio.get_running_loop().time()
+                if now - started_at >= settings.admin_log_stream_max_session_seconds:
+                    termination_reason = "session_limit"
+                    break
+
+                stmt = (
+                    select(LogEvent, Run.device_id, Run.correlation_id)
+                    .join(Run, Run.id == LogEvent.run_id)
+                    .where(LogEvent.tenant_id == tenant.id)
+                )
+
+                if run_id:
+                    stmt = stmt.where(LogEvent.run_id == run_id)
+                if run_item_id:
+                    stmt = stmt.where(LogEvent.run_item_id == run_item_id)
+                if device_id:
+                    stmt = stmt.where(Run.device_id == device_id)
+                if correlation_id:
+                    stmt = stmt.where(Run.correlation_id == correlation_id)
+                if parsed_levels:
+                    stmt = stmt.where(LogEvent.level.in_(parsed_levels))
+                if q:
+                    stmt = stmt.where(LogEvent.message.ilike(f"%{q}%"))
+                if end_ts:
+                    stmt = stmt.where(LogEvent.ts <= end_ts)
+
+                stmt = stmt.where(
+                    or_(
+                        LogEvent.ts > cursor_ts,
+                        and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id),
+                    )
+                )
+                stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(effective_batch_limit)
+
+                rows = list(db.execute(stmt).all())
+                if rows:
+                    for log_event, dev_id, corr_id in rows:
+                        cursor_ts = log_event.ts
+                        cursor_id = log_event.id
+                        payload = LogEventOut(
+                            id=str(log_event.id),
+                            ts=log_event.ts,
+                            level=_status(log_event.level) or "info",
+                            message=log_event.message,
+                            data=log_event.data or {},
+                            run_id=str(log_event.run_id),
+                            run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
+                            device_id=str(dev_id) if dev_id else None,
+                            correlation_id=corr_id,
+                        )
+                        yield f"id: {payload.id}\ndata: {_serialize(payload)}\n\n"
+                    next_heartbeat_at = asyncio.get_running_loop().time() + heartbeat_interval
+                    continue
+
+                if now >= next_heartbeat_at:
+                    yield ": keep-alive\n\n"
+                    next_heartbeat_at = now + heartbeat_interval
+
+                await asyncio.sleep(interval_ms / 1000)
+        except asyncio.CancelledError:
+            termination_reason = "client_disconnect"
+            raise
+        except Exception:
+            termination_reason = "error"
+            raise
+        finally:
+            await registry.release(lease)
+            duration = asyncio.get_running_loop().time() - started_at
+            record_admin_log_stream_event(outcome="closed", reason=termination_reason)
+            record_admin_log_stream_session(
+                reason=termination_reason,
+                duration_seconds=duration,
+            )
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+            "X-Baseliner-Budget-Class": "live-log-stream",
+            "X-Baseliner-Concurrency-Remaining": str(lease.tenant_remaining),
+        },
+    )
+
 
 @router.get(
     "/admin/logs/{log_id}",
@@ -3285,85 +3435,3 @@ def get_log_event(
         device_id=str(device_id) if device_id else None,
         correlation_id=correlation_id,
     )
-
-
-@router.get(
-    "/admin/logs/tail",
-    dependencies=[Depends(require_admin)],
-)
-def tail_log_events(
-    tenant: TenantContext = Depends(get_admin_tenant_context),
-    db: TenantScopedSession = Depends(get_scoped_session),
-    run_id: uuid.UUID | None = Query(None),
-    run_item_id: uuid.UUID | None = Query(None),
-    device_id: uuid.UUID | None = Query(None),
-    correlation_id: str | None = Query(None),
-    level: list[str] | None = Query(None),
-    q: str | None = Query(None),
-    start_ts: datetime | None = Query(None),
-    interval_ms: int = Query(2000, ge=250, le=10000),
-) -> StreamingResponse:
-    """Stream log events over SSE (newest events only)."""
-
-    cursor_ts = start_ts or utcnow()
-    cursor_id = uuid.UUID(int=0)
-    parsed_levels: list[LogLevel] | None = None
-    if level:
-        try:
-            parsed_levels = [LogLevel(level_value) for level_value in level]
-        except ValueError:
-            raise HTTPException(status_code=400, detail="Invalid level")
-
-    def _serialize(event: LogEventOut) -> str:
-        return json.dumps(event.model_dump(), default=str)
-
-    def _event_stream():
-        nonlocal cursor_ts, cursor_id
-        while True:
-            stmt = (
-                select(LogEvent, Run.device_id, Run.correlation_id)
-                .join(Run, Run.id == LogEvent.run_id)
-                .where(LogEvent.tenant_id == tenant.id)
-            )
-
-            if run_id:
-                stmt = stmt.where(LogEvent.run_id == run_id)
-            if run_item_id:
-                stmt = stmt.where(LogEvent.run_item_id == run_item_id)
-            if device_id:
-                stmt = stmt.where(Run.device_id == device_id)
-            if correlation_id:
-                stmt = stmt.where(Run.correlation_id == correlation_id)
-            if parsed_levels:
-                stmt = stmt.where(LogEvent.level.in_(parsed_levels))
-            if q:
-                stmt = stmt.where(LogEvent.message.ilike(f"%{q}%"))
-
-            stmt = stmt.where(
-                or_(
-                    LogEvent.ts > cursor_ts,
-                    and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id),
-                )
-            )
-            stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(200)
-
-            rows = list(db.execute(stmt).all())
-            for log_event, dev_id, corr_id in rows:
-                cursor_ts = log_event.ts
-                cursor_id = log_event.id
-                payload = LogEventOut(
-                    id=str(log_event.id),
-                    ts=log_event.ts,
-                    level=_status(log_event.level) or "info",
-                    message=log_event.message,
-                    data=log_event.data or {},
-                    run_id=str(log_event.run_id),
-                    run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
-                    device_id=str(dev_id) if dev_id else None,
-                    correlation_id=corr_id,
-                )
-                yield f"data: {_serialize(payload)}\n\n"
-
-            time.sleep(interval_ms / 1000)
-
-    return StreamingResponse(_event_stream(), media_type="text/event-stream")

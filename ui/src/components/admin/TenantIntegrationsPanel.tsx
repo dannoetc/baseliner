@@ -52,6 +52,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   const [selectedDirectoryGroupId, setSelectedDirectoryGroupId] = useState<string | null>(null);
   const [inspectedAsset, setInspectedAsset] = useState<adminApi.IntegrationAssetSummary | null>(null);
   const [remediationFinding, setRemediationFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
+  const [remediationInsight, setRemediationInsight] = useState<adminApi.IntegrationInsightSummary | null>(null);
   const [ticketFinding, setTicketFinding] = useState<adminApi.IntegrationFindingSummary | null>(null);
   const [ticketProvider, setTicketProvider] = useState<string>("halopsa");
   const [ticketTitle, setTicketTitle] = useState<string>("");
@@ -209,6 +210,17 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId && !!providerFilter,
     staleTime: 20_000,
   });
+  const insightsQ = useQuery({
+    queryKey: ["admin", "integrations", "insights", tenantId, providerFilter],
+    queryFn: () =>
+      adminApi.listIntegrationInsights(tenantId!, {
+        provider: providerFilter,
+        limit: 20,
+        offset: 0,
+      }),
+    enabled: !!tenantId && !!providerFilter,
+    staleTime: 20_000,
+  });
 
   const mappingsQ = useQuery({
     queryKey: ["admin", "integrations", "mappings", tenantId, providerFilter],
@@ -306,6 +318,13 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId && !!remediationFinding?.id,
     staleTime: 20_000,
   });
+  const insightRemediationPoliciesQ = useQuery({
+    queryKey: ["admin", "integrations", "insight-remediation-policies", tenantId, remediationInsight?.id],
+    queryFn: () =>
+      adminApi.listIntegrationInsightRecommendedPolicies(tenantId!, remediationInsight!.id),
+    enabled: !!tenantId && !!remediationInsight?.id,
+    staleTime: 20_000,
+  });
   const tenantPoliciesQ = useQuery({
     queryKey: ["admin", "integrations", "tenant-policies", tenantId],
     queryFn: () => adminApi.listPolicies({ include_inactive: false, limit: 500 }),
@@ -320,24 +339,56 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   });
   const remediateM = useMutation({
     mutationFn: async () => {
-      if (!tenantId || !remediationFinding || !remediationPolicyId) {
+      if (!tenantId || !remediationPolicyId) {
         throw new Error("Missing remediation context");
       }
-      return adminApi.remediateIntegrationFinding(tenantId, remediationFinding.id, {
-        policy_id: remediationPolicyId,
-        mode: remediationMode,
-        priority: remediationPriority,
-        target_device_ids: remediationDeviceIds,
-        reason: "manual_integration_finding_remediation",
-      });
+      if (remediationInsight) {
+        return adminApi.remediateIntegrationInsight(tenantId, remediationInsight.id, {
+          policy_id: remediationPolicyId,
+          mode: remediationMode,
+          priority: remediationPriority,
+          target_device_ids: remediationDeviceIds,
+          reason: "manual_integration_insight_remediation",
+        });
+      }
+      if (remediationFinding) {
+        return adminApi.remediateIntegrationFinding(tenantId, remediationFinding.id, {
+          policy_id: remediationPolicyId,
+          mode: remediationMode,
+          priority: remediationPriority,
+          target_device_ids: remediationDeviceIds,
+          reason: "manual_integration_finding_remediation",
+        });
+      }
+      throw new Error("Missing remediation context");
     },
     onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "insights", tenantId, providerFilter] });
       await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "findings", tenantId, providerFilter] });
       setRemediationFinding(null);
+      setRemediationInsight(null);
       setRemediationPolicyId(null);
       setRemediationDeviceIds([]);
       setRemediationPriority(100);
       setRemediationMode("enforce");
+    },
+  });
+  const acceptInsightM = useMutation({
+    mutationFn: async (insightId: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      return adminApi.acceptIntegrationInsight(tenantId, insightId);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "insights", tenantId, providerFilter] });
+    },
+  });
+  const dismissInsightM = useMutation({
+    mutationFn: async (insightId: string) => {
+      if (!tenantId) throw new Error("tenant id required");
+      return adminApi.dismissIntegrationInsight(tenantId, insightId);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "integrations", "insights", tenantId, providerFilter] });
     },
   });
   const createTicketM = useMutation({
@@ -368,11 +419,20 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
   });
 
   useEffect(() => {
-    if (!remediationFinding) return;
+    if (!remediationFinding && !remediationInsight) return;
     if (remediationPolicyId) return;
-    const suggested = remediationPoliciesQ.data?.items?.[0]?.policy_id;
+    const suggested =
+      remediationInsight
+        ? insightRemediationPoliciesQ.data?.items?.[0]?.policy_id
+        : remediationPoliciesQ.data?.items?.[0]?.policy_id;
     if (suggested) setRemediationPolicyId(suggested);
-  }, [remediationFinding, remediationPolicyId, remediationPoliciesQ.data]);
+  }, [
+    remediationFinding,
+    remediationInsight,
+    remediationPolicyId,
+    remediationPoliciesQ.data,
+    insightRemediationPoliciesQ.data,
+  ]);
 
   if (!tenantId) {
     return (
@@ -632,6 +692,16 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           {adminApi.formatAdminError(createTicketM.error)}
         </Alert>
       )}
+      {acceptInsightM.isError && (
+        <Alert color="red" title="Insight update failed">
+          {adminApi.formatAdminError(acceptInsightM.error)}
+        </Alert>
+      )}
+      {dismissInsightM.isError && (
+        <Alert color="red" title="Insight update failed">
+          {adminApi.formatAdminError(dismissInsightM.error)}
+        </Alert>
+      )}
 
       <Paper withBorder p="md">
         <Group justify="space-between" mb="xs">
@@ -641,6 +711,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             {(syncRunsQ.isFetching ||
               assetsQ.isFetching ||
               findingsQ.isFetching ||
+              insightsQ.isFetching ||
               mappingsQ.isFetching ||
               directoryGroupsQ.isFetching ||
               directoryMembershipsQ.isFetching) && (
@@ -687,6 +758,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
               <Tabs.Tab value="runs">Sync runs</Tabs.Tab>
               <Tabs.Tab value="assets">Assets</Tabs.Tab>
               <Tabs.Tab value="groups">Directory groups</Tabs.Tab>
+              <Tabs.Tab value="insights">Insights</Tabs.Tab>
               <Tabs.Tab value="findings">Findings</Tabs.Tab>
               <Tabs.Tab value="mappings">Control mappings</Tabs.Tab>
             </Tabs.List>
@@ -977,6 +1049,105 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
               </SimpleGrid>
             </Tabs.Panel>
 
+            <Tabs.Panel value="insights" pt="sm">
+              <ScrollArea type="auto" h={280}>
+                <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Software</Table.Th>
+                      <Table.Th>Issue</Table.Th>
+                      <Table.Th>Severity</Table.Th>
+                      <Table.Th>Devices</Table.Th>
+                      <Table.Th>Action</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {(insightsQ.data?.items ?? []).map((item) => {
+                      const packageId = String(item.recommended_action_payload?.package_id ?? "").trim();
+                      return (
+                        <Table.Tr key={item.id}>
+                          <Table.Td>
+                            <Stack gap={2}>
+                              <Text size="sm" fw={600}>
+                                {item.software_name ?? item.title}
+                              </Text>
+                              <Text size="xs" c="dimmed">
+                                {item.recommended_version
+                                  ? `Target ${item.recommended_version}`
+                                  : item.software_version || item.software_vendor || "No version target"}
+                              </Text>
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Stack gap={2}>
+                              <Text size="sm">{item.title}</Text>
+                              <Text size="xs" c="dimmed" lineClamp={2}>
+                                {item.summary ?? "—"}
+                              </Text>
+                              {packageId ? (
+                                <Code>{packageId}</Code>
+                              ) : null}
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Group gap="xs">
+                              <Badge color={item.severity === "critical" ? "red" : item.severity === "high" ? "orange" : "yellow"}>
+                                {item.severity}
+                              </Badge>
+                              <Badge variant="light">{item.status}</Badge>
+                            </Group>
+                          </Table.Td>
+                          <Table.Td>{item.affected_asset_count}</Table.Td>
+                          <Table.Td>
+                            <Group gap="xs">
+                              <Button
+                                size="xs"
+                                variant="light"
+                                onClick={() => {
+                                  setRemediationInsight(item);
+                                  setRemediationFinding(null);
+                                  setRemediationPolicyId(null);
+                                  setRemediationDeviceIds([]);
+                                }}
+                              >
+                                Remediate
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="default"
+                                onClick={() => acceptInsightM.mutate(item.id)}
+                                loading={acceptInsightM.isPending && acceptInsightM.variables === item.id}
+                              >
+                                Accept
+                              </Button>
+                              <Button
+                                size="xs"
+                                variant="subtle"
+                                color="gray"
+                                onClick={() => dismissInsightM.mutate(item.id)}
+                                loading={dismissInsightM.isPending && dismissInsightM.variables === item.id}
+                              >
+                                Dismiss
+                              </Button>
+                            </Group>
+                          </Table.Td>
+                        </Table.Tr>
+                      );
+                    })}
+                    {!(insightsQ.data?.items.length ?? 0) && (
+                      <Table.Tr>
+                        <Table.Td colSpan={5}>
+                          <Text size="sm" c="dimmed">
+                            No actionable insights generated yet.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </ScrollArea>
+            </Tabs.Panel>
+
             <Tabs.Panel value="findings" pt="sm">
               <ScrollArea type="auto" h={280}>
                 <Table striped withTableBorder withColumnBorders highlightOnHover stickyHeader>
@@ -1007,6 +1178,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
                               variant="light"
                               onClick={() => {
                                 setRemediationFinding(item);
+                                setRemediationInsight(null);
                                 setRemediationPolicyId(null);
                                 setRemediationDeviceIds([]);
                               }}
@@ -1118,30 +1290,42 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       </Modal>
 
       <Modal
-        opened={!!remediationFinding}
+        opened={!!remediationFinding || !!remediationInsight}
         onClose={() => {
           setRemediationFinding(null);
+          setRemediationInsight(null);
           setRemediationPolicyId(null);
           setRemediationDeviceIds([]);
         }}
-        title="Remediate finding"
+        title={remediationInsight ? "Remediate insight" : "Remediate finding"}
         size="lg"
         centered
       >
         <Stack gap="sm">
           <Text size="sm" c="dimmed">
-            {remediationFinding?.title ?? ""}
+            {remediationInsight?.title ?? remediationFinding?.title ?? ""}
           </Text>
+          {remediationInsight?.summary ? (
+            <Alert color="blue" title="Insight summary">
+              {remediationInsight.summary}
+            </Alert>
+          ) : null}
           <Select
             label="Policy"
             placeholder="Select policy"
             data={[
-              ...(remediationPoliciesQ.data?.items ?? []).map((item) => ({
+              ...((remediationInsight
+                ? insightRemediationPoliciesQ.data?.items
+                : remediationPoliciesQ.data?.items) ?? []).map((item) => ({
                 value: item.policy_id,
                 label: `${item.policy_name} (${item.rationale})`,
               })),
               ...((tenantPoliciesQ.data?.items ?? []) as Array<{ id: string; name?: string | null }>)
-                .filter((item) => !remediationPoliciesQ.data?.items?.some((x) => x.policy_id === item.id))
+                .filter((item) =>
+                  !((remediationInsight
+                    ? insightRemediationPoliciesQ.data?.items
+                    : remediationPoliciesQ.data?.items) ?? []).some((x) => x.policy_id === item.id)
+                )
                 .map((item) => ({ value: item.id, label: item.name || item.id })),
             ]}
             value={remediationPolicyId}
@@ -1168,7 +1352,11 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
           </Group>
           <MultiSelect
             label="Target devices (optional)"
-            description="Leave empty to apply to all active devices."
+            description={
+              remediationInsight
+                ? "Leave empty to target the affected matched devices from this insight."
+                : "Leave empty to apply to all active devices."
+            }
             data={((tenantDevicesQ.data?.items ?? []) as Array<{ id: string; hostname?: string | null }>).map((d) => ({
               value: d.id,
               label: d.hostname ? `${d.hostname} (${d.id.slice(0, 8)}…)` : d.id,
@@ -1189,7 +1377,13 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             </Alert>
           ) : null}
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setRemediationFinding(null)}>
+            <Button
+              variant="default"
+              onClick={() => {
+                setRemediationFinding(null);
+                setRemediationInsight(null);
+              }}
+            >
               Cancel
             </Button>
             <Button

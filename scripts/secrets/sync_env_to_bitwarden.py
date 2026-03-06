@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-
 SECRET_INCLUDE_RE = re.compile(
     r"(SECRET|PASSWORD|TOKEN|PEPPER|DATABASE_URL|_ADMIN_KEY$|_CLIENT_SECRET$|_API_KEY$|_KEY$)",
     re.IGNORECASE,

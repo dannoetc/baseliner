@@ -6,7 +6,6 @@ import datetime as dt
 import re
 from pathlib import Path
 
-
 SECRET_INCLUDE_RE = re.compile(
     r"(SECRET|PASSWORD|TOKEN|PEPPER|DATABASE_URL|_ADMIN_KEY$|_CLIENT_SECRET$|_API_KEY$|_KEY$)",
     re.IGNORECASE,

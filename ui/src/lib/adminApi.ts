@@ -533,6 +533,32 @@ export interface IntegrationFindingSummary {
   last_seen_at: string;
 }
 
+export interface IntegrationInsightSummary {
+  id: string;
+  tenant_id: string;
+  connection_id: string;
+  provider: string;
+  insight_key: string;
+  category: string;
+  title: string;
+  summary?: string | null;
+  severity: string;
+  priority_score: number;
+  status: string;
+  affected_asset_count: number;
+  affected_finding_count: number;
+  software_vendor?: string | null;
+  software_name?: string | null;
+  software_version?: string | null;
+  recommended_version?: string | null;
+  recommended_action_type?: string | null;
+  recommended_action_payload: Record<string, unknown>;
+  evidence: Record<string, unknown>;
+  first_seen_at: string;
+  last_seen_at: string;
+  resolved_at?: string | null;
+}
+
 export interface IntegrationRemediationPolicySummary {
   policy_id: string;
   policy_name: string;
@@ -550,6 +576,29 @@ export interface RemediateIntegrationFindingRequest {
 
 export interface RemediateIntegrationFindingResponse {
   finding_id: string;
+  policy_id: string;
+  mode: "enforce" | "audit";
+  priority: number;
+  targeted_device_count: number;
+  assigned_count: number;
+  updated_count: number;
+  skipped_unsupported_count: number;
+  skipped_not_found_count: number;
+  affected_device_ids: string[];
+  skipped_unsupported_device_ids: string[];
+  skipped_not_found_device_ids: string[];
+}
+
+export interface RemediateIntegrationInsightRequest {
+  policy_id: string;
+  mode?: "enforce" | "audit";
+  priority?: number;
+  target_device_ids?: string[];
+  reason?: string | null;
+}
+
+export interface RemediateIntegrationInsightResponse {
+  insight_id: string;
   policy_id: string;
   mode: "enforce" | "audit";
   priority: number;
@@ -1473,6 +1522,22 @@ export async function listIntegrationFindings(
   );
 }
 
+export async function listIntegrationInsights(
+  tenantId: string,
+  params: {
+    provider?: string;
+    status?: string;
+    category?: string;
+    limit?: number;
+    offset?: number;
+  } = {}
+): Promise<{ items: IntegrationInsightSummary[]; total: number; limit: number; offset: number }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/insights${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  );
+}
+
 export async function listIntegrationDirectoryGroups(
   tenantId: string,
   params: {
@@ -1523,6 +1588,16 @@ export async function listIntegrationFindingRecommendedPolicies(
   );
 }
 
+export async function listIntegrationInsightRecommendedPolicies(
+  tenantId: string,
+  insightId: string
+): Promise<{ insight_id: string; items: IntegrationRemediationPolicySummary[] }> {
+  return apiFetch(
+    `/api/v1/admin/integrations/insights/${encodeURIComponent(insightId)}/recommended-policies`,
+    withTenant(undefined, tenantId)
+  );
+}
+
 export async function remediateIntegrationFinding(
   tenantId: string,
   findingId: string,
@@ -1530,6 +1605,43 @@ export async function remediateIntegrationFinding(
 ): Promise<RemediateIntegrationFindingResponse> {
   return apiFetch(
     `/api/v1/admin/integrations/findings/${encodeURIComponent(findingId)}/remediate`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  );
+}
+
+export async function acceptIntegrationInsight(
+  tenantId: string,
+  insightId: string
+): Promise<IntegrationInsightSummary> {
+  return apiFetch(
+    `/api/v1/admin/integrations/insights/${encodeURIComponent(insightId)}/accept`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function dismissIntegrationInsight(
+  tenantId: string,
+  insightId: string
+): Promise<IntegrationInsightSummary> {
+  return apiFetch(
+    `/api/v1/admin/integrations/insights/${encodeURIComponent(insightId)}/dismiss`,
+    withTenant({ method: "POST", body: JSON.stringify({}) }, tenantId)
+  );
+}
+
+export async function remediateIntegrationInsight(
+  tenantId: string,
+  insightId: string,
+  payload: RemediateIntegrationInsightRequest
+): Promise<RemediateIntegrationInsightResponse> {
+  return apiFetch(
+    `/api/v1/admin/integrations/insights/${encodeURIComponent(insightId)}/remediate`,
     withTenant(
       {
         method: "POST",

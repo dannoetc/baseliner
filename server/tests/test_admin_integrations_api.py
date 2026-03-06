@@ -13,8 +13,10 @@ from baseliner_server.db.models import (
     PolicyGroupAssignment,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
+    TenantIntegrationInsight,
 )
 from baseliner_server.services.integration_providers import TicketCreateResult
+from baseliner_server.services.integration_sync import enqueue_sync_job, process_pending_sync_jobs
 
 
 def _create_tenant_and_key(client) -> tuple[str, str]:
@@ -402,3 +404,266 @@ def test_integration_directory_groups_and_memberships(client, db):
         member["matched"] is False and member["member_external_id"] == "member-unmatched-1"
         for member in members
     )
+
+
+def test_defender_sync_creates_actionable_software_insight(client, db, monkeypatch):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", True)
+
+    device_one = Device(
+        tenant_id=tenant_uuid,
+        device_key="DBCHECK-WS-01",
+        hostname="DBCHECK-WS-01",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={"aad_device_id": "aad-device-1"},
+        enrolled_at=utcnow(),
+    )
+    device_two = Device(
+        tenant_id=tenant_uuid,
+        device_key="DBCHECK-WS-02",
+        hostname="DBCHECK-WS-02",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={"aad_device_id": "aad-device-2"},
+        enrolled_at=utcnow(),
+    )
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={"client_secret": "secret-1"},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add_all([device_one, device_two, connection])
+    db.flush()
+    enqueue_sync_job(
+        db,
+        tenant_id=tenant_uuid,
+        connection=connection,
+        sync_type="full",
+        trigger="manual",
+        reason="defender-test",
+        requested_by="test",
+    )
+    processed = process_pending_sync_jobs(db, max_jobs=1, lease_owner="test-worker")
+    assert processed == 1
+
+    insights_resp = client.get(
+        "/api/v1/admin/integrations/insights?provider=defender",
+        headers=headers,
+    )
+    assert insights_resp.status_code == 200, insights_resp.text
+    payload = insights_resp.json()
+    assert payload["total"] == 1
+    insight = payload["items"][0]
+    assert insight["software_name"] == "Google Chrome"
+    assert insight["recommended_action_payload"]["package_id"] == "Google.Chrome"
+    assert insight["affected_asset_count"] == 2
+    assert insight["affected_finding_count"] == 2
+
+
+def test_defender_insight_recommended_policies_and_remediation(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    device_one = Device(
+        tenant_id=tenant_uuid,
+        device_key="DBCHECK-WS-01",
+        hostname="DBCHECK-WS-01",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={},
+        enrolled_at=utcnow(),
+    )
+    device_two = Device(
+        tenant_id=tenant_uuid,
+        device_key="DBCHECK-WS-02",
+        hostname="DBCHECK-WS-02",
+        os="windows",
+        os_version="11",
+        arch="x64",
+        agent_version="0.3.3",
+        auth_token_hash="hash",
+        tags={},
+        device_attributes={},
+        enrolled_at=utcnow(),
+    )
+    policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Chrome Patch Policy",
+        description="Ensure Chrome present",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "id": "winget.package-google-chrome",
+                    "type": "winget.package",
+                    "package_id": "Google.Chrome",
+                    "ensure": "present",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add_all([device_one, device_two, policy, connection])
+    db.flush()
+    finding = TenantIntegrationFinding(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        finding_key="defender-finding-1",
+        control_id="DEFENDER-SOFTWARE-UPDATE",
+        title="Google Chrome requires update",
+        severity="high",
+        status="open",
+        asset_external_id="defender-machine-1",
+        evidence={"matched_device_id": str(device_one.id), "recommended_package_id": "Google.Chrome"},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:google:google chrome:133",
+        category="software_update",
+        title="Google Chrome requires update on 2 devices",
+        summary="Chrome is outdated.",
+        severity="high",
+        priority_score=90,
+        status="open",
+        affected_asset_count=2,
+        affected_finding_count=1,
+        software_vendor="Google",
+        software_name="Google Chrome",
+        software_version="132.0.6834.84",
+        recommended_version="133.0.6943.127",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={"package_id": "Google.Chrome", "resource_type": "winget.package"},
+        evidence={
+            "finding_ids": [],
+            "matched_device_ids": [str(device_one.id), str(device_two.id)],
+        },
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add_all([finding, insight])
+    db.commit()
+
+    recommended = client.get(
+        f"/api/v1/admin/integrations/insights/{insight.id}/recommended-policies",
+        headers=headers,
+    )
+    assert recommended.status_code == 200, recommended.text
+    recommended_items = recommended.json()["items"]
+    assert recommended_items[0]["policy_id"] == str(policy.id)
+
+    remediation = client.post(
+        f"/api/v1/admin/integrations/insights/{insight.id}/remediate",
+        headers=headers,
+        json={"policy_id": str(policy.id), "mode": "enforce", "priority": 80},
+    )
+    assert remediation.status_code == 200, remediation.text
+    body = remediation.json()
+    assert body["targeted_device_count"] == 2
+    assert body["assigned_count"] == 2
+
+    db.expire_all()
+    persisted = db.get(TenantIntegrationInsight, insight.id)
+    assert persisted is not None
+    assert persisted.status == "remediating"
+
+
+def test_defender_insight_accept_and_dismiss(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.flush()
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:test",
+        category="software_update",
+        title="Google Chrome requires update on 1 device",
+        summary="Chrome is outdated.",
+        severity="high",
+        priority_score=80,
+        status="open",
+        affected_asset_count=1,
+        affected_finding_count=1,
+        software_vendor="Google",
+        software_name="Google Chrome",
+        software_version="132",
+        recommended_version="133",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={"package_id": "Google.Chrome"},
+        evidence={},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(insight)
+    db.commit()
+
+    accept_resp = client.post(
+        f"/api/v1/admin/integrations/insights/{insight.id}/accept",
+        headers=headers,
+        json={},
+    )
+    assert accept_resp.status_code == 200, accept_resp.text
+    assert accept_resp.json()["status"] == "accepted"
+
+    dismiss_resp = client.post(
+        f"/api/v1/admin/integrations/insights/{insight.id}/dismiss",
+        headers=headers,
+        json={},
+    )
+    assert dismiss_resp.status_code == 200, dismiss_resp.text
+    assert dismiss_resp.json()["status"] == "dismissed"
