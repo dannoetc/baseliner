@@ -102,3 +102,14 @@ That combination covers most Baseliner debugging, release, and consistency probl
 - Add write/deploy capabilities only where you explicitly want agents to execute operational changes.
 - Keep environment names, tenant IDs, and deployment targets aligned with `docs/ops/environment-map.yaml`.
 - When a task uses MCP to discover a bug or verify a rollout, update `BUGS.md`, `TODO.md`, or the relevant docs so the knowledge becomes durable.
+
+## Client Config Snippets
+
+Copyable Codex-oriented examples live in:
+- `docs/ops/mcp-client-config-examples.md`
+
+Use that doc when wiring actual client config for:
+- GitHub
+- Kubernetes
+- read-only Postgres
+- logs

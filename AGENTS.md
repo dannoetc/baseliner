@@ -57,5 +57,6 @@ If a task depends on live tenant state, deployment state, or production-like ver
 - Environment map: `docs/ops/environment-map.yaml`
 - MCP setup guidance: `docs/ops/mcp-setup.md`
 - MCP config matrix: `docs/ops/mcp-config-matrix.md`
+- MCP client snippets: `docs/ops/mcp-client-config-examples.md`
 - ADR guide: `docs/adr/README.md`
 - Status snapshots: `docs/status/README.md`
