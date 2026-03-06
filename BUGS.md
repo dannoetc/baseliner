@@ -1227,10 +1227,10 @@ Move completed entries here without deleting context.
 
 ### BUG-20260306-011
 
-- Status: `in_progress`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 23:00 UTC`
-- Last updated: `2026-03-06 23:12 UTC`
+- Last updated: `2026-03-06 23:04 UTC`
 - Reported by: `live DB Check rollout verification`
 - Owner: `codex`
 - Area: `worker runtime packaging / tenant integration worker startup`
@@ -1266,8 +1266,10 @@ Move completed entries here without deleting context.
 - Automated:
   - `ENV=test DATABASE_URL=sqlite:///tmp/baseliner-test.db pytest -q server/tests/test_worker_runtime.py`
 - Live:
-  - pending DB Check re-rollout on an image that includes `worker_runtime.py`
-- Result: `automated pass, live verification pending`
+  - DB Check `integration-worker` deployment reaches `1/1 Running` on `baseliner-api:release-4501a778-20260306230247`
+  - worker logs show `Started worker role 'integration'`
+  - worker logs show `Integration sync worker processed 1 job(s)` without crashing
+- Result: `pass`
 
 ### BUG-20260306-009
 
