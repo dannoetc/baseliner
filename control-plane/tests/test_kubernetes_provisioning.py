@@ -54,6 +54,11 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
 
     docs = [json.loads(doc) for doc in rendered.strip().split("\n---\n")]
     ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
+    assert ingress["metadata"]["annotations"] == {
+        "nginx.ingress.kubernetes.io/hsts": "true",
+        "nginx.ingress.kubernetes.io/hsts-max-age": "31536000",
+        "nginx.ingress.kubernetes.io/hsts-include-subdomains": "true",
+    }
     rules = {rule["host"]: rule["http"]["paths"] for rule in ingress["spec"]["rules"]}
 
     api_paths = rules["api-acme.baseliner.online"]

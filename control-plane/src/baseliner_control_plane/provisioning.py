@@ -2099,6 +2099,11 @@ class ProvisioningExecutor:
                         "name": ingress_name,
                         "namespace": namespace,
                         "labels": base_labels,
+                        "annotations": {
+                            "nginx.ingress.kubernetes.io/hsts": "true",
+                            "nginx.ingress.kubernetes.io/hsts-max-age": "31536000",
+                            "nginx.ingress.kubernetes.io/hsts-include-subdomains": "true",
+                        },
                     },
                     "spec": {
                         "ingressClassName": self.instance_ingress_class,
