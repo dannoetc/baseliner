@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
@@ -108,6 +110,14 @@ from .models import (
 )
 from .oidc import OIDCError, build_authorization_url, exchange_code_for_tokens, fetch_userinfo
 from .provisioning import ProvisioningExecutor
+
+_SECURITY_HEADERS_CSP = (
+    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+)
+_SECURITY_HEADERS_PERMISSIONS_POLICY = (
+    "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
+    "magnetometer=(), microphone=(), payment=(), usb=()"
+)
 
 
 def _settings_dep(request: Request) -> Settings:
@@ -318,9 +328,28 @@ echo "[onboarding] Next: run validation checks, then activate in control plane w
 """
 
 
+def _bool_env(name: str) -> bool | None:
+    raw = os.getenv(name)
+    if raw is None:
+        return None
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _api_docs_enabled(environment: str) -> bool:
+    explicit = _bool_env("CONTROL_API_DOCS_ENABLED")
+    if explicit is not None:
+        return explicit
+    return environment.strip().lower() in {"dev", "development", "test", "ci", "local"}
 def create_app() -> FastAPI:
-    app = FastAPI(title="Baseliner Control Plane", version=__version__)
-    app.state.settings = load_settings()
+    settings = load_settings()
+    docs_enabled = _api_docs_enabled(settings.environment)
+    app = FastAPI(
+        title="Baseliner Control Plane",
+        version=__version__,
+        docs_url="/docs" if docs_enabled else None,
+        redoc_url="/redoc" if docs_enabled else None,
+    )
+    app.state.settings = settings
     app.state.cp_db = ControlPlaneDatabase(app.state.settings.database_url)
     app.state.cp_db.create_schema()
     app.state.cp_state = ControlPlaneState.from_database(
@@ -356,6 +385,21 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @app.middleware("http")
+    async def security_headers(request: Request, call_next):  # type: ignore[return-value]
+        response = await call_next(request)
+        response.headers.setdefault("Content-Security-Policy", _SECURITY_HEADERS_CSP)
+        response.headers.setdefault(
+            "Permissions-Policy", _SECURITY_HEADERS_PERMISSIONS_POLICY
+        )
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault(
+            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+        )
+        return response
 
     @app.middleware("http")
     async def api_prefix_compat(request: Request, call_next):  # type: ignore[return-value]
