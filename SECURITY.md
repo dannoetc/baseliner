@@ -1,6 +1,6 @@
 # Baseliner Live Security Test Plan and Findings Log
 
-Last updated: 2026-03-05 (UTC)
+Last updated: 2026-03-06 (UTC)
 Owner: platform-security
 
 ## 1) Scope and Objectives
@@ -208,13 +208,13 @@ Severity scale:
 - Remediation: `pending`
 
 ### SEC-LIVE-20260305-005
-- Status: `confirmed`
+- Status: `resolved`
 - Severity: `S3`
 - Target: `edge + API gateways`
 - Test IDs: `LIVE-EDGE-001`, `LIVE-EDGE-002`
 - Summary: Validate CORS and HTTP security-header posture across both origins.
-- Evidence: `2026-03-05: malicious Origin not reflected; security hardening headers missing on sampled edge/API responses`
-- Remediation: `set explicit response security headers at nginx/edge (HSTS, CSP, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, frame policy)`
+- Evidence: `2026-03-05: malicious Origin not reflected; security hardening headers missing on sampled edge/API responses. 2026-03-06: control-plane /api/docs and tenant /docs responses both returned CSP, permissions, referrer, nosniff, frame, and HSTS headers after rollout.`
+- Remediation: `resolved via app-level security headers in tenant API + control-plane, tenant UI HSTS emission, tenant ingress HSTS annotations, and edge header updates in nginx`
 
 ### SEC-LIVE-20260305-006
 - Status: `in_progress`
@@ -226,13 +226,13 @@ Severity scale:
 - Remediation: `pending`
 
 ### SEC-LIVE-20260305-007
-- Status: `confirmed`
+- Status: `resolved`
 - Severity: `S3`
 - Target: `control-plane + tenant-api`
 - Test IDs: `LIVE-EDGE-003`
 - Summary: API documentation UIs are publicly accessible in production environments.
-- Evidence: `2026-03-05: /api/docs and /docs|/redoc endpoints returned 200 without authentication`
-- Remediation: `disable docs UIs in production or restrict to trusted admin networks`
+- Evidence: `2026-03-05: /api/docs and /docs|/redoc endpoints returned 200 without authentication. 2026-03-06: https://baseliner.online/api/docs returned 404 and https://api-dbcheck1771548489.baseliner.online/docs|/redoc returned 404 after rollout.`
+- Remediation: `resolved by disabling docs UI by default outside dev/test-like environments in both FastAPI apps`
 
 ## 6) Remediation Workflow
 

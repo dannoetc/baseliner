@@ -53,7 +53,7 @@ Purpose:
 
 ### BUG-20260306-003
 
-- Status: `fixed_pending_verify`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 20:42 UTC`
 - Last updated: `2026-03-06 20:49 UTC`
@@ -100,7 +100,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S3`
 - First seen: `2026-03-05 00:00 UTC`
-- Last updated: `2026-03-06 00:00 UTC`
+- Last updated: `2026-03-06 20:59 UTC`
 - Reported by: `live security review`
 - Owner: `codex`
 - Area: `tenant api + control-plane public surface hardening`
@@ -139,9 +139,13 @@ Purpose:
     - added `create_app()` bootstrap path and disabled `/docs` + `/redoc` by default outside dev/test-like environments.
     - added app-level security headers middleware.
   - `server/src/baseliner_server/middleware/security_headers.py`
-    - new middleware for CSP, permissions, referrer, frame, content-type, and HTTPS HSTS headers.
+    - new middleware for CSP, permissions, referrer, frame, content-type, and HSTS headers.
   - `control-plane/src/baseliner_control_plane/main.py`
     - disabled `/docs` + `/redoc` by default in production-like environments and added equivalent app-level security headers.
+  - `ui/docker/nginx.conf`
+    - added tenant UI HSTS header emission for static responses.
+  - `control-plane/src/baseliner_control_plane/provisioning.py`
+    - added tenant ingress HSTS annotations for nginx ingress instances.
   - `deploy/nginx/templates/baseliner.conf.template`
     - added edge response headers for frame, referrer, permissions, content-type, and CSP baseline directives.
   - `server/tests/test_app_surface_hardening.py`
@@ -155,8 +159,11 @@ Purpose:
 - Automated:
   - targeted app-surface regression tests added for tenant API and control-plane.
 - Manual:
-  - pending live verification against production origins after deploy.
-- Result: `pending`
+  - `2026-03-06`: `https://baseliner.online/api/docs` returned `404` with CSP, permissions, referrer, nosniff, frame, and HSTS headers.
+  - `2026-03-06`: `https://api-dbcheck1771548489.baseliner.online/docs` and `/redoc` returned `404`.
+  - `2026-03-06`: `https://api-dbcheck1771548489.baseliner.online/docs` returned CSP, permissions, referrer, nosniff, frame, and HSTS headers.
+  - `2026-03-06`: `https://dbcheck1771548489.baseliner.online/` returned HSTS alongside the tenant UI header baseline.
+- Result: `resolved`
 
 ### BUG-20260305-001
 
