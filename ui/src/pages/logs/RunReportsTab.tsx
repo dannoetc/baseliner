@@ -47,6 +47,19 @@ const getSummaryCount = (summary: Record<string, unknown> | undefined, key: stri
   return typeof val === 'number' ? val : 0
 }
 
+const resolveValidationMode = (run: RunSummary) => {
+  if (typeof run.validation_mode === 'string' && run.validation_mode) return run.validation_mode
+  const value = run.summary?.validation_mode ?? run.summary?.validationMode
+  return typeof value === 'string' && value ? value : null
+}
+
+const resolveDriftSuspected = (run: RunSummary) => {
+  if (typeof run.drift_suspected === 'boolean') return run.drift_suspected
+  const raw = run.summary?.drift_suspected ?? run.summary?.driftSuspected
+  if (typeof raw === 'boolean') return raw
+  return null
+}
+
 const TIME_RANGE_OPTIONS = [
   { value: '24h', label: 'Last 24h', ms: 24 * 60 * 60 * 1000 },
   { value: '7d', label: 'Last 7 days', ms: 7 * 24 * 60 * 60 * 1000 },
@@ -332,6 +345,8 @@ export default function RunReportsTab() {
               const okCount = getSummaryCount(summary, 'success') || getSummaryCount(summary, 'success_count')
               const failCount = getSummaryCount(summary, 'fail') || getSummaryCount(summary, 'fail_count')
               const statusValue = String(run.status ?? 'unknown').toLowerCase()
+              const validationMode = resolveValidationMode(run)
+              const driftSuspected = resolveDriftSuspected(run)
               return (
                 <Table.Tr key={run.id} tabIndex={0}>
                   <Table.Td>{run.started_at ? new Date(run.started_at).toLocaleString() : '—'}</Table.Td>
@@ -344,7 +359,17 @@ export default function RunReportsTab() {
                   </Table.Td>
                   <Table.Td>{formatDuration(run.started_at, run.ended_at)}</Table.Td>
                   <Table.Td>
-                    {okCount} ok / {failCount} fail
+                    <Stack gap={2}>
+                      <Text size="sm">
+                        {okCount} ok / {failCount} fail
+                      </Text>
+                      {validationMode || driftSuspected != null ? (
+                        <Text size="xs" c="dimmed">
+                          {(validationMode ?? 'full').toUpperCase()}
+                          {driftSuspected ? ' • drift suspected' : ''}
+                        </Text>
+                      ) : null}
+                    </Stack>
                   </Table.Td>
                   <Table.Td>{run.logs_count ?? '—'}</Table.Td>
                   <Table.Td>

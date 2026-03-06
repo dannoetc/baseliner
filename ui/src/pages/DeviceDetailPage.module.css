@@ -140,6 +140,12 @@
   border-color: rgba(81, 87, 81, 0.12);
 }
 
+.sweepMetricCell {
+  border: 1px solid rgba(81, 87, 81, 0.08);
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(248, 247, 247, 0.92), rgba(244, 241, 235, 0.88));
+}
+
 .sectionTitle {
   font-weight: 820;
   font-size: 18px;

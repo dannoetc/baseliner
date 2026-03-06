@@ -21,6 +21,10 @@ export type RunSummary = {
   ended_at?: string | null
   agent_version?: string | null
   summary?: Record<string, unknown>
+  validation_mode?: string | null
+  drift_suspected?: boolean | null
+  last_full_sweep_at?: string | null
+  last_observed_state_hash?: string | null
   logs_count?: number | null
 }
 
@@ -977,6 +981,10 @@ export type RunDetailResponse = {
   agent_version?: string | null
   summary: Record<string, unknown>
   policy_snapshot?: Record<string, unknown>
+  validation_mode?: string | null
+  drift_suspected?: boolean | null
+  last_full_sweep_at?: string | null
+  last_observed_state_hash?: string | null
   items: RunItemDetail[]
   logs: RunLogEvent[]
   items_total?: number

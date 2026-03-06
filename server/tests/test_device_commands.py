@@ -446,6 +446,29 @@ def test_enqueue_agent_update_validates_payload(client: TestClient, db):
     assert payload["timeout_seconds"] == 1200
 
 
+def test_enqueue_force_full_sweep_accepts_optional_metadata(client: TestClient, db):
+    token = "cmd-token-force-sweep"
+    device = _create_device(db, token=token)
+    headers = {"X-Admin-Key": settings.baseliner_admin_key, "X-Tenant-ID": str(DEFAULT_TENANT_ID)}
+
+    resp = client.post(
+        f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/devices/{device.id}/commands",
+        headers=headers,
+        json={
+            "type": "force_full_sweep",
+            "payload": {
+                "source": "device_detail.manual",
+                "reason": "Operator requested deep validation sweep.",
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["type"] == "force_full_sweep"
+    assert body["payload"]["source"] == "device_detail.manual"
+    assert body["payload"]["reason"] == "Operator requested deep validation sweep."
+
+
 def test_command_output_truncated(client: TestClient, db):
     token = "big-output"
     device = _create_device(db, token=token)

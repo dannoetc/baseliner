@@ -1159,6 +1159,18 @@ def _validate_command_payload(
             "install_args": install_args,
             "timeout_seconds": timeout_seconds_int,
         }
+    elif cmd_type == DeviceCommandType.force_full_sweep.value:
+        payload = dict(payload)
+        source = str(payload.get("source") or "").strip()
+        reason = str(payload.get("reason") or "").strip()
+        if source:
+            payload["source"] = source[:128]
+        else:
+            payload.pop("source", None)
+        if reason:
+            payload["reason"] = reason[:512]
+        else:
+            payload.pop("reason", None)
 
     return payload
 

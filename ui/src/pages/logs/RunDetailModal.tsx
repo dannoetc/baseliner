@@ -11,6 +11,7 @@ import {
   Modal,
   ScrollArea,
   Select,
+  SimpleGrid,
   Stack,
   Table,
   Tabs,
@@ -71,6 +72,49 @@ const resolvePolicyHash = (data: RunDetailResponse | null) => {
   return null
 }
 
+const resolveValidationMode = (data: RunDetailResponse | null) => {
+  if (!data) return null
+  const mode = data.validation_mode ?? data.summary?.validation_mode ?? data.summary?.validationMode
+  return typeof mode === 'string' && mode ? mode : null
+}
+
+const resolveDriftSuspected = (data: RunDetailResponse | null) => {
+  if (!data) return null
+  const raw =
+    data.drift_suspected ?? data.summary?.drift_suspected ?? data.summary?.driftSuspected ?? null
+  if (typeof raw === 'boolean') return raw
+  if (typeof raw === 'number') return raw !== 0
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase()
+    if (['true', '1', 'yes'].includes(normalized)) return true
+    if (['false', '0', 'no'].includes(normalized)) return false
+  }
+  return null
+}
+
+const resolveLastFullSweepAt = (data: RunDetailResponse | null) => {
+  if (!data) return null
+  const value = data.last_full_sweep_at ?? data.summary?.last_full_sweep_at ?? data.summary?.lastFullSweepAt
+  return typeof value === 'string' && value ? value : null
+}
+
+const resolveStateHash = (data: RunDetailResponse | null) => {
+  if (!data) return null
+  const value =
+    data.last_observed_state_hash ??
+    data.summary?.last_observed_state_hash ??
+    data.summary?.lastObservedStateHash ??
+    data.summary?.observed_state_hash ??
+    data.summary?.observedStateHash
+  return typeof value === 'string' && value ? value : null
+}
+
+const truncateHash = (value?: string | null) => {
+  if (!value) return '—'
+  if (value.length <= 16) return value
+  return `${value.slice(0, 8)}...${value.slice(-8)}`
+}
+
 const resolveItemMessage = (item: RunItemDetail) => {
   const error = item.error ?? {}
   const message = (error as { message?: string }).message
@@ -107,6 +151,12 @@ const buildSummaryText = (
     `Ended: ${formatTimestamp(data.ended_at)}`,
     `Duration: ${formatDuration(data.started_at, data.ended_at)}`,
     `Policy hash: ${policyHash ?? 'Not reported'}`,
+    `Validation mode: ${resolveValidationMode(data) ?? 'full'}`,
+    `Drift suspected: ${
+      resolveDriftSuspected(data) == null ? 'Not reported' : resolveDriftSuspected(data) ? 'Yes' : 'No'
+    }`,
+    `Last full sweep: ${formatTimestamp(resolveLastFullSweepAt(data))}`,
+    `Observed state hash: ${resolveStateHash(data) ?? 'Not reported'}`,
     `Items: ${totalItems} total, ${failedCount} failed`,
     `Failed items preview: ${failedItems.length ? `${failedList}${failureSuffix}` : 'None'}`,
   ].join('\n')
@@ -276,6 +326,10 @@ export default function RunDetailModal({
 
   const policyHash = resolvePolicyHash(data)
   const deviceLabel = data ? deviceNameById[data.device_id] ?? data.device_id : '—'
+  const validationMode = resolveValidationMode(data)
+  const driftSuspected = resolveDriftSuspected(data)
+  const lastFullSweepAt = resolveLastFullSweepAt(data)
+  const stateHash = resolveStateHash(data)
 
   const handleDownload = async () => {
     if (!data) return
@@ -390,6 +444,32 @@ export default function RunDetailModal({
             <Text className={modalClasses.headerMeta}>
               Effective policy hash: {policyHash ?? 'Not reported'}
             </Text>
+          </Card>
+
+          <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
+            <Text className={modalClasses.sectionTitle}>Execution posture</Text>
+            <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" mt="sm">
+              <Stack gap={2} className={modalClasses.summaryTile}>
+                <Text className={modalClasses.summaryLabel}>Validation mode</Text>
+                <Text className={modalClasses.summaryValue}>{validationMode ?? 'full'}</Text>
+              </Stack>
+              <Stack gap={2} className={modalClasses.summaryTile}>
+                <Text className={modalClasses.summaryLabel}>Drift suspected</Text>
+                <Text className={modalClasses.summaryValue}>
+                  {driftSuspected == null ? '—' : driftSuspected ? 'Yes' : 'No'}
+                </Text>
+              </Stack>
+              <Stack gap={2} className={modalClasses.summaryTile}>
+                <Text className={modalClasses.summaryLabel}>Last full sweep</Text>
+                <Text className={modalClasses.summaryValue}>
+                  {lastFullSweepAt ? formatTimestamp(lastFullSweepAt) : '—'}
+                </Text>
+              </Stack>
+              <Stack gap={2} className={modalClasses.summaryTile}>
+                <Text className={modalClasses.summaryLabel}>State hash</Text>
+                <Text className={modalClasses.summaryValue}>{truncateHash(stateHash)}</Text>
+              </Stack>
+            </SimpleGrid>
           </Card>
 
           <Divider />

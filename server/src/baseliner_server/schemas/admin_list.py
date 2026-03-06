@@ -103,6 +103,10 @@ class RunSummary(ORMModel):
     agent_version: str | None = None
     summary: dict[str, Any] = Field(default_factory=dict)
     policy_snapshot: dict[str, Any] = Field(default_factory=dict)
+    validation_mode: str | None = None
+    drift_suspected: bool | None = None
+    last_full_sweep_at: datetime | None = None
+    last_observed_state_hash: str | None = None
     logs_count: int | None = None
 
 

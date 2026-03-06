@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from sqlalchemy import desc, func, or_, select
@@ -32,6 +33,76 @@ from baseliner_server.services.remediation_automation import is_automation_suppr
 from ._common import _status
 
 router = APIRouter(tags=["admin"])
+
+
+def _summary_bool(summary: dict[str, Any] | None, *keys: str) -> bool | None:
+    if not isinstance(summary, dict):
+        return None
+    for key in keys:
+        if key not in summary:
+            continue
+        value = summary.get(key)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return bool(value)
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"true", "1", "yes"}:
+                return True
+            if normalized in {"false", "0", "no"}:
+                return False
+    return None
+
+
+def _summary_str(summary: dict[str, Any] | None, *keys: str) -> str | None:
+    if not isinstance(summary, dict):
+        return None
+    for key in keys:
+        value = summary.get(key)
+        if value is None:
+            continue
+        if isinstance(value, str):
+            text = value.strip()
+            if text:
+                return text
+            continue
+        text = str(value).strip()
+        if text:
+            return text
+    return None
+
+
+def _summary_datetime(summary: dict[str, Any] | None, *keys: str) -> datetime | None:
+    raw = _summary_str(summary, *keys)
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+def _validation_mode(summary: dict[str, Any] | None) -> str | None:
+    return _summary_str(summary, "validation_mode", "validationMode")
+
+
+def _drift_suspected(summary: dict[str, Any] | None) -> bool | None:
+    return _summary_bool(summary, "drift_suspected", "driftSuspected")
+
+
+def _last_full_sweep_at(summary: dict[str, Any] | None) -> datetime | None:
+    return _summary_datetime(summary, "last_full_sweep_at", "lastFullSweepAt")
+
+
+def _last_observed_state_hash(summary: dict[str, Any] | None) -> str | None:
+    return _summary_str(
+        summary,
+        "last_observed_state_hash",
+        "lastObservedStateHash",
+        "observed_state_hash",
+        "observedStateHash",
+    )
 
 
 def _get_run_or_404(db: TenantScopedSession, *, tenant_id: uuid.UUID, run_id: uuid.UUID) -> Run:
@@ -188,6 +259,10 @@ def list_runs(
                 agent_version=r.agent_version,
                 summary=r.summary or {},
                 policy_snapshot=r.policy_snapshot or {},
+                validation_mode=_validation_mode(r.summary or {}),
+                drift_suspected=_drift_suspected(r.summary or {}),
+                last_full_sweep_at=_last_full_sweep_at(r.summary or {}),
+                last_observed_state_hash=_last_observed_state_hash(r.summary or {}),
                 logs_count=logs_count_by_run_id.get(r.id),
             )
             for r in runs
@@ -263,6 +338,10 @@ def get_run_detail(
         agent_version=run.agent_version,
         summary=run.summary or {},
         policy_snapshot=run.policy_snapshot or {},
+        validation_mode=_validation_mode(run.summary or {}),
+        drift_suspected=_drift_suspected(run.summary or {}),
+        last_full_sweep_at=_last_full_sweep_at(run.summary or {}),
+        last_observed_state_hash=_last_observed_state_hash(run.summary or {}),
         items=[_serialize_run_item(i) for i in items],
         logs=[_serialize_log_event(log_event) for log_event in logs],
         items_total=items_total,

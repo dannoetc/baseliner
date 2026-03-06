@@ -189,11 +189,11 @@ Backlog for deferred engineering follow-ups.
 
 ## Workflow Model Follow-ups
 
-- [ ] Add control-plane support for agent drift/full-sweep controls after the agent model is stable
+- [x] Add instance UI/server support for agent drift/full-sweep controls after the agent model is stable
   - Scope:
     - Add additive policy setting support for `drift_sweep_interval_seconds` in server validation/compiler/API responses.
     - Add additive device command support for `force_full_sweep`.
-    - Expose the setting and command in the admin UI only after rebasing onto the latest UI work on `main`.
+    - Expose the setting and command in the instance UI only after rebasing onto the latest UI work on `main`.
     - Update run detail/list rendering for additive metadata such as `validation_mode`, `drift_suspected`, `last_full_sweep_at`, and `last_observed_state_hash`.
     - Keep this work in a separate change from the core agent runtime fix so UI/server changes can be rebased cleanly against ongoing control-plane work.
   - Acceptance:

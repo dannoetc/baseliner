@@ -8,8 +8,8 @@ import {
   Drawer,
   Group,
   Loader,
-  ScrollArea,
   SimpleGrid,
+  ScrollArea,
   Spoiler,
   Stack,
   Table,
@@ -56,6 +56,10 @@ type RunDetailResponse = {
   items?: RunItemDetail[]
   policy_snapshot?: Record<string, unknown> | null
   logs?: RunLogDetail[]
+  validation_mode?: string | null
+  drift_suspected?: boolean | null
+  last_full_sweep_at?: string | null
+  last_observed_state_hash?: string | null
 }
 
 type Props = {
@@ -101,6 +105,24 @@ function formatDurationMs(value?: number | null) {
   return `${(value / 1000).toFixed(2)} s`
 }
 
+function resolvePolicyHash(run?: RunDetailResponse | null) {
+  if (!run) return null
+  if (run.effective_policy_hash) return run.effective_policy_hash
+  const summaryHash = run.summary?.effective_policy_hash
+  if (typeof summaryHash === 'string' && summaryHash) return summaryHash
+  const snapshotHash = run.policy_snapshot?.effective_policy_hash
+  if (typeof snapshotHash === 'string' && snapshotHash) return snapshotHash
+  const policyHash = run.policy_snapshot?.hash
+  if (typeof policyHash === 'string' && policyHash) return policyHash
+  return null
+}
+
+function truncateHash(value?: string | null) {
+  if (!value) return '—'
+  if (value.length <= 16) return value
+  return `${value.slice(0, 8)}...${value.slice(-8)}`
+}
+
 export default function RunDetailDrawer({
   opened,
   onClose,
@@ -117,6 +139,7 @@ export default function RunDetailDrawer({
   })
 
   const run = runQuery.data
+  const policyHash = resolvePolicyHash(run)
   const items = asArray<RunItemDetail>(run?.items, 'items')
   const logs = asArray<RunLogDetail>(run?.logs, 'logs')
   const failedItems = items.filter((item) => ['failed', 'error', 'fail'].includes(String(item.status).toLowerCase()))
@@ -194,7 +217,43 @@ export default function RunDetailDrawer({
                   Effective policy hash
                 </Text>
                 <Text size="sm" fw={600}>
-                  {run.effective_policy_hash ?? '—'}
+                  {policyHash ?? '—'}
+                </Text>
+              </div>
+            </SimpleGrid>
+
+            <Divider my="sm" />
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+              <div>
+                <Text size="xs" c="dimmed">
+                  Validation mode
+                </Text>
+                <Text size="sm" fw={600}>
+                  {run.validation_mode ?? 'full'}
+                </Text>
+              </div>
+              <div>
+                <Text size="xs" c="dimmed">
+                  Drift suspected
+                </Text>
+                <Text size="sm" fw={600}>
+                  {run.drift_suspected == null ? '—' : run.drift_suspected ? 'Yes' : 'No'}
+                </Text>
+              </div>
+              <div>
+                <Text size="xs" c="dimmed">
+                  Last full sweep
+                </Text>
+                <Text size="sm" fw={600}>
+                  {formatTime(run.last_full_sweep_at)}
+                </Text>
+              </div>
+              <div>
+                <Text size="xs" c="dimmed">
+                  State hash
+                </Text>
+                <Text size="sm" fw={600}>
+                  {truncateHash(run.last_observed_state_hash)}
                 </Text>
               </div>
             </SimpleGrid>

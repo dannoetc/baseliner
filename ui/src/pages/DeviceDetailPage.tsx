@@ -220,6 +220,58 @@ function relativeTimeLabel(value?: string | null): string {
   return `${years}y ago`
 }
 
+function summarizeCommand(command: CommandRecord): string {
+  if (command.type === 'force_full_sweep') {
+    const reason = typeof command.payload?.reason === 'string' ? command.payload.reason : ''
+    return reason || 'Force full sweep'
+  }
+  if (command.type === 'one_off') {
+    const op = typeof command.payload?.op === 'string' ? command.payload.op : ''
+    return op || 'One-off action'
+  }
+  if (command.type === 'run_library_script') {
+    const scriptId = typeof command.payload?.script_id === 'string' ? command.payload.script_id : ''
+    return scriptId ? `script:${scriptId}` : 'Run library script'
+  }
+  return command.type
+}
+
+function runSummaryString(
+  summary: Record<string, unknown> | null | undefined,
+  ...keys: string[]
+): string | null {
+  if (!summary) return null
+  for (const key of keys) {
+    const value = summary[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+  }
+  return null
+}
+
+function runSummaryBoolean(
+  summary: Record<string, unknown> | null | undefined,
+  ...keys: string[]
+): boolean | null {
+  if (!summary) return null
+  for (const key of keys) {
+    const value = summary[key]
+    if (typeof value === 'boolean') return value
+    if (typeof value === 'number') return value !== 0
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase()
+      if (['true', '1', 'yes'].includes(normalized)) return true
+      if (['false', '0', 'no'].includes(normalized)) return false
+    }
+  }
+  return null
+}
+
+function truncateHash(value?: string | null): string {
+  if (!value) return '—'
+  if (value.length <= 16) return value
+  return `${value.slice(0, 8)}...${value.slice(-8)}`
+}
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
   const location = useLocation()
@@ -388,7 +440,7 @@ export default function DeviceDetailPage() {
         source: 'command',
         status: String(c.status ?? 'unknown'),
         kind: String(c.type ?? 'command'),
-        summary: String((c.payload as any)?.op ?? (c.payload as any)?.script_id ?? ''),
+        summary: summarizeCommand(c),
         durationLabel: durationLabel(c.leased_at, c.completed_at, null),
         raw: c,
       }))
@@ -444,6 +496,22 @@ export default function DeviceDetailPage() {
     return notes
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
+  const lastRunSummary = (data?.last_run?.summary ?? null) as Record<string, unknown> | null
+  const latestValidationMode =
+    runSummaryString(lastRunSummary, 'validation_mode', 'validationMode') ?? 'full'
+  const latestDriftSuspected = runSummaryBoolean(
+    lastRunSummary,
+    'drift_suspected',
+    'driftSuspected'
+  )
+  const latestFullSweepAt = runSummaryString(lastRunSummary, 'last_full_sweep_at', 'lastFullSweepAt')
+  const latestObservedStateHash = runSummaryString(
+    lastRunSummary,
+    'last_observed_state_hash',
+    'lastObservedStateHash',
+    'observed_state_hash',
+    'observedStateHash'
+  )
 
   async function queueCommand(
     label: string,
@@ -614,6 +682,24 @@ export default function DeviceDetailPage() {
               loading={actionLoading === 'Run now'}
             >
               Run now
+            </Button>
+            <Button
+              size="xs"
+              variant="light"
+              color="orange"
+              onClick={() =>
+                queueCommand('Force full sweep', {
+                  type: 'force_full_sweep',
+                  priority: 15,
+                  payload: {
+                    source: 'device_detail.manual',
+                    reason: 'Operator requested full validation sweep from device detail.',
+                  },
+                })
+              }
+              loading={actionLoading === 'Force full sweep'}
+            >
+              Force full sweep
             </Button>
             <Button
               size="xs"
@@ -909,6 +995,36 @@ export default function DeviceDetailPage() {
                     ))
                   )}
                 </Group>
+                <Divider my="sm" />
+                <Text className={classes.metricLabel}>Sweep posture</Text>
+                <SimpleGrid cols={2} spacing="sm" mt={6}>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Validation mode</Text>
+                    <Text className={classes.metricValue}>{latestValidationMode}</Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Drift suspected</Text>
+                    <Text className={classes.metricValue}>
+                      {latestDriftSuspected == null ? '—' : latestDriftSuspected ? 'Yes' : 'No'}
+                    </Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Last full sweep</Text>
+                    <Text className={classes.metricValue}>
+                      {latestFullSweepAt ? relativeTimeLabel(latestFullSweepAt) : '—'}
+                    </Text>
+                    <Text className={classes.pulseHint}>
+                      {latestFullSweepAt ? new Date(latestFullSweepAt).toLocaleString() : 'Not reported'}
+                    </Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>State hash</Text>
+                    <Text className={classes.metricValue}>{truncateHash(latestObservedStateHash)}</Text>
+                    <Text className={classes.pulseHint}>
+                      {latestObservedStateHash ? 'Used for quick-run drift comparisons.' : 'Not reported'}
+                    </Text>
+                  </Box>
+                </SimpleGrid>
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.actionCard} ${classes.motionReveal}`}>

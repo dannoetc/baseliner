@@ -25,6 +25,7 @@ AGENT_SETTINGS_ALLOWED_KEYS: set[str] = {
     "command_poll_interval_seconds",
     "command_burst_repoll_limit",
     "command_burst_repoll_delay_seconds",
+    "drift_sweep_interval_seconds",
     "jitter_seconds",
     "allow_run_library_script_commands",
     "queue_warn_depth",

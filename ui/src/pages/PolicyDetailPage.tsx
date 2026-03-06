@@ -362,6 +362,7 @@ type AgentSettingsResource = {
     command_poll_interval_seconds?: number
     command_burst_repoll_limit?: number
     command_burst_repoll_delay_seconds?: number
+    drift_sweep_interval_seconds?: number
     jitter_seconds?: number
     allow_run_library_script_commands?: boolean
     queue_warn_depth?: number
@@ -1245,6 +1246,7 @@ export default function PolicyDetailPage() {
           command_poll_interval_seconds: 10,
           command_burst_repoll_limit: 2,
           command_burst_repoll_delay_seconds: 1,
+          drift_sweep_interval_seconds: 86400,
           jitter_seconds: 0,
           allow_run_library_script_commands: false,
           queue_warn_depth: 100,
@@ -2505,6 +2507,20 @@ export default function PolicyDetailPage() {
           }
         />
         <NumberInput
+          label="Full drift sweep interval (seconds)"
+          min={300}
+          max={2592000}
+          value={resource.settings?.drift_sweep_interval_seconds ?? 86400}
+          onChange={(value) =>
+            updateResource(resource.resource_id, {
+              settings: {
+                ...(resource.settings || {}),
+                drift_sweep_interval_seconds: Number(value) || 86400,
+              },
+            })
+          }
+        />
+        <NumberInput
           label="Queue warning depth"
           min={1}
           max={50000}
@@ -2638,6 +2654,7 @@ export default function PolicyDetailPage() {
       return [
         `poll ${settings.poll_interval_seconds ?? 900}s`,
         `cmd ${settings.command_poll_interval_seconds ?? 10}s`,
+        `sweep ${settings.drift_sweep_interval_seconds ?? 86400}s`,
         settings.allow_run_library_script_commands ? 'scripts enabled' : 'scripts blocked',
       ].join(' • ')
     }

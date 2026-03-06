@@ -32,6 +32,10 @@ class RunRollup(ORMModel):
 
     # raw summary for forward-compat (clients can read additional keys)
     summary: dict[str, Any] = Field(default_factory=dict)
+    validation_mode: str | None = None
+    drift_suspected: bool | None = None
+    last_full_sweep_at: datetime | None = None
+    last_observed_state_hash: str | None = None
 
     # convenience link (relative path) to fetch full run detail
     detail_path: str | None = None

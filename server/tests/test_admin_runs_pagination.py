@@ -295,3 +295,41 @@ def test_run_detail_returns_preview_metadata_and_paginated_children(client, db, 
     assert logs_payload["offset"] == 1
     assert logs_payload["truncated"] is False
     assert [row["message"] for row in logs_payload["items"]] == ["log-message-3", "log-message-5"]
+
+
+def test_run_list_and_detail_surface_drift_full_sweep_metadata(client, db):
+    device = _create_device(db, device_key="D5")
+    started_at = utcnow() - timedelta(minutes=15)
+    run = Run(
+        device_id=device.id,
+        started_at=started_at,
+        ended_at=started_at + timedelta(seconds=12),
+        effective_policy_hash="feedface",
+        status=RunStatus.succeeded,
+        agent_version="0.1.0-dev",
+        policy_snapshot={"policy_id": "p1"},
+        summary={
+            "validation_mode": "quick",
+            "drift_suspected": True,
+            "last_full_sweep_at": "2026-03-05T23:00:00Z",
+            "observed_state_hash": "0123456789abcdef0123456789abcdef",
+        },
+    )
+    db.add(run)
+    db.commit()
+
+    list_resp = client.get("/api/v1/admin/runs")
+    assert list_resp.status_code == 200, list_resp.text
+    row = next(item for item in list_resp.json()["items"] if item["id"] == str(run.id))
+    assert row["validation_mode"] == "quick"
+    assert row["drift_suspected"] is True
+    assert row["last_full_sweep_at"].startswith("2026-03-05T23:00:00")
+    assert row["last_observed_state_hash"] == "0123456789abcdef0123456789abcdef"
+
+    detail_resp = client.get(f"/api/v1/admin/runs/{run.id}")
+    assert detail_resp.status_code == 200, detail_resp.text
+    detail = detail_resp.json()
+    assert detail["validation_mode"] == "quick"
+    assert detail["drift_suspected"] is True
+    assert detail["last_full_sweep_at"].startswith("2026-03-05T23:00:00")
+    assert detail["last_observed_state_hash"] == "0123456789abcdef0123456789abcdef"

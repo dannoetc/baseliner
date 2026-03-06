@@ -55,6 +55,29 @@ def _create_policy(db, *, name: str, resource_name: str) -> Policy:
     return p
 
 
+def _create_agent_settings_policy(db, *, name: str, settings: dict[str, object]) -> Policy:
+    p = Policy(
+        name=name,
+        description="",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "baseliner.agent.settings",
+                    "id": f"{name}-settings",
+                    "settings": settings,
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(p)
+    db.flush()
+    return p
+
+
 def _assign(
     db,
     *,
@@ -154,3 +177,28 @@ def test_compiler_assignment_id_tiebreaker_desc(db):
     # (Skip hard assertion if not present.)
     if conflicts and isinstance(conflicts[0], dict) and "reason" in conflicts[0]:
         assert "first-wins" in str(conflicts[0]["reason"]).lower()
+
+
+def test_compiler_includes_drift_sweep_interval_in_agent_settings(db):
+    device = _create_device(db, device_key="D-DET-SETTINGS")
+    policy = _create_agent_settings_policy(
+        db,
+        name="agent-settings",
+        settings={
+            "poll_interval_seconds": 120,
+            "drift_sweep_interval_seconds": 86400,
+        },
+    )
+
+    _assign(
+        db,
+        device_id=device.id,
+        policy_id=policy.id,
+        priority=100,
+        created_at=utcnow(),
+    )
+    db.commit()
+
+    snap = compile_effective_policy(db, device)
+    assert snap.meta["agent_settings"]["poll_interval_seconds"] == 120
+    assert snap.meta["agent_settings"]["drift_sweep_interval_seconds"] == 86400

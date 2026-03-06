@@ -155,6 +155,44 @@ def _summary_int(summary: dict[str, Any], *keys: str) -> int | None:
     return None
 
 
+def _summary_bool(summary: dict[str, Any], *keys: str) -> bool | None:
+    if not isinstance(summary, dict):
+        return None
+    for k in keys:
+        if k not in summary:
+            continue
+        v = summary.get(k)
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, (int, float)):
+            return bool(v)
+        if isinstance(v, str):
+            raw = v.strip().lower()
+            if raw in {"true", "1", "yes"}:
+                return True
+            if raw in {"false", "0", "no"}:
+                return False
+    return None
+
+
+def _summary_str(summary: dict[str, Any], *keys: str) -> str | None:
+    if not isinstance(summary, dict):
+        return None
+    for k in keys:
+        v = summary.get(k)
+        if v is None:
+            continue
+        if isinstance(v, str):
+            text = v.strip()
+            if text:
+                return text
+            continue
+        text = str(v).strip()
+        if text:
+            return text
+    return None
+
+
 def _is_item_failed(item: Any) -> bool:
     """Determine whether a reported item should be treated as failed.
 
@@ -542,6 +580,29 @@ def _submit_report_impl(
     # Optional legacy mirror for older tooling.
     summary.setdefault("itemsTotal", summary["items_total"])
     summary.setdefault("failed", summary["items_failed"])
+
+    validation_mode = _summary_str(summary, "validation_mode", "validationMode")
+    if validation_mode:
+        summary["validation_mode"] = validation_mode
+
+    drift_suspected = _summary_bool(summary, "drift_suspected", "driftSuspected")
+    if drift_suspected is not None:
+        summary["drift_suspected"] = drift_suspected
+
+    last_full_sweep_at = _summary_str(summary, "last_full_sweep_at", "lastFullSweepAt")
+    if last_full_sweep_at:
+        summary["last_full_sweep_at"] = last_full_sweep_at
+
+    observed_state_hash = _summary_str(
+        summary,
+        "last_observed_state_hash",
+        "lastObservedStateHash",
+        "observed_state_hash",
+        "observedStateHash",
+    )
+    if observed_state_hash:
+        summary["last_observed_state_hash"] = observed_state_hash
+        summary.setdefault("observed_state_hash", observed_state_hash)
 
     # Update device agent_version if it has changed
     if payload.agent_version and payload.agent_version != device.agent_version:

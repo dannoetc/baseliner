@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class RunItemDetail(BaseModel):
@@ -23,9 +23,9 @@ class RunItemDetail(BaseModel):
     started_at: datetime | None = None
     ended_at: datetime | None = None
 
-    evidence: dict[str, Any] = {}
-    controls: list[dict[str, Any]] = []
-    error: dict[str, Any] = {}
+    evidence: dict[str, Any] = Field(default_factory=dict)
+    controls: list[dict[str, Any]] = Field(default_factory=list)
+    error: dict[str, Any] = Field(default_factory=dict)
 
 
 class LogEventDetail(BaseModel):
@@ -33,12 +33,12 @@ class LogEventDetail(BaseModel):
     ts: datetime
     level: str
     message: str
-    data: dict[str, Any] = {}
+    data: dict[str, Any] = Field(default_factory=dict)
     run_item_id: str | None = None
 
 
 class RunItemPageResponse(BaseModel):
-    items: list[RunItemDetail] = []
+    items: list[RunItemDetail] = Field(default_factory=list)
     total: int
     limit: int
     offset: int
@@ -46,7 +46,7 @@ class RunItemPageResponse(BaseModel):
 
 
 class RunLogPageResponse(BaseModel):
-    items: list[LogEventDetail] = []
+    items: list[LogEventDetail] = Field(default_factory=list)
     total: int
     limit: int
     offset: int
@@ -67,18 +67,22 @@ class RunDetailResponse(BaseModel):
     ended_at: datetime | None = None
     status: str
     agent_version: str | None = None
-    summary: dict[str, Any] = {}
-    policy_snapshot: dict[str, Any] = {}
+    summary: dict[str, Any] = Field(default_factory=dict)
+    policy_snapshot: dict[str, Any] = Field(default_factory=dict)
+    validation_mode: str | None = None
+    drift_suspected: bool | None = None
+    last_full_sweep_at: datetime | None = None
+    last_observed_state_hash: str | None = None
 
-    items: list[RunItemDetail] = []
-    logs: list[LogEventDetail] = []
+    items: list[RunItemDetail] = Field(default_factory=list)
+    logs: list[LogEventDetail] = Field(default_factory=list)
     items_total: int = 0
     logs_total: int = 0
     items_limit: int = 0
     logs_limit: int = 0
     items_truncated: bool = False
     logs_truncated: bool = False
-    remediation_timeline: list[dict[str, Any]] = []
+    remediation_timeline: list[dict[str, Any]] = Field(default_factory=list)
     automation_suppressed: bool = False
 
 

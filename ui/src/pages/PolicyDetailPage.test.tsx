@@ -139,6 +139,7 @@ describe('PolicyDetailPage library integration', () => {
       expect(textarea?.value).toContain('"type": "baseliner.agent.settings"')
       expect(textarea?.value).toContain('"allow_run_library_script_commands": false')
       expect(textarea?.value).toContain('"command_poll_interval_seconds": 10')
+      expect(textarea?.value).toContain('"drift_sweep_interval_seconds": 86400')
     })
   })
 

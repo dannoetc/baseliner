@@ -375,6 +375,7 @@ def test_policy_upsert_accepts_baseliner_agent_settings_resource(client):
                         "poll_interval_seconds": 120,
                         "heartbeat_interval_seconds": 30,
                         "command_poll_interval_seconds": 5,
+                        "drift_sweep_interval_seconds": 86400,
                         "allow_run_library_script_commands": True,
                         "queue_warn_depth": 250,
                     },
@@ -399,6 +400,7 @@ def test_policy_upsert_rejects_invalid_baseliner_agent_settings_resource(client)
                     "id": "agent-settings-default",
                     "settings": {
                         "poll_interval_seconds": -5,
+                        "drift_sweep_interval_seconds": 60,
                         "allow_run_library_script_commands": "yes",
                         "unknown_key": 1,
                     },
@@ -411,5 +413,6 @@ def test_policy_upsert_rejects_invalid_baseliner_agent_settings_resource(client)
     errs = r.json()["detail"]["errors"]
     paths = {err["path"] for err in errs}
     assert "document.resources[0].settings.poll_interval_seconds" in paths
+    assert "document.resources[0].settings.drift_sweep_interval_seconds" in paths
     assert "document.resources[0].settings.allow_run_library_script_commands" in paths
     assert "document.resources[0].settings.unknown_key" in paths
