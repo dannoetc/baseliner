@@ -1,20 +1,20 @@
 .detailShell {
-  --detail-olive-700: #576843;
-  --detail-olive-600: #6f8154;
-  --detail-olive-500: #819363;
+  --detail-olive-700: #5d654d;
+  --detail-olive-600: #737b61;
+  --detail-olive-500: #87906f;
   --detail-ink: #2d3526;
-  --detail-surface: #fcfdfb;
-  --detail-surface-soft: #f5f7f2;
+  --detail-surface: #fdfbf7;
+  --detail-surface-soft: #f7f3eb;
   --detail-border: rgba(164, 163, 160, 0.28);
   --detail-border-strong: rgba(164, 163, 160, 0.36);
-  --detail-shadow: 0 10px 24px rgba(50, 66, 34, 0.06);
+  --detail-shadow: 0 10px 24px rgba(72, 64, 52, 0.06);
 }
 
 .heroCard {
   border-color: var(--detail-border-strong);
   background:
-    radial-gradient(1100px 260px at 90% -50%, rgba(134, 156, 92, 0.1), transparent 60%),
-    linear-gradient(180deg, rgba(249, 250, 247, 0.98) 0%, rgba(245, 247, 242, 0.97) 100%);
+    radial-gradient(1100px 260px at 90% -50%, rgba(196, 174, 134, 0.16), transparent 60%),
+    linear-gradient(180deg, rgba(253, 250, 245, 0.99) 0%, rgba(248, 243, 235, 0.98) 100%);
   box-shadow: var(--detail-shadow), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
@@ -33,12 +33,12 @@
 
 .breadcrumbLink {
   text-decoration: none;
-  color: var(--detail-olive-700);
+  color: #535b4e;
   transition: color 120ms ease;
 }
 
 .breadcrumbLink:hover {
-  color: #445238;
+  color: #3f463b;
 }
 
 .heroTitle {
@@ -64,7 +64,7 @@
 .pulseTile {
   border: 1px solid rgba(164, 163, 160, 0.26);
   border-radius: 12px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(247, 248, 245, 0.92));
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(248, 244, 238, 0.94));
   padding: 10px 12px;
   min-height: 84px;
 }
@@ -98,7 +98,7 @@
 .tabsList {
   border: 1px solid var(--detail-border);
   border-radius: 999px;
-  background: var(--mantine-color-gray-0);
+  background: rgba(247, 243, 236, 0.9);
   padding: 4px;
 }
 
@@ -109,9 +109,9 @@
 }
 
 .tabsTab[data-active='true'] {
-  background: #ffffff;
+  background: #fffdfa;
   color: #31382d;
-  box-shadow: 0 2px 8px rgba(54, 71, 35, 0.08);
+  box-shadow: 0 2px 8px rgba(73, 65, 52, 0.08);
 }
 
 .overviewLayout {
@@ -133,21 +133,21 @@
 
 .surfaceCard {
   border-color: var(--detail-border);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(249, 250, 247, 0.98));
-  box-shadow: 0 8px 20px rgba(48, 64, 28, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99), rgba(250, 247, 242, 0.98));
+  box-shadow: 0 8px 20px rgba(72, 64, 52, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 .signalCard {
   border-color: rgba(164, 163, 160, 0.32);
   background:
-    linear-gradient(90deg, rgba(122, 145, 91, 0.05), rgba(122, 145, 91, 0) 30%),
-    linear-gradient(180deg, #fbfcfa, #f6f8f4);
+    linear-gradient(90deg, rgba(196, 174, 134, 0.12), rgba(196, 174, 134, 0) 30%),
+    linear-gradient(180deg, #fdfbf7, #f7f2ea);
 }
 
 .utilityCard {
   background:
-    radial-gradient(320px 160px at 115% -20%, rgba(127, 148, 95, 0.1), transparent 68%),
-    linear-gradient(180deg, #fcfdfb, #f5f7f2);
+    radial-gradient(320px 160px at 115% -20%, rgba(196, 174, 134, 0.14), transparent 68%),
+    linear-gradient(180deg, #fdfbf7, #f7f2ea);
 }
 
 .actionCard {
@@ -165,7 +165,7 @@
 .metricCell {
   border: 1px solid rgba(164, 163, 160, 0.2);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.78);
   padding: 10px;
 }
 
@@ -187,31 +187,31 @@
 .activityRow {
   border: 1px solid rgba(164, 163, 160, 0.24);
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.74);
+  background: rgba(255, 255, 255, 0.8);
   padding: 8px 10px;
 }
 
 .commandLink {
-  color: #425433;
+  color: #4b4f3e;
   font-weight: 700;
   padding-left: 2px;
   padding-right: 2px;
 }
 
 .commandLink:hover {
-  color: #2f4023;
+  color: #323527;
 }
 
 .historyCard {
   background:
-    linear-gradient(180deg, rgba(252, 253, 251, 0.97), rgba(248, 249, 246, 0.97));
+    linear-gradient(180deg, rgba(253, 250, 245, 0.97), rgba(247, 243, 236, 0.97));
 }
 
 .historyFilters {
   border: 1px solid rgba(164, 163, 160, 0.28);
   border-radius: 999px;
   padding: 4px;
-  background: var(--mantine-color-gray-0);
+  background: rgba(247, 243, 236, 0.9);
 }
 
 .historyFilterButton {
@@ -244,7 +244,7 @@
 }
 
 .timelineRow[data-source='command']::before {
-  background: rgba(132, 145, 109, 0.72);
+  background: rgba(165, 140, 102, 0.72);
 }
 
 .timelineRow[data-source='run']::before {
@@ -252,16 +252,16 @@
 }
 
 .timelineRow:hover {
-  background: rgba(116, 133, 82, 0.05);
+  background: rgba(173, 151, 112, 0.07);
 }
 
 .timelineRowActive {
-  background: rgba(116, 133, 82, 0.08);
-  box-shadow: inset 0 0 0 1px rgba(116, 133, 82, 0.2);
+  background: rgba(173, 151, 112, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(145, 128, 93, 0.2);
 }
 
 .timelineRow:focus-visible {
-  outline: 2px solid rgba(116, 133, 82, 0.42);
+  outline: 2px solid rgba(145, 128, 93, 0.42);
   outline-offset: -2px;
 }
 

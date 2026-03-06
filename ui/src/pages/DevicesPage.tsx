@@ -21,12 +21,15 @@ import {
   Tabs,
   Text,
   TextInput,
+  Tooltip,
   ThemeIcon,
   Title,
   Menu,
 } from "@mantine/core";
 import {
   IconChecklist,
+  IconClock,
+  IconAlertTriangle,
   IconCircleCheck,
   IconDotsVertical,
   IconDeviceDesktop,
@@ -165,34 +168,180 @@ function shortValue(value: string | null | undefined, max = 20): string {
   return `${value.slice(0, max - 1)}…`;
 }
 
-function healthMeta(value: any) {
+type SignalMeta = {
+  label: string;
+  color: "olive" | "yellow" | "red" | "gray" | "blue";
+  icon: "ok" | "warn" | "bad" | "pending" | "unknown" | "offline";
+  detail: string;
+};
+
+function healthSignalMeta(value: any): SignalMeta {
   const raw = String(value?.status ?? value ?? "unknown").toLowerCase();
-  if (raw === "ok") return { label: "OK", color: "olive" as const };
-  if (raw === "warn") return { label: "WARN", color: "yellow" as const };
-  if (raw === "offline") return { label: "OFFLINE", color: "gray" as const };
-  return { label: "UNKNOWN", color: "gray" as const };
-}
-
-function runMeta(status?: string | null) {
-  const normalized = String(status ?? "").toLowerCase();
-  if (normalized === "succeeded")
-    return { label: "SUCCEEDED", color: "olive" as const };
-  if (normalized === "failed")
-    return { label: "FAILED", color: "red" as const };
-  if (normalized === "running")
-    return { label: "RUNNING", color: "blue" as const };
-  if (normalized === "pending")
-    return { label: "PENDING", color: "gray" as const };
-  return { label: "UNKNOWN", color: "gray" as const };
-}
-
-function statusMeta(status?: string | null) {
-  if (status === "active") return { label: "ACTIVE", color: "olive" as const };
-  if (status === "deleted") return { label: "DELETED", color: "gray" as const };
+  if (raw === "ok") {
+    return {
+      label: "Healthy",
+      color: "olive",
+      icon: "ok",
+      detail: "Endpoint health checks are passing.",
+    };
+  }
+  if (raw === "warn") {
+    return {
+      label: "Degraded",
+      color: "yellow",
+      icon: "warn",
+      detail: "Endpoint is reporting warnings that need attention.",
+    };
+  }
+  if (raw === "offline") {
+    return {
+      label: "Offline",
+      color: "gray",
+      icon: "offline",
+      detail: "Endpoint is offline or has not checked in recently.",
+    };
+  }
   return {
-    label: String(status || "unknown").toUpperCase(),
-    color: "gray" as const,
+    label: "Unknown",
+    color: "gray",
+    icon: "unknown",
+    detail: "No recent health signal has been reported.",
   };
+}
+
+function runSignalMeta(status?: string | null): SignalMeta {
+  const normalized = String(status ?? "").toLowerCase();
+  if (normalized === "succeeded") {
+    return {
+      label: "Run passed",
+      color: "olive",
+      icon: "ok",
+      detail: "Latest policy run completed successfully.",
+    };
+  }
+  if (normalized === "failed") {
+    return {
+      label: "Run failed",
+      color: "red",
+      icon: "bad",
+      detail: "Latest run failed and requires investigation.",
+    };
+  }
+  if (normalized === "running" || normalized === "leased") {
+    return {
+      label: "Running",
+      color: "blue",
+      icon: "pending",
+      detail: "A run or command is currently executing.",
+    };
+  }
+  if (normalized === "pending") {
+    return {
+      label: "Pending",
+      color: "gray",
+      icon: "pending",
+      detail: "A run is queued and waiting for execution.",
+    };
+  }
+  return {
+    label: "No run",
+    color: "gray",
+    icon: "unknown",
+    detail: "No recent run status is available.",
+  };
+}
+
+function lifecycleSignalMeta(status?: string | null): SignalMeta {
+  const normalized = String(status ?? "").toLowerCase();
+  if (normalized === "active") {
+    return {
+      label: "Active",
+      color: "olive",
+      icon: "ok",
+      detail: "Endpoint is enrolled and active.",
+    };
+  }
+  if (normalized === "deleted") {
+    return {
+      label: "Deleted",
+      color: "gray",
+      icon: "offline",
+      detail: "Endpoint is soft-deleted.",
+    };
+  }
+  return {
+    label: statusLabel(status),
+    color: "gray",
+    icon: "unknown",
+    detail: "Lifecycle state is not a standard active/deleted state.",
+  };
+}
+
+function complianceMeta(device: DeviceRow): SignalMeta {
+  const lifecycle = String(device.status ?? "").toLowerCase();
+  const run = String(device.last_run?.status ?? "").toLowerCase();
+  const health = String(device.health?.status ?? device.health ?? "").toLowerCase();
+  if (lifecycle === "deleted" || health === "offline") {
+    return {
+      label: "Offline",
+      color: "gray",
+      icon: "offline",
+      detail: "Endpoint is offline or removed from active coverage.",
+    };
+  }
+  if (run === "failed") {
+    return {
+      label: "Failing",
+      color: "red",
+      icon: "bad",
+      detail: "Latest run failed and endpoint is outside baseline.",
+    };
+  }
+  if (health === "warn") {
+    return {
+      label: "At risk",
+      color: "yellow",
+      icon: "warn",
+      detail: "Health telemetry indicates warnings or stale conditions.",
+    };
+  }
+  if (run === "running" || run === "leased" || run === "pending") {
+    return {
+      label: "In progress",
+      color: "blue",
+      icon: "pending",
+      detail: "Endpoint is actively processing a queued run or command.",
+    };
+  }
+  if (lifecycle === "active" && run === "succeeded" && health === "ok") {
+    return {
+      label: "Compliant",
+      color: "olive",
+      icon: "ok",
+      detail: "Endpoint is active, healthy, and latest run passed.",
+    };
+  }
+  return {
+    label: "Unknown",
+    color: "gray",
+    icon: "unknown",
+    detail: "Insufficient telemetry to determine compliance posture.",
+  };
+}
+
+function statusLabel(value?: string | null) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "UNKNOWN";
+  return raw.replace(/_/g, " ").toUpperCase();
+}
+
+function renderSignalIcon(meta: SignalMeta) {
+  if (meta.icon === "ok") return <IconCircleCheck size={12} stroke={2.4} />;
+  if (meta.icon === "warn") return <IconAlertTriangle size={12} stroke={2.2} />;
+  if (meta.icon === "bad") return <IconX size={12} stroke={2.6} />;
+  if (meta.icon === "pending") return <IconClock size={12} stroke={2.2} />;
+  if (meta.icon === "offline") return <IconDeviceDesktop size={12} stroke={2.2} />;
+  return <IconSearch size={12} stroke={2.2} />;
 }
 
 function formatAbsoluteTimestamp(value?: string | null): string {
@@ -1796,17 +1945,16 @@ export default function DevicesPage() {
                         />
                       </Table.Th>
                       <Table.Th>Device</Table.Th>
-                      <Table.Th>Status</Table.Th>
+                      <Table.Th>Compliance</Table.Th>
                       <Table.Th>Last seen</Table.Th>
-                      <Table.Th>Last run</Table.Th>
-                      <Table.Th>Health</Table.Th>
+                      <Table.Th>Signals</Table.Th>
                       <Table.Th style={{ width: 56, textAlign: "right" }} />
                     </Table.Tr>
                   </Table.Thead>
                   <Table.Tbody>
                     {visibleItems.length === 0 ? (
                       <Table.Tr>
-                        <Table.Td colSpan={7}>
+                        <Table.Td colSpan={6}>
                           <Stack align="center" py="md" gap={4}>
                             <Text fw={600}>No devices found</Text>
                             <Text size="sm" c="dimmed">
@@ -1827,9 +1975,10 @@ export default function DevicesPage() {
                         : device.device_group_name
                           ? [device.device_group_name]
                           : [];
-                      const stat = statusMeta(device.status);
-                      const run = runMeta(device.last_run?.status);
-                      const health = healthMeta(device.health);
+                      const compliance = complianceMeta(device);
+                      const lifecycle = lifecycleSignalMeta(device.status);
+                      const runSignal = runSignalMeta(device.last_run?.status);
+                      const healthSignal = healthSignalMeta(device.health);
                       const active = selectedDeviceId === device.id;
 
                       return (
@@ -1872,7 +2021,6 @@ export default function DevicesPage() {
                               component={Link}
                               to={`/devices/${device.id}`}
                               fw={700}
-                              c="olive.9"
                               className={classes.deviceLink}
                             >
                               {device.hostname ||
@@ -1902,9 +2050,24 @@ export default function DevicesPage() {
                             </Group>
                           </Table.Td>
                           <Table.Td>
-                            <Badge variant="light" color={stat.color}>
-                              {stat.label}
-                            </Badge>
+                            <Stack gap={0}>
+                              <Group gap={6} wrap="nowrap">
+                                <ThemeIcon
+                                  size="sm"
+                                  radius="xl"
+                                  variant="light"
+                                  color={compliance.color}
+                                >
+                                  {renderSignalIcon(compliance)}
+                                </ThemeIcon>
+                                <Text fw={700} size="sm">
+                                  {compliance.label}
+                                </Text>
+                              </Group>
+                              <Text size="xs" c="dimmed">
+                                {compliance.detail}
+                              </Text>
+                            </Stack>
                           </Table.Td>
                           <Table.Td>
                             <Stack gap={0}>
@@ -1917,14 +2080,47 @@ export default function DevicesPage() {
                             </Stack>
                           </Table.Td>
                           <Table.Td>
-                            <Badge variant="light" color={run.color}>
-                              {run.label}
-                            </Badge>
-                          </Table.Td>
-                          <Table.Td>
-                            <Badge variant="light" color={health.color}>
-                              {health.label}
-                            </Badge>
+                            <Group gap={8} wrap="nowrap">
+                              <Tooltip
+                                label={`Lifecycle: ${lifecycle.label}. ${lifecycle.detail}`}
+                                withArrow
+                              >
+                                <ThemeIcon
+                                  size="sm"
+                                  radius="xl"
+                                  variant="light"
+                                  color={lifecycle.color}
+                                >
+                                  {renderSignalIcon(lifecycle)}
+                                </ThemeIcon>
+                              </Tooltip>
+                              <Tooltip
+                                label={`Run: ${runSignal.label}. ${runSignal.detail}`}
+                                withArrow
+                              >
+                                <ThemeIcon
+                                  size="sm"
+                                  radius="xl"
+                                  variant="light"
+                                  color={runSignal.color}
+                                >
+                                  {renderSignalIcon(runSignal)}
+                                </ThemeIcon>
+                              </Tooltip>
+                              <Tooltip
+                                label={`Health: ${healthSignal.label}. ${healthSignal.detail}`}
+                                withArrow
+                              >
+                                <ThemeIcon
+                                  size="sm"
+                                  radius="xl"
+                                  variant="light"
+                                  color={healthSignal.color}
+                                >
+                                  {renderSignalIcon(healthSignal)}
+                                </ThemeIcon>
+                              </Tooltip>
+                            </Group>
                           </Table.Td>
                           <Table.Td
                             onClick={(event) => event.stopPropagation()}
@@ -2062,19 +2258,26 @@ export default function DevicesPage() {
                 <Stack gap="sm">
                   <Group justify="space-between" align="flex-start">
                     <Box>
-                      <Text fw={700} size="lg" c="olive.9">
+                      <Text fw={700} size="lg">
                         {selectedDevice.hostname || selectedDevice.device_key}
                       </Text>
                       <Text size="xs" c="dimmed">
                         {selectedDevice.id}
                       </Text>
                     </Box>
-                    <Badge
-                      variant="light"
-                      color={statusMeta(selectedDevice.status).color}
-                    >
-                      {statusMeta(selectedDevice.status).label}
-                    </Badge>
+                    <Group gap={6}>
+                      <ThemeIcon
+                        size="sm"
+                        radius="xl"
+                        variant="light"
+                        color={complianceMeta(selectedDevice).color}
+                      >
+                        {renderSignalIcon(complianceMeta(selectedDevice))}
+                      </ThemeIcon>
+                      <Text fw={700} size="sm">
+                        {complianceMeta(selectedDevice).label}
+                      </Text>
+                    </Group>
                   </Group>
 
                   <SimpleGrid cols={2} spacing="xs">
@@ -2082,25 +2285,37 @@ export default function DevicesPage() {
                       <Text size="xs" c="dimmed">
                         Health
                       </Text>
-                      <Badge
-                        mt={4}
-                        variant="light"
-                        color={healthMeta(selectedDevice.health).color}
-                      >
-                        {healthMeta(selectedDevice.health).label}
-                      </Badge>
+                      <Group mt={4} gap={6}>
+                        <ThemeIcon
+                          size="sm"
+                          radius="xl"
+                          variant="light"
+                          color={healthSignalMeta(selectedDevice.health).color}
+                        >
+                          {renderSignalIcon(healthSignalMeta(selectedDevice.health))}
+                        </ThemeIcon>
+                        <Text size="sm" fw={700}>
+                          {healthSignalMeta(selectedDevice.health).label}
+                        </Text>
+                      </Group>
                     </Card>
                     <Card withBorder radius="md" p="xs">
                       <Text size="xs" c="dimmed">
                         Last run
                       </Text>
-                      <Badge
-                        mt={4}
-                        variant="light"
-                        color={runMeta(selectedDevice.last_run?.status).color}
-                      >
-                        {runMeta(selectedDevice.last_run?.status).label}
-                      </Badge>
+                      <Group mt={4} gap={6}>
+                        <ThemeIcon
+                          size="sm"
+                          radius="xl"
+                          variant="light"
+                          color={runSignalMeta(selectedDevice.last_run?.status).color}
+                        >
+                          {renderSignalIcon(runSignalMeta(selectedDevice.last_run?.status))}
+                        </ThemeIcon>
+                        <Text size="sm" fw={700}>
+                          {runSignalMeta(selectedDevice.last_run?.status).label}
+                        </Text>
+                      </Group>
                     </Card>
                     <Card
                       withBorder

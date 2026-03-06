@@ -61,20 +61,20 @@
   position: sticky;
   top: 70px;
   z-index: 10;
-  background: linear-gradient(180deg, rgba(247, 248, 245, 0.96) 0%, rgba(243, 245, 240, 0.94) 100%);
-  border-color: rgba(130, 150, 100, 0.36);
-  box-shadow: 0 8px 22px rgba(50, 66, 34, 0.08);
+  background: linear-gradient(180deg, rgba(251, 248, 243, 0.97) 0%, rgba(247, 243, 236, 0.95) 100%);
+  border-color: rgba(169, 154, 129, 0.32);
+  box-shadow: 0 8px 22px rgba(73, 65, 52, 0.08);
 }
 
 .inventorySurface {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(249, 250, 247, 0.98) 100%);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.99) 0%, rgba(250, 247, 242, 0.99) 100%);
   border-color: rgba(164, 163, 160, 0.3);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .inspectorSurface {
-  background: linear-gradient(160deg, rgba(247, 248, 244, 0.98) 0%, rgba(242, 244, 239, 0.98) 100%);
-  border-color: rgba(130, 150, 100, 0.35);
+  background: linear-gradient(160deg, rgba(252, 249, 244, 0.99) 0%, rgba(246, 241, 233, 0.99) 100%);
+  border-color: rgba(169, 154, 129, 0.34);
 }
 
 .deviceRow {
@@ -83,38 +83,40 @@
 }
 
 .deviceRow:hover {
-  background: rgba(116, 133, 82, 0.06);
+  background: rgba(173, 151, 112, 0.06);
 }
 
 .deviceRow:focus-visible {
-  outline: 2px solid rgba(116, 133, 82, 0.6);
+  outline: 2px solid rgba(145, 128, 93, 0.58);
   outline-offset: -2px;
 }
 
 .deviceRowActive {
   cursor: pointer;
-  background: rgba(116, 133, 82, 0.16);
-  box-shadow: inset 0 0 0 1px rgba(116, 133, 82, 0.32);
+  background: rgba(194, 173, 134, 0.14);
+  box-shadow: inset 0 0 0 1px rgba(166, 143, 107, 0.34);
 }
 
 .deviceRowActive > td:first-child {
-  border-left: 3px solid rgba(92, 109, 58, 0.92);
+  border-left: 3px solid rgba(140, 116, 81, 0.92);
 }
 
 .deviceRowActive > td {
-  background: rgba(116, 133, 82, 0.14);
+  background: rgba(196, 176, 139, 0.11);
 }
 
 .deviceLink {
   text-decoration: none;
+  color: #2f352d;
 }
 
 .deviceLink:hover {
   text-decoration: underline;
+  color: #1f241e;
 }
 
 .deviceLink:focus-visible {
-  outline: 2px solid rgba(116, 133, 82, 0.5);
+  outline: 2px solid rgba(145, 128, 93, 0.5);
   outline-offset: 2px;
   border-radius: 4px;
 }
