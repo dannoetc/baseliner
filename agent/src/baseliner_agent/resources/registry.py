@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any, Callable
+
 from baseliner_agent.engine import ResourceHandler
 
 from .script_powershell import PowerShellScriptHandler
@@ -21,9 +23,12 @@ from .windows_resources import (
 from .winget_package import WingetPackageHandler
 
 
-def default_handlers() -> dict[str, ResourceHandler]:
+def default_handlers(
+    *,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, ResourceHandler]:
     """Default engine handlers supported by the MVP agent."""
-    winget = WingetPackageHandler()
+    winget = WingetPackageHandler(progress_cb=progress_cb)
     ps = PowerShellScriptHandler()
     windows_registry = WindowsRegistryValueHandler()
     windows_registry_key = WindowsRegistryKeyHandler()

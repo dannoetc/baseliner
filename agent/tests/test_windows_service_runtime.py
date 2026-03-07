@@ -45,3 +45,40 @@ def test_env_int_clamps_and_falls_back() -> None:
     finally:
         windows_service_module.os.environ.clear()
         windows_service_module.os.environ.update(old)
+
+
+def test_run_inproc_loop_passes_drift_sweep_interval(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    import baseliner_agent.cli as cli_module
+
+    monkeypatch.setattr(cli_module, "_run_loop", lambda **kwargs: captured.update(kwargs))
+
+    class _Cfg:
+        poll_interval_seconds = 900
+        heartbeat_interval_seconds = 60
+        drift_sweep_interval_seconds = 43200
+        command_poll_interval_seconds = 10
+        command_burst_repoll_limit = 2
+        command_burst_repoll_delay_seconds = 1
+        jitter_seconds = 5
+        allow_run_library_script_commands = True
+
+    class _StubService:
+        def __init__(self) -> None:
+            self.run_loop_stop_event = object()
+
+        def _record_loop_tick(self, payload=None) -> None:
+            _ = payload
+
+    service = _StubService()
+    windows_service_module.BaselinerService._run_inproc_loop(
+        service,
+        server="https://example.test",
+        state_dir=r"C:\ProgramData\Baseliner",
+        cfg=_Cfg(),
+    )
+
+    assert captured["server"] == "https://example.test"
+    assert captured["state_dir"] == r"C:\ProgramData\Baseliner"
+    assert captured["drift_sweep_interval"] == 43200

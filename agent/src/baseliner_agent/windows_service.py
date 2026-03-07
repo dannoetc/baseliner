@@ -281,6 +281,7 @@ class BaselinerService(_ServiceFrameworkBase):  # type: ignore[misc,valid-type]
             state_dir=state_dir,
             apply_interval=int(getattr(cfg, "poll_interval_seconds", 900)),
             heartbeat_interval=int(getattr(cfg, "heartbeat_interval_seconds", 0)),
+            drift_sweep_interval=int(getattr(cfg, "drift_sweep_interval_seconds", 86400)),
             command_poll_interval=int(getattr(cfg, "command_poll_interval_seconds", 10)),
             command_burst_repoll_limit=int(getattr(cfg, "command_burst_repoll_limit", 2)),
             command_burst_repoll_delay_seconds=int(

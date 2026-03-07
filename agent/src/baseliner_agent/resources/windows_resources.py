@@ -74,6 +74,40 @@ def _item(
     return payload
 
 
+_USER_RIGHTS_PRINCIPAL_HELPERS = r"""
+function Resolve-PrincipalCanonical([string]$principal) {
+  if (-not $principal) { return $null }
+  $raw = $principal.Trim()
+  if (-not $raw) { return $null }
+  $sidCandidate = $raw.TrimStart('*')
+  try {
+    $sidObj = New-Object System.Security.Principal.SecurityIdentifier($sidCandidate)
+    return $sidObj.Value.ToLowerInvariant()
+  } catch { }
+  try {
+    $acct = New-Object System.Security.Principal.NTAccount($raw)
+    $sid = $acct.Translate([System.Security.Principal.SecurityIdentifier])
+    if ($sid -and $sid.Value) {
+      return $sid.Value.ToLowerInvariant()
+    }
+  } catch { }
+  return $raw.ToLowerInvariant()
+}
+
+function Resolve-PrincipalInfValue([string]$principal) {
+  if (-not $principal) { return $null }
+  $raw = $principal.Trim()
+  if (-not $raw) { return $null }
+  $canonical = Resolve-PrincipalCanonical $raw
+  if ($canonical -and $canonical -match '^s-\d-\d+-.+') {
+    return "*$canonical"
+  }
+  if ($raw.StartsWith('*')) { return $raw }
+  return $raw
+}
+"""
+
+
 class _WindowsPowerShellResourceHandler:
     resource_type = ""
 
@@ -1518,6 +1552,7 @@ class WindowsUserRightsAssignmentHandler(_WindowsPowerShellResourceHandler):
 
         detect_script = (
             _ps_spec_document(spec)
+            + _USER_RIGHTS_PRINCIPAL_HELPERS
             + r"""
 $cfg = Join-Path $env:TEMP ("baseliner-rights-detect-" + [guid]::NewGuid().ToString() + ".inf")
 secedit /export /cfg $cfg /areas USER_RIGHTS | Out-Null
@@ -1531,9 +1566,15 @@ if ($line -and ($line -match "^\s*[^=]+=\s*(.*)$")) {
   }
 }
 $currSet = @{}
-foreach ($p in $current) { $currSet[$p.ToLowerInvariant()] = $true }
+foreach ($p in $current) {
+  $canonical = Resolve-PrincipalCanonical $p
+  if ($canonical) { $currSet[$canonical] = $true }
+}
 $desiredSet = @{}
-foreach ($p in $spec.principals) { $desiredSet[$p.ToLowerInvariant()] = $true }
+foreach ($p in $spec.principals) {
+  $canonical = Resolve-PrincipalCanonical $p
+  if ($canonical) { $desiredSet[$canonical] = $true }
+}
 $compliant = $true
 if ($spec.ensure -eq "present") {
   foreach ($k in $desiredSet.Keys) {
@@ -1556,6 +1597,7 @@ if ($compliant) { exit 0 } else { exit 1 }
 
         remediate_script = (
             _ps_spec_document(spec)
+            + _USER_RIGHTS_PRINCIPAL_HELPERS
             + r"""
 $exportCfg = Join-Path $env:TEMP ("baseliner-rights-export-" + [guid]::NewGuid().ToString() + ".inf")
 secedit /export /cfg $exportCfg /areas USER_RIGHTS | Out-Null
@@ -1572,13 +1614,26 @@ $next = @()
 if ($spec.ensure -eq "present") {
   $set = @{}
   foreach ($p in $current + $spec.principals) {
-    if ($p -and -not $set.ContainsKey($p.ToLowerInvariant())) { $set[$p.ToLowerInvariant()] = $p }
+    $canonical = Resolve-PrincipalCanonical $p
+    if ($canonical -and -not $set.ContainsKey($canonical)) {
+      $set[$canonical] = Resolve-PrincipalInfValue $p
+    }
   }
   $next = $set.Values
 } else {
   $removeSet = @{}
-  foreach ($p in $spec.principals) { $removeSet[$p.ToLowerInvariant()] = $true }
-  $next = @($current | Where-Object { -not $removeSet.ContainsKey($_.ToLowerInvariant()) })
+  foreach ($p in $spec.principals) {
+    $canonical = Resolve-PrincipalCanonical $p
+    if ($canonical) { $removeSet[$canonical] = $true }
+  }
+  $next = @(
+    foreach ($p in $current) {
+      $canonical = Resolve-PrincipalCanonical $p
+      if (-not ($canonical -and $removeSet.ContainsKey($canonical))) {
+        Resolve-PrincipalInfValue $p
+      }
+    }
+  )
 }
 $rhs = ($next -join ",")
 $cfg = Join-Path $env:TEMP ("baseliner-rights-apply-" + [guid]::NewGuid().ToString() + ".inf")

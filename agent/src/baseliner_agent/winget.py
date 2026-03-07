@@ -874,6 +874,35 @@ def list_package_in_scope(
     return r
 
 
+def list_packages(
+    *, source: str | None = "winget", timeout_s: int = _DEFAULT_LIST_TIMEOUT_S
+) -> WingetResult:
+    return list_packages_in_scope(source=source, scope="machine", timeout_s=timeout_s)
+
+
+def list_packages_in_scope(
+    *,
+    source: str | None = "winget",
+    scope: str | None = "machine",
+    timeout_s: int = _DEFAULT_LIST_TIMEOUT_S,
+) -> WingetResult:
+    """List installed packages for a scope without filtering to a specific package id."""
+    args = [
+        "winget",
+        "list",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]
+    scope_norm = (scope or "").strip().lower()
+    if scope_norm in {"machine", "user"}:
+        args.extend(["--scope", scope_norm])
+    if source:
+        args.extend(["--source", source])
+
+    r = _run(args, timeout_s=timeout_s)
+    return _maybe_fix_msstore_geo_and_retry(r, args, timeout_s=timeout_s)
+
+
 def show_package(
     package_id: str,
     *,
@@ -897,11 +926,13 @@ def show_package(
     return r
 
 
-def package_id_exists_ex(package_id: str) -> tuple[bool, Optional[str], WingetResult]:
+def package_id_exists_ex(
+    package_id: str, *, timeout_s: int = _DEFAULT_SHOW_TIMEOUT_S
+) -> tuple[bool, Optional[str], WingetResult]:
     last: WingetResult | None = None
 
     for src in _PREFLIGHT_SOURCES:
-        r = show_package(package_id, source=src)
+        r = show_package(package_id, source=src, timeout_s=timeout_s)
         last = r
         combined = f"{r.stdout}\n{r.stderr}".strip()
 

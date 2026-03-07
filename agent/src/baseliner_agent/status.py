@@ -133,6 +133,12 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
         "policy": {
             "last_applied_hash": state.last_applied_policy_hash,
             "last_reported_hash": state.last_reported_policy_hash,
+            "last_full_sweep_hash": state.last_full_sweep_policy_hash,
+            "last_full_sweep_at": state.last_full_sweep_at,
+            "last_quick_run_at": state.last_quick_run_at,
+            "drift_suspected": state.drift_suspected,
+            "drift_reasons": list(state.drift_reasons or []),
+            "force_full_sweep_pending": state.force_full_sweep_pending,
             "last_run_at": state.last_run_at,
         },
         "health": {
@@ -155,6 +161,7 @@ def get_status_data(state_dir: str | Path, config_path: Path) -> dict[str, Any]:
             "server_url": cfg.server_url,
             "poll_interval_seconds": cfg.poll_interval_seconds,
             "heartbeat_interval_seconds": cfg.heartbeat_interval_seconds,
+            "drift_sweep_interval_seconds": getattr(cfg, "drift_sweep_interval_seconds", 86400),
             "tags": cfg.tags or {},
         },
         "paths": {

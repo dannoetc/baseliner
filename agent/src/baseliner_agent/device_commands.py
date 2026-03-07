@@ -140,6 +140,13 @@ def _collect_diagnostics(state: AgentState) -> dict[str, Any]:
         "last_polled_policy_hash": state.last_polled_policy_hash,
         "last_applied_policy_hash": state.last_applied_policy_hash,
         "last_reported_policy_hash": state.last_reported_policy_hash,
+        "last_full_sweep_at": state.last_full_sweep_at,
+        "last_full_sweep_policy_hash": state.last_full_sweep_policy_hash,
+        "last_quick_run_at": state.last_quick_run_at,
+        "last_observed_state_hash": state.last_observed_state_hash,
+        "drift_suspected": state.drift_suspected,
+        "drift_reasons": list(state.drift_reasons or []),
+        "force_full_sweep_pending": state.force_full_sweep_pending,
         "apply_interval_seconds": state.apply_interval_seconds,
         "heartbeat_interval_seconds": state.heartbeat_interval_seconds,
         "next_apply_due_at": state.next_apply_due_at,
@@ -599,15 +606,36 @@ def process_device_commands_once(
                 correlation_id=corr,
                 phase="execute",
                 level="info",
-                message="Triggering on-demand policy run.",
+                message="Queueing on-demand policy run.",
             )
+            state.force_full_sweep_pending = True
+            state.save(state_dir)
             if trigger_run_fn is None:
                 from .agent import run_once
 
                 run_once(server=server, state_dir=state_dir, force=True)
             else:
                 trigger_run_fn(server, state_dir)
-            output = json.dumps({"message": "trigger_run executed"}, sort_keys=True)
+            output = json.dumps({"message": "trigger_run queued"}, sort_keys=True)
+        elif ctype == "force_full_sweep":
+            _emit_command_progress(
+                client=client,
+                command_id=cmd_id,
+                correlation_id=corr,
+                phase="execute",
+                level="info",
+                message="Queueing intensive full sweep.",
+            )
+            state.force_full_sweep_pending = True
+            state.mark_drift("force_full_sweep_requested")
+            state.save(state_dir)
+            if trigger_run_fn is None:
+                from .agent import run_once
+
+                run_once(server=server, state_dir=state_dir, force=True)
+            else:
+                trigger_run_fn(server, state_dir)
+            output = json.dumps({"message": "force_full_sweep queued"}, sort_keys=True)
         elif ctype == "one_off":
             op = payload.get("op") if isinstance(payload, dict) else None
             _emit_command_progress(
@@ -810,6 +838,10 @@ def process_device_commands_once(
             message="Command execution failed.",
             data={"error": str(e)},
         )
+
+    if status == "succeeded" and ctype in {"run_library_script", "agent_update"}:
+        state.mark_drift(f"{ctype}_succeeded")
+        state.save(state_dir)
 
     finished_at = utcnow_iso()
 

@@ -23,10 +23,16 @@ class _AgentStateShim:
         return _AgentState.load(state_dir)
 
 
-def run_once(*, server: str, state_dir: str, force: bool) -> None:
+def run_once(
+    *,
+    server: str,
+    state_dir: str,
+    force: bool,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+) -> None:
     from .agent import run_once as _run_once
 
-    _run_once(server=server, state_dir=state_dir, force=force)
+    _run_once(server=server, state_dir=state_dir, force=force, on_progress=on_progress)
 
 
 def heartbeat_once(*, server: str, state_dir: str, log_console: bool = True) -> dict[str, Any]:
@@ -63,6 +69,7 @@ def write_health(state_dir: str, *, state, path: str | None = None):
 
 
 AgentState = _AgentStateShim
+_RUNTIME_STATE_SAVE_MIN_INTERVAL_SECONDS = 30
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -471,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
                 state_dir=state_dir,
                 apply_interval=int(args.interval),
                 heartbeat_interval=int(args.heartbeat_interval),
+                drift_sweep_interval=int(getattr(cfg, "drift_sweep_interval_seconds", 86400)),
                 command_poll_interval=int(args.command_poll_interval),
                 command_burst_repoll_limit=int(getattr(cfg, "command_burst_repoll_limit", 2)),
                 command_burst_repoll_delay_seconds=int(
@@ -524,6 +532,7 @@ def _run_loop(
     state_dir: str,
     apply_interval: int,
     heartbeat_interval: int,
+    drift_sweep_interval: int,
     command_poll_interval: int,
     command_burst_repoll_limit: int = 2,
     command_burst_repoll_delay_seconds: int = 1,
@@ -564,6 +573,9 @@ def _run_loop(
     next_cmd: float = time.time()
     command_burst_used = 0
     apply_failures = 0
+    force_apply_pending = False
+    last_runtime_persist_signature: str | None = None
+    last_runtime_persist_at = 0.0
 
     while True:
         if stop_event is not None and stop_event.is_set():
@@ -575,6 +587,7 @@ def _run_loop(
             else {},
             apply_interval=base_apply_interval,
             heartbeat_interval=base_heartbeat_interval,
+            drift_sweep_interval=max(300, int(drift_sweep_interval)),
             command_poll_interval=base_command_poll_interval,
             jitter_seconds=base_jitter,
             allow_run_library_script_commands=base_allow_run_library_script_commands,
@@ -609,6 +622,11 @@ def _run_loop(
                     process_device_commands_once,
                 )
 
+                def _schedule_force_apply(_server: str, _state_dir: str) -> None:
+                    nonlocal next_apply, force_apply_pending
+                    force_apply_pending = True
+                    next_apply = min(next_apply, time.time())
+
                 flush_pending_command_completions(
                     server=server,
                     state_dir=state_dir,
@@ -617,8 +635,10 @@ def _run_loop(
                 processed_command = process_device_commands_once(
                     server=server,
                     state_dir=state_dir,
+                    trigger_run_fn=_schedule_force_apply,
                     allow_run_library_script_commands=allow_run_script_eff,
                 )
+                st.clear_subsystem_error("command_poll")
                 if processed_command and command_burst_used < command_burst_repoll_limit_eff:
                     command_burst_used += 1
                     next_cmd = time.time() + command_burst_repoll_delay_seconds_eff
@@ -627,7 +647,8 @@ def _run_loop(
                     next_cmd = time.time() + _sleep_with_jitter(
                         command_poll_interval_eff, jitter_eff
                     )
-            except Exception:
+            except Exception as e:
+                st.record_subsystem_error("command_poll", e)
                 command_burst_used = 0
                 next_cmd = time.time() + _sleep_with_jitter(command_poll_interval_eff, jitter_eff)
 
@@ -639,6 +660,10 @@ def _run_loop(
 
         if next_hb is not None and now >= next_hb:
             res = heartbeat_once(server=server, state_dir=state_dir, log_console=True)
+            if bool(res.get("ok")):
+                st.clear_subsystem_error("heartbeat")
+            elif res.get("error"):
+                st.record_subsystem_error("heartbeat", str(res["error"]))
             if bool(res.get("policy_changed")):
                 next_apply = min(next_apply, time.time())
             next_hb = time.time() + _sleep_with_jitter(heartbeat_interval_eff, jitter_eff)
@@ -647,11 +672,19 @@ def _run_loop(
 
         if now >= next_apply:
             try:
-                run_once(server=server, state_dir=state_dir, force=force)
+                run_once(
+                    server=server,
+                    state_dir=state_dir,
+                    force=(force or force_apply_pending),
+                    on_progress=on_tick,
+                )
+                st.clear_subsystem_error("apply_loop")
                 apply_failures = 0
+                force_apply_pending = False
                 next_apply = time.time() + _sleep_with_jitter(apply_interval_eff, jitter_eff)
             except Exception as e:
                 apply_failures += 1
+                st.record_subsystem_error("apply_loop", e)
                 backoff = min(300, 5 * (2 ** min(apply_failures - 1, 5)))
                 print(
                     f"[baseliner-agent] run-loop: run_once failed "
@@ -685,13 +718,32 @@ def _run_loop(
         state_for_save.next_command_poll_due_at = datetime.fromtimestamp(
             next_cmd, tz=timezone.utc
         ).isoformat()
+        state_for_save.subsystem_status = dict(st.subsystem_status)
 
-        # Persist state first (so health references stable values), then write health.json.
-        state_for_save.save(state_dir)
-        try:
-            write_health(state_dir, state=state_for_save)
-        except Exception:
-            pass
+        runtime_signature = _runtime_state_signature(state_for_save)
+        now_persist = time.time()
+        should_persist_runtime = (
+            runtime_signature != last_runtime_persist_signature
+            or (now_persist - last_runtime_persist_at) >= _RUNTIME_STATE_SAVE_MIN_INTERVAL_SECONDS
+        )
+        if should_persist_runtime:
+            # Persist state first (so health references stable values), then write health.json.
+            state_for_save.save(state_dir)
+            last_runtime_persist_signature = runtime_signature
+            last_runtime_persist_at = now_persist
+            try:
+                write_health(state_dir, state=state_for_save)
+                health_status = (
+                    state_for_save.subsystem_status.get("health_write")
+                    if isinstance(state_for_save.subsystem_status, dict)
+                    else None
+                )
+                if isinstance(health_status, dict) and health_status.get("status") == "error":
+                    state_for_save.clear_subsystem_error("health_write")
+                    state_for_save.save(state_dir)
+                    last_runtime_persist_signature = _runtime_state_signature(state_for_save)
+            except Exception as e:
+                state_for_save.record_subsystem_error("health_write", e)
 
         # Sleep until the next scheduled operation.
         next_due = next_apply
@@ -790,6 +842,7 @@ def _redact_config_for_print(cfg: Any) -> dict[str, Any]:
         "bulk_secret": "***redacted***" if getattr(cfg, "bulk_secret", None) else None,
         "poll_interval_seconds": cfg.poll_interval_seconds,
         "heartbeat_interval_seconds": getattr(cfg, "heartbeat_interval_seconds", 0),
+        "drift_sweep_interval_seconds": getattr(cfg, "drift_sweep_interval_seconds", 86400),
         "command_poll_interval_seconds": getattr(cfg, "command_poll_interval_seconds", 10),
         "command_burst_repoll_limit": getattr(cfg, "command_burst_repoll_limit", 2),
         "command_burst_repoll_delay_seconds": getattr(cfg, "command_burst_repoll_delay_seconds", 1),
@@ -874,6 +927,25 @@ def _sleep_with_jitter(base_seconds: int, jitter_seconds: int) -> int:
     return base_seconds + random.randint(0, jitter_seconds)
 
 
+def _runtime_state_signature(state: Any) -> str:
+    payload = {
+        "apply_interval_seconds": getattr(state, "apply_interval_seconds", None),
+        "heartbeat_interval_seconds": getattr(state, "heartbeat_interval_seconds", None),
+        "drift_sweep_interval_seconds": (getattr(state, "policy_agent_settings", {}) or {}).get(
+            "drift_sweep_interval_seconds"
+        ),
+        "command_poll_interval_seconds": getattr(state, "command_poll_interval_seconds", None),
+        "jitter_seconds": getattr(state, "jitter_seconds", None),
+        "allow_run_library_script_commands": getattr(
+            state, "allow_run_library_script_commands", None
+        ),
+        "last_run_at": getattr(state, "last_run_at", None),
+        "last_http_ok_at": getattr(state, "last_http_ok_at", None),
+        "subsystem_status": getattr(state, "subsystem_status", {}) or {},
+    }
+    return json.dumps(payload, sort_keys=True)
+
+
 def _runtime_int(value: Any, *, default: int, min_value: int, max_value: int) -> int:
     try:
         parsed = int(value)
@@ -891,6 +963,7 @@ def _resolve_policy_runtime_settings(
     policy_settings: dict[str, Any],
     apply_interval: int,
     heartbeat_interval: int,
+    drift_sweep_interval: int,
     command_poll_interval: int,
     jitter_seconds: int,
     allow_run_library_script_commands: bool,
@@ -915,6 +988,12 @@ def _resolve_policy_runtime_settings(
             default=heartbeat_interval,
             min_value=0,
             max_value=86400,
+        ),
+        "drift_sweep_interval_seconds": _runtime_int(
+            policy_settings.get("drift_sweep_interval_seconds"),
+            default=drift_sweep_interval,
+            min_value=300,
+            max_value=604800,
         ),
         "command_poll_interval_seconds": _runtime_int(
             policy_settings.get("command_poll_interval_seconds"),

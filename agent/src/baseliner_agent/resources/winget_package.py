@@ -4,7 +4,8 @@ import hashlib
 import json
 import os
 import re
-from typing import Any
+import time
+from typing import Any, Callable
 
 from baseliner_agent.engine import ItemResult
 from baseliner_agent.powershell import run_ps
@@ -13,8 +14,7 @@ from baseliner_agent.uninstall_hardening import build_uninstall_policy, execute_
 from baseliner_agent.winget import (
     WingetResult,
     install_package,
-    list_package,
-    list_package_in_scope,
+    list_packages_in_scope,
     package_id_exists_ex,
     parse_list_entry_output,
     parse_version_from_list_output,
@@ -25,11 +25,20 @@ from baseliner_agent.winget import (
     winget_resolution_summary,
     winget_resolution_to_dict,
 )
+from baseliner_agent.winget import (
+    list_package as _list_package_compat,
+)
+from baseliner_agent.winget import (
+    list_package_in_scope as _list_package_in_scope_compat,
+)
 from baseliner_agent.winget_bootstrap import (
     execute_winget_bootstrap,
     needs_winget_bootstrap,
     plan_winget_bootstrap,
 )
+
+list_package = _list_package_compat
+list_package_in_scope = _list_package_in_scope_compat
 
 _VERSION_RE = re.compile(r"\d+(?:\.\d+)*")
 
@@ -37,6 +46,10 @@ _DEFAULT_REMEDIATE_TIMEOUT_S = 900
 _DEFAULT_SCRIPT_TIMEOUT_S = 120
 _MIN_SCRIPT_TIMEOUT_S = 30
 _MAX_SCRIPT_TIMEOUT_S = 7200
+_DEFAULT_SOURCE_PREFLIGHT_TIMEOUT_S = 15
+_DEFAULT_RESOURCE_WALL_TIMEOUT_S = 120
+_MIN_RESOURCE_WALL_TIMEOUT_S = 30
+_MAX_RESOURCE_WALL_TIMEOUT_S = 1800
 _DETECT_STRICT_MODE_ENV = "BASELINER_DETECT_STRICT_MODE"
 _DETECT_STRICT_MODE_SHADOW = "shadow"
 _DETECT_STRICT_MODE_ENFORCE = "enforce"
@@ -357,6 +370,61 @@ def _verify_sha(script: str, expected: str | None) -> tuple[bool, str]:
     if expected and actual != expected:
         return False, actual
     return True, actual
+
+
+def _get_resource_wall_timeout_seconds(
+    res: dict[str, Any], *, remediation_timeout_seconds: int
+) -> int:
+    candidates = [
+        res.get("execution_timeout_seconds"),
+        res.get("executionTimeoutSeconds"),
+        res.get("item_timeout_seconds"),
+        res.get("itemTimeoutSeconds"),
+        res.get("resource_timeout_seconds"),
+        res.get("resourceTimeoutSeconds"),
+        res.get("max_runtime_seconds"),
+        res.get("maxRuntimeSeconds"),
+    ]
+
+    value = None
+    for candidate in candidates:
+        if candidate is None:
+            continue
+        value = candidate
+        break
+
+    try:
+        timeout_s = (
+            int(float(value))
+            if value is not None
+            else min(remediation_timeout_seconds, _DEFAULT_RESOURCE_WALL_TIMEOUT_S)
+        )
+    except Exception:
+        timeout_s = min(remediation_timeout_seconds, _DEFAULT_RESOURCE_WALL_TIMEOUT_S)
+
+    return max(_MIN_RESOURCE_WALL_TIMEOUT_S, min(_MAX_RESOURCE_WALL_TIMEOUT_S, timeout_s))
+
+
+def _remaining_budget_timeout(
+    deadline_monotonic: float, requested_timeout_s: int, *, minimum_timeout_s: int = 5
+) -> int:
+    remaining_s = int(deadline_monotonic - time.monotonic())
+    if remaining_s <= 0:
+        return 0
+    if remaining_s < minimum_timeout_s:
+        return remaining_s
+    return max(1, min(int(requested_timeout_s), remaining_s))
+
+
+def _budget_exhausted_result(label: str, *, wall_timeout_seconds: int) -> WingetResult:
+    return WingetResult(
+        exit_code=124,
+        stdout="",
+        stderr=(
+            f"{label} skipped: resource wall-clock budget exhausted "
+            f"(budget={wall_timeout_seconds}s)"
+        ),
+    )
 
 
 def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] | None:
@@ -739,6 +807,164 @@ def _get_policy_source_hint(res: dict[str, Any]) -> str | None:
 class WingetPackageHandler:
     resource_type = "winget.package"
 
+    def __init__(self, progress_cb: Callable[[dict[str, Any]], None] | None = None) -> None:
+        self._progress_cb = progress_cb
+        self._source_preflight_cache: dict[str, tuple[bool, str | None]] = {}
+        self._inventory_cache: dict[tuple[str, str], WingetResult] = {}
+
+    def _emit_progress(
+        self,
+        *,
+        ordinal: int,
+        resource_id: str,
+        package_id: str,
+        stage: str,
+        source: str | None = None,
+        scope: str | None = None,
+        cache_hit: bool | None = None,
+        exit_code: int | None = None,
+    ) -> None:
+        if self._progress_cb is None:
+            return
+        payload: dict[str, Any] = {
+            "phase": "resource_detail",
+            "resource_type": self.resource_type,
+            "resource_id": resource_id,
+            "ordinal": ordinal,
+            "package_id": package_id,
+            "stage": stage,
+            "ts": utcnow_iso(),
+        }
+        if source is not None:
+            payload["source"] = source
+        if scope is not None:
+            payload["scope"] = scope
+        if cache_hit is not None:
+            payload["cache_hit"] = cache_hit
+        if exit_code is not None:
+            payload["exit_code"] = exit_code
+        try:
+            self._progress_cb(payload)
+        except Exception:
+            pass
+
+    def _clone_result(self, result: WingetResult) -> WingetResult:
+        return WingetResult(
+            exit_code=int(result.exit_code),
+            stdout=str(result.stdout or ""),
+            stderr=str(result.stderr or ""),
+        )
+
+    def _inventory_cache_key(self, *, source: str | None, scope: str | None) -> tuple[str, str]:
+        return ((source or "").strip().lower(), (scope or "").strip().lower() or "machine")
+
+    def _invalidate_inventory_cache(
+        self, *, source: str | None = None, scopes: list[str] | None = None
+    ) -> None:
+        scope_filter = {
+            str(scope or "").strip().lower() for scope in (scopes or []) if str(scope or "").strip()
+        }
+        keys_to_drop: list[tuple[str, str]] = []
+        for key_source, key_scope in self._inventory_cache.keys():
+            if source is not None and key_source != (source or "").strip().lower():
+                continue
+            if scope_filter and key_scope not in scope_filter:
+                continue
+            keys_to_drop.append((key_source, key_scope))
+        for key in keys_to_drop:
+            self._inventory_cache.pop(key, None)
+
+    def _inventory_snapshot(
+        self,
+        *,
+        ordinal: int,
+        resource_id: str,
+        package_id: str,
+        source: str | None,
+        scope: str,
+        stage: str,
+        deadline_monotonic: float,
+        wall_timeout_seconds: int,
+        requested_timeout_s: int,
+    ) -> WingetResult:
+        cache_key = self._inventory_cache_key(source=source, scope=scope)
+        cached = self._inventory_cache.get(cache_key)
+        if cached is not None:
+            self._emit_progress(
+                ordinal=ordinal,
+                resource_id=resource_id,
+                package_id=package_id,
+                stage=f"{stage}_inventory_cached",
+                source=source,
+                scope=scope,
+                cache_hit=True,
+                exit_code=cached.exit_code,
+            )
+            return self._clone_result(cached)
+
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=resource_id,
+            package_id=package_id,
+            stage=f"{stage}_inventory_start",
+            source=source,
+            scope=scope,
+            cache_hit=False,
+        )
+        result = self._run_budgeted_winget(
+            label=f"winget inventory ({scope})",
+            deadline_monotonic=deadline_monotonic,
+            wall_timeout_seconds=wall_timeout_seconds,
+            requested_timeout_s=requested_timeout_s,
+            operation=lambda timeout_s, inventory_scope=scope: list_packages_in_scope(
+                source=source,
+                scope=inventory_scope,
+                timeout_s=timeout_s,
+            ),
+        )
+        if result.exit_code != 124:
+            self._inventory_cache[cache_key] = self._clone_result(result)
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=resource_id,
+            package_id=package_id,
+            stage=f"{stage}_inventory_complete",
+            source=source,
+            scope=scope,
+            cache_hit=False,
+            exit_code=result.exit_code,
+        )
+        return self._clone_result(result)
+
+    def _resolve_source_preflight(
+        self,
+        package_id: str,
+        *,
+        timeout_s: int,
+    ) -> tuple[bool, str | None, WingetResult | None, bool]:
+        cache_key = package_id.strip().lower()
+        if cache_key in self._source_preflight_cache:
+            exists, source = self._source_preflight_cache[cache_key]
+            return exists, source, None, True
+        exists, source, result = package_id_exists_ex(package_id, timeout_s=timeout_s)
+        if result is None or result.exit_code != 124:
+            self._source_preflight_cache[cache_key] = (exists, source)
+        return exists, source, result, False
+
+    def _run_budgeted_winget(
+        self,
+        *,
+        label: str,
+        deadline_monotonic: float,
+        wall_timeout_seconds: int,
+        requested_timeout_s: int,
+        operation,
+    ) -> WingetResult:
+        effective_timeout_s = _remaining_budget_timeout(deadline_monotonic, requested_timeout_s)
+        if effective_timeout_s <= 0:
+            return _budget_exhausted_result(label, wall_timeout_seconds=wall_timeout_seconds)
+        return operation(effective_timeout_s)
+
     def run(self, res: dict[str, Any], *, ordinal: int, mode: str) -> ItemResult:
         # Stable identifier (for reports / hashing / debugging)
         rid = str(res.get("id") or "").strip() or "winget"
@@ -808,48 +1034,129 @@ class WingetPackageHandler:
         if uninstall_override == "":
             uninstall_override = None
 
-        # Determine which catalog source to use (winget vs msstore).
-        # Policy can override; otherwise try preflight.
-        source = _get_policy_source_hint(res)
-        if not source:
-            exists, src, _pre = package_id_exists_ex(package_id)
-            if exists and src:
-                source = src
-            else:
-                source = src or "winget"
-
         log_entries: list[dict[str, Any]] = []
         started_at = utcnow_iso()
 
         remediate_timeout_s = _get_timeout_seconds(res)
+        resource_wall_timeout_s = _get_resource_wall_timeout_seconds(
+            res, remediation_timeout_seconds=remediate_timeout_s
+        )
+        item_deadline_monotonic = time.monotonic() + resource_wall_timeout_s
         uninstall_policy = build_uninstall_policy(res, fallback_timeout_seconds=remediate_timeout_s)
-        detect_timeout_s = min(120, remediate_timeout_s)
+        detect_timeout_s = min(45, remediate_timeout_s, resource_wall_timeout_s)
         validate_timeout_s = detect_timeout_s
         absent_scopes = ["machine", "user"] if resource_scope == "any" else [resource_scope]
         present_scope = resource_scope if resource_scope in {"machine", "user"} else "machine"
+        preflight_timeout_s = min(
+            _DEFAULT_SOURCE_PREFLIGHT_TIMEOUT_S,
+            detect_timeout_s,
+            resource_wall_timeout_s,
+        )
+
+        # Determine which catalog source to use (winget vs msstore).
+        # Policy can override; otherwise do a short cached preflight.
+        source = _get_policy_source_hint(res)
+        source_preflight: dict[str, Any] | None = None
+        if not source:
+            self._emit_progress(
+                ordinal=ordinal,
+                resource_id=rid,
+                package_id=package_id,
+                stage="source_preflight_start",
+            )
+            exists, src, preflight_result, cache_hit = self._resolve_source_preflight(
+                package_id,
+                timeout_s=preflight_timeout_s,
+            )
+            source = src or "winget"
+            source_preflight = {
+                "cache_hit": cache_hit,
+                "exists": bool(exists),
+                "resolved_source": source,
+                "timeout_seconds": preflight_timeout_s,
+            }
+            if preflight_result is not None:
+                source_preflight.update(
+                    {
+                        "exit_code": preflight_result.exit_code,
+                        "stdout": truncate(preflight_result.stdout),
+                        "stderr": truncate(preflight_result.stderr),
+                        "timed_out": preflight_result.exit_code == 124,
+                    }
+                )
+            self._emit_progress(
+                ordinal=ordinal,
+                resource_id=rid,
+                package_id=package_id,
+                stage="source_preflight_complete",
+                source=source,
+                cache_hit=cache_hit,
+                exit_code=(preflight_result.exit_code if preflight_result is not None else 0),
+            )
+        else:
+            source_preflight = {
+                "cache_hit": False,
+                "exists": True,
+                "resolved_source": source,
+                "timeout_seconds": 0,
+                "policy_hint": True,
+            }
+            self._emit_progress(
+                ordinal=ordinal,
+                resource_id=rid,
+                package_id=package_id,
+                stage="source_preflight_skipped",
+                source=source,
+            )
 
         detect_scope_results: list[dict[str, Any]] = []
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=rid,
+            package_id=package_id,
+            stage="detect_start",
+            source=source,
+        )
         if ensure == "absent":
             for sc in absent_scopes:
-                r = list_package_in_scope(
-                    package_id,
+                r = self._inventory_snapshot(
+                    ordinal=ordinal,
+                    resource_id=rid,
+                    package_id=package_id,
                     source=source,
                     scope=sc,
-                    timeout_s=detect_timeout_s,
+                    stage="detect",
+                    deadline_monotonic=item_deadline_monotonic,
+                    wall_timeout_seconds=resource_wall_timeout_s,
+                    requested_timeout_s=detect_timeout_s,
                 )
                 detect_scope_results.append({"scope": sc, "result": r})
         else:
             detect_scope_results.append(
                 {
                     "scope": present_scope,
-                    "result": list_package(
-                        package_id,
+                    "result": self._inventory_snapshot(
+                        ordinal=ordinal,
+                        resource_id=rid,
+                        package_id=package_id,
                         source=source,
-                        timeout_s=detect_timeout_s,
+                        scope=present_scope,
+                        stage="detect",
+                        deadline_monotonic=item_deadline_monotonic,
+                        wall_timeout_seconds=resource_wall_timeout_s,
+                        requested_timeout_s=detect_timeout_s,
                     ),
                 }
             )
         detect = detect_scope_results[0]["result"]
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=rid,
+            package_id=package_id,
+            stage="detect_complete",
+            source=source,
+            exit_code=detect.exit_code,
+        )
 
         detect_list_entry = parse_list_entry_output(detect.stdout, package_id) or {}
         detect_display_name = detect_list_entry.get("name")
@@ -1008,10 +1315,13 @@ class WingetPackageHandler:
                 "allow_upgrade": allow_upgrade,
                 "uninstall_override": uninstall_override,
                 "timeout_seconds": detect_timeout_s,
+                "resource_wall_timeout_seconds": resource_wall_timeout_s,
                 "signals": detect_signals,
                 "confidence": detect_confidence,
             },
         }
+        if source_preflight is not None:
+            evidence["source_preflight"] = source_preflight
         if ensure == "absent":
             evidence["detect"]["scopes"] = [
                 entry.get("evidence")
@@ -1184,6 +1494,13 @@ class WingetPackageHandler:
             uninstall_exec = None
 
             if need and action:
+                self._emit_progress(
+                    ordinal=ordinal,
+                    resource_id=rid,
+                    package_id=package_id,
+                    stage="remediate_start",
+                    source=source,
+                )
                 proceed_with_winget = True
 
                 if pre_install_ref_error:
@@ -1239,7 +1556,14 @@ class WingetPackageHandler:
                 if proceed_with_winget:
                     if action == "install":
                         rem = install_package(
-                            package_id, source=source, timeout_s=remediate_timeout_s
+                            package_id,
+                            source=source,
+                            timeout_s=max(
+                                1,
+                                _remaining_budget_timeout(
+                                    item_deadline_monotonic, remediate_timeout_s
+                                ),
+                            ),
                         )
 
                     elif action == "install_pinned":
@@ -1248,7 +1572,12 @@ class WingetPackageHandler:
                             source=source,
                             version=pinned_version,
                             force=True,
-                            timeout_s=remediate_timeout_s,
+                            timeout_s=max(
+                                1,
+                                _remaining_budget_timeout(
+                                    item_deadline_monotonic, remediate_timeout_s
+                                ),
+                            ),
                         )
 
                     elif action == "reinstall_pinned":
@@ -1257,7 +1586,15 @@ class WingetPackageHandler:
                                 package_id,
                                 source=source,
                                 override=uninstall_override,
-                                timeout_s=timeout_s,
+                                timeout_s=min(
+                                    timeout_s,
+                                    max(
+                                        1,
+                                        _remaining_budget_timeout(
+                                            item_deadline_monotonic, timeout_s
+                                        ),
+                                    ),
+                                ),
                             ),
                             policy=uninstall_policy,
                             get_exit_code=lambda r: r.exit_code,
@@ -1271,7 +1608,12 @@ class WingetPackageHandler:
                             source=source,
                             version=pinned_version,
                             force=True,
-                            timeout_s=remediate_timeout_s,
+                            timeout_s=max(
+                                1,
+                                _remaining_budget_timeout(
+                                    item_deadline_monotonic, remediate_timeout_s
+                                ),
+                            ),
                         )
 
                         rem = WingetResult(
@@ -1323,7 +1665,14 @@ class WingetPackageHandler:
 
                     elif action == "upgrade":
                         rem = upgrade_package(
-                            package_id, source=source, timeout_s=remediate_timeout_s
+                            package_id,
+                            source=source,
+                            timeout_s=max(
+                                1,
+                                _remaining_budget_timeout(
+                                    item_deadline_monotonic, remediate_timeout_s
+                                ),
+                            ),
                         )
 
                     elif action == "uninstall":
@@ -1337,13 +1686,22 @@ class WingetPackageHandler:
                         final_classifications: list[str] = []
                         for target_scope in target_scopes:
                             uninstall_exec_scope = execute_with_retry(
-                                operation=lambda timeout_s,
-                                s=target_scope: uninstall_package_in_scope(
-                                    package_id,
-                                    source=source,
-                                    override=uninstall_override,
-                                    scope=s,
-                                    timeout_s=timeout_s,
+                                operation=lambda timeout_s, s=target_scope: (
+                                    uninstall_package_in_scope(
+                                        package_id,
+                                        source=source,
+                                        override=uninstall_override,
+                                        scope=s,
+                                        timeout_s=min(
+                                            timeout_s,
+                                            max(
+                                                1,
+                                                _remaining_budget_timeout(
+                                                    item_deadline_monotonic, timeout_s
+                                                ),
+                                            ),
+                                        ),
+                                    )
                                 ),
                                 policy=uninstall_policy,
                                 get_exit_code=lambda r: r.exit_code,
@@ -1436,6 +1794,22 @@ class WingetPackageHandler:
                             ),
                         }
                         changed = rem.exit_code == 0
+                        self._emit_progress(
+                            ordinal=ordinal,
+                            resource_id=rid,
+                            package_id=package_id,
+                            stage="remediate_complete",
+                            source=source,
+                            exit_code=rem.exit_code,
+                        )
+                        if changed:
+                            invalidate_scopes = (
+                                absent_scopes if ensure == "absent" else [present_scope]
+                            )
+                            self._invalidate_inventory_cache(
+                                source=source,
+                                scopes=invalidate_scopes,
+                            )
 
                         if rem.exit_code != 0:
                             success = False
@@ -1526,18 +1900,55 @@ class WingetPackageHandler:
 
         # Validate (re-list)
         validate_scope_results: list[dict[str, Any]] = []
-        if ensure == "absent":
-            for sc in absent_scopes:
-                vr = list_package_in_scope(
-                    package_id,
-                    source=source,
-                    scope=sc,
-                    timeout_s=validate_timeout_s,
-                )
-                validate_scope_results.append({"scope": sc, "result": vr})
-            val = validate_scope_results[0]["result"]
+        validate_reused_detect = status_remediate == "skipped"
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=rid,
+            package_id=package_id,
+            stage="validate_start",
+            source=source,
+        )
+        if validate_reused_detect:
+            if ensure == "absent":
+                for entry in detect_scope_results:
+                    scope_name = str(entry.get("scope") or "")
+                    result = entry.get("result")
+                    if not isinstance(result, WingetResult):
+                        continue
+                    validate_scope_results.append(
+                        {"scope": scope_name, "result": self._clone_result(result)}
+                    )
+                val = validate_scope_results[0]["result"]
+            else:
+                val = self._clone_result(detect)
         else:
-            val = list_package(package_id, source=source, timeout_s=validate_timeout_s)
+            if ensure == "absent":
+                for sc in absent_scopes:
+                    vr = self._inventory_snapshot(
+                        ordinal=ordinal,
+                        resource_id=rid,
+                        package_id=package_id,
+                        source=source,
+                        scope=sc,
+                        stage="validate",
+                        deadline_monotonic=item_deadline_monotonic,
+                        wall_timeout_seconds=resource_wall_timeout_s,
+                        requested_timeout_s=validate_timeout_s,
+                    )
+                    validate_scope_results.append({"scope": sc, "result": vr})
+                val = validate_scope_results[0]["result"]
+            else:
+                val = self._inventory_snapshot(
+                    ordinal=ordinal,
+                    resource_id=rid,
+                    package_id=package_id,
+                    source=source,
+                    scope=present_scope,
+                    stage="validate",
+                    deadline_monotonic=item_deadline_monotonic,
+                    wall_timeout_seconds=resource_wall_timeout_s,
+                    requested_timeout_s=validate_timeout_s,
+                )
         val_list_entry = parse_list_entry_output(val.stdout, package_id) or {}
         val_display_name = val_list_entry.get("name")
         ver_after = parse_version_from_list_output(val.stdout, package_id)
@@ -1562,6 +1973,14 @@ class WingetPackageHandler:
         installed_after = bool(winget_validate_installed)
         if validate_orphaned:
             installed_after = False
+        self._emit_progress(
+            ordinal=ordinal,
+            resource_id=rid,
+            package_id=package_id,
+            stage="validate_complete",
+            source=source,
+            exit_code=val.exit_code,
+        )
 
         if ensure == "absent":
             installed_after = False
@@ -1700,9 +2119,11 @@ class WingetPackageHandler:
             "min_version": min_version,
             "allow_upgrade": allow_upgrade,
             "timeout_seconds": validate_timeout_s,
+            "resource_wall_timeout_seconds": resource_wall_timeout_s,
             "signals": validate_signals,
             "confidence": validate_confidence,
             "strict_mode": strict_mode,
+            "reused_detect": validate_reused_detect,
         }
         if ensure == "absent":
             evidence["validate"]["scopes"] = [

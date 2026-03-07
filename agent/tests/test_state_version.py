@@ -56,6 +56,18 @@ def test_get_installed_version_falls_back_to_package_version(monkeypatch) -> Non
     )
 
 
+def test_get_installed_version_prefers_embedded_version_for_frozen_runtime(monkeypatch) -> None:
+    monkeypatch.setattr(state_module.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(
+        state_module.importlib.metadata,
+        "version",
+        lambda _dist: "0.1.0",
+    )
+    assert state_module.get_installed_agent_version() == state_module.normalize_version(
+        state_module.PACKAGE_VERSION
+    )
+
+
 def test_load_recovers_from_corrupt_state_with_backup(tmp_path: Path) -> None:
     state_file = tmp_path / "state.json"
     backup_file = tmp_path / "state.json.bak"
@@ -83,3 +95,20 @@ def test_load_resets_on_corrupt_state_without_backup(tmp_path: Path) -> None:
     assert loaded.state_file_last_recovery_source is None
     assert loaded.state_file_last_error is not None
     assert any(tmp_path.glob("state.json.bad-*"))
+
+
+def test_subsystem_status_persists_and_tracks_failures(tmp_path: Path) -> None:
+    st = state_module.AgentState()
+    st.record_subsystem_error("queue_flush", "network down")
+    st.save(tmp_path)
+
+    loaded = state_module.AgentState.load(tmp_path)
+    assert loaded.subsystem_status["queue_flush"]["status"] == "error"
+    assert loaded.subsystem_status["queue_flush"]["failure_count"] == 1
+
+    loaded.clear_subsystem_error("queue_flush")
+    loaded.save(tmp_path)
+
+    reloaded = state_module.AgentState.load(tmp_path)
+    assert reloaded.subsystem_status["queue_flush"]["status"] == "ok"
+    assert reloaded.subsystem_status["queue_flush"]["failure_count"] == 1
