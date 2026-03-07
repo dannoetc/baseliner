@@ -13,6 +13,24 @@
   --bl-motion-standard: 220ms var(--bl-ease-standard);
   --bl-ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
   --bl-focus-ring: 0 0 0 2px rgba(140, 145, 119, 0.46);
+
+  /* Semantic Layers */
+  --bl-surface-page: var(--mantine-color-gray-1);
+  --bl-surface-card: var(--mantine-color-white);
+  --bl-surface-inset: rgba(0, 0, 0, 0.03);
+  --bl-surface-hover: rgba(116, 129, 92, 0.05);
+
+  /* Semantic Borders */
+  --bl-border-soft: rgba(0, 0, 0, 0.06);
+  --bl-border-strong: rgba(0, 0, 0, 0.16);
+
+  /* Semantic Text */
+  --bl-text-primary: var(--mantine-color-gray-9);
+  --bl-text-secondary: var(--mantine-color-gray-7);
+  --bl-text-muted: var(--mantine-color-gray-5);
+
+  /* Elevation */
+  --bl-shadow-card: 0 2px 8px rgba(0, 0, 0, 0.04), 0 1px 2px rgba(0, 0, 0, 0.02);
 }
 
 html,

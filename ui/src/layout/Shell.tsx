@@ -547,15 +547,20 @@ export default function Shell() {
         }}
         styles={{
           input: {
-            backgroundColor: 'var(--mantine-color-olive-6)',
-            border: '1px solid rgba(0,0,0,0.06)',
-            color: 'var(--mantine-color-gray-0)',
+            backgroundColor: 'var(--bl-surface-inset)',
+            border: '1px solid var(--bl-border-soft)',
+            color: 'var(--bl-text-primary)',
             height: rem(40),
             fontSize: rem(14),
-            boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.08)',
-            '&::placeholder': { color: 'rgba(255,255,255,0.62)' },
+            boxShadow: 'inset 0 1px 2px rgba(0,0,0,0.02)',
+            '&::placeholder': { color: 'var(--bl-text-muted)' },
+            '&:focus': {
+              backgroundColor: 'var(--bl-surface-card)',
+              borderColor: 'var(--mantine-color-olive-6)',
+              boxShadow: 'var(--bl-focus-ring)',
+            },
           },
-          section: { color: 'rgba(255,255,255,0.78)' },
+          section: { color: 'var(--bl-text-secondary)' },
         }}
       />
       {searchDropdownVisible && (

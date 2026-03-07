@@ -1858,7 +1858,7 @@ export default function DevicesPage() {
                                 device.device_key ||
                                 device.id}
                             </Text>
-                            <Text c="dimmed" fz={12}>
+                            <Text c="dimmed" fz={12} ff="monospace">
                               key: {shortValue(device.device_key, 34)}
                             </Text>
                             <Group gap={4} mt={4}>

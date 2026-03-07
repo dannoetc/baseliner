@@ -120,8 +120,9 @@ export const theme = createTheme({
       },
       styles: {
         root: {
-          backgroundColor: 'var(--mantine-color-gray-0)',
-          borderColor: 'var(--mantine-color-gray-3)',
+          backgroundColor: 'var(--bl-surface-card)',
+          borderColor: 'var(--bl-border-soft)',
+          boxShadow: 'var(--bl-shadow-card)',
         },
       },
     },
@@ -132,8 +133,9 @@ export const theme = createTheme({
       },
       styles: {
         root: {
-          backgroundColor: 'var(--mantine-color-gray-0)',
-          borderColor: 'var(--mantine-color-gray-3)',
+          backgroundColor: 'var(--bl-surface-card)',
+          borderColor: 'var(--bl-border-soft)',
+          boxShadow: 'var(--bl-shadow-card)',
         },
       },
     },
