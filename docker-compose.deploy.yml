@@ -8,6 +8,7 @@ services:
     volumes: []
     command: ["bash", "-lc", "uvicorn baseliner_server.main:app --host 0.0.0.0 --port 8000"]
     environment:
+      RUN_EMBEDDED_WORKERS: "false"
       RATE_LIMIT_BACKEND: ${RATE_LIMIT_BACKEND:-redis}
       RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
       RATE_LIMIT_REDIS_KEY_PREFIX: ${RATE_LIMIT_REDIS_KEY_PREFIX:-baseliner:rate_limit:}
@@ -20,6 +21,102 @@ services:
       retries: 10
       start_period: 20s
     ports: !reset []
+  api-worker-automation:
+    profiles: ["standalone"]
+    image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes: []
+    working_dir: /app/server
+    command:
+      [
+        "bash",
+        "-lc",
+        "alembic upgrade head && python -m baseliner_server.worker_runner --workers remediation,dynamic-group,agent-rollout,device-command",
+      ]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
+      PYTHONPATH: /app/server/src
+      RUN_EMBEDDED_WORKERS: "false"
+      BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
+      BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
+      SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
+      BASELINER_SESSION_SECRET: ${BASELINER_SESSION_SECRET:-change-me-too}
+      BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY:-}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY:-}
+      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      RATE_LIMIT_REDIS_PREFIX: ${RATE_LIMIT_REDIS_PREFIX:-baseliner:rate_limit:}
+      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-0.2}
+      RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS:-0.2}
+  api-worker-compliance:
+    profiles: ["standalone"]
+    image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes: []
+    working_dir: /app/server
+    command:
+      [
+        "bash",
+        "-lc",
+        "alembic upgrade head && python -m baseliner_server.worker_runner --workers compliance,integration",
+      ]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
+      PYTHONPATH: /app/server/src
+      RUN_EMBEDDED_WORKERS: "false"
+      BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
+      BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
+      SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
+      BASELINER_SESSION_SECRET: ${BASELINER_SESSION_SECRET:-change-me-too}
+      BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY:-}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY:-}
+      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      RATE_LIMIT_REDIS_PREFIX: ${RATE_LIMIT_REDIS_PREFIX:-baseliner:rate_limit:}
+      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-0.2}
+      RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS:-0.2}
+  api-worker-webhook:
+    profiles: ["standalone"]
+    image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
+    pull_policy: always
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes: []
+    working_dir: /app/server
+    command:
+      [
+        "bash",
+        "-lc",
+        "alembic upgrade head && python -m baseliner_server.worker_runner --workers webhook",
+      ]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://baseliner:baseliner@db:5432/baseliner}
+      PYTHONPATH: /app/server/src
+      RUN_EMBEDDED_WORKERS: "false"
+      BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
+      BASELINER_TOKEN_PEPPER: ${BASELINER_TOKEN_PEPPER:-change-me-to-a-long-random-string}
+      SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
+      BASELINER_SESSION_SECRET: ${BASELINER_SESSION_SECRET:-change-me-too}
+      BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY:-}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY:-}
+      RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
+      RATE_LIMIT_REDIS_PREFIX: ${RATE_LIMIT_REDIS_PREFIX:-baseliner:rate_limit:}
+      RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-0.2}
+      RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS:-0.2}
   ui:
     image: ghcr.io/dannoetc/baseliner-ui:${IMAGE_TAG:-main}
     pull_policy: always

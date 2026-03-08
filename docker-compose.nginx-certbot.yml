@@ -82,28 +82,23 @@ services:
         OPS_DOMAIN="$${BASELINER_OPS_DOMAIN:-ops.invalid}"
         DOCS_DOMAIN="$${BASELINER_DOCS_DOMAIN:-docs.invalid}"
 
-        DOMAINS="-d $$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
-        if [ "$$OPS_DOMAIN" != "ops.invalid" ] && [ "$$OPS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$OPS_DOMAIN" != "$$ALT_DOMAIN" ]; then
-          DOMAINS="$$DOMAINS -d $$OPS_DOMAIN"
-        fi
-        if [ "$$DOCS_DOMAIN" != "docs.invalid" ] && [ "$$DOCS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$DOCS_DOMAIN" != "$$ALT_DOMAIN" ]; then
-          DOMAINS="$$DOMAINS -d $$DOCS_DOMAIN"
-        fi
-        if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
-          DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
-        fi
+        DOMAINS="-d $$INITIAL_DOMAIN"
         if [ "$$WILDCARD_ENABLED" = "true" ]; then
-          DOMAINS="-d $$INITIAL_DOMAIN -d *.$$INITIAL_DOMAIN -d $$ALT_DOMAIN -d $$FEED_DOMAIN"
-          if [ "$$OPS_DOMAIN" != "ops.invalid" ] && [ "$$OPS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$OPS_DOMAIN" != "$$ALT_DOMAIN" ]; then
-            DOMAINS="$$DOMAINS -d $$OPS_DOMAIN"
-          fi
-          if [ "$$DOCS_DOMAIN" != "docs.invalid" ] && [ "$$DOCS_DOMAIN" != "$$INITIAL_DOMAIN" ] && [ "$$DOCS_DOMAIN" != "$$ALT_DOMAIN" ]; then
-            DOMAINS="$$DOMAINS -d $$DOCS_DOMAIN"
-          fi
-          if [ -n "$${KEYCLOAK_DOMAIN:-}" ]; then
-            DOMAINS="$$DOMAINS -d $$KEYCLOAK_DOMAIN"
-          fi
+          DOMAINS="$$DOMAINS -d *.$$INITIAL_DOMAIN"
         fi
+
+        for d in "$$ALT_DOMAIN" "$$FEED_DOMAIN" "$$OPS_DOMAIN" "$$DOCS_DOMAIN" "$${KEYCLOAK_DOMAIN:-}"; do
+          if [ -z "$$d" ] || [ "$$d" = "ops.invalid" ] || [ "$$d" = "docs.invalid" ] || [ "$$d" = "$$INITIAL_DOMAIN" ]; then
+            continue
+          fi
+          # If wildcard enabled, only add domains NOT covered by *.$$INITIAL_DOMAIN
+          if [ "$$WILDCARD_ENABLED" = "true" ]; then
+            case "$$d" in
+              *."$$INITIAL_DOMAIN") continue ;;
+            esac
+          fi
+          DOMAINS="$$DOMAINS -d $$d"
+        done
 
         mkdir -p /var/www/certbot/.well-known/acme-challenge || true
 
