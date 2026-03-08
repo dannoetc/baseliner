@@ -55,6 +55,16 @@ import {
 import classes from './IncidentCenterPage.module.css'
 
 const LIMIT = 200
+const LOAD_TIMEOUT_MS = 12000
+
+async function withLoadTimeout<T>(label: string, promise: Promise<T>, timeoutMs = LOAD_TIMEOUT_MS): Promise<T> {
+  return await Promise.race([
+    promise,
+    new Promise<T>((_, reject) => {
+      window.setTimeout(() => reject(new Error(`${label} timed out`)), timeoutMs)
+    }),
+  ])
+}
 
 const severityColor = (severity: string) => {
   if (severity === 'Critical') return 'red'
@@ -120,6 +130,15 @@ const formatRelativeTime = (value?: string | null) => {
   if (hrs < 24) return `${hrs}h ago`
   const days = Math.round(hrs / 24)
   return `${days}d ago`
+}
+
+const formatExposureDuration = (seconds?: number | null) => {
+  if (!seconds || seconds <= 0) return '—'
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  return `${hours}h ${mins % 60}m`
 }
 
 const confidenceTone = (score: number) => {
@@ -244,6 +263,8 @@ export default function IncidentCenterPage() {
   const [integrationPolicies, setIntegrationPolicies] = useState<
     adminApi.IntegrationRemediationPolicySummary[]
   >([])
+  const [incidentStreamError, setIncidentStreamError] = useState('')
+  const [catalogError, setCatalogError] = useState('')
   const [integrationSignalsError, setIntegrationSignalsError] = useState('')
   const [integrationPoliciesError, setIntegrationPoliciesError] = useState('')
   const [integrationPoliciesLoading, setIntegrationPoliciesLoading] = useState(false)
@@ -272,49 +293,90 @@ export default function IncidentCenterPage() {
   const loadCore = useCallback(async () => {
     setLoading(true)
     setError('')
+    setIncidentStreamError('')
+    setCatalogError('')
+    setIntegrationSignalsError('')
     try {
-      let nextIntegrationSignalsError = ''
-      const [incidentsResp, queueResp, catalogResp, scriptsResp, releasesResp, integrationSignalsResp] = await Promise.all([
-        api.listIncidentCenterIncidents({
-          window: windowValue,
-          status,
-          severity,
-          search: search.trim(),
-          limit: LIMIT,
-          offset: 0,
-        }),
-        api.getIncidentCenterActionQueue({ limit: 120 }),
-        api.listRemediationCatalog(),
-        api
-          .listScriptLibraryItems({
+      const [
+        incidentsResult,
+        queueResult,
+        catalogResult,
+        scriptsResult,
+        releasesResult,
+        integrationSignalsResult,
+      ] = await Promise.allSettled([
+        withLoadTimeout(
+          'Incident stream',
+          api.listIncidentCenterIncidents({
+            window: windowValue,
+            status,
+            severity,
+            search: search.trim(),
+            limit: LIMIT,
+            offset: 0,
+          })
+        ),
+        withLoadTimeout('Action queue', api.getIncidentCenterActionQueue({ limit: 120 })),
+        withLoadTimeout('Remediation catalog', api.listRemediationCatalog()),
+        withLoadTimeout(
+          'Script library',
+          api.listScriptLibraryItems({
             limit: 400,
             offset: 0,
             include_inactive: false,
           })
-          .catch(() => ({ items: [] as ScriptLibraryListItem[] })),
-        adminApi
-          .listAgentReleases(tenantId, { limit: 200, offset: 0 })
-          .catch(() => ({ items: [] as adminApi.AgentReleaseSummary[] })),
-        adminApi
-          .listIntegrationInsights(tenantId, { limit: 30, offset: 0 })
-          .catch((err) => {
-            console.error('Failed to load integration insights for Incident Center', err)
-            nextIntegrationSignalsError = 'Unable to load external integration signals.'
-            return {
-              items: [] as adminApi.IntegrationInsightSummary[],
-              total: 0,
-              limit: 30,
-              offset: 0,
-            }
-          }),
+        ),
+        withLoadTimeout(
+          'Agent releases',
+          adminApi.listAgentReleases(tenantId, { limit: 200, offset: 0 })
+        ),
+        withLoadTimeout(
+          'External signals',
+          adminApi.listIntegrationInsights(tenantId, { limit: 30, offset: 0 })
+        ),
       ])
-      setItems(incidentsResp.items || [])
-      setSummary(incidentsResp.summary || {})
-      setQueueItems(queueResp.items || [])
-      setCatalogItems(catalogResp.items || [])
-      setIntegrationSignals(integrationSignalsResp.items || [])
-      setIntegrationSignalTotal(integrationSignalsResp.total || 0)
-      setIntegrationSignalsError(nextIntegrationSignalsError)
+
+      if (incidentsResult.status === 'fulfilled') {
+        const incidentsResp = incidentsResult.value
+        setItems(incidentsResp.items || [])
+        setSummary(incidentsResp.summary || {})
+        if ((incidentsResp.items || []).length) {
+          setSelectedIncidentId((current) =>
+            incidentsResp.items.some((row) => row.incident_id === current)
+              ? current
+              : incidentsResp.items[0].incident_id
+          )
+        } else {
+          setSelectedIncidentId(null)
+        }
+      } else {
+        console.error('Failed to load Incident Center incidents', incidentsResult.reason)
+        setItems([])
+        setSummary({})
+        setSelectedIncidentId(null)
+        setIncidentStreamError('Unable to load the incident stream right now.')
+      }
+
+      if (queueResult.status === 'fulfilled') {
+        setQueueItems(queueResult.value.items || [])
+      } else {
+        console.error('Failed to load Incident Center action queue', queueResult.reason)
+        setQueueItems([])
+      }
+
+      if (catalogResult.status === 'fulfilled') {
+        setCatalogItems(catalogResult.value.items || [])
+      } else {
+        console.error('Failed to load remediation catalog', catalogResult.reason)
+        setCatalogItems([])
+        setCatalogError('Unable to load the remediation catalog right now.')
+      }
+
+      const scriptsResp =
+        scriptsResult.status === 'fulfilled' ? scriptsResult.value : { items: [] as ScriptLibraryListItem[] }
+      if (scriptsResult.status !== 'fulfilled') {
+        console.error('Failed to load script library options for Incident Center', scriptsResult.reason)
+      }
       const nextScriptOptions = ((scriptsResp.items || []) as ScriptLibraryListItem[])
         .filter((item) => !!item.active && String(item.language || '').toLowerCase() === 'powershell')
         .map((item) => ({
@@ -323,6 +385,14 @@ export default function IncidentCenterPage() {
         }))
         .sort((a, b) => a.label.localeCompare(b.label))
       setScriptOptions(nextScriptOptions)
+
+      const releasesResp =
+        releasesResult.status === 'fulfilled'
+          ? releasesResult.value
+          : { items: [] as adminApi.AgentReleaseSummary[] }
+      if (releasesResult.status !== 'fulfilled') {
+        console.error('Failed to load agent releases for Incident Center', releasesResult.reason)
+      }
       setAgentReleaseOptions(
         ((releasesResp.items || []) as adminApi.AgentReleaseSummary[])
           .filter((row) => !!row.active)
@@ -335,27 +405,20 @@ export default function IncidentCenterPage() {
             sha256: row.sha256,
           }))
       )
-      if ((incidentsResp.items || []).length) {
-        setSelectedIncidentId((current) =>
-          incidentsResp.items.some((row) => row.incident_id === current)
-            ? current
-            : incidentsResp.items[0].incident_id
-        )
+
+      if (integrationSignalsResult.status === 'fulfilled') {
+        const integrationSignalsResp = integrationSignalsResult.value
+        setIntegrationSignals(integrationSignalsResp.items || [])
+        setIntegrationSignalTotal(integrationSignalsResp.total || 0)
       } else {
-        setSelectedIncidentId(null)
+        console.error(
+          'Failed to load integration insights for Incident Center',
+          integrationSignalsResult.reason
+        )
+        setIntegrationSignals([])
+        setIntegrationSignalTotal(0)
+        setIntegrationSignalsError('Unable to load external integration signals.')
       }
-    } catch (err) {
-      console.error('Failed to load Incident Center', err)
-      setItems([])
-      setSummary({})
-      setQueueItems([])
-      setCatalogItems([])
-      setScriptOptions([])
-      setAgentReleaseOptions([])
-      setIntegrationSignals([])
-      setIntegrationSignalTotal(0)
-      setIntegrationSignalsError('')
-      setError('Unable to load Incident Center.')
     } finally {
       setLoading(false)
     }
@@ -802,6 +865,11 @@ export default function IncidentCenterPage() {
                 <Text fw={700}>Incident Stream</Text>
                 <Badge variant="light">{items.length}</Badge>
               </Group>
+              {incidentStreamError ? (
+                <Card withBorder radius="md" className={classes.errorCard} mb="sm">
+                  <Text size="sm" c="red.7">{incidentStreamError}</Text>
+                </Card>
+              ) : null}
               <ScrollArea h="calc(100vh - 380px)">
                 <Stack gap="xs" pt={2}>
                   {loading ? (
@@ -877,6 +945,29 @@ export default function IncidentCenterPage() {
                   <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
                   <Text size="xs" c="gray.6">Class: {selectedIncident.incident_class}</Text>
                   <Text size="xs" c="gray.6">Last seen: {formatDateTime(selectedIncident.evidence.event_ts)}</Text>
+
+                  <SimpleGrid cols={2} spacing="xs">
+                    <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                      <Text size="xs" c="gray.6">Exposure Opened</Text>
+                      <Text fw={700}>
+                        {selectedIncident.evidence.exposure_opened_at
+                          ? formatDateTime(selectedIncident.evidence.exposure_opened_at)
+                          : '—'}
+                      </Text>
+                    </Card>
+                    <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                      <Text size="xs" c="gray.6">Exposure Duration</Text>
+                      <Text fw={700}>
+                        {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
+                      </Text>
+                    </Card>
+                  </SimpleGrid>
+
+                  {selectedIncident.evidence.latest_proof_record_id ? (
+                    <Text size="xs" c="gray.6">
+                      Latest proof record: {selectedIncident.evidence.latest_proof_record_id}
+                    </Text>
+                  ) : null}
 
                   <Group gap="xs">
                     {selectedIncident.entity.device_id ? (
@@ -1250,6 +1341,11 @@ export default function IncidentCenterPage() {
                 <Text fw={700}>Remediation Catalog</Text>
                 <Badge variant="light">{catalogItems.length}</Badge>
               </Group>
+              {catalogError ? (
+                <Card withBorder radius="md" className={classes.errorCard} mb="sm">
+                  <Text size="sm" c="red.7">{catalogError}</Text>
+                </Card>
+              ) : null}
               {catalogItems.length === 0 ? (
                 <Text size="sm" c="dimmed">No remediations defined.</Text>
               ) : (

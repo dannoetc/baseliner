@@ -44,6 +44,18 @@ This starts Postgres + the API and runs migrations automatically.
    ```
    The service exposes `/health` plus the `api/v1` routes defined under `baseliner_server.api`.
 
+5. **Run dedicated workers when testing production topology**
+   ```bash
+   python -m baseliner_server.worker_runner --workers all
+   ```
+   Useful role groups:
+   - `compliance,integration`
+   - `remediation,dynamic-group,agent-rollout,device-command`
+   - `webhook`
+
+   In production, prefer `RUN_EMBEDDED_WORKERS=false` in the API service and run worker roles in
+   dedicated processes/containers.
+
 ## Operational endpoints
 
 - `GET /livez` — Always returns 200 while the process is running.
@@ -54,6 +66,14 @@ Environment flags:
 - `READYZ_REQUIRE_DB` (default: `true`)
 - `READYZ_REQUIRE_ALEMBIC` (default: `true`)
 - `METRICS_ENABLED` (default: `false`)
+- `API_DOCS_ENABLED` (default: enabled only for `dev`/`development`/`test`/`local`)
+
+## Production surface hardening
+
+- `/docs` and `/redoc` are disabled by default when `ENV=production`.
+- Set `API_DOCS_ENABLED=true` only for explicit troubleshooting windows.
+- API responses emit baseline security headers, including HSTS on HTTPS responses.
+- Keep ingress/edge headers aligned with app-layer defaults; do not assume one layer alone is sufficient.
 
 ## OIDC user authentication
 

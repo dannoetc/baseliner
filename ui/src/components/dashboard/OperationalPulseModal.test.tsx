@@ -41,6 +41,21 @@ const samplePulse: DashboardPulseResponse = {
   ],
 }
 
+const samplePulseNeutralBand: DashboardPulseResponse = {
+  ...samplePulse,
+  bands: [
+    {
+      key: 'steady',
+      label: 'Steady Signal',
+      current: 50,
+      previous: 50,
+      delta: 0,
+      unit: '%',
+      route: '/reports',
+    },
+  ],
+}
+
 const renderModal = (overrides: Partial<ComponentProps<typeof OperationalPulseModal>> = {}) => {
   const onClose = vi.fn()
   const onRefresh = vi.fn()
@@ -83,10 +98,31 @@ describe('OperationalPulseModal', () => {
     const { onRefresh, onOpenTriage } = renderModal()
 
     await user.click(screen.getByRole('button', { name: 'Refresh pulse' }))
-    await user.click(screen.getByRole('button', { name: 'Open Triage Cockpit' }))
+    await user.click(screen.getByRole('button', { name: 'Open Incident Center' }))
 
     expect(onRefresh).toHaveBeenCalledTimes(1)
     expect(onOpenTriage).toHaveBeenCalledTimes(1)
+  })
+
+  test('uses the selected pulse window for failed-run recommended action links', async () => {
+    renderModal({
+      pulseWindow: '7d',
+      pulseData: {
+        ...samplePulse,
+        window: '7d',
+      },
+    })
+
+    const failedRunsAction = await screen.findByRole('link', { name: 'Review failed runs' })
+    expect(failedRunsAction).toHaveAttribute(
+      'href',
+      '/logs?tab=runs&run_status=failed&run_time_range=7d',
+    )
+  })
+
+  test('renders neutral delta without positive sign for unchanged driver bands', async () => {
+    renderModal({ pulseData: samplePulseNeutralBand })
+    expect(await screen.findByText('0.0%')).toBeInTheDocument()
   })
 
   test('shows loading state when pulse telemetry is still loading', async () => {

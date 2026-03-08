@@ -60,6 +60,16 @@ type RunDetailResponse = {
   drift_suspected?: boolean | null
   last_full_sweep_at?: string | null
   last_observed_state_hash?: string | null
+  proof_records?: Array<{
+    proof_record_id: string
+    framework: string
+    control_id: string
+    control_title?: string | null
+    status: string
+    event_at: string
+    exposure_duration_seconds?: number | null
+  }>
+  proof_summary?: Record<string, unknown> | null
 }
 
 type Props = {
@@ -105,6 +115,15 @@ function formatDurationMs(value?: number | null) {
   return `${(value / 1000).toFixed(2)} s`
 }
 
+function formatExposure(seconds?: number | null) {
+  if (!seconds || seconds <= 0) return '—'
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const hrs = Math.floor(mins / 60)
+  if (hrs > 0) return `${hrs}h ${mins % 60}m`
+  return `${mins}m`
+}
+
 function resolvePolicyHash(run?: RunDetailResponse | null) {
   if (!run) return null
   if (run.effective_policy_hash) return run.effective_policy_hash
@@ -142,6 +161,15 @@ export default function RunDetailDrawer({
   const policyHash = resolvePolicyHash(run)
   const items = asArray<RunItemDetail>(run?.items, 'items')
   const logs = asArray<RunLogDetail>(run?.logs, 'logs')
+  const proofRecords = asArray<{
+    proof_record_id: string
+    framework: string
+    control_id: string
+    control_title?: string | null
+    status: string
+    event_at: string
+    exposure_duration_seconds?: number | null
+  }>(run?.proof_records, 'proof_records')
   const failedItems = items.filter((item) => ['failed', 'error', 'fail'].includes(String(item.status).toLowerCase()))
 
   return (
@@ -257,6 +285,53 @@ export default function RunDetailDrawer({
                 </Text>
               </div>
             </SimpleGrid>
+
+            {proofRecords.length ? (
+              <>
+                <Divider my="sm" />
+                <Stack gap="xs">
+                  <Group justify="space-between">
+                    <Text size="sm" fw={700}>
+                      Proof of Control
+                    </Text>
+                    <Badge variant="outline" color="teal">
+                      {proofRecords.length} records
+                    </Badge>
+                  </Group>
+                  <Table striped>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Control</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Exposure</Table.Th>
+                        <Table.Th>Event</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {proofRecords.slice(0, 6).map((record) => (
+                        <Table.Tr key={record.proof_record_id}>
+                          <Table.Td>
+                            <Text size="sm">
+                              {record.framework} {record.control_id}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {record.control_title || 'Control snapshot'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge color={record.status === 'noncompliant' ? 'red' : 'green'} variant="light">
+                              {record.status.replaceAll('_', ' ')}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>{formatExposure(record.exposure_duration_seconds)}</Table.Td>
+                          <Table.Td>{formatTime(record.event_at)}</Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </Stack>
+              </>
+            ) : null}
 
             <Group justify="flex-end" mt="md">
               <Button

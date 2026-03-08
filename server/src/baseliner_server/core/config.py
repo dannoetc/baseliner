@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     # If unset, production should prefer dedicated worker processes over
     # embedding worker loops into every API process.
     run_embedded_workers: bool | None = Field(default=None, alias="RUN_EMBEDDED_WORKERS")
+    worker_poll_jitter_seconds: int = Field(default=3, alias="WORKER_POLL_JITTER_SECONDS")
 
     # --- Database pooling / query safety ---
     database_pool_size: int = Field(default=10, alias="DATABASE_POOL_SIZE")
@@ -143,6 +144,21 @@ class Settings(BaseSettings):
     )
     run_detail_logs_page_limit_max: int = Field(
         default=500, alias="RUN_DETAIL_LOGS_PAGE_LIMIT_MAX"
+    )
+    admin_log_stream_max_connections_global: int = Field(
+        default=100, alias="ADMIN_LOG_STREAM_MAX_CONNECTIONS_GLOBAL"
+    )
+    admin_log_stream_max_connections_per_tenant: int = Field(
+        default=10, alias="ADMIN_LOG_STREAM_MAX_CONNECTIONS_PER_TENANT"
+    )
+    admin_log_stream_max_session_seconds: int = Field(
+        default=300, alias="ADMIN_LOG_STREAM_MAX_SESSION_SECONDS"
+    )
+    admin_log_stream_heartbeat_seconds: int = Field(
+        default=15, alias="ADMIN_LOG_STREAM_HEARTBEAT_SECONDS"
+    )
+    admin_log_stream_batch_limit_max: int = Field(
+        default=200, alias="ADMIN_LOG_STREAM_BATCH_LIMIT_MAX"
     )
 
     # --- Compliance jobs worker ---
@@ -258,6 +274,18 @@ def _validate_settings(s: Settings) -> None:
         raise RuntimeError("REPORT_EXPORT_PRESIGN_TTL_SECONDS must be >= 30.")
     if s.report_export_retention_days < 1:
         raise RuntimeError("REPORT_EXPORT_RETENTION_DAYS must be >= 1.")
+    if s.admin_log_stream_max_connections_global < 1:
+        raise RuntimeError("ADMIN_LOG_STREAM_MAX_CONNECTIONS_GLOBAL must be >= 1.")
+    if s.admin_log_stream_max_connections_per_tenant < 1:
+        raise RuntimeError("ADMIN_LOG_STREAM_MAX_CONNECTIONS_PER_TENANT must be >= 1.")
+    if s.admin_log_stream_max_session_seconds < 15:
+        raise RuntimeError("ADMIN_LOG_STREAM_MAX_SESSION_SECONDS must be >= 15.")
+    if s.admin_log_stream_heartbeat_seconds < 5:
+        raise RuntimeError("ADMIN_LOG_STREAM_HEARTBEAT_SECONDS must be >= 5.")
+    if s.admin_log_stream_batch_limit_max < 1:
+        raise RuntimeError("ADMIN_LOG_STREAM_BATCH_LIMIT_MAX must be >= 1.")
+    if s.worker_poll_jitter_seconds < 0:
+        raise RuntimeError("WORKER_POLL_JITTER_SECONDS must be >= 0.")
 
     env_value = s.env.lower()
     is_prod = env_value not in {"dev", "development", "test", "ci", "local"}

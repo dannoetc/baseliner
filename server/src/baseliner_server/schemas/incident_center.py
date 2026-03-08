@@ -22,6 +22,10 @@ class IncidentCenterEvidence(ORMModel):
     event_ts: datetime | None = None
     failed_runs_24h: int = 0
     stale_minutes: int | None = None
+    exposure_opened_at: datetime | None = None
+    exposure_duration_seconds: int | None = None
+    latest_proof_record_id: str | None = None
+    proof_record_count: int = 0
 
 
 class IncidentCenterWorkflow(ORMModel):

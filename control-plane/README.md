@@ -61,7 +61,13 @@ Metrics endpoint:
 
 - `GET /metrics` (Prometheus text format, no auth)
 
-## New control endpoints (v0.1)
+Production surface hardening:
+
+- `/docs` and `/redoc` are disabled by default when `CONTROL_ENVIRONMENT=production`.
+- Set `CONTROL_API_DOCS_ENABLED=true` only for explicit troubleshooting windows.
+- Control-plane responses emit baseline security headers, including HSTS on HTTPS responses.
+
+## New control endpoints (v0.2)
 
 - Nodes:
   - `GET /nodes`

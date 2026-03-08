@@ -15,6 +15,7 @@ from baseliner_server.services.integration_sync import (
     integration_queue_depth,
     process_pending_sync_jobs,
 )
+from baseliner_server.services.worker_runtime import record_worker_cycle, wait_for_next_cycle
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,7 @@ class IntegrationSyncWorker:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self._worker_id = f"{socket.gethostname()}:{os.getpid()}"
+        self._worker_name = "integration"
 
     async def start(self) -> None:
         if self._task is not None:
@@ -54,14 +56,14 @@ class IntegrationSyncWorker:
                     record_integration_worker_batch(outcome="ok")
                 else:
                     record_integration_worker_batch(outcome="idle")
+                record_worker_cycle(self._worker_name, processed=processed > 0)
             except Exception:
                 logger.exception("Integration sync worker batch failed")
                 record_integration_worker_batch(outcome="error")
+                record_worker_cycle(self._worker_name, outcome="error")
 
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
-            except asyncio.TimeoutError:
-                continue
+            if await wait_for_next_cycle(self._stop_event, poll_seconds=poll_seconds):
+                break
 
 
 def _process_once(*, batch_size: int, worker_id: str) -> tuple[int, int, int]:

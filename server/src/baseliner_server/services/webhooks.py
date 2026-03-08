@@ -31,6 +31,7 @@ from baseliner_server.db.models import (
     WebhookEndpoint,
 )
 from baseliner_server.db.session import SessionLocal
+from baseliner_server.services.worker_runtime import record_worker_cycle, wait_for_next_cycle
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,7 @@ class WebhookWorker:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._worker_name = "webhook"
 
     async def start(self) -> None:
         if self._task is not None:
@@ -106,27 +108,43 @@ class WebhookWorker:
 
         async with httpx.AsyncClient(timeout=timeout) as client:
             while not self._stop_event.is_set():
+                processed = False
+                cycle_error = False
                 try:
-                    await _deliver_pending_batch(client, rate_limiter)
+                    delivered = await _deliver_pending_batch(client, rate_limiter)
+                    processed = delivered > 0
                 except Exception:
                     logger.exception("Webhook delivery batch failed")
+                    record_worker_cycle(self._worker_name, outcome="error")
+                    cycle_error = True
+                    delivered = 0
 
                 now = time.monotonic()
                 if now >= next_offline_check:
                     try:
-                        await asyncio.to_thread(_process_offline_devices)
+                        offline_updates = await asyncio.to_thread(_process_offline_devices)
+                        processed = processed or offline_updates > 0
                     except Exception:
                         logger.exception("Offline device check failed")
+                        record_worker_cycle(self._worker_name, outcome="error")
+                        cycle_error = True
                     next_offline_check = now + float(
                         settings.webhook_offline_check_interval_seconds
                     )
+                else:
+                    offline_updates = 0
 
-                try:
-                    await asyncio.wait_for(
-                        self._stop_event.wait(), timeout=settings.webhook_poll_interval_seconds
-                    )
-                except asyncio.TimeoutError:
-                    continue
+                if not cycle_error:
+                    if delivered == 0 and offline_updates == 0:
+                        record_worker_cycle(self._worker_name, processed=False)
+                    else:
+                        record_worker_cycle(self._worker_name, processed=processed)
+
+                if await wait_for_next_cycle(
+                    self._stop_event,
+                    poll_seconds=settings.webhook_poll_interval_seconds,
+                ):
+                    break
 
 
 def validate_webhook_url(url: str) -> None:
@@ -620,13 +638,14 @@ def _hydrate_endpoint(candidate: DeliveryCandidate) -> WebhookEndpoint:
 
 async def _deliver_pending_batch(
     client: httpx.AsyncClient, rate_limiter: DeliveryRateLimiter
-) -> None:
+) -> int:
     limit = settings.webhook_batch_size
     candidates = await asyncio.to_thread(_fetch_pending_deliveries, limit)
+    processed = 0
 
     for candidate in candidates:
         if not rate_limiter.allow():
-            return
+            return processed
 
         endpoint = _hydrate_endpoint(candidate)
         now = _utcnow_naive()
@@ -667,11 +686,15 @@ async def _deliver_pending_batch(
             error=error,
             now=now,
         )
+        processed += 1
+
+    return processed
 
 
-def _process_offline_devices() -> None:
+def _process_offline_devices() -> int:
     now = _utcnow_naive()
     cutoff = now - timedelta(seconds=settings.offline_threshold_seconds)
+    state_changes = 0
 
     with SessionLocal() as db:
         stale_rows = list(
@@ -716,6 +739,7 @@ def _process_offline_devices() -> None:
             state.last_emitted_at = now
             state.last_event_id = event_id
             db.add(state)
+            state_changes += 1
 
         online_states = list(
             db.execute(
@@ -733,8 +757,10 @@ def _process_offline_devices() -> None:
             state.offline_since = None
             state.last_seen_at = device.last_seen_at
             db.add(state)
+            state_changes += 1
 
         db.commit()
+    return state_changes
 
 
 __all__ = [

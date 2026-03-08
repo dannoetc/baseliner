@@ -34,6 +34,14 @@ Primary local endpoints:
 
 For detailed setup, see `docs/development/dev-setup.md`.
 
+For production-like tenant API runtime separation, run the API with `RUN_EMBEDDED_WORKERS=false`
+and start dedicated worker roles with:
+
+```bash
+cd server
+python -m baseliner_server.worker_runner --workers all
+```
+
 ## Control-plane-first operations
 
 In production, this host should run the control plane and managed tenant instances via k3s.

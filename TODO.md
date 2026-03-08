@@ -34,29 +34,41 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
-- [ ] Restore cheap unchanged-policy agent runs with an explicit drift/full-sweep model
+- [ ] Run backup/restore drill for control-plane and one validation tenant before launch
   - Scope:
-    - Rework the agent `304 Not Modified` path so unchanged-policy runs do not fall through to a full resource sweep just because `last_applied_policy_hash` drifted.
-    - Add explicit state for trusted sweep freshness and invalidation, including:
-      - `last_full_sweep_at`
-      - `last_full_sweep_policy_hash`
-      - `last_quick_run_at`
-      - `drift_suspected`
-      - bounded `drift_reasons`
-      - `force_full_sweep_pending`
-    - Make quick runs cheap and explicit in report metadata (`validation_mode=quick`) while reserving deep resource validation for full sweeps or invalidated state.
-    - Ensure mutating device commands, state-file recovery, remediation changes, and validation uncertainty mark drift so the next run performs a full sweep.
-    - Preserve local diagnostics in `status`, `health.json`, support bundles, and command diagnostics so operators can see why a `304` run did or did not take the quick path.
-  - Why:
-    - Recent runs on unchanged policy regressed from seconds to minutes (`17+ min`, later `409s`) even when the server returned `304`, which points to the fast path no longer being trustworthy or cheap.
+    - Define backup source, retention, and restore operator for control-plane DB and tenant DBs.
+    - Execute at least one restore into a clean verification environment and record measured RTO/RPO.
+    - Document rollback + restore verification steps in a durable runbook/status snapshot.
   - Acceptance:
-    - Unchanged-policy runs with no drift complete on the quick path without invoking heavy resource handlers.
-    - Drifted or overdue devices take a full sweep and then return to cheap quick runs after success.
-    - Agent tests cover:
-      - clean `304` quick run
-      - `304` with drift forcing a full sweep
-      - overdue sweep forcing a full sweep
-      - mutating command / state recovery invalidation paths
+    - Restore drill evidence is stored in repo.
+    - Control-plane and tenant recovery paths are timed and repeatable.
+
+- [ ] Complete launch performance baseline for critical control-plane and tenant routes
+  - Scope:
+    - Capture p50/p95/p99 and failure-rate baselines for `readyz`, control-plane instances list, tenant devices list, run/log detail, and report/export paths.
+    - Run probes against production-like Postgres-backed environments, not SQLite-only local tests.
+    - Record queue depth and oldest-age behavior during probe window.
+  - Acceptance:
+    - Baseline numbers are stored in `docs/status/` or equivalent durable record.
+    - Material regressions have owners or fixes before wider rollout.
+
+- [ ] Audit launch-critical Postgres query plans and retention jobs
+  - Scope:
+    - Produce `EXPLAIN` evidence for tenant devices/runs/logs/report queries and control-plane instances/job queries.
+    - Add missing indexes or pruning jobs for growth-heavy tables.
+    - Validate statement timeout and pool sizing against measured workloads.
+  - Acceptance:
+    - Launch-critical list/report queries have documented indexed plans.
+    - Expired operational data has a clear retention/pruning path.
+
+- [ ] Validate worker fairness and backlog protection under multi-tenant load
+  - Scope:
+    - Confirm one noisy tenant cannot starve device-command, compliance, remediation, or integration queues.
+    - Add explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
+    - Verify alert rules and dashboards cover backlog age, depth, and retry exhaustion.
+  - Acceptance:
+    - Fairness behavior is documented and verified under concurrent workload.
+    - Operators can identify backlog starvation without raw log inspection.
 
 - [ ] Implement centralized secrets manager before production go-live
   - Scope:
@@ -160,6 +172,15 @@ Backlog for deferred engineering follow-ups.
     - Sync runs in non-stub mode ingest real records from provider APIs and persist deterministic counts.
     - Failures include provider error context and remediation hints.
 
+- [ ] Gate or hide non-GA stub/synthetic surfaces before launch
+  - Scope:
+    - Audit integration, provisioning, and synthetic dashboard paths that still rely on stub/demo behavior.
+    - Hide, feature-flag, or relabel unsupported paths so operator UX does not imply GA support.
+    - Record accepted launch scope boundaries in docs.
+  - Acceptance:
+    - No launch-facing route implies production support where the backend is still stubbed.
+    - Remaining beta/internal-only paths are explicitly labeled and gated.
+
 - [ ] Add scheduled integration worker orchestration and jittered polling
   - Scope:
     - Background scheduler for per-connection sync cadence (assets/vulns/tickets) with per-tenant locks.
@@ -188,18 +209,6 @@ Backlog for deferred engineering follow-ups.
     - Device linking telemetry shows parity with Syncro path and conflict handling is explicit.
 
 ## Workflow Model Follow-ups
-
-- [x] Add instance UI/server support for agent drift/full-sweep controls after the agent model is stable
-  - Scope:
-    - Add additive policy setting support for `drift_sweep_interval_seconds` in server validation/compiler/API responses.
-    - Add additive device command support for `force_full_sweep`.
-    - Expose the setting and command in the instance UI only after rebasing onto the latest UI work on `main`.
-    - Update run detail/list rendering for additive metadata such as `validation_mode`, `drift_suspected`, `last_full_sweep_at`, and `last_observed_state_hash`.
-    - Keep this work in a separate change from the core agent runtime fix so UI/server changes can be rebased cleanly against ongoing control-plane work.
-  - Acceptance:
-    - Server/UI changes remain backward-compatible and additive.
-    - UI changes are rebased onto current `main` before implementation resumes.
-    - Device details and run views can surface the new fields when present without breaking older reports.
 
 - [ ] Add software library script parity fields (GLOBAL + tenant) for pre-install/post-install/uninstall
   - Scope:

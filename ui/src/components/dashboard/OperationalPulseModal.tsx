@@ -17,6 +17,7 @@ import {
   IconArrowDownRight,
   IconArrowUpRight,
   IconCircleCheck,
+  IconMinus,
   IconRefresh,
   IconRadar,
 } from '@tabler/icons-react'
@@ -156,7 +157,7 @@ const formatNumber = (value: number) => {
 }
 
 const formatDelta = (delta: number, unit: string) => {
-  const sign = delta >= 0 ? '+' : ''
+  const sign = delta > 0 ? '+' : ''
   return `${sign}${delta.toFixed(1)}${unit}`
 }
 
@@ -279,7 +280,7 @@ export function buildOperationalPulseViewModel(
       id: 'triage-failures',
       title: 'Investigate failure burst',
       detail: 'Open failed run stream and isolate burst sources before drift compounds.',
-      route: '/logs?tab=runs&run_status=failed&run_time_range=24h',
+      route: `/logs?tab=runs&run_status=failed&run_time_range=${timeRange}`,
       cta: 'Review failed runs',
     })
   }
@@ -382,18 +383,6 @@ export default function OperationalPulseModal({
                 { value: '7d', label: '7d' },
               ]}
             />
-            <Button
-              size="xs"
-              variant="light"
-              onClick={onRefresh}
-              loading={refreshing}
-              leftSection={<IconRefresh size={14} />}
-            >
-              Refresh
-            </Button>
-            <Button size="xs" variant="default" onClick={onClose}>
-              Close
-            </Button>
           </Group>
         </Group>
 
@@ -474,8 +463,10 @@ export default function OperationalPulseModal({
                               leftSection={
                                 driver.delta > 0 ? (
                                   <IconArrowUpRight size={12} />
-                                ) : (
+                                ) : driver.delta < 0 ? (
                                   <IconArrowDownRight size={12} />
+                                ) : (
+                                  <IconMinus size={12} />
                                 )
                               }
                             >
@@ -574,7 +565,7 @@ export default function OperationalPulseModal({
 
         <Group justify="space-between" className={classes.footer} wrap="nowrap">
           <Text size="sm" c="gray.5">
-            Summary-first view with drilldown context.
+            Operational summary with direct drilldowns.
           </Text>
           <Group gap="xs">
             <Button size="xs" variant="default" onClick={onClose}>
@@ -584,7 +575,7 @@ export default function OperationalPulseModal({
               Refresh pulse
             </Button>
             <Button size="xs" onClick={onOpenTriage} leftSection={<IconCircleCheck size={14} />}>
-              Open Triage Cockpit
+              Open Incident Center
             </Button>
           </Group>
         </Group>

@@ -62,6 +62,12 @@ from baseliner_server.schemas.ops_reports import (
     OpsSoftwareFailureDetailResponse,
     OpsSoftwareFailureReportResponse,
 )
+from baseliner_server.schemas.proof_of_control import (
+    ExposureWindowListResponse,
+    ProofExportCreateRequest,
+    ProofRecordDetail,
+    ProofRecordListResponse,
+)
 from baseliner_server.schemas.report_presets import (
     ReportPresetCreateRequest,
     ReportPresetListResponse,
@@ -102,6 +108,13 @@ from baseliner_server.services.ops_reports import (
     build_inventory_coverage_report,
     build_software_failure_details_report,
     build_software_failures_report,
+)
+from baseliner_server.services.proof_of_control import (
+    create_proof_export,
+    get_proof_record,
+    list_exposure_windows,
+    list_proof_exports,
+    list_proof_records,
 )
 from baseliner_server.services.report_cache import (
     build_report_cache_key,
@@ -1275,6 +1288,194 @@ def get_reports_dashboard_summary(
     )
     _finalize_report_response(response, summary, family="reports_summary", start=start)
     return summary
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/records",
+    response_model=ProofRecordListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_proof_of_control_records(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    baseline_pack_id: uuid.UUID | None = Query(default=None),
+    framework: str | None = Query(default=None),
+    device_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    start_date: datetime | None = Query(default=None),
+    end_date: datetime | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> ProofRecordListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return list_proof_records(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        device_id=device_id,
+        status=status,
+        start_date=start_date,
+        end_date=end_date,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/windows",
+    response_model=ExposureWindowListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_proof_of_control_windows(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    baseline_pack_id: uuid.UUID | None = Query(default=None),
+    framework: str | None = Query(default=None),
+    device_id: uuid.UUID | None = Query(default=None),
+    status: str | None = Query(default=None),
+    start_date: datetime | None = Query(default=None),
+    end_date: datetime | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> ExposureWindowListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return list_exposure_windows(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        framework=framework,
+        device_id=device_id,
+        status=status,
+        start_date=start_date,
+        end_date=end_date,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/records/{proof_record_id}",
+    response_model=ProofRecordDetail,
+    dependencies=[Depends(require_admin)],
+)
+def get_proof_of_control_record(
+    tenant_id: uuid.UUID,
+    proof_record_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ProofRecordDetail:
+    _require_tenant_match(tenant_id, tenant)
+    record = get_proof_record(db, tenant_id=tenant.id, proof_record_id=proof_record_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Proof record not found")
+    return record
+
+
+@router.post(
+    "/tenants/{tenant_id}/proof-of-control/exports",
+    response_model=ComplianceReportExportResponse,
+)
+def create_proof_of_control_export(
+    tenant_id: uuid.UUID,
+    payload: ProofExportCreateRequest,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    _admin_actor: str = Depends(require_admin_actor),
+    _scope=Depends(require_admin_scope(AdminScope.tenant_admin)),
+) -> ComplianceReportExportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return create_proof_export(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=uuid.UUID(payload.baseline_pack_id),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        framework=payload.framework,
+        device_id=uuid.UUID(payload.device_id) if payload.device_id else None,
+        status=payload.status,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/exports",
+    response_model=ComplianceReportExportListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_proof_of_control_exports(
+    tenant_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    baseline_pack_id: uuid.UUID | None = Query(default=None),
+    limit: int = Query(default=20, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+) -> ComplianceReportExportListResponse:
+    _require_tenant_match(tenant_id, tenant)
+    return list_proof_exports(
+        db,
+        tenant_id=tenant.id,
+        baseline_pack_id=baseline_pack_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/exports/{export_id}",
+    response_model=ComplianceReportExportResponse,
+    dependencies=[Depends(require_admin)],
+)
+def get_proof_of_control_export(
+    tenant_id: uuid.UUID,
+    export_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> ComplianceReportExportResponse:
+    _require_tenant_match(tenant_id, tenant)
+    export = db.scalar(
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id,
+            EvidenceExport.tenant_id == tenant.id,
+            EvidenceExport.requested_by == "proof_of_control",
+        )
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    return ComplianceReportExportResponse(
+        export_id=str(export.id),
+        status=getattr(export.status, "value", str(export.status)),
+        download_url=f"/api/v1/tenants/{tenant_id}/proof-of-control/exports/{export.id}/download",
+        content_type=export.content_type,
+        file_size_bytes=export.file_size_bytes,
+        checksum_sha256=export.checksum_sha256,
+        expires_at=export.expires_at,
+        filters_json=dict(export.filters_json or {}),
+    )
+
+
+@router.get(
+    "/tenants/{tenant_id}/proof-of-control/exports/{export_id}/download",
+    dependencies=[Depends(require_admin)],
+)
+def download_proof_of_control_export(
+    tenant_id: uuid.UUID,
+    export_id: uuid.UUID,
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> Response:
+    _require_tenant_match(tenant_id, tenant)
+    export = db.scalar(
+        select(EvidenceExport).where(
+            EvidenceExport.id == export_id,
+            EvidenceExport.tenant_id == tenant.id,
+            EvidenceExport.requested_by == "proof_of_control",
+        )
+    )
+    if export is None:
+        raise HTTPException(status_code=404, detail="Export not found")
+    return _build_export_download_response(export, filename=f"proof-of-control-{export.id}.zip")
 
 
 @router.post(

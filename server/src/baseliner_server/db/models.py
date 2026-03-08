@@ -222,6 +222,18 @@ class EvidenceExportStatus(str, enum.Enum):
     failed = "failed"
 
 
+class ProofRecordStatus(str, enum.Enum):
+    noncompliant = "noncompliant"
+    remediated = "remediated"
+    validated_compliant = "validated_compliant"
+
+
+class ExposureWindowStatus(str, enum.Enum):
+    open = "open"
+    remediated = "remediated"
+    waived = "waived"
+
+
 class ComplianceJobType(str, enum.Enum):
     snapshot = "snapshot"
     monthly_export = "monthly_export"
@@ -264,6 +276,8 @@ class Tenant(Base):
         back_populates="tenant"
     )
     evidence_exports: Mapped[list["EvidenceExport"]] = relationship(back_populates="tenant")
+    proof_records: Mapped[list["ProofRecord"]] = relationship(back_populates="tenant")
+    exposure_windows: Mapped[list["ExposureWindow"]] = relationship(back_populates="tenant")
     compliance_jobs: Mapped[list["ComplianceJob"]] = relationship(back_populates="tenant")
     oidc_settings: Mapped["TenantOIDCSettings | None"] = relationship(
         back_populates="tenant", uselist=False
@@ -2711,6 +2725,128 @@ class EvidenceExport(Base):
 
     __table_args__ = (
         Index("ix_evidence_exports_lookup", "tenant_id", "baseline_pack_id", "month_start"),
+    )
+
+
+class ProofRecord(Base):
+    __tablename__ = "proof_records"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    source_run_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    source_run_item_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    device_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    device_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    baseline_pack_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    baseline_pack_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    policy_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    policy_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    framework: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    severity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[ProofRecordStatus] = mapped_column(
+        Enum(ProofRecordStatus), nullable=False
+    )
+    event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    source_run_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    source_run_ended_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    pre_state_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    post_state_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    remediation_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    validation_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    source_evidence_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    links_json: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="proof_records")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "source_run_item_id",
+            "framework",
+            "control_id",
+            name="uq_proof_records_source_control",
+        ),
+        Index("ix_proof_records_lookup", "tenant_id", "baseline_pack_id", "event_at"),
+        Index("ix_proof_records_device", "tenant_id", "device_id", "event_at"),
+        Index("ix_proof_records_control", "tenant_id", "framework", "control_id", "event_at"),
+    )
+
+
+class ExposureWindow(Base):
+    __tablename__ = "exposure_windows"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    device_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    device_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    hostname: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    baseline_pack_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    baseline_pack_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    framework: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    control_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    severity: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
+    status: Mapped[ExposureWindowStatus] = mapped_column(
+        Enum(ExposureWindowStatus), nullable=False, default=ExposureWindowStatus.open
+    )
+    first_noncompliant_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    last_noncompliant_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    remediated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    exposure_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latest_proof_record_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)
+    latest_status: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    tenant: Mapped["Tenant"] = relationship(back_populates="exposure_windows")
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "device_id",
+            "baseline_pack_id",
+            "framework",
+            "control_id",
+            "resource_type",
+            "resource_id",
+            "first_noncompliant_at",
+            name="uq_exposure_windows_scope_started_at",
+        ),
+        Index("ix_exposure_windows_lookup", "tenant_id", "baseline_pack_id", "status"),
+        Index("ix_exposure_windows_device", "tenant_id", "device_id", "status"),
+        Index("ix_exposure_windows_control", "tenant_id", "framework", "control_id", "status"),
     )
 
 

@@ -7,6 +7,8 @@ import IncidentCenterPage from './IncidentCenterPage'
 
 const apiMocks = vi.hoisted(() => ({
   listIncidentCenterIncidents: vi.fn(),
+  getIncidentCenterIncident: vi.fn(),
+  getIncidentCenterTimeline: vi.fn(),
   getIncidentCenterActionQueue: vi.fn(),
   listRemediationCatalog: vi.fn(),
   listScriptLibraryItems: vi.fn(),
@@ -24,6 +26,8 @@ const adminApiMocks = vi.hoisted(() => ({
 vi.mock('../lib/api', () => ({
   api: {
     listIncidentCenterIncidents: apiMocks.listIncidentCenterIncidents,
+    getIncidentCenterIncident: apiMocks.getIncidentCenterIncident,
+    getIncidentCenterTimeline: apiMocks.getIncidentCenterTimeline,
     getIncidentCenterActionQueue: apiMocks.getIncidentCenterActionQueue,
     listRemediationCatalog: apiMocks.listRemediationCatalog,
     listScriptLibraryItems: apiMocks.listScriptLibraryItems,
@@ -49,10 +53,10 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-function renderPage() {
+function renderPage(initialEntry = '/incident-center?tab=insights') {
   render(
     <MantineProvider>
-      <MemoryRouter initialEntries={['/incident-center?tab=insights']}>
+      <MemoryRouter initialEntries={[initialEntry]}>
         <Routes>
           <Route path="/incident-center" element={<IncidentCenterPage />} />
         </Routes>
@@ -64,6 +68,13 @@ function renderPage() {
 describe('IncidentCenterPage integration insights', () => {
   test('renders external signals and allows policy remediation from insights tab', async () => {
     apiMocks.listIncidentCenterIncidents.mockResolvedValue({ items: [], summary: {} })
+    apiMocks.getIncidentCenterIncident.mockResolvedValue({
+      incident: null,
+      evidence_packs: [],
+      recommendations: [],
+      action_history: [],
+    })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
     apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
     apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
     apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
@@ -160,5 +171,159 @@ describe('IncidentCenterPage integration insights', () => {
         })
       )
     })
+  })
+
+  test('renders exposure telemetry on incident detail', async () => {
+    apiMocks.listIncidentCenterIncidents.mockResolvedValue({
+      items: [
+        {
+          incident_id: 'incident-1',
+          incident_key: 'device-health:1',
+          incident_type: 'device_health',
+          incident_class: 'device_health',
+          state: 'new',
+          severity: 'Warning',
+          priority_score: 92,
+          confidence_score: 77,
+          title: 'BitLocker drift detected',
+          detail: 'BitLocker was disabled on one managed endpoint.',
+          entity: { device_id: 'device-1', run_id: 'run-1', hostname: 'DBCHECK-LT-01' },
+          evidence: {
+            event_ts: '2026-03-08T12:00:00.000Z',
+            failed_runs_24h: 2,
+            stale_minutes: 4,
+            exposure_opened_at: '2026-03-08T12:00:00.000Z',
+            exposure_duration_seconds: 720,
+            latest_proof_record_id: 'proof-1',
+            proof_record_count: 2,
+          },
+          workflow: { status: 'open' },
+        },
+      ],
+      summary: { warning: 1, open: 1 },
+    })
+    apiMocks.getIncidentCenterIncident.mockResolvedValue({
+      incident: {
+        incident_id: 'incident-1',
+      },
+      evidence_packs: [],
+      recommendations: [],
+      action_history: [],
+    })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
+    apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
+    apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+    adminApiMocks.listAgentReleases.mockResolvedValue({ items: [] })
+    adminApiMocks.listIntegrationInsights.mockResolvedValue({ items: [], total: 0, limit: 30, offset: 0 })
+    adminApiMocks.listIntegrationInsightRecommendedPolicies.mockResolvedValue({
+      insight_id: 'n/a',
+      items: [],
+    })
+
+    renderPage()
+
+    expect((await screen.findAllByText('BitLocker drift detected')).length).toBeGreaterThan(0)
+    expect(await screen.findByText('Exposure Duration')).toBeInTheDocument()
+    expect(await screen.findByText('12m')).toBeInTheDocument()
+    expect(await screen.findByText(/Latest proof record: proof-1/)).toBeInTheDocument()
+  })
+
+  test('shows an empty incident stream without a page-level error banner', async () => {
+    apiMocks.listIncidentCenterIncidents.mockResolvedValue({ items: [], summary: {} })
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
+    apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
+    apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+    adminApiMocks.listAgentReleases.mockResolvedValue({ items: [] })
+    adminApiMocks.listIntegrationInsights.mockResolvedValue({ items: [], total: 0, limit: 30, offset: 0 })
+    adminApiMocks.listIntegrationInsightRecommendedPolicies.mockResolvedValue({
+      insight_id: 'n/a',
+      items: [],
+    })
+
+    renderPage('/incident-center?tab=triage')
+
+    expect(await screen.findByText(/No incidents for the current filters/i)).toBeInTheDocument()
+    expect(screen.queryByText(/Incident Center loaded partially/i)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Unable to load the incident stream right now/i)).not.toBeInTheDocument()
+  })
+
+  test('keeps catalog and external signals when incident stream fails', async () => {
+    apiMocks.listIncidentCenterIncidents.mockRejectedValue(new Error('incident stream timed out'))
+    apiMocks.getIncidentCenterIncident.mockResolvedValue({
+      incident: null,
+      evidence_packs: [],
+      recommendations: [],
+      action_history: [],
+    })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
+    apiMocks.listRemediationCatalog.mockResolvedValue({
+      items: [
+        {
+          remediation_id: 'rem-1',
+          resource_type: 'winget.package',
+          resource_id: 'google.chrome',
+          title: 'winget.package:google.chrome',
+          enabled: true,
+          actions: [],
+          executor_type: 'device_script',
+          risk_level: 'medium',
+          fix_script_id: null,
+          fix_params_json: {},
+          created_by: 'tester',
+          created_at: '2026-03-08T12:00:00.000Z',
+          updated_at: '2026-03-08T12:05:00.000Z',
+        },
+      ],
+    })
+    apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+    adminApiMocks.listAgentReleases.mockResolvedValue({ items: [] })
+    adminApiMocks.listIntegrationInsights.mockResolvedValue({
+      items: [
+        {
+          id: 'insight-2',
+          tenant_id: 'tenant-1',
+          connection_id: 'conn-1',
+          provider: 'defender',
+          insight_key: 'defender:edge',
+          category: 'software_update',
+          title: 'Microsoft Edge needs an update',
+          summary: 'Edge is behind the recommended version on one device.',
+          severity: 'high',
+          priority_score: 100,
+          status: 'open',
+          affected_asset_count: 1,
+          affected_finding_count: 1,
+          affected_assets: [],
+          software_vendor: 'Microsoft',
+          software_name: 'Edge',
+          software_version: '133.0.0',
+          recommended_version: '134.0.0',
+          recommended_action_type: 'assign_policy',
+          recommended_action_payload: {},
+          evidence: {},
+          first_seen_at: '2026-03-06T22:00:00.000Z',
+          last_seen_at: '2026-03-06T22:30:00.000Z',
+          resolved_at: null,
+        },
+      ],
+      total: 1,
+      limit: 30,
+      offset: 0,
+    })
+    adminApiMocks.listIntegrationInsightRecommendedPolicies.mockResolvedValue({
+      insight_id: 'insight-2',
+      items: [],
+    })
+
+    renderPage('/incident-center?tab=insights')
+
+    expect((await screen.findAllByText('Microsoft Edge needs an update')).length).toBeGreaterThan(0)
+    expect(screen.queryByText(/Incident Center loaded partially/i)).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: /Remediation Catalog/i }))
+
+    expect(await screen.findByText('winget.package:google.chrome')).toBeInTheDocument()
   })
 })

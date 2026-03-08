@@ -3,6 +3,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from baseliner_server.schemas.proof_of_control import ProofRecordSummary
+
 
 class RunItemDetail(BaseModel):
     id: str
@@ -84,6 +86,8 @@ class RunDetailResponse(BaseModel):
     logs_truncated: bool = False
     remediation_timeline: list[dict[str, Any]] = Field(default_factory=list)
     automation_suppressed: bool = False
+    proof_records: list[ProofRecordSummary] = Field(default_factory=list)
+    proof_summary: dict[str, Any] = Field(default_factory=dict)
 
 
 # Backwards-compatible alias (older clients/tests referenced this symbol)

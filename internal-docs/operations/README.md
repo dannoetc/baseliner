@@ -9,6 +9,7 @@ Docs for deploying and operating Baseliner.
 - **Runbook**: `runbook.md`
 - **Database operations** (backups, migrations, downgrade policy): `database.md`
 - **Customer instance lifecycle + sync**: `instance-ops.md`
+- **Agent binary publish + tenant release registration**: `agent-release-publish.md`
 - **Control-plane smoke validation**: `control-plane-smoke.md`
 - **Software validation contract (GLOBAL library)**: `software-validation-spec.md`
 - **Phase 1 software validation catalog (GLOBAL library)**: `software-validation-catalog-phase1.md`

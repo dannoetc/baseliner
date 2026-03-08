@@ -28,6 +28,7 @@ from baseliner_server.schemas.run_detail import (
     RunLogPageResponse,
 )
 from baseliner_server.services.evidence import build_evidence_payload, render_evidence_text
+from baseliner_server.services.proof_of_control import list_run_proof_records
 from baseliner_server.services.remediation_automation import is_automation_suppressed
 
 from ._common import _status
@@ -326,6 +327,7 @@ def get_run_detail(
     suppressed, _suppression_meta = is_automation_suppressed(
         db, tenant_id=tenant.id, device_id=run.device_id
     )
+    proof_records = list_run_proof_records(db, tenant_id=tenant.id, run_id=run.id)
 
     return RunDetailResponse(
         id=str(run.id),
@@ -352,6 +354,12 @@ def get_run_detail(
         logs_truncated=logs_total > len(logs),
         remediation_timeline=remediation_timeline,
         automation_suppressed=suppressed,
+        proof_records=proof_records,
+        proof_summary={
+            "records": len(proof_records),
+            "noncompliant": sum(1 for row in proof_records if row.status == "noncompliant"),
+            "closed": sum(1 for row in proof_records if row.status != "noncompliant"),
+        },
     )
 
 

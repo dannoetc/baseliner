@@ -7,7 +7,7 @@ from sqlalchemy import select
 
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID, ensure_default_tenant
-from baseliner_server.db.models import AdminKey, AdminScope
+from baseliner_server.db.models import AdminKey, AdminScope, Tenant
 from baseliner_server.services.compliance_controls import (
     ensure_default_baseline_packs_seed,
     ensure_default_controls_seed,
@@ -22,6 +22,20 @@ def _hash_admin_key(admin_key: str) -> str:
 
     msg = (settings.baseliner_token_pepper + "admin:" + admin_key).encode("utf-8")
     return hashlib.sha256(msg).hexdigest()
+
+
+def _seed_controls_and_baselines_for_all_tenants(db) -> None:
+    try:
+        tenant_ids = list(db.scalars(select(Tenant.id)).all())
+        for tenant_id in tenant_ids:
+            ensure_default_controls_seed(db, tenant_id=tenant_id)
+            ensure_default_baseline_packs_seed(db, tenant_id=tenant_id)
+        db.commit()
+    except Exception:
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
 
 def ensure_bootstrap_admin_key(db) -> None:
@@ -56,15 +70,7 @@ def ensure_bootstrap_admin_key(db) -> None:
         )
     )
     if existing is not None:
-        try:
-            ensure_default_controls_seed(db, tenant_id=DEFAULT_TENANT_ID)
-            ensure_default_baseline_packs_seed(db, tenant_id=DEFAULT_TENANT_ID)
-            db.commit()
-        except Exception:
-            try:
-                db.rollback()
-            except Exception:
-                pass
+        _seed_controls_and_baselines_for_all_tenants(db)
         return
 
     db.add(
@@ -83,12 +89,4 @@ def ensure_bootstrap_admin_key(db) -> None:
             db.rollback()
         except Exception:
             pass
-    try:
-        ensure_default_controls_seed(db, tenant_id=DEFAULT_TENANT_ID)
-        ensure_default_baseline_packs_seed(db, tenant_id=DEFAULT_TENANT_ID)
-        db.commit()
-    except Exception:
-        try:
-            db.rollback()
-        except Exception:
-            pass
+    _seed_controls_and_baselines_for_all_tenants(db)

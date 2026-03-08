@@ -52,6 +52,17 @@ describe('RunDetailDrawer', () => {
       drift_suspected: true,
       last_full_sweep_at: '2026-03-05T22:00:00Z',
       last_observed_state_hash: '0123456789abcdef0123456789abcdef',
+      proof_records: [
+        {
+          proof_record_id: 'proof-1',
+          framework: 'CIS-Controls-v8',
+          control_id: '4.1',
+          control_title: 'Secure configuration process',
+          status: 'remediated',
+          event_at: '2026-03-06T01:00:10Z',
+          exposure_duration_seconds: 720,
+        },
+      ],
       items: [],
       logs: [],
       summary: {},
@@ -71,6 +82,9 @@ describe('RunDetailDrawer', () => {
       expect(within(lastFullSweepCard as HTMLElement).getByText(/3\/5\/2026|2026/i)).toBeInTheDocument()
       expect(screen.getByText('State hash')).toBeInTheDocument()
       expect(screen.getByText(/01234567\.\.\.89abcdef/i)).toBeInTheDocument()
+      expect(screen.getByText('Proof of Control')).toBeInTheDocument()
+      expect(screen.getByText(/CIS-Controls-v8 4.1/)).toBeInTheDocument()
+      expect(screen.getByText('12m')).toBeInTheDocument()
     })
   })
 })

@@ -12,6 +12,7 @@ from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import DeviceCommand, DeviceCommandStatus
 from baseliner_server.db.session import SessionLocal
 from baseliner_server.services.device_commands import append_command_event
+from baseliner_server.services.worker_runtime import record_worker_cycle, wait_for_next_cycle
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +95,7 @@ class DeviceCommandWorker:
     def __init__(self) -> None:
         self._stop = asyncio.Event()
         self._task: asyncio.Task | None = None
+        self._worker_name = "device-command"
 
     async def start(self) -> None:
         if self._task is not None:
@@ -118,9 +120,9 @@ class DeviceCommandWorker:
                         "Device command worker expired %s stale leased command(s)",
                         processed,
                     )
+                record_worker_cycle(self._worker_name, processed=processed > 0)
             except Exception:
                 logger.exception("Device command worker batch failed")
-            try:
-                await asyncio.wait_for(self._stop.wait(), timeout=poll_seconds)
-            except asyncio.TimeoutError:
-                continue
+                record_worker_cycle(self._worker_name, outcome="error")
+            if await wait_for_next_cycle(self._stop, poll_seconds=poll_seconds):
+                break

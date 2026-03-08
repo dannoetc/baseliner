@@ -71,6 +71,10 @@ from baseliner_server.services.incident_center import (
     resolve_incident_workflow,
 )
 from baseliner_server.services.incidents import patch_incident_state
+from baseliner_server.services.proof_of_control import (
+    current_device_exposures,
+    list_proof_records,
+)
 from baseliner_server.services.remediation_actions import (
     actions_for_playbook,
     extract_legacy_fix_params,
@@ -95,7 +99,41 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
     return resolve_incident_workflow(row=incident, state=state)
 
 
+def _proof_evidence_for_incident(
+    db: TenantScopedSession, *, row: IncidentRecord
+) -> dict[str, Any]:
+    entity = dict(row.entity_json or {})
+    device_uuid = None
+    raw_device_id = entity.get("device_id")
+    if raw_device_id:
+        try:
+            device_uuid = uuid.UUID(str(raw_device_id))
+        except ValueError:
+            device_uuid = None
+    if device_uuid is None:
+        return {}
+
+    exposures = current_device_exposures(db, tenant_id=row.tenant_id, device_id=device_uuid)
+    latest = exposures[0] if exposures else None
+    proofs = list_proof_records(
+        db,
+        tenant_id=row.tenant_id,
+        device_id=device_uuid,
+        limit=20,
+        offset=0,
+        materialize=False,
+    )
+    return {
+        "exposure_opened_at": latest.first_noncompliant_at if latest else None,
+        "exposure_duration_seconds": latest.exposure_duration_seconds if latest else None,
+        "latest_proof_record_id": latest.latest_proof_record_id if latest else None,
+        "proof_record_count": proofs.total,
+    }
+
+
 def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenterIncident:
+    evidence_payload = dict(row.evidence_json or {})
+    evidence_payload.update(_proof_evidence_for_incident(db, row=row))
     return IncidentCenterIncident(
         incident_id=str(row.id),
         incident_key=row.incident_key,
@@ -108,7 +146,7 @@ def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenter
         title=row.title,
         detail=row.detail or "",
         entity=IncidentCenterEntity.model_validate(row.entity_json or {}),
-        evidence=IncidentCenterEvidence.model_validate(row.evidence_json or {}),
+        evidence=IncidentCenterEvidence.model_validate(evidence_payload),
         workflow=_workflow_for_incident(db, incident=row),
     )
 
@@ -282,6 +320,25 @@ def get_incident_center_incident(
     entity = dict(row.entity_json or {})
     device_id = entity.get("device_id")
     if device_id:
+        try:
+            exposure_device_id = uuid.UUID(str(device_id))
+        except ValueError:
+            exposure_device_id = None
+        if exposure_device_id is not None:
+            exposures = current_device_exposures(db, tenant_id=tenant.id, device_id=exposure_device_id)
+            if exposures:
+                evidence_packs.append(
+                    IncidentCenterEvidencePack(
+                        source="proof_of_control",
+                        title="Proof of Control",
+                        summary=(
+                            f"{exposures[0].framework} {exposures[0].control_id} "
+                            f"{exposures[0].status} for "
+                            f"{(exposures[0].exposure_duration_seconds or 0)}s"
+                        ),
+                        data={"items": [item.model_dump(mode="json") for item in exposures[:5]]},
+                    )
+                )
         findings = list(
             db.scalars(
                 select(TenantIntegrationFinding)
@@ -395,6 +452,37 @@ def get_incident_center_timeline(
                 },
             )
         )
+    entity = dict(row.entity_json or {})
+    raw_device_id = entity.get("device_id")
+    if raw_device_id:
+        try:
+            device_uuid = uuid.UUID(str(raw_device_id))
+        except ValueError:
+            device_uuid = None
+        if device_uuid is not None:
+            proof_rows = list_proof_records(
+                db,
+                tenant_id=tenant.id,
+                device_id=device_uuid,
+                limit=20,
+                offset=0,
+                materialize=False,
+            )
+            for proof in proof_rows.items:
+                events.append(
+                    IncidentCenterTimelineEvent(
+                        ts=proof.event_at,
+                        type="proof_record",
+                        actor=None,
+                        message=f"Proof record {proof.status.replace('_', ' ')}",
+                        data={
+                            "proof_record_id": proof.proof_record_id,
+                            "framework": proof.framework,
+                            "control_id": proof.control_id,
+                            "exposure_duration_seconds": proof.exposure_duration_seconds,
+                        },
+                    )
+                )
 
     actions = list(
         db.scalars(

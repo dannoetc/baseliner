@@ -51,6 +51,284 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260308-001
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-08 20:57 UTC`
+- Last updated: `2026-03-08 21:10 UTC`
+- Reported by: `proof-of-control backend verification`
+- Owner: `codex`
+- Area: `server test bootstrap / config validation`
+- Environment: `local repo shell`, backend tests invoked via `.venv`
+
+#### Symptoms
+- Running backend pytest from a shell without explicit test-safe env vars can fail before tests start.
+- Import of `server/tests/conftest.py` triggers application settings validation and raises:
+  - `RuntimeError: Production deployments must configure DATABASE_URL (sqlite is not allowed).`
+
+#### Reproduction
+1. Create a local virtualenv and install `server/requirements.txt`.
+2. Run:
+   - `/opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py`
+3. Observe pytest fails during `conftest.py` import before fixtures can stamp the temp SQLite database.
+
+#### Evidence
+- Local failure during this task:
+  - `ImportError while loading conftest '/opt/baseliner/server/tests/conftest.py'`
+  - `RuntimeError: Production deployments must configure DATABASE_URL (sqlite is not allowed).`
+- Workaround that succeeds:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-proof-tests.db /opt/baseliner/.venv/bin/pytest ...`
+
+#### Impact
+- Local backend verification is brittle and depends on shell environment state.
+- Engineers or agents can get false-negative test startup failures unrelated to the code under test.
+
+#### Root Cause
+- `baseliner_server.core.config.settings` is validated during import of application modules used by `server/tests/conftest.py`.
+- The test fixture later stamps a temp SQLite DB, but that happens after import-time config validation has already rejected the shell environment.
+
+#### Resolution
+- Not fixed in this task.
+- Current workaround:
+  - set explicit test-safe env vars before invoking pytest
+- Permanent fix candidates:
+  - make test bootstrap force `ENV=test` before importing app modules in `conftest.py`
+  - relax import-time validation when pytest/test env is active
+
+#### Verification
+- Manual:
+  - reproduced once from a clean shell during backend verification
+  - reran successfully with explicit test env vars
+- Result: `workaround verified`
+
+### BUG-20260308-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-08 21:24 UTC`
+- Last updated: `2026-03-08 21:42 UTC`
+- Reported by: `DB Check proof-of-control rollout`
+- Owner: `codex`
+- Area: `alembic migration / tenant rollout`
+- Environment: `production tenant DB Check`, instance `inst-783131dc`
+
+#### Symptoms
+- The new proof-of-control API pod starts but never becomes ready after rollout.
+- Running the new migration against the tenant database fails with:
+  - `psycopg.errors.DuplicateObject: type "proofrecordstatus" already exists`
+
+#### Reproduction
+1. Deploy the API image containing revision `4a5b6c7d8e9f`.
+2. Run `alembic upgrade heads` against a Postgres database.
+3. Observe the migration fails while creating the `proofrecordstatus` enum.
+
+#### Evidence
+- Live DB Check migration failure from the new API pod:
+  - `Running upgrade d765c46c0c61 -> 4a5b6c7d8e9f, add proof of control tables`
+  - `sqlalchemy.exc.ProgrammingError: (psycopg.errors.DuplicateObject) type "proofrecordstatus" already exists`
+- Readiness impact:
+  - new API pod returned `503` from `/readyz`
+  - live OpenAPI did not show the new proof-of-control routes because traffic stayed on the old ready pod
+
+#### Impact
+- Production tenants cannot migrate to the proof-of-control schema as shipped in commit `1a90ace`.
+- New API pods remain unready until the migration bug is fixed and redeployed.
+
+#### Root Cause
+- The migration explicitly creates PostgreSQL enum types with `checkfirst=True`, but the table column definitions still use enum objects that default to creating the named type again during `CREATE TABLE`.
+- On Postgres, that causes a duplicate enum type creation attempt for `proofrecordstatus`.
+- During live endpoint verification, proof materialization also proved non-idempotent under repeated requests and could raise `uq_proof_records_source_control` on existing proof rows.
+
+#### Resolution
+- Updated `server/alembic/versions/4a5b6c7d8e9f_add_proof_of_control_tables.py` so the migration uses PostgreSQL-native `ENUM(..., create_type=False)` definitions after creating the shared enum types explicitly.
+- Bumped the server version to `0.7.0` for the operator-facing proof-of-control release.
+
+#### Verification
+- Automated:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-proof-tests.db /opt/baseliner/.venv/bin/pytest -q /opt/baseliner/server/tests/test_compliance_reports_api.py -k proof_of_control_endpoints_and_run_detail`
+- Live DB Check:
+  - rebuilt and deployed API image from commits `ffe3c06` and then `e78c5f0`
+  - `alembic upgrade heads` succeeded in pod `baseliner-dbcheck1771548489-api-6f8685f774-znlnd`
+  - `/readyz` returned `200 {"status":"ok"}`
+  - `/version` returned `server_version: 0.7.0`
+  - OpenAPI published the proof-of-control routes
+- Result: `pass`
+
+### BUG-20260308-003
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-08 21:35 UTC`
+- Last updated: `2026-03-08 21:42 UTC`
+- Reported by: `DB Check proof endpoint verification`
+- Owner: `codex`
+- Area: `proof-of-control materialization idempotency`
+- Environment: `production tenant DB Check`, instance `inst-783131dc`
+
+#### Symptoms
+- `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows` returns `500 Internal Server Error` on live tenant data.
+- The traceback shows `duplicate key value violates unique constraint "uq_proof_records_source_control"`.
+
+#### Reproduction
+1. Deploy the proof-of-control API to a tenant with existing apply run history.
+2. Materialize proof records through one proof endpoint request.
+3. Request the exposure windows endpoint again.
+4. Observe the server attempts to insert an already-existing proof record and raises a uniqueness violation.
+
+#### Evidence
+- Live DB Check traceback:
+  - `sqlalchemy.exc.IntegrityError: (psycopg.errors.UniqueViolation) duplicate key value violates unique constraint "uq_proof_records_source_control"`
+  - failing tuple included existing `(tenant_id, source_run_item_id, framework, control_id)`
+- Live behavior:
+  - `/proof-of-control/records` returned `200`
+  - `/proof-of-control/windows` returned `500`
+
+#### Impact
+- Proof-of-control endpoints are not safe to call repeatedly on live tenant data.
+- The compliance UI can partially load while exposure windows fail.
+
+#### Root Cause
+- `materialize_proof_of_control()` assumes its in-memory `existing_keys` snapshot is sufficient to prevent duplicate inserts.
+- On live tenant data, repeated requests can still race or otherwise encounter already-materialized proof rows during `flush()`, and the service did not treat uniqueness conflicts as idempotent success.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/proof_of_control.py` to handle duplicate `proof_records` and `exposure_windows` inserts via nested transactions and reload the existing row instead of failing the request.
+- Added a regression check in `server/tests/test_compliance_reports_api.py` that calls the proof windows endpoint twice.
+
+#### Verification
+- Automated:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-proof-tests.db /opt/baseliner/.venv/bin/pytest -q /opt/baseliner/server/tests/test_compliance_reports_api.py -k proof_of_control_endpoints_and_run_detail`
+- Live DB Check:
+  - rebuilt and deployed API image from commit `ba211b5`
+  - `GET /api/v1/tenants/{tenant_id}/proof-of-control/records?limit=5` returned `200` with proof rows
+  - `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows` returned `200` instead of `500`
+  - tenant UI bundle still exposes the Proof of Control UI strings
+- Result: `pass`
+
+### BUG-20260308-004
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-08 21:33 UTC`
+- Last updated: `2026-03-08 21:50 UTC`
+- Reported by: `live DB Check Incident Center review`
+- Owner: `codex`
+- Area: `ui incident center load orchestration`
+- Environment: `production tenant DB Check`, Incident Center UI
+
+#### Symptoms
+- Incident Center appears to hang or partially blank in the UI.
+- Operators reported the incident stream not loading, the external signal feed not appearing, and the remediation catalog showing empty at the same time.
+
+#### Reproduction
+1. Open Incident Center in the tenant UI.
+2. Allow one request in the `loadCore()` fan-out to fail or stall.
+3. Observe the page-wide catch path clears incidents, catalog items, and external signals together.
+
+#### Evidence
+- Live API verification during this task showed:
+  - `GET /api/v1/admin/incident-center/incidents?...` returns `200`
+  - `GET /api/v1/admin/remediation/catalog` returns `200` with catalog items
+  - `GET /api/v1/admin/integrations/insights?...` returns `200` with integration signals
+- UI code in `ui/src/pages/IncidentCenterPage.tsx` loaded all six data sources through one `Promise.all(...)` and one catch path that reset:
+  - `items`
+  - `catalogItems`
+  - `integrationSignals`
+  - related option lists
+
+#### Impact
+- A single transient Incident Center request failure can make the whole page look empty or hung.
+- Healthy sections like the remediation catalog and external signal feed are hidden behind unrelated request failures.
+
+#### Root Cause
+- `loadCore()` treated Incident Center as an all-or-nothing fetch.
+- Any rejected or hung request in the shared `Promise.all(...)` prevented the other successful responses from rendering.
+
+#### Resolution
+- Updated `ui/src/pages/IncidentCenterPage.tsx` to:
+  - add per-request load timeouts
+  - use `Promise.allSettled(...)`
+  - preserve successful section data even when another section fails
+  - show section-specific errors for the incident stream and remediation catalog
+- Added a regression in `ui/src/pages/IncidentCenterPage.test.tsx` covering the case where the incident stream fails while catalog and external signals still render.
+
+#### Verification
+- Automated:
+  - `npm --prefix /opt/baseliner/ui test -- --run /opt/baseliner/ui/src/pages/IncidentCenterPage.test.tsx`
+- Live DB Check:
+  - rebuilt and deployed UI image `baseliner-ui:release-5dae1fe-20260308214858`
+
+### BUG-20260308-005
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-08 21:54 UTC`
+- Last updated: `2026-03-08 22:00 UTC`
+- Reported by: `operator review after DB Check rollout`
+- Owner: `codex`
+- Area: `proof-of-control read path / incident center empty-state UX`
+- Environment: `local repo verification`, symptoms reported against `DB Check`
+
+#### Symptoms
+- Incident Center becomes slow after the proof-of-control rollout.
+- Run detail requests take a long time to load.
+- When incidents are empty, the page can still present a page-level failure banner, which reads like a broken incident stream rather than a normal empty state.
+
+#### Reproduction
+1. Open Incident Center or any run detail after proof-of-control data exists for the tenant.
+2. Observe that the page waits on proof data lookups before rendering.
+3. In Incident Center, allow a non-incident section such as the catalog or external signals to fail while the incident query returns an empty list.
+4. Observe the UI shows a global partial-load error instead of simply rendering `No incidents for the current filters.`
+
+#### Evidence
+- Code inspection showed read helpers in `server/src/baseliner_server/services/proof_of_control.py` called `materialize_proof_of_control(...)` from:
+  - `list_proof_records(...)`
+  - `list_exposure_windows(...)`
+  - `list_run_proof_records(...)`
+- Those helpers are used by:
+  - `server/src/baseliner_server/api/v1/admin/runs.py`
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+- UI inspection showed `ui/src/pages/IncidentCenterPage.tsx` still set a page-level `error` banner for any partial load, even though section-specific errors already existed.
+
+#### Impact
+- Normal operator reads could trigger tenant-wide proof backfill work, which inflated latency in Incident Center and run detail.
+- Incident Center could communicate the wrong state to operators by presenting a global error while there were simply no incidents matching the current filters.
+
+#### Root Cause
+- Proof-of-control materialization was wired into shared read helpers instead of being limited to explicit proof/compliance materialization paths.
+- Incident Center mixed mutation/global error state with load-state messaging, so partial non-critical failures surfaced as a page-level Incident Center problem.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/proof_of_control.py` so proof list/exposure list helpers support passive reads and only materialize when explicitly requested.
+- Removed implicit proof materialization from run detail and Incident Center detail/timeline reads in:
+  - `server/src/baseliner_server/api/v1/admin/runs.py`
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+- Kept explicit proof export generation materializing once before export assembly.
+- Updated `ui/src/pages/IncidentCenterPage.tsx` to remove the global partial-load banner and rely on section-level errors plus the existing empty-state copy for the incident stream.
+- Added regressions in:
+  - `server/tests/test_compliance_reports_api.py`
+  - `ui/src/pages/IncidentCenterPage.test.tsx`
+
+#### Verification
+- Automated backend:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-proof-tests.db /opt/baseliner/.venv/bin/pytest -q /opt/baseliner/server/tests/test_compliance_reports_api.py -k "proof_of_control_endpoints_and_run_detail or run_detail_does_not_materialize_proof_records"`
+  - Result: `2 passed, 6 deselected`
+- Automated UI:
+  - `npm --prefix /opt/baseliner/ui test -- --run /opt/baseliner/ui/src/pages/IncidentCenterPage.test.tsx /opt/baseliner/ui/src/pages/RunDetailDrawer.test.tsx`
+  - Result: `2 files passed, 5 tests passed`
+- Lint:
+  - `/opt/baseliner/.venv/bin/ruff check /opt/baseliner/server/src/baseliner_server/services/proof_of_control.py /opt/baseliner/server/src/baseliner_server/api/v1/admin/incident_center.py /opt/baseliner/server/tests/test_compliance_reports_api.py`
+  - Result: `pass`
+  - public UI now serves `/assets/index-DImjbUUh.js`
+  - live incident-center chunk contains:
+    - `Incident Center loaded partially`
+    - `Unable to load the remediation catalog right now`
+  - live API verification still showed populated responses for:
+    - `GET /api/v1/admin/remediation/catalog`
+    - `GET /api/v1/admin/integrations/insights`
+- Result: `pass`
+
 ### BUG-20260306-010
 
 - Status: `triaged`

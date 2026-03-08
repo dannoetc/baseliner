@@ -6,6 +6,7 @@ import logging
 from baseliner_server.core.config import settings
 from baseliner_server.db.session import SessionLocal
 from baseliner_server.services.dynamic_group_scheduler import recompute_due_dynamic_groups
+from baseliner_server.services.worker_runtime import record_worker_cycle, wait_for_next_cycle
 
 logger = logging.getLogger(__name__)
 
@@ -14,6 +15,7 @@ class DynamicGroupRecomputeWorker:
     def __init__(self) -> None:
         self._task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._worker_name = "dynamic-group"
 
     async def start(self) -> None:
         if self._task is not None:
@@ -46,13 +48,16 @@ class DynamicGroupRecomputeWorker:
                         summary["failed"],
                         summary["matched_total"],
                     )
+                record_worker_cycle(
+                    self._worker_name,
+                    processed=bool(summary["processed"] or summary["failed"]),
+                )
             except Exception:
                 logger.exception("Dynamic group recompute batch failed")
+                record_worker_cycle(self._worker_name, outcome="error")
 
-            try:
-                await asyncio.wait_for(self._stop_event.wait(), timeout=poll_seconds)
-            except asyncio.TimeoutError:
-                continue
+            if await wait_for_next_cycle(self._stop_event, poll_seconds=poll_seconds):
+                break
 
 
 def _process_once(*, batch_size: int, stale_after_seconds: int) -> dict[str, int]:

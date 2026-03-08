@@ -14,6 +14,7 @@ from baseliner_server.db.models import (
     ComplianceWaiverType,
     Device,
     Policy,
+    ProofRecord,
     Run,
     RunItem,
     RunKind,
@@ -21,6 +22,7 @@ from baseliner_server.db.models import (
     StepStatus,
 )
 from baseliner_server.services.compliance_controls import sync_policy_resource_controls
+from sqlalchemy import func, select
 
 
 def _mk_device(db, suffix: str) -> Device:
@@ -35,7 +37,7 @@ def _mk_device(db, suffix: str) -> Device:
     return d
 
 
-def _mk_run(db, *, device: Device, policy_id: uuid.UUID, compliant_after: bool | None) -> None:
+def _mk_run(db, *, device: Device, policy_id: uuid.UUID, compliant_after: bool | None) -> Run:
     run = Run(
         tenant_id=DEFAULT_TENANT_ID,
         device_id=device.id,
@@ -63,6 +65,7 @@ def _mk_run(db, *, device: Device, policy_id: uuid.UUID, compliant_after: bool |
             error={},
         )
     )
+    return run
 
 
 def _mk_baseline_policy(db) -> Policy:
@@ -352,6 +355,170 @@ def test_compliance_scorecard_prefers_precomputed_snapshot(client, db, admin_hea
     assert scorecard.status_code == 200, scorecard.text
     assert scorecard.json()["snapshot_source"] == "precomputed"
     assert scorecard.headers.get("x-baseliner-report-source") == "precomputed"
+
+
+def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF")
+    control = {
+        "framework": "CIS-Controls-v8",
+        "control_id": "4.1",
+        "title": "Secure configuration process",
+        "severity": "high",
+    }
+    base_ts = datetime(2026, 3, 8, 12, 0, tzinfo=timezone.utc)
+
+    failed_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.partial,
+        kind=RunKind.apply,
+        started_at=base_ts,
+        ended_at=base_ts,
+        policy_snapshot={"policy_id": str(policy.id), "policy_name": "ReportPack"},
+        summary={"items_total": 1},
+    )
+    db.add(failed_run)
+    db.flush()
+    db.add(
+        RunItem(
+            tenant_id=DEFAULT_TENANT_ID,
+            run_id=failed_run.id,
+            resource_type="winget.package",
+            resource_id="notepad++.notepad++",
+            name="Notepad++",
+            ordinal=1,
+            compliant_before=False,
+            compliant_after=False,
+            changed=False,
+            status_detect=StepStatus.ok,
+            status_remediate=StepStatus.fail,
+            status_validate=StepStatus.fail,
+            evidence={"observed": "disabled", "desired": "enabled"},
+            controls_json=[control],
+            error={"type": "drift"},
+        )
+    )
+
+    fixed_ts = datetime(2026, 3, 8, 12, 12, tzinfo=timezone.utc)
+    fixed_run = Run(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        status=RunStatus.succeeded,
+        kind=RunKind.apply,
+        started_at=fixed_ts,
+        ended_at=fixed_ts,
+        policy_snapshot={"policy_id": str(policy.id), "policy_name": "ReportPack"},
+        summary={"items_total": 1, "items_changed": 1},
+    )
+    db.add(fixed_run)
+    db.flush()
+    db.add(
+        RunItem(
+            tenant_id=DEFAULT_TENANT_ID,
+            run_id=fixed_run.id,
+            resource_type="winget.package",
+            resource_id="notepad++.notepad++",
+            name="Notepad++",
+            ordinal=1,
+            compliant_before=False,
+            compliant_after=True,
+            changed=True,
+            status_detect=StepStatus.ok,
+            status_remediate=StepStatus.ok,
+            status_validate=StepStatus.ok,
+            evidence={"observed": "disabled", "desired": "enabled"},
+            controls_json=[control],
+            error={},
+        )
+    )
+    db.commit()
+
+    windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert windows.status_code == 200, windows.text
+    window_payload = windows.json()
+    assert window_payload["total"] >= 1
+    assert window_payload["items"][0]["status"] == "remediated"
+    assert window_payload["items"][0]["exposure_duration_seconds"] == 720
+
+    records = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert records.status_code == 200, records.text
+    record_payload = records.json()
+    assert record_payload["total"] >= 2
+    latest_record_id = record_payload["items"][0]["proof_record_id"]
+
+    windows_again = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert windows_again.status_code == 200, windows_again.text
+    assert windows_again.json()["total"] == window_payload["total"]
+
+    detail = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records/{latest_record_id}",
+        headers=admin_headers,
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["framework"] == "CIS-Controls-v8"
+
+    run_detail = client.get(
+        f"/api/v1/admin/runs/{fixed_run.id}",
+        headers=admin_headers,
+    )
+    assert run_detail.status_code == 200, run_detail.text
+    assert len(run_detail.json()["proof_records"]) >= 1
+
+    export = client.post(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/exports",
+        headers=admin_headers,
+        json={
+            "baseline_pack_id": str(policy.id),
+            "start_date": "2026-03-01T00:00:00Z",
+            "end_date": "2026-03-31T23:59:59Z",
+        },
+    )
+    assert export.status_code == 200, export.text
+    export_id = export.json()["export_id"]
+
+    download = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/exports/{export_id}/download",
+        headers=admin_headers,
+    )
+    assert download.status_code == 200, download.text
+    assert download.headers.get("content-type") == "application/zip"
+
+
+def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "RUN-DETAIL")
+    run = _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    before = db.scalar(
+        select(func.count()).select_from(ProofRecord).where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(before or 0) == 0
+
+    run_detail = client.get(
+        f"/api/v1/admin/runs/{run.id}",
+        headers=admin_headers,
+    )
+    assert run_detail.status_code == 200, run_detail.text
+    assert run_detail.json()["proof_records"] == []
+
+    after = db.scalar(
+        select(func.count()).select_from(ProofRecord).where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(after or 0) == 0
 
 
 def test_ops_endpoint_instability_is_materialized_in_report_cache(client, db, admin_headers):

@@ -21,7 +21,7 @@ import {
 } from '@mantine/core'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { notifications } from '@mantine/notifications'
-import { IconCopy, IconExternalLink } from '@tabler/icons-react'
+import { IconCopy, IconDownload, IconExternalLink } from '@tabler/icons-react'
 import { api, fetchAllDevicesPaged } from '../lib/api'
 import { getLogs } from '../api/logs'
 import { loadSession } from '../lib/auth'
@@ -59,6 +59,17 @@ function closureColor(value: string) {
   if (v === 'targeted') return 'yellow'
   if (v === 'policy_mapped') return 'grape'
   return 'gray'
+}
+
+function formatExposureDuration(seconds?: number | null) {
+  if (!seconds || seconds <= 0) return '—'
+  if (seconds < 60) return `${seconds}s`
+  const mins = Math.floor(seconds / 60)
+  const secs = seconds % 60
+  if (mins < 60) return secs ? `${mins}m ${secs}s` : `${mins}m`
+  const hours = Math.floor(mins / 60)
+  const rem = mins % 60
+  return rem ? `${hours}h ${rem}m` : `${hours}h`
 }
 
 export default function CompliancePage() {
@@ -194,6 +205,18 @@ export default function CompliancePage() {
     queryKey: ['compliance', 'exceptions', tenantId, selectedPack],
     enabled: !!tenantId && !!selectedPack,
     queryFn: () => api.listComplianceExceptions(tenantId, selectedPack, { limit: 200, offset: 0 }),
+  })
+
+  const proofWindowsQ = useQuery({
+    queryKey: ['proof-of-control', tenantId, selectedPack, framework],
+    enabled: !!tenantId && !!selectedPack,
+    queryFn: () =>
+      api.listProofExposureWindows(tenantId, {
+        baseline_pack_id: selectedPack,
+        framework: framework || undefined,
+        limit: 120,
+        offset: 0,
+      }),
   })
 
   const devicesQ = useQuery({
@@ -452,6 +475,20 @@ export default function CompliancePage() {
     return { total, evidenced, open, atRisk }
   }, [snapshotQ.data?.control_summary])
 
+  const proofSummary = useMemo(() => {
+    const summary = proofWindowsQ.data?.summary || {}
+    const items = proofWindowsQ.data?.items || []
+    return {
+      open: Number(summary.open || 0),
+      remediated: Number(summary.remediated || 0),
+      total: items.length,
+      longestExposureSeconds: items.reduce(
+        (max, row) => Math.max(max, Number(row.exposure_duration_seconds || 0)),
+        0
+      ),
+    }
+  }, [proofWindowsQ.data])
+
   const createExceptionM = useMutation({
     mutationFn: async () => {
       if (!selectedControl) throw new Error('Select a control')
@@ -542,6 +579,36 @@ export default function CompliancePage() {
     },
   })
 
+  const proofExportM = useMutation({
+    mutationFn: async () => {
+      if (!tenantId || !selectedPack) throw new Error('Select a baseline pack')
+      const end = new Date()
+      const start = new Date()
+      start.setDate(end.getDate() - 30)
+      return api.createProofExport(tenantId, {
+        baseline_pack_id: selectedPack,
+        start_date: start.toISOString(),
+        end_date: end.toISOString(),
+        framework: framework || undefined,
+      })
+    },
+    onSuccess: (exportJob) => {
+      notifications.show({
+        title: 'Proof export ready',
+        message: 'The proof-of-control bundle was generated.',
+      })
+      if (exportJob.export_id) {
+        window.open(api.getProofExportDownloadPath(tenantId, exportJob.export_id), '_blank', 'noopener,noreferrer')
+      }
+    },
+    onError: (err: any) =>
+      notifications.show({
+        color: 'red',
+        title: 'Proof export failed',
+        message: err?.message || 'Unable to create proof-of-control export.',
+      }),
+  })
+
   const openEvidenceRun = async (evidenceId: string) => {
     const normalized = String(evidenceId || '').trim()
     if (!normalized) return
@@ -605,6 +672,10 @@ export default function CompliancePage() {
           <Paper withBorder radius="md" p="sm">
             <Text size="xs" c="dimmed">Controls at risk</Text>
             <Text fw={700} size="lg">{closureSummary.atRisk}</Text>
+          </Paper>
+          <Paper withBorder radius="md" p="sm">
+            <Text size="xs" c="dimmed">Longest exposure</Text>
+            <Text fw={700} size="lg">{formatExposureDuration(proofSummary.longestExposureSeconds)}</Text>
           </Paper>
         </Group>
 
@@ -701,6 +772,7 @@ export default function CompliancePage() {
           <Tabs value={workspaceTab} onChange={(value) => setWorkspaceTab(value || 'remediations')}>
             <Tabs.List grow>
               <Tabs.Tab value="remediations">Remediations</Tabs.Tab>
+              <Tabs.Tab value="proof">Proof of Control</Tabs.Tab>
               <Tabs.Tab value="exceptions">Exceptions</Tabs.Tab>
             </Tabs.List>
 
@@ -756,6 +828,90 @@ export default function CompliancePage() {
                         <Table.Tr>
                           <Table.Td colSpan={6}>
                             <Text size="sm" c="dimmed">No recent remediations detected yet.</Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : null}
+                    </Table.Tbody>
+                  </Table>
+                </ScrollArea>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="proof" pt="sm">
+              <Stack gap="xs">
+                <Group justify="space-between" mb={2}>
+                  <div>
+                    <Title order={5}>Exposure Windows</Title>
+                    <Text size="xs" c="dimmed">
+                      Immutable proof trail for control failures and closures.
+                    </Text>
+                  </div>
+                  <Group gap="xs">
+                    <Badge color="red" variant="light">
+                      {proofSummary.open} open
+                    </Badge>
+                    <Badge color="green" variant="light">
+                      {proofSummary.remediated} remediated
+                    </Badge>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      leftSection={<IconDownload size={14} />}
+                      loading={proofExportM.isPending}
+                      onClick={() => proofExportM.mutate()}
+                    >
+                      Export proof
+                    </Button>
+                  </Group>
+                </Group>
+                <ScrollArea h={560}>
+                  <Table striped highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Opened</Table.Th>
+                        <Table.Th>Device</Table.Th>
+                        <Table.Th>Control</Table.Th>
+                        <Table.Th>Status</Table.Th>
+                        <Table.Th>Exposure</Table.Th>
+                        <Table.Th>Latest evidence</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(proofWindowsQ.data?.items || []).map((row) => (
+                        <Table.Tr key={row.exposure_window_id}>
+                          <Table.Td>{new Date(row.first_noncompliant_at).toLocaleString()}</Table.Td>
+                          <Table.Td>{row.hostname || row.device_key || row.device_id || '—'}</Table.Td>
+                          <Table.Td>
+                            <Stack gap={0}>
+                              <Text size="sm">{row.framework} {row.control_id}</Text>
+                              <Text size="xs" c="dimmed">{row.control_title || row.resource_id}</Text>
+                            </Stack>
+                          </Table.Td>
+                          <Table.Td>
+                            <Badge color={row.status === 'open' ? 'red' : 'green'} variant="light">
+                              {row.status}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>{formatExposureDuration(row.exposure_duration_seconds)}</Table.Td>
+                          <Table.Td>
+                            {row.links?.proof_record ? (
+                              <Anchor href={String(row.links.proof_record)} target="_blank">
+                                Open proof
+                              </Anchor>
+                            ) : row.latest_run_id ? (
+                              <Anchor href={`/logs?tab=runs&runId=${encodeURIComponent(row.latest_run_id)}`} target="_blank">
+                                Open run
+                              </Anchor>
+                            ) : (
+                              '—'
+                            )}
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                      {(proofWindowsQ.data?.items || []).length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={6}>
+                            <Text size="sm" c="dimmed">No proof-of-control windows recorded yet.</Text>
                           </Table.Td>
                         </Table.Tr>
                       ) : null}

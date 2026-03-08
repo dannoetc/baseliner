@@ -8,6 +8,8 @@ global:
   control_plane_host_role: "control-plane"
   notes:
     - "This host is a control-plane host, not a default tenant runtime."
+    - "This host also contains one dev instance (inst-783131dc)."
+    - "Another server hosts the other control plane."
     - "Prefer releasing tenant updates through control-plane or k3s deployment workflows."
 
 environments:

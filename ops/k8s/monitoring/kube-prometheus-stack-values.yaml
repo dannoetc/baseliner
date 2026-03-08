@@ -2,8 +2,8 @@
 
 prometheus:
   prometheusSpec:
-    retention: 3d
-    retentionSize: 3GB
+    retention: 14d
+    retentionSize: 10GB
     resources:
       requests:
         cpu: 100m
@@ -57,3 +57,33 @@ prometheusOperator:
     limits:
       cpu: 150m
       memory: 192Mi
+
+additionalPrometheusRulesMap:
+  baseliner-launch:
+    groups:
+      - name: baseliner-api
+        rules:
+          - alert: BaselinerApi5xxBurst
+            expr: sum(rate(http_requests_total{status=~"5.."}[5m])) > 0.2
+            for: 10m
+            labels:
+              severity: warning
+            annotations:
+              summary: Baseliner API is returning elevated 5xx responses
+              description: HTTP 5xx response rate has exceeded 0.2 req/s across Baseliner API paths for 10 minutes.
+          - alert: BaselinerDeviceCommandBacklogAgeHigh
+            expr: max(device_command_oldest_pending_age_seconds) > 900
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: Baseliner device-command backlog is aging
+              description: The oldest pending device command has been queued for more than 15 minutes for 15 minutes.
+          - alert: BaselinerIntegrationQueueBacklogHigh
+            expr: sum(integration_worker_queue_depth{status="pending"}) > 25
+            for: 15m
+            labels:
+              severity: warning
+            annotations:
+              summary: Baseliner integration queue backlog is elevated
+              description: Pending integration jobs have exceeded 25 for 15 minutes.

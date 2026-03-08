@@ -2,6 +2,8 @@
 
 These files keep monitoring memory limits under source control for small Baseliner worker nodes.
 
+The launch profile also raises Prometheus/Loki retention to 14 days and adds Baseliner-specific alert rules for API 5xx bursts and worker backlog aging.
+
 ## Files
 
 - `kube-prometheus-stack-values.yaml`

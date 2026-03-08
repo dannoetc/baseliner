@@ -237,6 +237,9 @@ export default function AllLogsTab({ initialItems, disableFetch }: { initialItem
           const newItems = events.filter((event) => !existing.has(event.id))
           return [...newItems.reverse(), ...prev]
         })
+      },
+      (message) => {
+        setError(message)
       }
     )
 

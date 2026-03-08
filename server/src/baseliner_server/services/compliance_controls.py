@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import copy
+import importlib.util
 import uuid
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -36,131 +39,214 @@ DEFAULT_CONTROL_SEED = [
     ("SOC2-TSC", "CC7.2", "Anomaly detection and monitoring are performed", "high"),
 ]
 
-DEFAULT_BASELINE_PACKS: list[dict[str, Any]] = [
-    {
-        "name": "Baseliner Starter Pack (Curated v1)",
-        "description": (
-            "Curated starter baseline for Windows endpoints. Focused on firewall posture, "
-            "Defender runtime protection, auditable logon events, and update-service health."
-        ),
-        "schema_version": "1.0",
-        "is_active": True,
-        "document": {
-            "baseline_pack": {
-                "id": "baseliner-starter-curated-v1",
-                "name": "Baseliner Starter Pack (Curated v1)",
-                "frameworks": ["SOC2-TSC", "NIST-800-53", "CIS-Controls-v8", "ISO-27001"],
-            },
-            "resources": [
-                {
-                    "id": "windows.firewall.profile-domain",
-                    "type": "windows.firewall.profile",
-                    "profile": "domain",
-                    "enabled": True,
-                    "ensure": "present",
-                    "controls": [
-                        {
-                            "framework": "CIS-Controls-v8",
-                            "control_id": "4.1",
-                            "title": "Establish and Maintain a Secure Configuration Process",
-                            "severity": "high",
-                        },
-                        {
-                            "framework": "NIST-800-53",
-                            "control_id": "CM-6",
-                            "title": "Configuration Settings",
-                            "severity": "medium",
-                        },
-                    ],
-                },
-                {
-                    "id": "windows.firewall.profile-private",
-                    "type": "windows.firewall.profile",
-                    "profile": "private",
-                    "enabled": True,
-                    "ensure": "present",
-                    "controls": [
-                        {
-                            "framework": "CIS-Controls-v8",
-                            "control_id": "4.1",
-                            "title": "Establish and Maintain a Secure Configuration Process",
-                            "severity": "high",
-                        },
-                        {
-                            "framework": "NIST-800-53",
-                            "control_id": "CM-6",
-                            "title": "Configuration Settings",
-                            "severity": "medium",
-                        },
-                    ],
-                },
-                {
-                    "id": "windows.defender.preference-realtime",
-                    "type": "windows.defender.preference",
-                    "setting_name": "DisableRealtimeMonitoring",
-                    "value": False,
-                    "ensure": "present",
-                    "controls": [
-                        {
-                            "framework": "ISO-27001",
-                            "control_id": "A.8.8",
-                            "title": "Management of technical vulnerabilities",
-                            "severity": "high",
-                        },
-                        {
-                            "framework": "SOC2-TSC",
-                            "control_id": "CC7.2",
-                            "title": "Anomaly detection and monitoring are performed",
-                            "severity": "high",
-                        },
-                    ],
-                },
-                {
-                    "id": "windows.audit_policy-logon",
-                    "type": "windows.audit_policy",
-                    "subcategory": "Logon",
-                    "setting": "success_and_failure",
-                    "ensure": "present",
-                    "controls": [
-                        {
-                            "framework": "PCI-DSS-4.0",
-                            "control_id": "10.2",
-                            "title": "Audit logs are implemented",
-                            "severity": "medium",
-                        },
-                        {
-                            "framework": "SOC2-TSC",
-                            "control_id": "CC7.2",
-                            "title": "Anomaly detection and monitoring are performed",
-                            "severity": "high",
-                        },
-                    ],
-                },
-                {
-                    "id": "windows.service-wuauserv",
-                    "type": "windows.service",
-                    "service_name": "wuauserv",
-                    "startup_type": "auto",
-                    "state": "running",
-                    "ensure": "present",
-                    "controls": [
-                        {
-                            "framework": "SOC2-TSC",
-                            "control_id": "A1.2",
-                            "title": "Availability commitments are monitored",
-                            "severity": "medium",
-                        },
-                        {
-                            "framework": "NIST-800-53",
-                            "control_id": "CM-6",
-                            "title": "Configuration Settings",
-                            "severity": "medium",
-                        },
-                    ],
-                },
-            ],
+_CURATED_STARTER_BASELINE_PACK: dict[str, Any] = {
+    "name": "Baseliner Starter Pack (Curated v1)",
+    "description": (
+        "Curated starter baseline for Windows endpoints. Focused on firewall posture, "
+        "Defender runtime protection, auditable logon events, and update-service health."
+    ),
+    "schema_version": "1.0",
+    "is_active": True,
+    "document": {
+        "baseline_pack": {
+            "id": "baseliner-starter-curated-v1",
+            "name": "Baseliner Starter Pack (Curated v1)",
+            "frameworks": ["SOC2-TSC", "NIST-800-53", "CIS-Controls-v8", "ISO-27001"],
         },
-    }
+        "resources": [
+            {
+                "id": "windows.firewall.profile-domain",
+                "type": "windows.firewall.profile",
+                "profile": "domain",
+                "enabled": True,
+                "ensure": "present",
+                "controls": [
+                    {
+                        "framework": "CIS-Controls-v8",
+                        "control_id": "4.1",
+                        "title": "Establish and Maintain a Secure Configuration Process",
+                        "severity": "high",
+                    },
+                    {
+                        "framework": "NIST-800-53",
+                        "control_id": "CM-6",
+                        "title": "Configuration Settings",
+                        "severity": "medium",
+                    },
+                ],
+            },
+            {
+                "id": "windows.firewall.profile-private",
+                "type": "windows.firewall.profile",
+                "profile": "private",
+                "enabled": True,
+                "ensure": "present",
+                "controls": [
+                    {
+                        "framework": "CIS-Controls-v8",
+                        "control_id": "4.1",
+                        "title": "Establish and Maintain a Secure Configuration Process",
+                        "severity": "high",
+                    },
+                    {
+                        "framework": "NIST-800-53",
+                        "control_id": "CM-6",
+                        "title": "Configuration Settings",
+                        "severity": "medium",
+                    },
+                ],
+            },
+            {
+                "id": "windows.defender.preference-realtime",
+                "type": "windows.defender.preference",
+                "setting_name": "DisableRealtimeMonitoring",
+                "value": False,
+                "ensure": "present",
+                "controls": [
+                    {
+                        "framework": "ISO-27001",
+                        "control_id": "A.8.8",
+                        "title": "Management of technical vulnerabilities",
+                        "severity": "high",
+                    },
+                    {
+                        "framework": "SOC2-TSC",
+                        "control_id": "CC7.2",
+                        "title": "Anomaly detection and monitoring are performed",
+                        "severity": "high",
+                    },
+                ],
+            },
+            {
+                "id": "windows.audit_policy-logon",
+                "type": "windows.audit_policy",
+                "subcategory": "Logon",
+                "setting": "success_and_failure",
+                "ensure": "present",
+                "controls": [
+                    {
+                        "framework": "PCI-DSS-4.0",
+                        "control_id": "10.2",
+                        "title": "Audit logs are implemented",
+                        "severity": "medium",
+                    },
+                    {
+                        "framework": "SOC2-TSC",
+                        "control_id": "CC7.2",
+                        "title": "Anomaly detection and monitoring are performed",
+                        "severity": "high",
+                    },
+                ],
+            },
+            {
+                "id": "windows.service-wuauserv",
+                "type": "windows.service",
+                "service_name": "wuauserv",
+                "startup_type": "auto",
+                "state": "running",
+                "ensure": "present",
+                "controls": [
+                    {
+                        "framework": "SOC2-TSC",
+                        "control_id": "A1.2",
+                        "title": "Availability commitments are monitored",
+                        "severity": "medium",
+                    },
+                    {
+                        "framework": "NIST-800-53",
+                        "control_id": "CM-6",
+                        "title": "Configuration Settings",
+                        "severity": "medium",
+                    },
+                ],
+            },
+        ],
+    },
+}
+
+
+def _frameworks_from_resources(resources: list[dict[str, Any]]) -> list[str]:
+    return sorted(
+        {
+            str(control.get("framework")).strip()
+            for resource in resources
+            for control in resource.get("controls", [])
+            if isinstance(control, dict) and str(control.get("framework") or "").strip()
+        }
+    )
+
+
+def _load_generated_cis_nist_baseline_packs() -> list[dict[str, Any]]:
+    # Reuse the canonical generated CIS/NIST pack definitions so DB seed stays in sync.
+    script_path = (
+        Path(__file__).resolve().parents[4] / "scripts" / "generate_baseline_compliance_packs.py"
+    )
+    if not script_path.is_file():
+        return []
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_baseliner_generated_compliance_packs",
+            script_path,
+        )
+        if spec is None or spec.loader is None:
+            return []
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    except Exception:
+        return []
+
+    raw_packs = getattr(module, "PACKS", [])
+    if not isinstance(raw_packs, list):
+        return []
+
+    by_name: dict[str, dict[str, Any]] = {}
+    for item in raw_packs:
+        if not isinstance(item, dict):
+            continue
+        name = str(item.get("name") or "").strip()
+        if not name:
+            continue
+        by_name[name] = item
+
+    target_names = [
+        "Baseline Pack - CIS Controls v8.1",
+        "Baseline Pack - NIST 800-53 Rev. 5",
+    ]
+    out: list[dict[str, Any]] = []
+    for name in target_names:
+        pack = by_name.get(name)
+        if not pack:
+            continue
+        resources_raw = pack.get("resources")
+        if not isinstance(resources_raw, list):
+            continue
+        resources: list[dict[str, Any]] = [
+            copy.deepcopy(r) for r in resources_raw if isinstance(r, dict)
+        ]
+        if not resources:
+            continue
+
+        frameworks = _frameworks_from_resources(resources)
+        document: dict[str, Any] = {
+            "schema_version": "1",
+            "baseline_pack": {"frameworks": frameworks},
+            "resources": resources,
+        }
+        out.append(
+            {
+                "name": name,
+                "description": str(pack.get("description") or "").strip() or None,
+                "schema_version": str(pack.get("schema_version") or "1").strip() or "1",
+                "is_active": True,
+                "document": document,
+            }
+        )
+    return out
+
+
+DEFAULT_BASELINE_PACKS: list[dict[str, Any]] = [
+    _CURATED_STARTER_BASELINE_PACK,
+    *_load_generated_cis_nist_baseline_packs(),
 ]
 
 

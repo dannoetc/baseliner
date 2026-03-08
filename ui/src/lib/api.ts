@@ -77,6 +77,10 @@ export type DashboardTriageIncident = {
     event_ts?: string | null
     failed_runs_24h?: number
     stale_minutes?: number | null
+    exposure_opened_at?: string | null
+    exposure_duration_seconds?: number | null
+    latest_proof_record_id?: string | null
+    proof_record_count?: number
   }
   workflow: {
     status: DashboardTriageStatus
@@ -128,6 +132,10 @@ export type IncidentItem = {
     event_ts?: string | null
     failed_runs_24h?: number
     stale_minutes?: number | null
+    exposure_opened_at?: string | null
+    exposure_duration_seconds?: number | null
+    latest_proof_record_id?: string | null
+    proof_record_count?: number
   }
   workflow: {
     status: Exclude<IncidentWorkflowStatus, 'all'>
@@ -189,6 +197,10 @@ export type IncidentCenterIncident = {
     event_ts?: string | null
     failed_runs_24h?: number
     stale_minutes?: number | null
+    exposure_opened_at?: string | null
+    exposure_duration_seconds?: number | null
+    latest_proof_record_id?: string | null
+    proof_record_count?: number
   }
   workflow: {
     status: string
@@ -545,6 +557,76 @@ export type ComplianceExceptionsListResponse = {
   total: number
   limit: number
   offset: number
+}
+
+export type ProofRecord = {
+  proof_record_id: string
+  source_run_id?: string | null
+  source_run_item_id?: string | null
+  device_id?: string | null
+  device_key?: string | null
+  hostname?: string | null
+  baseline_pack_id?: string | null
+  baseline_pack_name?: string | null
+  policy_id?: string | null
+  policy_name?: string | null
+  framework: string
+  control_id: string
+  control_title?: string | null
+  severity?: string | null
+  resource_type: string
+  resource_id: string
+  status: 'noncompliant' | 'remediated' | 'validated_compliant' | string
+  event_at: string
+  exposure_window_id?: string | null
+  exposure_window_status?: 'open' | 'remediated' | 'waived' | string | null
+  exposure_duration_seconds?: number | null
+  links?: Record<string, unknown>
+  pre_state?: Record<string, unknown>
+  post_state?: Record<string, unknown>
+  remediation?: Record<string, unknown>
+  validation?: Record<string, unknown>
+  source_evidence?: Record<string, unknown>
+}
+
+export type ProofRecordListResponse = {
+  items: ProofRecord[]
+  total: number
+  limit: number
+  offset: number
+  summary: Record<string, number>
+}
+
+export type ExposureWindow = {
+  exposure_window_id: string
+  device_id?: string | null
+  device_key?: string | null
+  hostname?: string | null
+  baseline_pack_id?: string | null
+  baseline_pack_name?: string | null
+  framework: string
+  control_id: string
+  control_title?: string | null
+  severity?: string | null
+  resource_type: string
+  resource_id: string
+  status: 'open' | 'remediated' | 'waived' | string
+  first_noncompliant_at: string
+  last_noncompliant_at: string
+  remediated_at?: string | null
+  exposure_duration_seconds?: number | null
+  latest_status?: string | null
+  latest_proof_record_id?: string | null
+  latest_run_id?: string | null
+  links?: Record<string, unknown>
+}
+
+export type ExposureWindowListResponse = {
+  items: ExposureWindow[]
+  total: number
+  limit: number
+  offset: number
+  summary: Record<string, number>
 }
 
 export type ComplianceExportJob = {
@@ -1021,6 +1103,8 @@ export type RunDetailResponse = {
     }>
   }>
   automation_suppressed?: boolean
+  proof_records?: ProofRecord[]
+  proof_summary?: Record<string, unknown>
 }
 
 export type RunItemPageResponse = {
@@ -2171,6 +2255,92 @@ export const api = {
     `/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`,
   downloadComplianceReportExport: (tenantId: string, exportId: string) =>
     apiFetchBlob(`/api/v1/tenants/${tenantId}/reports/compliance/exports/${exportId}/download`),
+  listProofRecords: (
+    tenantId: string,
+    params: {
+      baseline_pack_id?: string
+      framework?: string
+      device_id?: string
+      status?: string
+      start_date?: string
+      end_date?: string
+      limit?: number
+      offset?: number
+    } = {}
+  ) =>
+    apiFetch<ProofRecordListResponse>(
+      `/api/v1/tenants/${tenantId}/proof-of-control/records${buildQueryString({
+        baseline_pack_id: params.baseline_pack_id,
+        framework: params.framework,
+        device_id: params.device_id,
+        status: params.status,
+        start_date: params.start_date,
+        end_date: params.end_date,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  listProofExposureWindows: (
+    tenantId: string,
+    params: {
+      baseline_pack_id?: string
+      framework?: string
+      device_id?: string
+      status?: string
+      start_date?: string
+      end_date?: string
+      limit?: number
+      offset?: number
+    } = {}
+  ) =>
+    apiFetch<ExposureWindowListResponse>(
+      `/api/v1/tenants/${tenantId}/proof-of-control/windows${buildQueryString({
+        baseline_pack_id: params.baseline_pack_id,
+        framework: params.framework,
+        device_id: params.device_id,
+        status: params.status,
+        start_date: params.start_date,
+        end_date: params.end_date,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getProofRecord: (tenantId: string, proofRecordId: string) =>
+    apiFetch<ProofRecord>(`/api/v1/tenants/${tenantId}/proof-of-control/records/${proofRecordId}`),
+  createProofExport: (
+    tenantId: string,
+    payload: {
+      baseline_pack_id: string
+      start_date: string
+      end_date: string
+      framework?: string
+      device_id?: string
+      status?: string
+    }
+  ) =>
+    apiFetch<ComplianceReportExport>(
+      `/api/v1/tenants/${tenantId}/proof-of-control/exports`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  listProofExports: (
+    tenantId: string,
+    params: { baseline_pack_id?: string; limit?: number; offset?: number } = {}
+  ) =>
+    apiFetch<ComplianceReportExportListResponse>(
+      `/api/v1/tenants/${tenantId}/proof-of-control/exports${buildQueryString({
+        baseline_pack_id: params.baseline_pack_id,
+        limit: params.limit,
+        offset: params.offset,
+      })}`
+    ),
+  getProofExport: (tenantId: string, exportId: string) =>
+    apiFetch<ComplianceReportExport>(
+      `/api/v1/tenants/${tenantId}/proof-of-control/exports/${exportId}`
+    ),
+  getProofExportDownloadPath: (tenantId: string, exportId: string) =>
+    `/api/v1/tenants/${tenantId}/proof-of-control/exports/${exportId}/download`,
+  downloadProofExport: (tenantId: string, exportId: string) =>
+    apiFetchBlob(`/api/v1/tenants/${tenantId}/proof-of-control/exports/${exportId}/download`),
   getPolicy: (policyId: string) => apiFetch<any>(`/api/v1/admin/policies/${policyId}`),
   deletePolicy: (policyId: string) =>
     apiFetch<void>(`/api/v1/admin/policies/${policyId}`, { method: 'DELETE' }),
