@@ -194,8 +194,10 @@ def _trigger_update_action(
         scope_id=scope_id,
     )
     queued_ids: list[str] = []
+    skipped_unsupported = 0
+    skipped_duplicate = 0
     for device_id in device_ids:
-        cmd = enqueue_update_command(
+        cmd, created = enqueue_update_command(
             db,
             tenant_id=tenant.id,
             device_id=device_id,
@@ -206,6 +208,12 @@ def _trigger_update_action(
             reboot_policy=payload.reboot_policy,
             reason=payload.reason,
         )
+        if cmd is None:
+            skipped_unsupported += 1
+            continue
+        if not created:
+            skipped_duplicate += 1
+            continue
         queued_ids.append(str(cmd.device_id))
     emit_admin_audit(
         db,
@@ -215,7 +223,12 @@ def _trigger_update_action(
         action=f"updates.{action}.queue",
         target_type="update_scope",
         target_id=scope_id or str(tenant.id),
-        data={**payload.model_dump(), "queued_count": len(queued_ids)},
+        data={
+            **payload.model_dump(),
+            "queued_count": len(queued_ids),
+            "skipped_unsupported": skipped_unsupported,
+            "skipped_duplicate": skipped_duplicate,
+        },
     )
     db.commit()
     return UpdateActionResponse(queued_count=len(queued_ids), device_ids=queued_ids)

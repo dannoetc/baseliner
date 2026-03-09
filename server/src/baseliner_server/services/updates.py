@@ -19,6 +19,7 @@ from baseliner_server.db.models import (
     TenantIntegrationInsight,
     UpdateApproval,
 )
+from baseliner_server.services.device_capabilities import device_supports_update_command
 
 VALID_SOURCES = {"winget", "windows_update"}
 VALID_WINDOWS_CLASSIFICATIONS = {"security", "quality"}
@@ -175,8 +176,27 @@ def enqueue_update_command(
     reboot_policy: str,
     reason: str | None,
     schedule_id: str | None = None,
-) -> DeviceCommand:
+) -> tuple[DeviceCommand | None, bool]:
     op = "update_scan" if action == "scan" else "update_install"
+    device = db.get(Device, device_id)
+    if device is None or not device_supports_update_command(device, op):
+        return None, False
+
+    existing = db.scalar(
+        select(DeviceCommand)
+        .where(
+            DeviceCommand.tenant_id == tenant_id,
+            DeviceCommand.device_id == device_id,
+            DeviceCommand.type == DeviceCommandType.one_off,
+            DeviceCommand.status.in_([DeviceCommandStatus.pending, DeviceCommandStatus.leased]),
+        )
+        .order_by(DeviceCommand.created_at.desc())
+    )
+    if existing is not None and is_update_command(existing):
+        existing_payload = existing.payload if isinstance(existing.payload, dict) else {}
+        if str(existing_payload.get("op") or "").strip().lower() == op:
+            return existing, False
+
     payload: dict[str, Any] = {
         "op": op,
         "source": "updates",
@@ -199,7 +219,7 @@ def enqueue_update_command(
     )
     db.add(cmd)
     db.flush()
-    return cmd
+    return cmd, True
 
 
 def _command_output_json(row: DeviceCommand) -> dict[str, Any]:
@@ -411,16 +431,25 @@ def list_update_history(
         payload = row.payload if isinstance(row.payload, dict) else {}
         output = _command_output_json(row)
         device = devices.get(row.device_id)
+        action = (
+            "scan" if str(payload.get("op") or "").strip().lower() == "update_scan" else "install"
+        )
+        lifecycle_state, failure_class, summary = classify_update_history_entry(
+            row=row,
+            action=action,
+            output=output,
+        )
         items.append(
             {
                 "command_id": str(row.id),
                 "device_id": str(row.device_id),
                 "device_hostname": device.hostname if device is not None else None,
-                "action": "scan"
-                if str(payload.get("op") or "").strip().lower() == "update_scan"
-                else "install",
+                "action": action,
                 "trigger": str(payload.get("trigger") or "unknown"),
                 "status": row.status.value,
+                "lifecycle_state": lifecycle_state,
+                "failure_class": failure_class,
+                "summary": summary,
                 "created_at": row.created_at,
                 "finished_at": row.finished_at,
                 "payload": payload,
@@ -441,3 +470,69 @@ def build_command_completion_summary(output: dict[str, Any]) -> str:
         if isinstance(value, int):
             parts.append(f"{key}={value}")
     return ", ".join(parts)
+
+
+def _output_count(output: dict[str, Any], key: str) -> int | None:
+    counts = output.get("counts")
+    if not isinstance(counts, dict):
+        return None
+    value = counts.get(key)
+    return value if isinstance(value, int) else None
+
+
+def classify_update_failure(row: DeviceCommand, *, output: dict[str, Any]) -> str | None:
+    if row.status != DeviceCommandStatus.failed:
+        return None
+    haystack = " ".join(
+        [
+            str(row.error or ""),
+            str(output.get("stderr") or ""),
+            str(output.get("stdout") or ""),
+        ]
+    ).lower()
+    if "convertfrom-json" in haystack or "parser" in haystack:
+        return "parser_failure"
+    if "winget is not available" in haystack:
+        return "missing_dependency"
+    if "winget" in haystack:
+        return "winget_failure"
+    if "windows update" in haystack or "microsoft.update.session" in haystack:
+        return "windows_update_failure"
+    return "execution_failure"
+
+
+def classify_update_history_entry(
+    *,
+    row: DeviceCommand,
+    action: str,
+    output: dict[str, Any],
+) -> tuple[str, str | None, str | None]:
+    if row.status == DeviceCommandStatus.pending:
+        return "queued", None, None
+    if row.status == DeviceCommandStatus.leased:
+        return ("installing" if action == "install" else "scanning"), None, None
+    if row.status == DeviceCommandStatus.canceled:
+        return "canceled", None, row.error or None
+    if row.status == DeviceCommandStatus.expired:
+        return "expired", None, row.error or None
+    if row.status == DeviceCommandStatus.failed:
+        return "failed", classify_update_failure(row, output=output), row.error or None
+
+    summary = build_command_completion_summary(output) or None
+    if action == "scan":
+        available = _output_count(output, "available")
+        if available == 0:
+            return "scan_succeeded", None, "available=0"
+        return "scan_succeeded", None, summary
+
+    failed = _output_count(output, "failed") or 0
+    remaining = _output_count(output, "remaining") or 0
+    reboot_pending = bool(output.get("reboot_required") or output.get("reboot_deferred"))
+    installed = _output_count(output, "installed") or 0
+    if reboot_pending:
+        return "reboot_pending", None, summary or "reboot pending"
+    if failed > 0 or remaining > 0:
+        return "install_partial", None, summary
+    if installed >= 0:
+        return "verified", None, summary or "installed=0"
+    return "verified", None, summary

@@ -210,6 +210,22 @@ Backlog for deferred engineering follow-ups.
 
 ## Update Management Follow-ups
 
+- [ ] Harden update orchestration beyond basic queueing
+  - Scope:
+    - add agent capability reporting/gating for update commands instead of blind queueing
+    - add duplicate-job suppression so the same device cannot accumulate parallel `update_scan` / `update_install` commands
+    - add explicit update execution lifecycle states (`queued`, `scan_succeeded`, `approval_blocked`, `installing`, `reboot_pending`, `verified`, `failed`)
+    - add install-plan confirmation so operators approve a concrete package/KB set, not just a scope
+    - add reboot orchestration and post-reboot verification hooks
+    - classify failures by parser, transport, Windows Update, winget, policy block, and reboot-required partial success
+    - reconcile detected offers against install results so cleared vs stale vs partial states are obvious
+    - record richer approval/change history and add safer canary/concurrency controls
+    - deepen Intune correlation for stale-vs-conflicting posture
+  - Acceptance:
+    - update queueing is capability-aware and idempotent for active commands
+    - operator history/reporting can distinguish failure classes and reboot-pending state
+    - approval/install workflow is tied to a concrete install plan rather than only a broad scope
+
 - [ ] Expand update management from quality/security patching to fuller WUfB lifecycle coverage
   - Scope:
     - Add feature update posture and approval workflows.
@@ -225,6 +241,16 @@ Backlog for deferred engineering follow-ups.
     - Add execution/reporting hooks for pre-reboot and post-reboot verification.
   - Acceptance:
     - Update install workflows expose deterministic reboot handling and operator rollback guidance.
+
+- [ ] Add update-to-policy suggestions for managed WinGet applications
+  - Scope:
+    - when update offers are detected for WinGet-backed software, surface insights that recommend ongoing policy management instead of repeated ad hoc installs
+    - if the software already exists in the software library, offer one-click policy/task-template creation from that library item
+    - if the software is not in the library, create a suggested task to add and validate the library entry first
+    - make the suggestion visible in UI where operators review update offers and insights
+  - Acceptance:
+    - operators can convert an update offer into a managed software policy when a matching library item exists
+    - operators get an explicit add-to-library/validate suggestion when no safe library match exists
 
 ## Workflow Model Follow-ups
 

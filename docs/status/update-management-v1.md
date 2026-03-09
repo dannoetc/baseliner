@@ -22,6 +22,9 @@
   - `update_install`
 - Extended agent preflight summary with a `windows_update` block.
 - Added server-side command completion parsing that upserts detected update offers from device command output.
+- Hardened update queueing so devices must support update commands (reported capability or agent version fallback) before commands are enqueued.
+- Added duplicate suppression for active `update_scan` / `update_install` commands so one device does not accumulate parallel update jobs for the same operation.
+- Enriched update command history with derived lifecycle states and failure classes so operators can distinguish queued, scanning/installing, scan success, reboot-pending installs, partial installs, and failed executions without parsing raw command output.
 - Extended Microsoft Graph `microsoft365` ingestion with Intune Windows Update for Business configuration collection.
 - Added Microsoft 365 update-focused insights for:
   - Windows devices with non-compliant Intune update posture

@@ -237,7 +237,7 @@ def process_due_automation_schedules(db: Session, *, max_enqueues: int | None = 
                 # no-op for now: heuristic triggers are report-driven.
                 continue
             elif action_type == "update_scan":
-                enqueue_update_command(
+                _cmd, created = enqueue_update_command(
                     db,
                     tenant_id=schedule.tenant_id,
                     device_id=device_id,
@@ -251,7 +251,8 @@ def process_due_automation_schedules(db: Session, *, max_enqueues: int | None = 
                     reason=str(payload.get("reason") or "") or None,
                     schedule_id=str(schedule.id),
                 )
-                total_enqueued += 1
+                if created:
+                    total_enqueued += 1
             elif action_type == "update_install":
                 approval = get_effective_update_approval(
                     db,
@@ -275,7 +276,7 @@ def process_due_automation_schedules(db: Session, *, max_enqueues: int | None = 
                 windows_classes = [
                     item for item in schedule_classes if item in approval_classes
                 ] or approval_classes
-                enqueue_update_command(
+                _cmd, created = enqueue_update_command(
                     db,
                     tenant_id=schedule.tenant_id,
                     device_id=device_id,
@@ -287,7 +288,8 @@ def process_due_automation_schedules(db: Session, *, max_enqueues: int | None = 
                     reason=str(payload.get("reason") or approval.reason or "") or None,
                     schedule_id=str(schedule.id),
                 )
-                total_enqueued += 1
+                if created:
+                    total_enqueued += 1
         schedule.last_run_at = now
         schedule.next_run_at = _next_schedule_run(schedule, now=now)
         db.add(schedule)

@@ -81,6 +81,9 @@ class UpdateCommandHistoryRecord(BaseModel):
     action: str
     trigger: str
     status: str
+    lifecycle_state: str
+    failure_class: str | None = None
+    summary: str | None = None
     created_at: datetime
     finished_at: datetime | None = None
     payload: dict[str, Any] = Field(default_factory=dict)

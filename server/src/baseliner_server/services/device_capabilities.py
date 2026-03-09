@@ -16,6 +16,8 @@ MINIMUM_SUPPORTED_RESOURCE_TYPES: set[str] = {
     "script.powershell",
 }
 
+MINIMUM_UPDATE_COMMAND_AGENT_VERSION: tuple[int, int, int] = (0, 18, 3)
+
 # Current full Windows capability set (agent >= 0.3.3).
 FULL_WINDOWS_SUPPORTED_RESOURCE_TYPES: set[str] = {
     "winget.package",
@@ -121,6 +123,25 @@ def device_supported_resource_types(device: Device) -> set[str]:
     if _version_gte(device.agent_version, (0, 3, 3)):
         return set(FULL_WINDOWS_SUPPORTED_RESOURCE_TYPES)
     return set(MINIMUM_SUPPORTED_RESOURCE_TYPES)
+
+
+def device_supports_update_command(device: Device, op: str) -> bool:
+    normalized_op = str(op or "").strip().lower()
+    if normalized_op not in {"update_scan", "update_install"}:
+        return False
+
+    attrs = device.device_attributes if isinstance(device.device_attributes, dict) else {}
+    reported = attrs.get("supported_device_commands")
+    if isinstance(reported, list):
+        normalized = {
+            str(value or "").strip().lower()
+            for value in reported
+            if str(value or "").strip()
+        }
+        if normalized:
+            return normalized_op in normalized
+
+    return _version_gte(device.agent_version, MINIMUM_UPDATE_COMMAND_AGENT_VERSION)
 
 
 def unsupported_policy_resource_types_for_device(

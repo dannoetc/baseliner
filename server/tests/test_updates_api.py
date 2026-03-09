@@ -83,6 +83,46 @@ def test_update_approvals_and_manual_queue(client, db, admin_headers):
     history = client.get("/api/v1/admin/updates/history", headers=admin_headers)
     assert history.status_code == 200, history.text
     assert len(history.json()) == 2
+    assert {row["lifecycle_state"] for row in history.json()} == {"queued"}
+
+
+def test_manual_update_queue_skips_unsupported_agent(client, db, admin_headers):
+    device = _create_device(db)
+    device.agent_version = "0.18.2"
+    db.add(device)
+    db.commit()
+
+    scan = client.post("/api/v1/admin/updates/scan", headers=admin_headers, json={})
+    assert scan.status_code == 200, scan.text
+    assert scan.json()["queued_count"] == 0
+    assert scan.json()["device_ids"] == []
+
+    rows = list(db.scalars(select(DeviceCommand).where(DeviceCommand.device_id == device.id)).all())
+    assert rows == []
+
+
+def test_manual_update_queue_deduplicates_active_command(client, db, admin_headers):
+    device = _create_device(db)
+    existing = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_scan", "trigger": "manual_api"},
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow(),
+    )
+    db.add(existing)
+    db.commit()
+
+    scan = client.post("/api/v1/admin/updates/scan", headers=admin_headers, json={})
+    assert scan.status_code == 200, scan.text
+    assert scan.json()["queued_count"] == 0
+
+    rows = list(
+        db.scalars(select(DeviceCommand).where(DeviceCommand.device_id == device.id)).all()
+    )
+    assert len(rows) == 1
+    assert rows[0].id == existing.id
 
 
 def test_complete_update_scan_persists_offers(client, db, admin_headers):
@@ -145,6 +185,11 @@ def test_complete_update_scan_persists_offers(client, db, admin_headers):
     assert summary.status_code == 200, summary.text
     assert summary.json()["total_available"] == 1
 
+    history = client.get("/api/v1/admin/updates/history", headers=admin_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()[0]["lifecycle_state"] == "scan_succeeded"
+    assert history.json()[0]["summary"] == "available=1, installed=0, failed=0, remaining=1"
+
 
 def test_scheduler_update_install_requires_approval(db):
     device = _create_device(db)
@@ -199,6 +244,100 @@ def test_scheduler_update_install_requires_approval(db):
     assert command is not None
     assert command.payload["op"] == "update_install"
     assert command.payload["trigger"] == "automation_schedule"
+
+
+def test_scheduler_update_scan_skips_unsupported_or_duplicate(db):
+    supported = _create_device(db, token="supported")
+    unsupported = _create_device(db, token="unsupported")
+    unsupported.agent_version = "0.18.2"
+    db.add(unsupported)
+    db.flush()
+    existing = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=supported.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_scan", "trigger": "manual_api"},
+        status=DeviceCommandStatus.pending,
+        created_at=utcnow(),
+    )
+    db.add(existing)
+    schedule = AutomationSchedule(
+        tenant_id=DEFAULT_TENANT_ID,
+        name="nightly-update-scan",
+        action_type="update_scan",
+        scope_type="tenant",
+        scope_id=None,
+        interval_seconds=3600,
+        timezone="UTC",
+        jitter_seconds=0,
+        enabled=True,
+        payload_json={"sources": ["winget", "windows_update"]},
+        next_run_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+        created_by="test",
+    )
+    db.add(schedule)
+    db.commit()
+
+    processed = process_due_automation_schedules(db, max_enqueues=10)
+    db.commit()
+    assert processed == 0
+
+    rows = list(
+        db.scalars(
+            select(DeviceCommand)
+            .where(DeviceCommand.type == DeviceCommandType.one_off)
+            .order_by(DeviceCommand.created_at.asc())
+        ).all()
+    )
+    assert len(rows) == 1
+    assert rows[0].id == existing.id
+
+
+def test_history_classifies_install_reboot_pending_and_failures(client, db, admin_headers):
+    token = "device-update-install-state"
+    device = _create_device(db, token=token)
+
+    install_cmd = DeviceCommand(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        type=DeviceCommandType.one_off,
+        payload={"source": "updates", "op": "update_install", "trigger": "manual_api"},
+        status=DeviceCommandStatus.leased,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(install_cmd)
+    db.commit()
+
+    history = client.get("/api/v1/admin/updates/history", headers=admin_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()[0]["lifecycle_state"] == "installing"
+
+    install_cmd.status = DeviceCommandStatus.succeeded
+    install_cmd.finished_at = utcnow()
+    install_cmd.output = json.dumps(
+        {
+            "counts": {"available": 0, "installed": 2, "failed": 0, "remaining": 0},
+            "reboot_required": True,
+            "reboot_deferred": True,
+        }
+    )
+    db.add(install_cmd)
+    db.commit()
+
+    history = client.get("/api/v1/admin/updates/history", headers=admin_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()[0]["lifecycle_state"] == "reboot_pending"
+
+    install_cmd.status = DeviceCommandStatus.failed
+    install_cmd.error = "update_install exit_code=1: winget is not available"
+    install_cmd.output = json.dumps({"stderr": "winget is not available"})
+    db.add(install_cmd)
+    db.commit()
+
+    history = client.get("/api/v1/admin/updates/history", headers=admin_headers)
+    assert history.status_code == 200, history.text
+    assert history.json()[0]["lifecycle_state"] == "failed"
+    assert history.json()[0]["failure_class"] == "missing_dependency"
 
 
 def test_microsoft365_sync_emits_update_insights(db, monkeypatch):
