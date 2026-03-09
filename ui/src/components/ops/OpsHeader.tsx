@@ -3,13 +3,14 @@ import { useLocation } from 'react-router-dom'
 import { useOpsContext } from '../../features/ops/context'
 
 const TITLES: Record<string, { title: string; description: string }> = {
-  '/ops': { title: 'Operations', description: 'Administrative operations across tenant instances.' },
+  '/ops': { title: 'Ops Control Plane', description: 'Cross-tenant operations, workflow configuration, and control-plane administration.' },
   '/ops/tenants': { title: 'Tenants', description: 'Tenant lifecycle and context management.' },
   '/ops/integrations': { title: 'Integrations', description: 'Provider configuration, sync telemetry, and findings.' },
   '/ops/access': { title: 'Access', description: 'Keys, tenant membership, and tenant-level identity controls.' },
   '/ops/enrollment': { title: 'Enrollment', description: 'Enroll token issuance and lifecycle controls.' },
   '/ops/audit': { title: 'Audit', description: 'Tenant audit stream and cross-tenant search.' },
-  '/ops/maintenance': { title: 'Maintenance', description: 'Cleanup, pruning, and operational maintenance actions.' },
+  '/ops/operations': { title: 'Operations', description: 'Immediate tenant and device intervention, live windows, and operational state.' },
+  '/ops/workflows': { title: 'Workflows', description: 'Recurring automation, update policy, and long-lived configuration.' },
   '/ops/settings': { title: 'Global Settings', description: 'Global identity and admin control-plane settings.' },
 }
 

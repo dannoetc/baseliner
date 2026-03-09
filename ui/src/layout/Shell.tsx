@@ -23,6 +23,7 @@ import {
 } from '@mantine/core'
 import { useDisclosure, useMediaQuery, useLocalStorage } from '@mantine/hooks'
 import {
+  IconAdjustmentsHorizontal,
   IconBell,
   IconChartBar,
   IconCheck,
@@ -83,6 +84,7 @@ const navItems: NavItem[] = [
   { label: 'Compliance', icon: IconShieldCheck, to: '/compliance' },
   { label: 'Reports', icon: IconChartBar, to: '/reports' },
   { label: 'Library', icon: IconLibrary, to: '/library' },
+  { label: 'Ops', icon: IconAdjustmentsHorizontal, to: '/ops', adminOnly: true },
   { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
 

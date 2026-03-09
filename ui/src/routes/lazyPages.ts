@@ -21,8 +21,9 @@ const opsIntegrationsPageLoader = () => import('../pages/ops/OpsIntegrationsPage
 const opsAccessPageLoader = () => import('../pages/ops/OpsAccessPage')
 const opsEnrollmentPageLoader = () => import('../pages/ops/OpsEnrollmentPage')
 const opsAuditPageLoader = () => import('../pages/ops/OpsAuditPage')
-const opsMaintenancePageLoader = () => import('../pages/ops/OpsMaintenancePage')
+const opsOperationsPageLoader = () => import('../pages/ops/OpsOperationsPage')
 const opsSettingsPageLoader = () => import('../pages/ops/OpsSettingsPage')
+const opsWorkflowsPageLoader = () => import('../pages/ops/OpsWorkflowsPage')
 
 export const LoginPage = lazy(loginPageLoader)
 export const DashboardPage = lazy(dashboardPageLoader)
@@ -45,8 +46,9 @@ export const OpsIntegrationsPage = lazy(opsIntegrationsPageLoader)
 export const OpsAccessPage = lazy(opsAccessPageLoader)
 export const OpsEnrollmentPage = lazy(opsEnrollmentPageLoader)
 export const OpsAuditPage = lazy(opsAuditPageLoader)
-export const OpsMaintenancePage = lazy(opsMaintenancePageLoader)
+export const OpsOperationsPage = lazy(opsOperationsPageLoader)
 export const OpsSettingsPage = lazy(opsSettingsPageLoader)
+export const OpsWorkflowsPage = lazy(opsWorkflowsPageLoader)
 
 const uiRoutePrefetchLoaders: Record<string, () => Promise<unknown>> = {
   '/login': loginPageLoader,
@@ -67,8 +69,9 @@ const uiRoutePrefetchLoaders: Record<string, () => Promise<unknown>> = {
   '/ops/access': opsAccessPageLoader,
   '/ops/enrollment': opsEnrollmentPageLoader,
   '/ops/audit': opsAuditPageLoader,
-  '/ops/maintenance': opsMaintenancePageLoader,
+  '/ops/operations': opsOperationsPageLoader,
   '/ops/settings': opsSettingsPageLoader,
+  '/ops/workflows': opsWorkflowsPageLoader,
 }
 
 const prefetchedUiRoutes = new Set<string>()

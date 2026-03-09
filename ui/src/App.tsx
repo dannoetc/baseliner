@@ -18,10 +18,11 @@ import {
   OpsEnrollmentPage,
   OpsIntegrationsPage,
   OpsLayout,
-  OpsMaintenancePage,
+  OpsOperationsPage,
   OpsOverviewPage,
   OpsSettingsPage,
   OpsTenantsPage,
+  OpsWorkflowsPage,
   PolicyCenterPage,
   PolicyDetailPage,
   ReportsPage,
@@ -76,11 +77,13 @@ export default function App() {
             <Route path="integrations" element={<OpsIntegrationsPage />} />
             <Route path="access" element={<OpsAccessPage />} />
             <Route path="onboarding" element={<Navigate to="/policies?tab=onboarding" replace />} />
-            <Route path="enrollment" element={<OpsEnrollmentPage />} />
-            <Route path="audit" element={<OpsAuditPage />} />
-            <Route path="maintenance" element={<OpsMaintenancePage />} />
-            <Route path="settings" element={<OpsSettingsPage />} />
-          </Route>
+          <Route path="enrollment" element={<OpsEnrollmentPage />} />
+          <Route path="audit" element={<OpsAuditPage />} />
+          <Route path="operations" element={<OpsOperationsPage />} />
+          <Route path="workflows" element={<OpsWorkflowsPage />} />
+          <Route path="maintenance" element={<Navigate to="/ops/operations" replace />} />
+          <Route path="settings" element={<OpsSettingsPage />} />
+        </Route>
           <Route path="admin-dashboard" element={<Navigate to="/ops" replace />} />
         </Route>
 
