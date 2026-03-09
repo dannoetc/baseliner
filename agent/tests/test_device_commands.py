@@ -8,6 +8,8 @@ from typing import Any
 
 from baseliner_agent.device_commands import (
     flush_pending_command_completions,
+    _update_install_script,
+    _update_scan_script,
     process_device_commands_once,
 )
 from baseliner_agent.http_client import ApiResponse
@@ -50,6 +52,31 @@ def test_process_device_commands_none(monkeypatch, tmp_path):
     )
     assert processed is False
     assert client.calls == [("GET", "/api/v1/device/commands/next", None)]
+
+
+def test_update_scripts_quote_json_arrays_for_powershell():
+    scan_script = _update_scan_script(
+        winget_path="C:\\Windows\\System32\\winget.exe",
+        sources=["winget", "windows_update"],
+        windows_classes=["security", "quality"],
+    )
+    install_script = _update_install_script(
+        winget_path="C:\\Windows\\System32\\winget.exe",
+        sources=["winget", "windows_update"],
+        windows_classes=["security", "quality"],
+        reboot_policy="defer",
+    )
+
+    assert '$sources = "[\\"winget\\", \\"windows_update\\"]" | ConvertFrom-Json' in scan_script
+    assert (
+        '$windowsClasses = "[\\"security\\", \\"quality\\"]" | ConvertFrom-Json'
+        in scan_script
+    )
+    assert '$sources = "[\\"winget\\", \\"windows_update\\"]" | ConvertFrom-Json' in install_script
+    assert (
+        '$windowsClasses = "[\\"security\\", \\"quality\\"]" | ConvertFrom-Json'
+        in install_script
+    )
 
 
 def test_process_device_commands_trigger_run(monkeypatch, tmp_path):

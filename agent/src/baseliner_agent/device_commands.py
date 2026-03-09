@@ -255,8 +255,8 @@ def _parse_json_result(stdout: str) -> dict[str, Any]:
 
 def _update_scan_script(*, winget_path: str | None, sources: list[str], windows_classes: list[str]) -> str:
     winget_path_value = json.dumps(winget_path or "")
-    sources_value = json.dumps(sources)
-    windows_classes_value = json.dumps(windows_classes)
+    sources_value = json.dumps(json.dumps(sources))
+    windows_classes_value = json.dumps(json.dumps(windows_classes))
     return f"""
 $ErrorActionPreference = 'Stop'
 $wingetPath = {winget_path_value}
@@ -365,8 +365,8 @@ def _update_install_script(
     reboot_policy: str,
 ) -> str:
     winget_path_value = json.dumps(winget_path or "")
-    sources_value = json.dumps(sources)
-    windows_classes_value = json.dumps(windows_classes)
+    sources_value = json.dumps(json.dumps(sources))
+    windows_classes_value = json.dumps(json.dumps(windows_classes))
     reboot_policy_value = json.dumps(reboot_policy)
     return f"""
 $ErrorActionPreference = 'Stop'

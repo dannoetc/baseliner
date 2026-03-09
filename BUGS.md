@@ -51,6 +51,56 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260309-002
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-09 03:03 UTC`
+- Last updated: `2026-03-09 03:04 UTC`
+- Reported by: `live tenant validation on DESKTOP-FTVVO4A`
+- Owner: `codex`
+- Area: `agent update command execution / PowerShell payload generation`
+- Environment: `tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`, device `DESKTOP-FTVVO4A`, agent `0.18.0`
+
+#### Symptoms
+- A manually queued `update_scan` command is leased by the device but fails immediately.
+- No update offers are persisted for the device.
+- Command history records a PowerShell parser error before the scan logic runs.
+
+#### Reproduction
+1. Queue `POST /api/v1/admin/updates/scan` for device `8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4`.
+2. Wait for the agent to poll and execute the command.
+3. Inspect `/api/v1/admin/updates/history`.
+4. Observe the command fails with a parser error on the `$sources = ... | ConvertFrom-Json` line.
+
+#### Evidence
+- Live command history for `75b4319c-ddd6-4371-bd1f-b00fe33b485f` returned:
+  - `status: failed`
+  - `error: update_scan exit_code=1`
+  - PowerShell parser error:
+    - `Line | 4 | $sources = ["winget", "windows_update"] | ConvertFrom-Json`
+    - `Missing type name after '['.`
+
+#### Impact
+- The new agent-side `update_scan` operation is unusable on live Windows devices.
+- `update_install` is affected by the same payload-generation pattern and is unsafe to test until fixed and redeployed.
+
+#### Root Cause
+- The generated PowerShell script embedded JSON arrays directly into the script source.
+- In PowerShell, `["winget", "windows_update"]` is parsed as invalid syntax instead of as a JSON string for `ConvertFrom-Json`.
+
+#### Resolution
+- Updated `agent/src/baseliner_agent/device_commands.py` so `sources` and `windows_classifications` are serialized as quoted JSON strings before piping to `ConvertFrom-Json`.
+- Added a regression test in `agent/tests/test_device_commands.py` that asserts the generated scripts quote the JSON arrays correctly.
+
+#### Verification
+- Automated:
+  - targeted agent test to validate generated script content
+- Pending:
+  - rebuild/publish a fresh Windows agent payload
+  - rerun `update_scan` on `DESKTOP-FTVVO4A`
+- Result: `awaiting redeploy`
+
 ### BUG-20260308-001
 
 - Status: `triaged`
