@@ -127,6 +127,49 @@ function Remove-MachineRunValue {
     try { Remove-ItemProperty -Path $runKey -Name $ValueName -ErrorAction SilentlyContinue } catch { }
 }
 
+function Stop-ServiceIfPresent {
+    param([Parameter(Mandatory)][string]$ServiceName)
+
+    $svc = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+    if (-not $svc) {
+        return
+    }
+
+    try {
+        if ($svc.Status -ne "Stopped") {
+            Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
+            $svc.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(20))
+        }
+    }
+    catch {
+        Write-Host "[WARN] Failed to stop service $ServiceName $_"
+    }
+}
+
+function Stop-ProcessesByName {
+    param([Parameter(Mandatory)][string[]]$Names)
+
+    foreach ($name in $Names) {
+        try {
+            Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        }
+        catch {
+            Write-Host "[WARN] Failed to stop process $name $_"
+        }
+    }
+}
+
+function Stop-InstalledAgentForUpgrade {
+    param(
+        [Parameter(Mandatory)][string]$ServiceName,
+        [Parameter(Mandatory)][string[]]$ProcessNames
+    )
+
+    Stop-ServiceIfPresent -ServiceName $ServiceName
+    Stop-ProcessesByName -Names $ProcessNames
+    Start-Sleep -Seconds 2
+}
+
 function Invoke-ScOrThrow {
     param(
         [Parameter(Mandatory)][string[]]$Arguments,
@@ -307,6 +350,9 @@ $runLogsDir = Join-Path $logsDir "runs"
 $runLoopLog = Join-Path $logsDir "run-loop.log"
 $taskName = "Baseliner Agent"
 $trayRunValueName = "BaselinerAgentTray"
+$svcName = "BaselinerAgent"
+$svcDisplay = "Baseliner Agent"
+$svcDesc = "Baseliner device agent (Python)."
 
 Write-Host "[INFO] InstallDir:   $installDir"
 Write-Host "[INFO] StateDir:     $stateDir"
@@ -326,6 +372,7 @@ Set-RestrictedAcl -Path $runLogsDir -Directory
 # Migrate old Scheduled Task if present: stop and remove it.
 Stop-ExistingTaskIfAny -TaskName $taskName
 Remove-ExistingTaskIfAny -TaskName $taskName
+Stop-InstalledAgentForUpgrade -ServiceName $svcName -ProcessNames @("baseliner-agent", "baseliner-tray")
 
 # Copy agent payload (onedir output)
 $payloadExe = Resolve-AgentExe -PackagingDir $PackagingDir
@@ -485,9 +532,6 @@ if (Test-Path -LiteralPath $tokenPath) {
 }
 
 # Install Windows Service instead of Scheduled Task
-$svcName = "BaselinerAgent"
-$svcDisplay = "Baseliner Agent"
-$svcDesc = "Baseliner device agent (Python)."
 Write-Host "[INFO] Installing Windows Service: $svcName"
 
 # Register EventLog source (only if not already registered)

@@ -824,6 +824,91 @@ def _maybe_fix_msstore_geo_and_retry(
     return result
 
 
+def parse_upgrade_output(text: str) -> list[dict[str, Any]]:
+    cleaned = _clean_output(text)
+    if not cleaned:
+        return []
+
+    lines = [line.strip() for line in cleaned.splitlines() if line.strip()]
+    if not lines:
+        return []
+
+    header_index = -1
+    for idx, line in enumerate(lines):
+        if all(token in line for token in ("Name", "Id", "Version", "Available", "Source")):
+            header_index = idx
+            break
+    if header_index < 0:
+        return []
+
+    header = lines[header_index]
+    id_start = header.find("Id")
+    version_start = header.find("Version")
+    available_start = header.find("Available")
+    source_start = header.find("Source")
+    if (
+        id_start < 1
+        or version_start <= id_start
+        or available_start <= version_start
+        or source_start <= available_start
+    ):
+        return []
+
+    def _slice(line: str, start: int, end: int | None = None) -> str:
+        if start < 0 or start >= len(line):
+            return ""
+        stop = len(line) if end is None or end > len(line) else end
+        if stop <= start:
+            return ""
+        return line[start:stop].strip()
+
+    items: list[dict[str, Any]] = []
+    for line in lines[header_index + 1 :]:
+        if re.fullmatch(r"-{5,}", line):
+            continue
+        if re.fullmatch(r"\d+\s+upgrades available\.?", line, flags=re.IGNORECASE):
+            break
+        title = _slice(line, 0, id_start)
+        update_key = _slice(line, id_start, version_start)
+        current_version = _slice(line, version_start, available_start)
+        available_version = _slice(line, available_start, source_start)
+        source = _slice(line, source_start)
+        if not all((title, update_key, current_version, available_version, source)):
+            continue
+        items.append(
+            {
+                "update_key": update_key,
+                "title": title,
+                "classification": "software",
+                "kb_ids": [],
+                "current_version": current_version,
+                "available_version": available_version,
+                "reboot_required": False,
+                "status": "available",
+                "raw": {
+                    "source": source,
+                    "line": line,
+                },
+            }
+        )
+    return items
+
+
+def scan_available_upgrades(
+    *, winget_path: str | None = None, timeout_s: int = _DEFAULT_LIST_TIMEOUT_S
+) -> tuple[list[dict[str, Any]], WingetResult]:
+    exe = winget_path or "winget"
+    args = [
+        exe,
+        "upgrade",
+        "--accept-source-agreements",
+        "--disable-interactivity",
+    ]
+    result = _run(args, timeout_s=timeout_s)
+    result = _maybe_fix_msstore_geo_and_retry(result, args, timeout_s=timeout_s)
+    return parse_upgrade_output(result.stdout), result
+
+
 def list_package(
     package_id: str,
     *,

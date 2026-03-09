@@ -56,12 +56,54 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $agentRoot = Split-Path -Parent $here
 
 Push-Location $agentRoot
+$origTemp = $env:TEMP
+$origTmp = $env:TMP
+$sessionTemp = $null
 try {
+    function Invoke-CheckedPython {
+        param(
+            [Parameter(Mandatory)][string]$Py,
+            [Parameter(Mandatory)][string[]]$Args,
+            [Parameter(Mandatory)][string]$What
+        )
+
+        if ($Py -like "py *") {
+            $parts = $Py.Split(" ", 2)
+            & $parts[0] $parts[1] @Args
+        }
+        else {
+            & $Py @Args
+        }
+
+        if ($LASTEXITCODE -ne 0) {
+            throw "$What failed (exit $LASTEXITCODE)"
+        }
+    }
+
+    function Ensure-WritableDirectory {
+        param([Parameter(Mandatory)][string]$Path)
+
+        if (-not (Test-Path -LiteralPath $Path)) {
+            New-Item -ItemType Directory -Force -Path $Path | Out-Null
+        }
+
+        $probe = Join-Path $Path ".write-probe"
+        Set-Content -LiteralPath $probe -Value "ok" -Encoding ascii
+        Remove-Item -LiteralPath $probe -Force
+    }
+
     if ($Clean) {
-        foreach ($p in @("build", "dist", "out", ".venv-build")) {
+        foreach ($p in @("build", "dist", "out", ".venv-build", ".tmp\build-temp")) {
             if (Test-Path -LiteralPath $p) { Remove-Item -Recurse -Force -LiteralPath $p }
         }
     }
+
+    $tempRoot = Join-Path $agentRoot ".tmp\build-temp"
+    $sessionTemp = Join-Path $tempRoot ([guid]::NewGuid().ToString("N"))
+    Ensure-WritableDirectory -Path $sessionTemp
+    $env:TEMP = $sessionTemp
+    $env:TMP = $sessionTemp
+    Write-Host "[INFO] Build temp dir: $sessionTemp"
 
     $py = Resolve-Python -Py $Python
     Write-Host "[INFO] Using Python: $py"
@@ -91,6 +133,57 @@ try {
         return ($LASTEXITCODE -eq 0)
     }
 
+    function Test-HostPipHealthy {
+        param([Parameter(Mandatory)][string]$Py)
+
+        if ($Py -like "py *") {
+            $parts = $Py.Split(" ", 2)
+            & $parts[0] $parts[1] -m pip --version *> $null
+        }
+        else {
+            & $Py -m pip --version *> $null
+        }
+
+        return ($LASTEXITCODE -eq 0)
+    }
+
+    function Bootstrap-VenvPip {
+        param(
+            [Parameter(Mandatory)][string]$Py,
+            [Parameter(Mandatory)][string]$VenvPy
+        )
+
+        if (Test-HostPipHealthy -Py $Py) {
+            Write-Host "[INFO] Bootstrapping build venv pip via host pip"
+            Invoke-CheckedPython -Py $Py -Args @(
+                "-m",
+                "pip",
+                "--python",
+                $VenvPy,
+                "install",
+                "--upgrade",
+                "--force-reinstall",
+                "pip",
+                "setuptools",
+                "wheel"
+            ) -What "pip bootstrap"
+            return
+        }
+
+        Write-Host "[WARN] Host pip unavailable; falling back to ensurepip in build venv"
+        Invoke-Checked -Exe $VenvPy -Args @("-m", "ensurepip", "--upgrade") -What "ensurepip"
+        Invoke-Checked -Exe $VenvPy -Args @(
+            "-m",
+            "pip",
+            "install",
+            "--upgrade",
+            "--force-reinstall",
+            "pip",
+            "setuptools",
+            "wheel"
+        ) -What "pip bootstrap"
+    }
+
     function Ensure-BuildVenv {
         param([string]$Py, [string]$VenvDir, [string]$VenvPy)
 
@@ -110,15 +203,11 @@ try {
             }
 
             Write-Host "[INFO] Creating build venv: $VenvDir"
-            # --upgrade-deps ensures pip/setuptools are refreshed (Python 3.12+)
-            $code = Invoke-Python -Py $Py -Args @("-m", "venv", "--upgrade-deps", $VenvDir)
-            if ($code -ne 0) { throw "venv creation failed (exit $code)" }
+            Invoke-CheckedPython -Py $Py -Args @("-m", "venv", "--without-pip", $VenvDir) -What "venv creation"
         }
 
-        # (Re)bootstrap pip via ensurepip, then force-reinstall pip/setuptools/wheel.
-        # This fixes cases where the venv's pip vendored deps are partially upgraded.
-        Invoke-Checked -Exe $VenvPy -Args @("-m", "ensurepip", "--upgrade") -What "ensurepip"
-        Invoke-Checked -Exe $VenvPy -Args @("-m", "pip", "install", "--upgrade", "--force-reinstall", "pip", "setuptools", "wheel") -What "pip bootstrap"
+        # Bootstrap pip from the host interpreter because ensurepip can fail on this host's temp ACLs.
+        Bootstrap-VenvPip -Py $Py -VenvPy $VenvPy
 
         if (-not (Test-PipHealthy -VenvPy $VenvPy)) {
             throw "pip is still unhealthy after bootstrap"
@@ -178,5 +267,10 @@ try {
     }
 }
 finally {
+    $env:TEMP = $origTemp
+    $env:TMP = $origTmp
+    if ($sessionTemp -and (Test-Path -LiteralPath $sessionTemp)) {
+        Remove-Item -Recurse -Force -LiteralPath $sessionTemp -ErrorAction SilentlyContinue
+    }
     Pop-Location
 }

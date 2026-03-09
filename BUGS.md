@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260309-002
 
-- Status: `fixed_pending_verify`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-09 03:03 UTC`
-- Last updated: `2026-03-09 03:31 UTC`
+- Last updated: `2026-03-09 06:02 UTC`
 - Reported by: `live tenant validation on DESKTOP-FTVVO4A`
 - Owner: `codex`
 - Area: `agent update command execution / PowerShell payload generation`
@@ -65,47 +65,49 @@ Purpose:
 #### Symptoms
 - A manually queued `update_scan` command is leased by the device but fails immediately.
 - No update offers are persisted for the device.
-- Command history records a PowerShell parser error before the scan logic runs.
+- Command history records an immediate `winget` failure before offers are collected.
 
 #### Reproduction
 1. Queue `POST /api/v1/admin/updates/scan` for device `8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4`.
 2. Wait for the agent to poll and execute the command.
 3. Inspect `/api/v1/admin/updates/history`.
-4. Observe the command fails with a parser error on the `$sources = ... | ConvertFrom-Json` line.
+4. Observe the command fails before persisting offers.
 
 #### Evidence
-- Live command history for `75b4319c-ddd6-4371-bd1f-b00fe33b485f` returned:
+- Live command history for `27a73425-c6e2-42b5-9a55-b13b5b74ae35` returned:
   - `status: failed`
   - `error: update_scan exit_code=1`
-  - PowerShell parser error:
-    - `Line | 4 | $sources = ["winget", "windows_update"] | ConvertFrom-Json`
-    - `Missing type name after '['.`
-- Live retry after agent `0.18.1` for `1d335c46-4bd6-4986-8595-58d77e3f8810` returned:
-  - `status: failed`
-  - `error: update_scan exit_code=1`
-  - PowerShell parser error:
-    - `Line | 4 | $sources = "[\"winget\", \"windows_update\"]" | ConvertFrom-Json`
-    - `Unexpected token 'winget\", \"windows_update\"]"' in expression or statement.`
+  - PowerShell exception:
+    - `winget upgrade scan failed with exit code -1978335230`
+    - HRESULT `0x8A150002`
+- Local reproduction on `DESKTOP-FTVVO4A`:
+  - `winget upgrade --accept-source-agreements --disable-interactivity --output json`
+  - `Argument name was not recognized for the current command: '--output'`
 
 #### Impact
 - The new agent-side `update_scan` operation is unusable on live Windows devices.
-- `update_install` is affected by the same payload-generation pattern and is unsafe to test until fixed and redeployed.
+- `update_install` cannot refresh post-install offers on stable winget builds.
 
 #### Root Cause
-- The generated PowerShell script embedded JSON arrays directly into the script source.
-- In PowerShell, `["winget", "windows_update"]` is parsed as invalid syntax instead of as a JSON string for `ConvertFrom-Json`.
+- The agent assumed `winget upgrade` supported `--output json`.
+- Stable winget `v1.28.190` does not support that flag for the `upgrade` command, so the scan path failed before it could parse offers.
+- The follow-up text-table parser also dropped the header separator before looking for it and relied on whitespace splits that do not hold for winget's fixed-width table, so successful scans still returned zero offers.
 
 #### Resolution
-- Updated `agent/src/baseliner_agent/device_commands.py` so `sources` and `windows_classifications` are serialized as PowerShell-safe single-quoted JSON strings before piping to `ConvertFrom-Json`.
-- Added a regression test in `agent/tests/test_device_commands.py` that asserts the generated scripts quote the JSON arrays correctly.
+- Updated `agent/src/baseliner_agent/device_commands.py` to stop using the PowerShell parser for `update_scan` winget results and instead parse the stable `winget upgrade` table in Python.
+- Updated `agent/src/baseliner_agent/device_commands.py` install-side refresh logic to slice fixed-width table columns instead of depending on a removed separator and brittle whitespace splits.
+- Added `parse_upgrade_output()` coverage in `agent/tests/test_device_commands.py` for fixed-width winget rows that previously collapsed to zero parsed offers.
+- Kept the PowerShell-safe JSON quoting fix for `sources` and `windows_classifications`.
+- Kept regression assertions in `agent/tests/test_device_commands.py` to prevent reintroducing `--output json` in the generated scripts.
 
 #### Verification
 - Automated:
-  - targeted agent test to validate generated script content
-- Pending:
-  - rebuild/publish a fresh Windows agent payload
-  - rerun `update_scan` on `DESKTOP-FTVVO4A`
-- Result: `awaiting redeploy`
+  - targeted agent tests for generated scripts and fixed-width winget parsing
+- Manual:
+  - rebuilt and reinstalled the agent on `DESKTOP-FTVVO4A`
+  - verified `_execute_update_action(..., install=False)` returns 15 offers interactively and 24 offers under `LocalSystem`
+  - reran device-scoped `update_scan` against tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa`
+- Result: `resolved`
 
 ### BUG-20260308-001
 

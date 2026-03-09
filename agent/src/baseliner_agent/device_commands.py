@@ -21,6 +21,7 @@ from .software_inventory import get_installed_software
 from .state import AgentState
 from .winget import (
     resolve_winget_with_diagnostics,
+    scan_available_upgrades,
     winget_resolution_actionable_message,
     winget_resolution_to_dict,
 )
@@ -257,12 +258,131 @@ def _ps_single_quoted(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def _update_scan_script(*, winget_path: str | None, sources: list[str], windows_classes: list[str]) -> str:
+def _ps_winget_upgrade_items() -> str:
+    return r"""
+function Get-BaselinerWingetUpgradeItems {
+  param([string]$WingetPath)
+
+  function Get-BaselinerColumnValue {
+    param(
+      [string]$Text,
+      [int]$Start,
+      [int]$End = -1
+    )
+
+    if (-not $Text) {
+      return ''
+    }
+    if ($Start -lt 0 -or $Start -ge $Text.Length) {
+      return ''
+    }
+    if ($End -lt 0 -or $End -gt $Text.Length) {
+      $End = $Text.Length
+    }
+    if ($End -le $Start) {
+      return ''
+    }
+    return $Text.Substring($Start, $End - $Start).Trim()
+  }
+
+  $wingetOutput = & $WingetPath upgrade --accept-source-agreements --disable-interactivity 2>&1
+  $wingetExit = $LASTEXITCODE
+  if ($wingetExit -ne 0) {
+    throw "winget upgrade scan failed with exit code $wingetExit"
+  }
+
+  $ansiPattern = [string]([char]27) + '\[[0-9;?]*[ -/]*[@-~]'
+  $cleanLines = @()
+  foreach ($line in @($wingetOutput)) {
+    $text = [string]$line
+    if (-not $text) {
+      continue
+    }
+    $text = [regex]::Replace($text, $ansiPattern, '')
+    $text = $text.Replace("`r", '')
+    $trimmed = $text.Trim()
+    if (-not $trimmed) {
+      continue
+    }
+    if ($trimmed -match '^[\\/\|\-]+$') {
+      continue
+    }
+    $cleanLines += $trimmed
+  }
+
+  $headerIndex = -1
+  for ($i = 0; $i -lt $cleanLines.Count; $i++) {
+    if (
+      $cleanLines[$i].Contains('Name') -and
+      $cleanLines[$i].Contains('Id') -and
+      $cleanLines[$i].Contains('Version') -and
+      $cleanLines[$i].Contains('Available') -and
+      $cleanLines[$i].Contains('Source')
+    ) {
+      $headerIndex = $i
+      break
+    }
+  }
+  if ($headerIndex -lt 0) {
+    return @()
+  }
+
+  $headerLine = $cleanLines[$headerIndex]
+  $idStart = $headerLine.IndexOf('Id')
+  $versionStart = $headerLine.IndexOf('Version')
+  $availableStart = $headerLine.IndexOf('Available')
+  $sourceStart = $headerLine.IndexOf('Source')
+  if ($idStart -lt 1 -or $versionStart -le $idStart -or $availableStart -le $versionStart -or $sourceStart -le $availableStart) {
+    return @()
+  }
+
+  $items = @()
+  for ($i = $headerIndex + 1; $i -lt $cleanLines.Count; $i++) {
+    $line = $cleanLines[$i]
+    if ($line -match '^-{5,}$') {
+      continue
+    }
+    if ($line -match '^\d+\s+upgrades available\.?$') {
+      break
+    }
+    $title = Get-BaselinerColumnValue -Text $line -Start 0 -End $idStart
+    $updateKey = Get-BaselinerColumnValue -Text $line -Start $idStart -End $versionStart
+    $currentVersion = Get-BaselinerColumnValue -Text $line -Start $versionStart -End $availableStart
+    $availableVersion = Get-BaselinerColumnValue -Text $line -Start $availableStart -End $sourceStart
+    $source = Get-BaselinerColumnValue -Text $line -Start $sourceStart
+    if (-not $title -or -not $updateKey -or -not $currentVersion -or -not $availableVersion -or -not $source) {
+      continue
+    }
+    $items += @{
+      update_key = $updateKey
+      title = $title
+      classification = 'software'
+      kb_ids = @()
+      current_version = $currentVersion
+      available_version = $availableVersion
+      reboot_required = $false
+      status = 'available'
+      raw = @{
+        source = $source
+        line = $line
+      }
+    }
+  }
+
+  return @($items)
+}
+"""
+
+
+def _update_scan_script(
+    *, winget_path: str | None, sources: list[str], windows_classes: list[str]
+) -> str:
     winget_path_value = json.dumps(winget_path or "")
     sources_value = _ps_single_quoted(json.dumps(sources))
     windows_classes_value = _ps_single_quoted(json.dumps(windows_classes))
     return f"""
 $ErrorActionPreference = 'Stop'
+{_ps_winget_upgrade_items()}
 $wingetPath = {winget_path_value}
 $sources = {sources_value} | ConvertFrom-Json
 $windowsClasses = {windows_classes_value} | ConvertFrom-Json
@@ -272,33 +392,7 @@ if ($sources -contains 'winget') {{
   if (-not $wingetPath) {{
     throw 'winget is not available'
   }}
-  $wingetJson = & $wingetPath upgrade --accept-source-agreements --disable-interactivity --output json 2>&1
-  $wingetExit = $LASTEXITCODE
-  if ($wingetExit -ne 0) {{
-    throw "winget upgrade scan failed with exit code $wingetExit"
-  }}
-  $wingetText = ($wingetJson | Out-String)
-  $wingetPayload = $null
-  try {{ $wingetPayload = $wingetText | ConvertFrom-Json -Depth 10 }} catch {{ $wingetPayload = $null }}
-  $items = @()
-  if ($wingetPayload -and $wingetPayload.Sources) {{
-    foreach ($src in @($wingetPayload.Sources)) {{
-      foreach ($pkg in @($src.Packages)) {{
-        $items += @{{
-          update_key = [string]($pkg.PackageIdentifier ?? $pkg.Id ?? $pkg.PackageId ?? '')
-          title = [string]($pkg.PackageName ?? $pkg.Name ?? $pkg.PackageIdentifier ?? 'winget upgrade')
-          classification = 'software'
-          kb_ids = @()
-          current_version = [string]($pkg.InstalledVersion ?? '')
-          available_version = [string]($pkg.AvailableVersion ?? $pkg.Version ?? '')
-          reboot_required = $false
-          status = 'available'
-          raw = $pkg
-        }}
-      }}
-    }}
-  }}
-  $offersBySource['winget'] = @($items | Where-Object {{ $_.update_key }})
+  $offersBySource['winget'] = @(Get-BaselinerWingetUpgradeItems -WingetPath $wingetPath)
 }}
 
 if ($sources -contains 'windows_update') {{
@@ -374,6 +468,7 @@ def _update_install_script(
     reboot_policy_value = json.dumps(reboot_policy)
     return f"""
 $ErrorActionPreference = 'Stop'
+{_ps_winget_upgrade_items()}
 $wingetPath = {winget_path_value}
 $sources = {sources_value} | ConvertFrom-Json
 $windowsClasses = {windows_classes_value} | ConvertFrom-Json
@@ -440,32 +535,7 @@ if ($sources -contains 'winget') {{
   if (-not $wingetPath) {{
     throw 'winget is not available'
   }}
-  $wingetJson = & $wingetPath upgrade --accept-source-agreements --disable-interactivity --output json 2>&1
-  $wingetExit = $LASTEXITCODE
-  if ($wingetExit -eq 0) {{
-    $wingetText = ($wingetJson | Out-String)
-    $wingetPayload = $null
-    try {{ $wingetPayload = $wingetText | ConvertFrom-Json -Depth 10 }} catch {{ $wingetPayload = $null }}
-    $items = @()
-    if ($wingetPayload -and $wingetPayload.Sources) {{
-      foreach ($src in @($wingetPayload.Sources)) {{
-        foreach ($pkg in @($src.Packages)) {{
-          $items += @{{
-            update_key = [string]($pkg.PackageIdentifier ?? $pkg.Id ?? $pkg.PackageId ?? '')
-            title = [string]($pkg.PackageName ?? $pkg.Name ?? $pkg.PackageIdentifier ?? 'winget upgrade')
-            classification = 'software'
-            kb_ids = @()
-            current_version = [string]($pkg.InstalledVersion ?? '')
-            available_version = [string]($pkg.AvailableVersion ?? $pkg.Version ?? '')
-            reboot_required = $false
-            status = 'available'
-            raw = $pkg
-          }}
-        }}
-      }}
-    }}
-    $offersBySource['winget'] = @($items | Where-Object {{ $_.update_key }})
-  }}
+  $offersBySource['winget'] = @(Get-BaselinerWingetUpgradeItems -WingetPath $wingetPath)
 }}
 
 if ($sources -contains 'windows_update') {{
@@ -557,7 +627,9 @@ def _collect_windows_update_status(*, winget_path: str | None) -> dict[str, Any]
 
 
 def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[str, Any]:
-    sources = [str(item).strip().lower() for item in (payload.get("sources") or []) if str(item).strip()]
+    sources = [
+        str(item).strip().lower() for item in (payload.get("sources") or []) if str(item).strip()
+    ]
     if not sources:
         sources = ["winget", "windows_update"]
     windows_classes = [
@@ -568,8 +640,73 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
     if not windows_classes:
         windows_classes = ["security", "quality"]
     reboot_policy = str(payload.get("reboot_policy") or "defer").strip().lower()
-    winget_diag = resolve_winget_with_diagnostics()
-    winget_path = winget_diag.resolved_path
+    winget_path = None
+    if "winget" in sources:
+        winget_diag = resolve_winget_with_diagnostics()
+        winget_path = winget_diag.resolved_path
+    if not install:
+        offers_by_source: dict[str, list[dict[str, Any]]] = {"winget": [], "windows_update": []}
+        stdout_parts: list[str] = []
+        stderr_parts: list[str] = []
+        engine: str | None = None
+
+        if "winget" in sources:
+            if not winget_path:
+                raise RuntimeError("update_scan exit_code=1: winget is not available")
+            winget_offers, winget_res = scan_available_upgrades(
+                winget_path=winget_path, timeout_s=300
+            )
+            if winget_res.exit_code != 0:
+                raise RuntimeError(
+                    f"update_scan exit_code={winget_res.exit_code}: {winget_res.stderr.strip() or winget_res.stdout.strip()}"
+                )
+            offers_by_source["winget"] = winget_offers
+            if winget_res.stdout:
+                stdout_parts.append(winget_res.stdout)
+            if winget_res.stderr:
+                stderr_parts.append(winget_res.stderr)
+
+        if "windows_update" in sources:
+            res = run_ps(
+                _update_scan_script(
+                    winget_path=None,
+                    sources=["windows_update"],
+                    windows_classes=windows_classes,
+                ),
+                timeout_s=300,
+            )
+            output = _parse_json_result(res.stdout)
+            if res.exit_code != 0 and not output:
+                raise RuntimeError(
+                    f"update_scan exit_code={res.exit_code}: {res.stderr.strip() or res.stdout.strip()}"
+                )
+            engine = res.engine
+            if isinstance(output.get("offers_by_source"), dict):
+                offers_by_source["windows_update"] = (
+                    output["offers_by_source"].get("windows_update") or []
+                )
+            if res.stdout:
+                stdout_parts.append(res.stdout)
+            if res.stderr:
+                stderr_parts.append(res.stderr)
+
+        available = len(offers_by_source["winget"]) + len(offers_by_source["windows_update"])
+        scan_output: dict[str, Any] = {
+            "counts": {
+                "available": available,
+                "installed": 0,
+                "failed": 0,
+                "remaining": available,
+            },
+            "offers_by_source": offers_by_source,
+            "exit_code": 0,
+            "stdout": _truncate_utf8("\n".join(part for part in stdout_parts if part)),
+            "stderr": _truncate_utf8("\n".join(part for part in stderr_parts if part)),
+        }
+        if engine:
+            scan_output["engine"] = engine
+        return scan_output
+
     script = (
         _update_install_script(
             winget_path=winget_path,

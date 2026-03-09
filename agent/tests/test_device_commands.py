@@ -7,13 +7,14 @@ from pathlib import Path
 from typing import Any
 
 from baseliner_agent.device_commands import (
-    flush_pending_command_completions,
     _update_install_script,
     _update_scan_script,
+    flush_pending_command_completions,
     process_device_commands_once,
 )
 from baseliner_agent.http_client import ApiResponse
 from baseliner_agent.state import AgentState
+from baseliner_agent.winget import parse_upgrade_output
 
 
 @dataclass
@@ -67,13 +68,39 @@ def test_update_scripts_quote_json_arrays_for_powershell():
         reboot_policy="defer",
     )
 
-    assert "$sources = '[\"winget\", \"windows_update\"]' | ConvertFrom-Json" in scan_script
-    assert "$windowsClasses = '[\"security\", \"quality\"]' | ConvertFrom-Json" in scan_script
-    assert "$sources = '[\"winget\", \"windows_update\"]' | ConvertFrom-Json" in install_script
-    assert (
-        "$windowsClasses = '[\"security\", \"quality\"]' | ConvertFrom-Json"
-        in install_script
+    assert '$sources = \'["winget", "windows_update"]\' | ConvertFrom-Json' in scan_script
+    assert '$windowsClasses = \'["security", "quality"]\' | ConvertFrom-Json' in scan_script
+    assert '$sources = \'["winget", "windows_update"]\' | ConvertFrom-Json' in install_script
+    assert '$windowsClasses = \'["security", "quality"]\' | ConvertFrom-Json' in install_script
+    assert "--output json" not in scan_script
+    assert "--output json" not in install_script
+    assert "Get-BaselinerWingetUpgradeItems" in scan_script
+    assert "Get-BaselinerWingetUpgradeItems" in install_script
+
+
+def test_parse_upgrade_output_handles_fixed_width_rows():
+    output = "\n".join(
+        [
+            "Name                                                   Id                            Version       Available     Source",
+            "-----------------------------------------------------------------------------------------------------------------------",
+            "7-Zip 25.01 (x64)                                      7zip.7zip                     25.01         26.00         winget",
+            "Webex                                                  Cisco.Webex                   45.12.0.33709 46.2.1.34187  winget",
+            "Wireshark 4.6.2 x64                                    WiresharkFoundation.Wireshark 4.6.2         4.6.3         winget",
+            "Microsoft Visual C++ 2013 Redistributable (x86) - 12... Microsoft.VCRedist.2013.x86   12.0.40660.0  12.0.40664.0  winget",
+            "4 upgrades available.",
+        ]
     )
+    offers = parse_upgrade_output(output)
+    assert [item["update_key"] for item in offers] == [
+        "7zip.7zip",
+        "Cisco.Webex",
+        "WiresharkFoundation.Wireshark",
+        "Microsoft.VCRedist.2013.x86",
+    ]
+    assert offers[1]["current_version"] == "45.12.0.33709"
+    assert offers[1]["available_version"] == "46.2.1.34187"
+    assert offers[2]["title"] == "Wireshark 4.6.2 x64"
+    assert len(offers) == 4
 
 
 def test_process_device_commands_trigger_run(monkeypatch, tmp_path):
