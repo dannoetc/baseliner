@@ -27,10 +27,10 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 ## DB Check rollout
 
 - Rolled on 2026-03-09 to `baseliner-dbcheck1771548489`
-- UI image: `baseliner-ui:release-8f3ec03a-20260309172802`
+- UI image: `baseliner-ui:release-7da013e9-20260309220904`
 - Deployment: `baseliner-dbcheck1771548489-ui`
 - Verification:
-  - public root now serves `/assets/index-KjUMOQoO.js`
+  - public root now serves `/assets/index-CikY0SSI.js`
   - public Ops layout chunk exposes only the quieter `Ops sections` / `Immediate actions` / `Recurring policy` labels
   - public Ops layout chunk no longer contains the removed context copy
   - latest follow-up narrows the rail further to reduce wasted horizontal space
