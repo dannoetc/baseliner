@@ -27,8 +27,9 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 ## DB Check rollout
 
 - Rolled on 2026-03-09 to `baseliner-dbcheck1771548489`
-- UI image: `baseliner-ui:release-6c096c5c-20260309165133`
+- UI image: `baseliner-ui:release-8ce11854-20260309165644`
 - Deployment: `baseliner-dbcheck1771548489-ui`
 - Verification:
-  - public root now serves `/assets/index-BlKYMQwG.js`
-  - public Ops route chunks contain the new `Operations`, `Workflows`, and Ops rail copy
+  - public root now serves `/assets/index-5H0J7Jib.js`
+  - public Ops layout chunk no longer contains the removed `Ops map` / `Control plane sections` copy
+  - public Ops layout chunk still contains the retained context copy
