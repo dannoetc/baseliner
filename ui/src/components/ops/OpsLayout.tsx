@@ -77,13 +77,14 @@ function OpsLayoutContent() {
     <Stack gap="md">
       <OpsHeader />
       <Grid gutter="lg" align="start">
-        <Grid.Col span={{ base: 12, xl: 3 }} order={{ base: 1, xl: 1 }}>
+        <Grid.Col span={{ base: 12, xl: 2 }} order={{ base: 1, xl: 1 }}>
           <Paper
             withBorder
             p="sm"
             style={{
               position: 'sticky',
               top: 72,
+              maxWidth: '15rem',
               borderColor: 'rgba(81, 87, 81, 0.08)',
               background: 'rgba(248, 247, 247, 0.74)',
               boxShadow: '0 6px 16px rgba(53, 58, 54, 0.04)',
@@ -146,7 +147,7 @@ function OpsLayoutContent() {
             </Stack>
           </Paper>
         </Grid.Col>
-        <Grid.Col span={{ base: 12, xl: 9 }} order={{ base: 2, xl: 2 }}>
+        <Grid.Col span={{ base: 12, xl: 10 }} order={{ base: 2, xl: 2 }}>
           <Outlet />
         </Grid.Col>
       </Grid>

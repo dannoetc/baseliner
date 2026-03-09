@@ -33,3 +33,4 @@ Ops navigation and page structure were reorganized so operators can distinguish 
   - public root now serves `/assets/index-KjUMOQoO.js`
   - public Ops layout chunk exposes only the quieter `Ops sections` / `Immediate actions` / `Recurring policy` labels
   - public Ops layout chunk no longer contains the removed context copy
+  - latest follow-up narrows the rail further to reduce wasted horizontal space
