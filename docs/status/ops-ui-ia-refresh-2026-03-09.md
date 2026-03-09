@@ -22,3 +22,12 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 
 - Device-specific update execution still remains available from device detail and is intentionally not duplicated as a full control plane inside Ops.
 - This change is UI and information-architecture only; update-management APIs and payloads are unchanged.
+
+## DB Check rollout
+
+- Rolled on 2026-03-09 to `baseliner-dbcheck1771548489`
+- UI image: `baseliner-ui:release-6c096c5c-20260309165133`
+- Deployment: `baseliner-dbcheck1771548489-ui`
+- Verification:
+  - public root now serves `/assets/index-BlKYMQwG.js`
+  - public Ops route chunks contain the new `Operations`, `Workflows`, and Ops rail copy
