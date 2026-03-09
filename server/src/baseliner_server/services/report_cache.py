@@ -27,9 +27,9 @@ def _normalized_filters(filters: dict) -> dict:
 def build_report_cache_key(*, family: str, filters: dict) -> str:
     normalized = _normalized_filters(filters)
     digest = hashlib.sha256(
-        json.dumps({"family": family, "filters": normalized}, sort_keys=True, separators=(",", ":")).encode(
-            "utf-8"
-        )
+        json.dumps(
+            {"family": family, "filters": normalized}, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
     ).hexdigest()
     return f"{family}:{digest}"
 

@@ -53,7 +53,7 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
     assert '"name": "baseliner-acme-ui"' in rendered
     assert '"name": "baseliner-acme-integration-worker"' in rendered
     assert '"RUN_EMBEDDED_WORKERS": "false"' in rendered
-    assert 'worker_runner --workers integration' in rendered
+    assert "worker_runner --workers integration" in rendered
 
     docs = [json.loads(doc) for doc in rendered.strip().split("\n---\n")]
     ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
@@ -235,18 +235,18 @@ def test_kubernetes_refresh_release_applies_and_rolls_integration_worker(
     kubectl_script = tmp_path / "kubectl"
     kubectl_script.write_text(
         "#!/usr/bin/env bash\n"
-        'echo \"$@\" >> \"$KUBECTL_ARGS_FILE\"\n'
-        'if [ \"$1\" = \"apply\" ]; then\n'
-        '  cat > \"$KUBECTL_CAPTURE_FILE\"\n'
+        'echo "$@" >> "$KUBECTL_ARGS_FILE"\n'
+        'if [ "$1" = "apply" ]; then\n'
+        '  cat > "$KUBECTL_CAPTURE_FILE"\n'
         "  echo applied\n"
         "  exit 0\n"
         "fi\n"
-        'if [ \"$3\" = \"set\" ] && [ \"$4\" = \"image\" ]; then\n'
-        '  echo \"image updated\"\n'
+        'if [ "$3" = "set" ] && [ "$4" = "image" ]; then\n'
+        '  echo "image updated"\n'
         "  exit 0\n"
         "fi\n"
-        'if [ \"$3\" = \"rollout\" ] && [ \"$4\" = \"status\" ]; then\n'
-        '  echo \"rollout ok\"\n'
+        'if [ "$3" = "rollout" ] && [ "$4" = "status" ]; then\n'
+        '  echo "rollout ok"\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n"
@@ -275,7 +275,9 @@ def test_kubernetes_refresh_release_applies_and_rolls_integration_worker(
 
     worker_manifest = json.loads(kubectl_capture.read_text())
     assert worker_manifest["metadata"]["name"] == "baseliner-refresh-acme-integration-worker"
-    assert worker_manifest["spec"]["template"]["spec"]["containers"][0]["name"] == "integration-worker"
+    assert (
+        worker_manifest["spec"]["template"]["spec"]["containers"][0]["name"] == "integration-worker"
+    )
 
 
 def test_kubernetes_backend_fails_when_rollout_fails(monkeypatch, tmp_path: Path) -> None:

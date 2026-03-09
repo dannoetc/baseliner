@@ -42,7 +42,9 @@ class Settings(BaseSettings):
     database_max_overflow: int = Field(default=20, alias="DATABASE_MAX_OVERFLOW")
     database_pool_timeout_seconds: int = Field(default=30, alias="DATABASE_POOL_TIMEOUT_SECONDS")
     database_pool_recycle_seconds: int = Field(default=1800, alias="DATABASE_POOL_RECYCLE_SECONDS")
-    database_statement_timeout_ms: int | None = Field(default=None, alias="DATABASE_STATEMENT_TIMEOUT_MS")
+    database_statement_timeout_ms: int | None = Field(
+        default=None, alias="DATABASE_STATEMENT_TIMEOUT_MS"
+    )
 
     # Filesystem-backed payload directory for generated installer bundles.
     # Relative paths are resolved from the repository root.
@@ -133,18 +135,12 @@ class Settings(BaseSettings):
     )
     report_export_retention_days: int = Field(default=90, alias="REPORT_EXPORT_RETENTION_DAYS")
     report_cache_ttl_seconds: int = Field(default=600, alias="REPORT_CACHE_TTL_SECONDS")
-    run_detail_preview_items_limit: int = Field(
-        default=100, alias="RUN_DETAIL_PREVIEW_ITEMS_LIMIT"
-    )
-    run_detail_preview_logs_limit: int = Field(
-        default=200, alias="RUN_DETAIL_PREVIEW_LOGS_LIMIT"
-    )
+    run_detail_preview_items_limit: int = Field(default=100, alias="RUN_DETAIL_PREVIEW_ITEMS_LIMIT")
+    run_detail_preview_logs_limit: int = Field(default=200, alias="RUN_DETAIL_PREVIEW_LOGS_LIMIT")
     run_detail_items_page_limit_max: int = Field(
         default=500, alias="RUN_DETAIL_ITEMS_PAGE_LIMIT_MAX"
     )
-    run_detail_logs_page_limit_max: int = Field(
-        default=500, alias="RUN_DETAIL_LOGS_PAGE_LIMIT_MAX"
-    )
+    run_detail_logs_page_limit_max: int = Field(default=500, alias="RUN_DETAIL_LOGS_PAGE_LIMIT_MAX")
     admin_log_stream_max_connections_global: int = Field(
         default=100, alias="ADMIN_LOG_STREAM_MAX_CONNECTIONS_GLOBAL"
     )

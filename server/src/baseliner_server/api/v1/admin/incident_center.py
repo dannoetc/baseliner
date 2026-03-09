@@ -99,9 +99,7 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
     return resolve_incident_workflow(row=incident, state=state)
 
 
-def _proof_evidence_for_incident(
-    db: TenantScopedSession, *, row: IncidentRecord
-) -> dict[str, Any]:
+def _proof_evidence_for_incident(db: TenantScopedSession, *, row: IncidentRecord) -> dict[str, Any]:
     entity = dict(row.entity_json or {})
     device_uuid = None
     raw_device_id = entity.get("device_id")
@@ -325,7 +323,9 @@ def get_incident_center_incident(
         except ValueError:
             exposure_device_id = None
         if exposure_device_id is not None:
-            exposures = current_device_exposures(db, tenant_id=tenant.id, device_id=exposure_device_id)
+            exposures = current_device_exposures(
+                db, tenant_id=tenant.id, device_id=exposure_device_id
+            )
             if exposures:
                 evidence_packs.append(
                     IncidentCenterEvidencePack(

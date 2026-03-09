@@ -84,10 +84,10 @@ def test_tail_logs_streams_matching_events(client, db, admin_headers, monkeypatc
 
 
 def test_tail_logs_rejects_when_tenant_limit_is_exhausted(client, admin_headers):
-    client.app.state.log_tail_stream_registry = LogTailStreamRegistry(max_global=2, max_per_tenant=1)
-    lease = asyncio.run(
-        client.app.state.log_tail_stream_registry.acquire(str(DEFAULT_TENANT_ID))
+    client.app.state.log_tail_stream_registry = LogTailStreamRegistry(
+        max_global=2, max_per_tenant=1
     )
+    lease = asyncio.run(client.app.state.log_tail_stream_registry.acquire(str(DEFAULT_TENANT_ID)))
     try:
         resp = client.get(
             "/api/v1/admin/logs/tail",
@@ -98,4 +98,7 @@ def test_tail_logs_rejects_when_tenant_limit_is_exhausted(client, admin_headers)
         asyncio.run(client.app.state.log_tail_stream_registry.release(lease))
 
     assert resp.status_code == 429
-    assert resp.json()["detail"] == "Tenant live log stream limit reached. Close another stream and retry."
+    assert (
+        resp.json()["detail"]
+        == "Tenant live log stream limit reached. Close another stream and retry."
+    )

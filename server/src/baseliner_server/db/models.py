@@ -2837,9 +2837,7 @@ class ProofRecord(Base):
     severity: Mapped[str | None] = mapped_column(String(32), nullable=True)
     resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
     resource_id: Mapped[str] = mapped_column(String(256), nullable=False)
-    status: Mapped[ProofRecordStatus] = mapped_column(
-        Enum(ProofRecordStatus), nullable=False
-    )
+    status: Mapped[ProofRecordStatus] = mapped_column(Enum(ProofRecordStatus), nullable=False)
     event_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     source_run_started_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
@@ -2897,12 +2895,8 @@ class ExposureWindow(Base):
     status: Mapped[ExposureWindowStatus] = mapped_column(
         Enum(ExposureWindowStatus), nullable=False, default=ExposureWindowStatus.open
     )
-    first_noncompliant_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
-    last_noncompliant_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
-    )
+    first_noncompliant_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_noncompliant_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     remediated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     exposure_duration_seconds: Mapped[int | None] = mapped_column(Integer, nullable=True)
     latest_proof_record_id: Mapped[uuid.UUID | None] = mapped_column(GUID(), nullable=True)

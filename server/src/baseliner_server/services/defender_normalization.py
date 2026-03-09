@@ -56,7 +56,10 @@ def normalize_defender_assets(
         if not machine_id:
             continue
         machine_name = str(
-            item.get("computerDnsName") or item.get("computerName") or item.get("deviceName") or machine_id
+            item.get("computerDnsName")
+            or item.get("computerName")
+            or item.get("deviceName")
+            or machine_id
         ).strip()
         status = str(item.get("healthStatus") or item.get("riskScore") or "active").strip().lower()
         match = machine_matches.get(machine_id, {})
@@ -102,7 +105,10 @@ def normalize_defender_findings(
         )
         mapping = match_defender_software(vendor=vendor, product_name=product_name)
         machine_name = _canonical_text(
-            item.get("computerDnsName") or item.get("deviceName") or item.get("machineName") or machine_id
+            item.get("computerDnsName")
+            or item.get("deviceName")
+            or item.get("machineName")
+            or machine_id
         )
         match = machine_matches.get(machine_id, {})
         title = f"{product_name} requires update"
@@ -222,19 +228,32 @@ def build_defender_insights(*, findings: list[Any]) -> list[dict[str, Any]]:
             if str(dict(getattr(row, "evidence", {}) or {}).get("product_version") or "").strip()
         }
         max_severity = max(
-            (normalize_defender_severity(getattr(row, "severity", "medium")) for row in grouped_findings),
+            (
+                normalize_defender_severity(getattr(row, "severity", "medium"))
+                for row in grouped_findings
+            ),
             key=lambda item: _SEVERITY_ORDER.get(item, 2),
         )
         severity_score = _SEVERITY_ORDER.get(max_severity, 2) * 25
-        exploitability_bonus = 10 if any(
-            str(dict(getattr(row, "evidence", {}) or {}).get("exploitability") or "").strip()
-            for row in grouped_findings
-        ) else 0
-        browser_bonus = 10 if mapping and mapping.canonical_key in {
-            "google_chrome",
-            "microsoft_edge",
-            "mozilla_firefox",
-        } else 0
+        exploitability_bonus = (
+            10
+            if any(
+                str(dict(getattr(row, "evidence", {}) or {}).get("exploitability") or "").strip()
+                for row in grouped_findings
+            )
+            else 0
+        )
+        browser_bonus = (
+            10
+            if mapping
+            and mapping.canonical_key
+            in {
+                "google_chrome",
+                "microsoft_edge",
+                "mozilla_firefox",
+            }
+            else 0
+        )
         fixability_bonus = 10 if mapping is not None else 0
         priority_score = min(
             100,
@@ -282,9 +301,7 @@ def build_defender_insights(*, findings: list[Any]) -> list[dict[str, Any]]:
                 "summary": " ".join(summary_bits),
                 "severity": max_severity,
                 "priority_score": priority_score,
-                "status": _insight_status_on_upsert(
-                    getattr(grouped_findings[0], "status", "open")
-                ),
+                "status": _insight_status_on_upsert(getattr(grouped_findings[0], "status", "open")),
                 "affected_asset_count": device_count,
                 "affected_finding_count": len(grouped_findings),
                 "software_vendor": vendor or None,

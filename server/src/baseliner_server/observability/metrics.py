@@ -225,7 +225,14 @@ def record_admin_log_stream_event(*, outcome: str, reason: str) -> None:
     )
     reason_val = _coerce_label(
         reason,
-        allowed=["accepted", "client_disconnect", "session_limit", "error", "global_limit", "tenant_limit"],
+        allowed=[
+            "accepted",
+            "client_disconnect",
+            "session_limit",
+            "error",
+            "global_limit",
+            "tenant_limit",
+        ],
         default="error",
     )
     admin_log_stream_events_total.labels(outcome=outcome_val, reason=reason_val).inc()
@@ -282,7 +289,12 @@ def record_device_command_completion(*, status: str) -> None:
 
 
 def record_report_request(
-    *, family: str, source: str, freshness_state: str, duration_seconds: float, outcome: str = "success"
+    *,
+    family: str,
+    source: str,
+    freshness_state: str,
+    duration_seconds: float,
+    outcome: str = "success",
 ) -> None:
     family_val = (family or "unknown").strip().lower() or "unknown"
     source_val = _coerce_label(

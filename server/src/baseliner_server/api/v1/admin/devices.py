@@ -3256,6 +3256,7 @@ def list_logs(
 
     return LogsListResponse(items=items, limit=limit, next_cursor=next_cursor)
 
+
 @router.get(
     "/admin/logs/tail",
     dependencies=[Depends(require_admin)],
@@ -3349,7 +3350,9 @@ async def tail_log_events(
                         and_(LogEvent.ts == cursor_ts, LogEvent.id > cursor_id),
                     )
                 )
-                stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(effective_batch_limit)
+                stmt = stmt.order_by(LogEvent.ts.asc(), LogEvent.id.asc()).limit(
+                    effective_batch_limit
+                )
 
                 rows = list(db.execute(stmt).all())
                 if rows:
@@ -3363,7 +3366,9 @@ async def tail_log_events(
                             message=log_event.message,
                             data=log_event.data or {},
                             run_id=str(log_event.run_id),
-                            run_item_id=str(log_event.run_item_id) if log_event.run_item_id else None,
+                            run_item_id=str(log_event.run_item_id)
+                            if log_event.run_item_id
+                            else None,
                             device_id=str(dev_id) if dev_id else None,
                             correlation_id=corr_id,
                         )

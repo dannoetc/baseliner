@@ -558,7 +558,10 @@ def test_defender_insight_recommended_policies_and_remediation(client, db):
         severity="high",
         status="open",
         asset_external_id="defender-machine-1",
-        evidence={"matched_device_id": str(device_one.id), "recommended_package_id": "Google.Chrome"},
+        evidence={
+            "matched_device_id": str(device_one.id),
+            "recommended_package_id": "Google.Chrome",
+        },
         first_seen_at=utcnow(),
         last_seen_at=utcnow(),
     )
@@ -580,7 +583,10 @@ def test_defender_insight_recommended_policies_and_remediation(client, db):
         software_version="132.0.6834.84",
         recommended_version="133.0.6943.127",
         recommended_action_type="assign_policy",
-        recommended_action_payload={"package_id": "Google.Chrome", "resource_type": "winget.package"},
+        recommended_action_payload={
+            "package_id": "Google.Chrome",
+            "resource_type": "winget.package",
+        },
         evidence={
             "finding_ids": [],
             "matched_device_ids": [str(device_one.id), str(device_two.id)],

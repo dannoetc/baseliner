@@ -15,7 +15,9 @@ from urllib.request import Request, urlopen
 def _percentile(sorted_values: list[float], percentile: float) -> float:
     if not sorted_values:
         return 0.0
-    rank = max(0, min(len(sorted_values) - 1, round((percentile / 100.0) * (len(sorted_values) - 1))))
+    rank = max(
+        0, min(len(sorted_values) - 1, round((percentile / 100.0) * (len(sorted_values) - 1)))
+    )
     return sorted_values[rank]
 
 
@@ -69,12 +71,18 @@ def _request_once(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Lightweight HTTP latency probe for Baseliner launch baselines.")
+    parser = argparse.ArgumentParser(
+        description="Lightweight HTTP latency probe for Baseliner launch baselines."
+    )
     parser.add_argument("url", help="Target URL")
     parser.add_argument("--method", default="GET", help="HTTP method (default: GET)")
-    parser.add_argument("--count", type=int, default=25, help="Measured request count (default: 25)")
+    parser.add_argument(
+        "--count", type=int, default=25, help="Measured request count (default: 25)"
+    )
     parser.add_argument("--warmup", type=int, default=3, help="Warmup request count (default: 3)")
-    parser.add_argument("--concurrency", type=int, default=1, help="Concurrent worker count (default: 1)")
+    parser.add_argument(
+        "--concurrency", type=int, default=1, help="Concurrent worker count (default: 1)"
+    )
     parser.add_argument("--timeout-seconds", type=float, default=10.0, help="Per-request timeout")
     parser.add_argument(
         "--header",
@@ -84,7 +92,9 @@ def main() -> int:
     )
     parser.add_argument("--body", default="", help="Inline request body")
     parser.add_argument("--body-file", default="", help="Path to request body file")
-    parser.add_argument("--insecure", action="store_true", help="Disable TLS certificate verification")
+    parser.add_argument(
+        "--insecure", action="store_true", help="Disable TLS certificate verification"
+    )
     args = parser.parse_args()
 
     body_text = args.body

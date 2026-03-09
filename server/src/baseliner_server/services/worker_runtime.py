@@ -65,16 +65,30 @@ def iter_worker_specs() -> tuple[WorkerSpec, ...]:
 
     return (
         WorkerSpec("webhook", WebhookWorker, lambda: bool(settings.webhook_worker_enabled)),
-        WorkerSpec("compliance", ComplianceJobWorker, lambda: bool(settings.compliance_worker_enabled)),
-        WorkerSpec("integration", IntegrationSyncWorker, lambda: bool(settings.integration_worker_enabled)),
-        WorkerSpec("remediation", RemediationAutomationWorker, lambda: bool(settings.remediation_worker_enabled)),
+        WorkerSpec(
+            "compliance", ComplianceJobWorker, lambda: bool(settings.compliance_worker_enabled)
+        ),
+        WorkerSpec(
+            "integration", IntegrationSyncWorker, lambda: bool(settings.integration_worker_enabled)
+        ),
+        WorkerSpec(
+            "remediation",
+            RemediationAutomationWorker,
+            lambda: bool(settings.remediation_worker_enabled),
+        ),
         WorkerSpec(
             "dynamic-group",
             DynamicGroupRecomputeWorker,
             lambda: bool(settings.dynamic_group_recompute_worker_enabled),
         ),
-        WorkerSpec("agent-rollout", AgentRolloutWorker, lambda: bool(settings.agent_rollout_worker_enabled)),
-        WorkerSpec("device-command", DeviceCommandWorker, lambda: bool(settings.device_command_worker_enabled)),
+        WorkerSpec(
+            "agent-rollout", AgentRolloutWorker, lambda: bool(settings.agent_rollout_worker_enabled)
+        ),
+        WorkerSpec(
+            "device-command",
+            DeviceCommandWorker,
+            lambda: bool(settings.device_command_worker_enabled),
+        ),
     )
 
 
@@ -140,7 +154,9 @@ async def stop_workers(workers: Sequence[tuple[str, ManagedWorker]]) -> None:
         logger.info("Stopped worker role '%s'", name)
 
 
-def record_worker_cycle(worker: str, *, processed: bool | None = None, outcome: str | None = None) -> None:
+def record_worker_cycle(
+    worker: str, *, processed: bool | None = None, outcome: str | None = None
+) -> None:
     resolved_outcome = outcome
     if resolved_outcome is None:
         resolved_outcome = "processed" if processed else "idle"

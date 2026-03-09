@@ -873,9 +873,7 @@ def _inventory_to_findings(
                 "title": str(item.get("title") or "External finding"),
                 "severity": str(item.get("severity") or "medium"),
                 "status": str(item.get("status") or "open"),
-                "asset_external_id": (
-                    str(item.get("asset_external_id") or "").strip() or None
-                ),
+                "asset_external_id": (str(item.get("asset_external_id") or "").strip() or None),
                 "evidence": dict(item.get("evidence") or item),
             }
         )
@@ -1005,7 +1003,9 @@ def _member_identity_candidates(member: dict[str, Any]) -> list[str]:
     return candidates
 
 
-def _device_lookup_maps(devices: list[Device]) -> tuple[dict[str, list[Device]], dict[str, list[Device]]]:
+def _device_lookup_maps(
+    devices: list[Device],
+) -> tuple[dict[str, list[Device]], dict[str, list[Device]]]:
     device_by_guid: dict[str, list[Device]] = {}
     device_by_hostname: dict[str, list[Device]] = {}
     for device in devices:

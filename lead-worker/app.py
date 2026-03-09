@@ -81,16 +81,24 @@ def _valid_phone(phone: str) -> bool:
 class Settings(BaseModel):
     data_file: str = Field(default=os.getenv("LEAD_WORKER_DATA_FILE", "/data/leads.ndjson"))
     state_file: str = Field(default=os.getenv("LEAD_WORKER_STATE_FILE", "/data/leads-state.json"))
-    public_base_url: str = Field(default=os.getenv("LEAD_WORKER_PUBLIC_BASE_URL", "https://baselinerops.com"))
+    public_base_url: str = Field(
+        default=os.getenv("LEAD_WORKER_PUBLIC_BASE_URL", "https://baselinerops.com")
+    )
     allowed_origins: list[str] = Field(
         default_factory=lambda: _csv_env(
             "LEAD_WORKER_ALLOWED_ORIGINS", "https://baselinerops.com,https://www.baselinerops.com"
         )
     )
-    rate_limit_per_minute: int = Field(default=int(os.getenv("LEAD_WORKER_RATE_LIMIT_PER_MINUTE", "20")))
-    max_message_length: int = Field(default=int(os.getenv("LEAD_WORKER_MAX_MESSAGE_LENGTH", "2000")))
+    rate_limit_per_minute: int = Field(
+        default=int(os.getenv("LEAD_WORKER_RATE_LIMIT_PER_MINUTE", "20"))
+    )
+    max_message_length: int = Field(
+        default=int(os.getenv("LEAD_WORKER_MAX_MESSAGE_LENGTH", "2000"))
+    )
 
-    enable_teams_webhook: bool = Field(default=_bool_env("LEAD_WORKER_TEAMS_WEBHOOK_ENABLED", False))
+    enable_teams_webhook: bool = Field(
+        default=_bool_env("LEAD_WORKER_TEAMS_WEBHOOK_ENABLED", False)
+    )
     teams_webhook_url: str = Field(default=os.getenv("LEAD_WORKER_TEAMS_WEBHOOK_URL", ""))
 
     graph_tenant_id: str = Field(default=os.getenv("LEAD_WORKER_M365_TENANT_ID", ""))
@@ -101,15 +109,24 @@ class Settings(BaseModel):
     graph_phone_field_name: str = Field(default=os.getenv("LEAD_WORKER_M365_PHONE_FIELD_NAME", ""))
 
     reminders_enabled: bool = Field(default=_bool_env("LEAD_WORKER_REMINDERS_ENABLED", True))
-    reminder_interval_minutes: int = Field(default=int(os.getenv("LEAD_WORKER_REMINDER_INTERVAL_MINUTES", "120")))
+    reminder_interval_minutes: int = Field(
+        default=int(os.getenv("LEAD_WORKER_REMINDER_INTERVAL_MINUTES", "120"))
+    )
     reminder_max_count: int = Field(default=int(os.getenv("LEAD_WORKER_REMINDER_MAX_COUNT", "6")))
-    reminder_poll_seconds: int = Field(default=int(os.getenv("LEAD_WORKER_REMINDER_POLL_SECONDS", "60")))
+    reminder_poll_seconds: int = Field(
+        default=int(os.getenv("LEAD_WORKER_REMINDER_POLL_SECONDS", "60"))
+    )
 
     turnstile_secret_key: str = Field(default=os.getenv("LEAD_WORKER_TURNSTILE_SECRET_KEY", ""))
     turnstile_siteverify_url: str = Field(
-        default=os.getenv("LEAD_WORKER_TURNSTILE_SITEVERIFY_URL", "https://challenges.cloudflare.com/turnstile/v0/siteverify")
+        default=os.getenv(
+            "LEAD_WORKER_TURNSTILE_SITEVERIFY_URL",
+            "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+        )
     )
-    turnstile_expected_hostname: str = Field(default=os.getenv("LEAD_WORKER_TURNSTILE_EXPECTED_HOSTNAME", ""))
+    turnstile_expected_hostname: str = Field(
+        default=os.getenv("LEAD_WORKER_TURNSTILE_EXPECTED_HOSTNAME", "")
+    )
 
     @property
     def graph_enabled(self) -> bool:
@@ -232,7 +249,9 @@ class LeadStateStore:
             entry = state["leads"].get(lead_id)
             return dict(entry) if isinstance(entry, dict) else None
 
-    async def set_status(self, lead_id: str, action_token: str, status: str) -> tuple[dict[str, Any] | None, str | None, str | None]:
+    async def set_status(
+        self, lead_id: str, action_token: str, status: str
+    ) -> tuple[dict[str, Any] | None, str | None, str | None]:
         async with self._lock:
             state = await asyncio.to_thread(self._read_sync)
             entry = state["leads"].get(lead_id)
@@ -269,7 +288,9 @@ class LeadStateStore:
                 if reminder_count >= max(0, max_count):
                     continue
 
-                anchor = _parse_utc(entry.get("lastReminderAtUtc")) or _parse_utc(entry.get("submittedAtUtc"))
+                anchor = _parse_utc(entry.get("lastReminderAtUtc")) or _parse_utc(
+                    entry.get("submittedAtUtc")
+                )
                 if anchor is None:
                     continue
                 if now - anchor >= interval:
@@ -323,7 +344,11 @@ class TurnstileVerifier:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(settings.turnstile_siteverify_url, data=payload)
             if response.is_error:
-                logger.error("turnstile_verify_failed status=%s body=%s", response.status_code, response.text[:500])
+                logger.error(
+                    "turnstile_verify_failed status=%s body=%s",
+                    response.status_code,
+                    response.text[:500],
+                )
                 return False
             body = response.json()
 
@@ -419,7 +444,9 @@ class GraphListSink:
                 raise RuntimeError("Graph token response did not include access_token")
 
             self._token = access_token
-            self._token_expires_at = datetime.now(timezone.utc) + timedelta(seconds=max(60, expires_in - 120))
+            self._token_expires_at = datetime.now(timezone.utc) + timedelta(
+                seconds=max(60, expires_in - 120)
+            )
             return access_token
 
 
@@ -640,7 +667,9 @@ async def healthz() -> dict[str, Any]:
     }
 
 
-def _status_page_html(*, title: str, message: str, lead: dict[str, Any] | None = None, token: str = "") -> str:
+def _status_page_html(
+    *, title: str, message: str, lead: dict[str, Any] | None = None, token: str = ""
+) -> str:
     controls_html = ""
     if lead and token:
         lead_id = escape(str(lead.get("leadId", "")))
@@ -687,7 +716,9 @@ async def manage_lead_status(
 ) -> HTMLResponse:
     lead = await state_store.get(lead_id)
     if not lead:
-        html = _status_page_html(title="Lead not found", message="This lead link is invalid or expired.")
+        html = _status_page_html(
+            title="Lead not found", message="This lead link is invalid or expired."
+        )
         return HTMLResponse(content=html, status_code=404)
 
     if token != lead.get("actionToken"):
@@ -715,7 +746,9 @@ async def manage_lead_status(
 
     updated, error, previous_status = await state_store.set_status(lead_id, token, normalized)
     if error == "not_found" or not updated:
-        html = _status_page_html(title="Lead not found", message="This lead link is invalid or expired.")
+        html = _status_page_html(
+            title="Lead not found", message="This lead link is invalid or expired."
+        )
         return HTMLResponse(content=html, status_code=404)
     if error == "invalid_token":
         html = _status_page_html(title="Access denied", message="This action link is not valid.")

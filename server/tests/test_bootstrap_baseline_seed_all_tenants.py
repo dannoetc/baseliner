@@ -12,7 +12,6 @@ TARGET_PACK_NAMES = [
 ]
 
 
-
 def test_bootstrap_seeds_generated_baseline_packs_for_existing_tenants(db) -> None:
     other = Tenant(name="existing-tenant", is_active=True)
     db.add(other)

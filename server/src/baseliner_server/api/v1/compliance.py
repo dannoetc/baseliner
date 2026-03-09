@@ -151,7 +151,9 @@ def _normalize_as_utc(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-def _finalize_report_response(response: Response, report: object, *, family: str, start: float) -> None:
+def _finalize_report_response(
+    response: Response, report: object, *, family: str, start: float
+) -> None:
     snapshot_source = getattr(report, "snapshot_source", None) or "unknown"
     freshness_state = getattr(report, "freshness_state", None) or "unknown"
     data_as_of = getattr(report, "data_as_of", None)
@@ -779,7 +781,9 @@ def get_compliance_device_posture_trend(
             severity=severity,
             include_exceptions=include_exceptions,
         )
-        _finalize_report_response(response, report, family="compliance_device_posture_trend", start=start)
+        _finalize_report_response(
+            response, report, family="compliance_device_posture_trend", start=start
+        )
         return report
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -1011,7 +1015,9 @@ def get_ops_endpoint_instability_timeline_report(
             bucket=bucket,
         ),
     )
-    _finalize_report_response(response, report, family="ops_endpoint_instability_timeline", start=start)
+    _finalize_report_response(
+        response, report, family="ops_endpoint_instability_timeline", start=start
+    )
     return report
 
 
@@ -1068,7 +1074,9 @@ def get_endpoints_with_issues_report(
             offset=offset,
         ),
     )
-    _finalize_report_response(response, report, family="inventory_endpoints_with_issues", start=start)
+    _finalize_report_response(
+        response, report, family="inventory_endpoints_with_issues", start=start
+    )
     return report
 
 
@@ -1158,7 +1166,9 @@ def get_reports_dashboard_summary(
         db,
         tenant_id=tenant.id,
         family="ops_endpoint_instability",
-        report_key=build_report_cache_key(family="ops_endpoint_instability", filters=endpoint_filters),
+        report_key=build_report_cache_key(
+            family="ops_endpoint_instability", filters=endpoint_filters
+        ),
         response_model=OpsEndpointInstabilityReportResponse,
     )
     if endpoint_instability is None:
@@ -1178,7 +1188,9 @@ def get_reports_dashboard_summary(
         db,
         tenant_id=tenant.id,
         family="inventory_endpoints_with_issues",
-        report_key=build_report_cache_key(family="inventory_endpoints_with_issues", filters=issue_filters),
+        report_key=build_report_cache_key(
+            family="inventory_endpoints_with_issues", filters=issue_filters
+        ),
         response_model=EndpointIssueReportResponse,
     )
     if endpoints_with_issues is None:
@@ -1208,7 +1220,9 @@ def get_reports_dashboard_summary(
             db,
             tenant_id=tenant.id,
             family="compliance_scorecard",
-            report_key=build_report_cache_key(family="compliance_scorecard", filters=compliance_filters),
+            report_key=build_report_cache_key(
+                family="compliance_scorecard", filters=compliance_filters
+            ),
             response_model=ComplianceScorecardResponse,
         )
         if scorecard is None:

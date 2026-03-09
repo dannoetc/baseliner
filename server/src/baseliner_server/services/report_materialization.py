@@ -45,7 +45,11 @@ def _require_uuid(value: str | None, *, name: str) -> uuid.UUID:
 
 
 def canonical_report_filters(*, family: ReportRefreshFamily, filters: dict) -> dict:
-    if family in {"ops_software_failures", "ops_endpoint_instability", "inventory_endpoints_with_issues"}:
+    if family in {
+        "ops_software_failures",
+        "ops_endpoint_instability",
+        "inventory_endpoints_with_issues",
+    }:
         return {
             "window_days": int(filters.get("window_days", 30)),
             "limit": int(filters.get("limit", 100)),
@@ -151,7 +155,9 @@ def materialize_report_family(
         payload = build_compliance_scorecard(
             db,
             tenant_id=tenant_id,
-            baseline_pack_id=_require_uuid(str(filters.get("baseline_pack_id") or ""), name="baseline_pack_id"),
+            baseline_pack_id=_require_uuid(
+                str(filters.get("baseline_pack_id") or ""), name="baseline_pack_id"
+            ),
             framework=(str(filters.get("framework")).strip() or None)
             if filters.get("framework") is not None
             else None,
@@ -164,7 +170,9 @@ def materialize_report_family(
         payload = build_device_posture_trend(
             db,
             tenant_id=tenant_id,
-            baseline_pack_id=_require_uuid(str(filters.get("baseline_pack_id") or ""), name="baseline_pack_id"),
+            baseline_pack_id=_require_uuid(
+                str(filters.get("baseline_pack_id") or ""), name="baseline_pack_id"
+            ),
             window_days=int(filters.get("window_days", 30)),
             framework=(str(filters.get("framework")).strip() or None)
             if filters.get("framework") is not None

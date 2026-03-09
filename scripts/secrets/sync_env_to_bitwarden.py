@@ -152,7 +152,15 @@ def _upsert_secrets(
             created_payload = _bws_json(
                 bws_bin,
                 token,
-                ["secret", "create", cand.key, cand.value, project_id, "--note", "synced-from-.env"],
+                [
+                    "secret",
+                    "create",
+                    cand.key,
+                    cand.value,
+                    project_id,
+                    "--note",
+                    "synced-from-.env",
+                ],
             )
             sid = str(created_payload.get("id", "")).strip()
             if not sid:

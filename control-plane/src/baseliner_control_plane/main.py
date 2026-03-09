@@ -340,6 +340,8 @@ def _api_docs_enabled(environment: str) -> bool:
     if explicit is not None:
         return explicit
     return environment.strip().lower() in {"dev", "development", "test", "ci", "local"}
+
+
 def create_app() -> FastAPI:
     settings = load_settings()
     docs_enabled = _api_docs_enabled(settings.environment)
@@ -390,9 +392,7 @@ def create_app() -> FastAPI:
     async def security_headers(request: Request, call_next):  # type: ignore[return-value]
         response = await call_next(request)
         response.headers.setdefault("Content-Security-Policy", _SECURITY_HEADERS_CSP)
-        response.headers.setdefault(
-            "Permissions-Policy", _SECURITY_HEADERS_PERMISSIONS_POLICY
-        )
+        response.headers.setdefault("Permissions-Policy", _SECURITY_HEADERS_PERMISSIONS_POLICY)
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")

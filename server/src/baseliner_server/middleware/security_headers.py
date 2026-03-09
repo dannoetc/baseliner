@@ -9,6 +9,8 @@ _DEFAULT_PERMISSIONS_POLICY = (
     "accelerometer=(), camera=(), geolocation=(), gyroscope=(), "
     "magnetometer=(), microphone=(), payment=(), usb=()"
 )
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     """Apply a conservative security-header baseline to API responses."""
 

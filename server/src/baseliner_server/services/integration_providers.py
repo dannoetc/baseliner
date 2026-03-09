@@ -308,10 +308,7 @@ def create_provider_ticket(
     if not isinstance(response, dict):
         raise RuntimeError("halopsa ticket API returned non-object payload")
     ticket_id = str(
-        response.get("ticket_id")
-        or response.get("id")
-        or response.get("ticketId")
-        or ""
+        response.get("ticket_id") or response.get("id") or response.get("ticketId") or ""
     ).strip()
     if not ticket_id:
         raise RuntimeError("halopsa ticket API response missing ticket id")
@@ -354,4 +351,3 @@ def push_compliance_scorecard_remediation_status(
     if isinstance(response, dict):
         return response
     return {"ok": True}
-

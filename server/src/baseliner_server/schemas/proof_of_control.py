@@ -88,4 +88,3 @@ class ProofExportCreateRequest(BaseModel):
     framework: str | None = None
     device_id: str | None = None
     status: str | None = None
-

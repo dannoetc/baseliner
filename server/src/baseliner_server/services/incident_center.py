@@ -132,9 +132,7 @@ def resolve_incident_workflow(
     if status == "snoozed":
         snoozed_until = _coerce_naive_utc(state.snoozed_until)
         effective_status = (
-            "silenced"
-            if snoozed_until is not None and snoozed_until > current_time
-            else "open"
+            "silenced" if snoozed_until is not None and snoozed_until > current_time else "open"
         )
     else:
         effective_status = _normalize_state_bucket(status)

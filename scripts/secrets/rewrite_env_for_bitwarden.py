@@ -27,7 +27,9 @@ def normalize_line(key: str, value: str) -> str:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Blank .env secrets and enable Bitwarden prerunner")
+    parser = argparse.ArgumentParser(
+        description="Blank .env secrets and enable Bitwarden prerunner"
+    )
     parser.add_argument("--env-file", default=".env")
     parser.add_argument("--map-file", default="scripts/secrets/bitwarden-control-plane.map")
     parser.add_argument(
@@ -85,7 +87,8 @@ def main() -> int:
     env_file.write_text("\n".join(rewritten) + "\n", encoding="utf-8")
     print(
         f"rewritten={env_file}\nbackup={backup}\nblanked_count={len(blanked)}\n"
-        + "blanked_keys=" + ",".join(sorted(blanked))
+        + "blanked_keys="
+        + ",".join(sorted(blanked))
     )
     return 0
 

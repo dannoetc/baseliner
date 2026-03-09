@@ -22,7 +22,9 @@ depends_on: Union[str, Sequence[str], None] = None
 def upgrade() -> None:
     bind = op.get_bind()
     uuid_type = sa.UUID().with_variant(sa.String(36), "sqlite")
-    created_at_default = sa.text("CURRENT_TIMESTAMP") if bind.dialect.name == "sqlite" else sa.text("now()")
+    created_at_default = (
+        sa.text("CURRENT_TIMESTAMP") if bind.dialect.name == "sqlite" else sa.text("now()")
+    )
 
     op.create_table(
         "report_cache_entries",
@@ -33,10 +35,25 @@ def upgrade() -> None:
         sa.Column("filters_json", sa.JSON(), nullable=False),
         sa.Column("payload_json", sa.JSON(), nullable=False),
         sa.Column("data_as_of", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("generated_at", sa.DateTime(timezone=True), nullable=False, server_default=created_at_default),
+        sa.Column(
+            "generated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=created_at_default,
+        ),
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False),
-        sa.Column("created_at", sa.DateTime(timezone=True), nullable=False, server_default=created_at_default),
-        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False, server_default=created_at_default),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=created_at_default,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=created_at_default,
+        ),
         sa.ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint("tenant_id", "report_key", name="uq_report_cache_entries_tenant_key"),

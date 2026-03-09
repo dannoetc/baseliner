@@ -288,7 +288,9 @@ def get_run_detail(
 
     items_total = int(
         db.scalar(
-            select(func.count()).select_from(RunItem).where(
+            select(func.count())
+            .select_from(RunItem)
+            .where(
                 RunItem.run_id == run.id,
                 RunItem.tenant_id == tenant.id,
             )
@@ -297,7 +299,9 @@ def get_run_detail(
     )
     logs_total = int(
         db.scalar(
-            select(func.count()).select_from(LogEvent).where(
+            select(func.count())
+            .select_from(LogEvent)
+            .where(
                 LogEvent.run_id == run.id,
                 LogEvent.tenant_id == tenant.id,
             )
@@ -379,7 +383,9 @@ def list_run_items(
     page_limit = min(max(1, int(limit)), int(settings.run_detail_items_page_limit_max))
     total = int(
         db.scalar(
-            select(func.count()).select_from(RunItem).where(
+            select(func.count())
+            .select_from(RunItem)
+            .where(
                 RunItem.run_id == run.id,
                 RunItem.tenant_id == tenant.id,
             )

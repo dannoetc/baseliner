@@ -504,7 +504,9 @@ def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers
     db.commit()
 
     before = db.scalar(
-        select(func.count()).select_from(ProofRecord).where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
     )
     assert int(before or 0) == 0
 
@@ -516,7 +518,9 @@ def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers
     assert run_detail.json()["proof_records"] == []
 
     after = db.scalar(
-        select(func.count()).select_from(ProofRecord).where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
     )
     assert int(after or 0) == 0
 
@@ -580,7 +584,12 @@ def test_report_refresh_endpoint_warms_cache(client, db, admin_headers):
     refresh = client.post(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/cache/refresh",
         headers=admin_headers,
-        json={"families": ["ops_endpoint_instability"], "window_days": 30, "limit": 20, "offset": 0},
+        json={
+            "families": ["ops_endpoint_instability"],
+            "window_days": 30,
+            "limit": 20,
+            "offset": 0,
+        },
     )
     assert refresh.status_code == 202, refresh.text
     assert refresh.json()["scheduled_families"] == ["ops_endpoint_instability"]

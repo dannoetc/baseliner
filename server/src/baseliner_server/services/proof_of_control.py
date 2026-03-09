@@ -82,7 +82,9 @@ def _run_item_noncompliant(item: RunItem) -> bool:
 
 
 def _run_item_closing_status(item: RunItem, has_open_window: bool) -> ProofRecordStatus | None:
-    if not has_open_window and not (item.compliant_before is False and item.compliant_after is True):
+    if not has_open_window and not (
+        item.compliant_before is False and item.compliant_after is True
+    ):
         return None
     if item.compliant_after is not True:
         return None
@@ -183,7 +185,9 @@ def _control_payload(
     )
 
 
-def _record_payloads(item: RunItem) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _record_payloads(
+    item: RunItem,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     evidence = dict(item.evidence or {})
     pre_state = {
         "compliant": item.compliant_before,
@@ -347,7 +351,8 @@ def materialize_proof_of_control(
                         device_key=getattr(run.device, "device_key", None),
                         hostname=getattr(run.device, "hostname", None),
                         baseline_pack_id=run_baseline_pack_id,
-                        baseline_pack_name=str(policy_snapshot.get("policy_name") or "").strip() or None,
+                        baseline_pack_name=str(policy_snapshot.get("policy_name") or "").strip()
+                        or None,
                         framework=framework,
                         control_id=control_id,
                         control_title=str(control.get("title") or "").strip() or None,
@@ -373,15 +378,23 @@ def materialize_proof_of_control(
                     open_window.last_noncompliant_at = event_at
                     open_window.latest_proof_record_id = record.id
                     open_window.latest_status = status.value
-                    open_window.device_key = getattr(run.device, "device_key", None) or open_window.device_key
-                    open_window.hostname = getattr(run.device, "hostname", None) or open_window.hostname
+                    open_window.device_key = (
+                        getattr(run.device, "device_key", None) or open_window.device_key
+                    )
+                    open_window.hostname = (
+                        getattr(run.device, "hostname", None) or open_window.hostname
+                    )
                     db.add(open_window)
             elif open_window is not None:
                 open_window.status = ExposureWindowStatus.remediated
                 open_window.remediated_at = event_at
                 open_window.exposure_duration_seconds = max(
                     0,
-                    int((event_at - _normalize_dt(open_window.first_noncompliant_at)).total_seconds()),
+                    int(
+                        (
+                            event_at - _normalize_dt(open_window.first_noncompliant_at)
+                        ).total_seconds()
+                    ),
                 )
                 open_window.latest_proof_record_id = record.id
                 open_window.latest_status = status.value
@@ -398,7 +411,9 @@ def _exposure_record_lookup(
 ) -> tuple[dict[uuid.UUID, ExposureWindow], dict[tuple[str, str, str], ExposureWindow]]:
     by_latest_proof: dict[uuid.UUID, ExposureWindow] = {}
     by_scope: dict[tuple[str, str, str], ExposureWindow] = {}
-    for row in db.scalars(select(ExposureWindow).where(ExposureWindow.tenant_id == tenant_id)).all():
+    for row in db.scalars(
+        select(ExposureWindow).where(ExposureWindow.tenant_id == tenant_id)
+    ).all():
         if row.latest_proof_record_id:
             by_latest_proof[row.latest_proof_record_id] = row
         by_scope[(str(row.device_id or ""), row.framework, row.control_id)] = row
@@ -488,14 +503,18 @@ def list_proof_records(
             1 for row in rows if row.status == ProofRecordStatus.validated_compliant
         ),
     }
-    return ProofRecordListResponse(items=items, total=total, limit=limit, offset=offset, summary=summary)
+    return ProofRecordListResponse(
+        items=items, total=total, limit=limit, offset=offset, summary=summary
+    )
 
 
 def get_proof_record(
     db: Session, *, tenant_id: uuid.UUID, proof_record_id: uuid.UUID
 ) -> ProofRecordDetail | None:
     row = db.scalar(
-        select(ProofRecord).where(ProofRecord.tenant_id == tenant_id, ProofRecord.id == proof_record_id)
+        select(ProofRecord).where(
+            ProofRecord.tenant_id == tenant_id, ProofRecord.id == proof_record_id
+        )
     )
     if row is None:
         return None
@@ -562,7 +581,9 @@ def list_exposure_windows(
         for row in db.scalars(
             select(ProofRecord).where(
                 ProofRecord.tenant_id == tenant_id,
-                ProofRecord.id.in_([x.latest_proof_record_id for x in rows if x.latest_proof_record_id]),
+                ProofRecord.id.in_(
+                    [x.latest_proof_record_id for x in rows if x.latest_proof_record_id]
+                ),
             )
         ).all()
     }
@@ -586,9 +607,13 @@ def list_exposure_windows(
             remediated_at=row.remediated_at,
             exposure_duration_seconds=row.exposure_duration_seconds,
             latest_status=row.latest_status,
-            latest_proof_record_id=str(row.latest_proof_record_id) if row.latest_proof_record_id else None,
+            latest_proof_record_id=str(row.latest_proof_record_id)
+            if row.latest_proof_record_id
+            else None,
             latest_run_id=str(proof_by_id[row.latest_proof_record_id].source_run_id)
-            if row.latest_proof_record_id and row.latest_proof_record_id in proof_by_id and proof_by_id[row.latest_proof_record_id].source_run_id
+            if row.latest_proof_record_id
+            and row.latest_proof_record_id in proof_by_id
+            and proof_by_id[row.latest_proof_record_id].source_run_id
             else None,
             links={
                 "proof_record": (
@@ -598,7 +623,9 @@ def list_exposure_windows(
                 ),
                 "run": (
                     f"/logs?tab=runs&runId={proof_by_id[row.latest_proof_record_id].source_run_id}"
-                    if row.latest_proof_record_id and row.latest_proof_record_id in proof_by_id and proof_by_id[row.latest_proof_record_id].source_run_id
+                    if row.latest_proof_record_id
+                    and row.latest_proof_record_id in proof_by_id
+                    and proof_by_id[row.latest_proof_record_id].source_run_id
                     else None
                 ),
             },
@@ -610,7 +637,9 @@ def list_exposure_windows(
         "remediated": sum(1 for row in rows if row.status == ExposureWindowStatus.remediated),
         "waived": sum(1 for row in rows if row.status == ExposureWindowStatus.waived),
     }
-    return ExposureWindowListResponse(items=items, total=total, limit=limit, offset=offset, summary=summary)
+    return ExposureWindowListResponse(
+        items=items, total=total, limit=limit, offset=offset, summary=summary
+    )
 
 
 def list_run_proof_records(
@@ -620,7 +649,11 @@ def list_run_proof_records(
         db.scalars(
             select(ProofRecord)
             .where(ProofRecord.tenant_id == tenant_id, ProofRecord.source_run_id == run_id)
-            .order_by(ProofRecord.event_at.asc(), ProofRecord.framework.asc(), ProofRecord.control_id.asc())
+            .order_by(
+                ProofRecord.event_at.asc(),
+                ProofRecord.framework.asc(),
+                ProofRecord.control_id.asc(),
+            )
         ).all()
     )
     by_latest_proof, by_scope = _exposure_record_lookup(db, tenant_id=tenant_id)

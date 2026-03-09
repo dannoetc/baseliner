@@ -539,7 +539,11 @@ def _insight_affected_assets(evidence: dict[str, Any]) -> list[IntegrationInsigh
             return
         if asset.device_id and asset.device_id in seen_device_ids:
             return
-        if not asset.device_id and asset.asset_external_id and asset.asset_external_id in seen_asset_external_ids:
+        if (
+            not asset.device_id
+            and asset.asset_external_id
+            and asset.asset_external_id in seen_asset_external_ids
+        ):
             return
         if (
             not asset.device_id
@@ -570,9 +574,17 @@ def _insight_affected_assets(evidence: dict[str, Any]) -> list[IntegrationInsigh
             )
 
     raw_names = evidence.get("sample_machine_names")
-    machine_names = [str(item).strip() for item in raw_names if str(item).strip()] if isinstance(raw_names, list) else []
+    machine_names = (
+        [str(item).strip() for item in raw_names if str(item).strip()]
+        if isinstance(raw_names, list)
+        else []
+    )
     raw_device_ids = evidence.get("matched_device_ids")
-    matched_device_ids = [str(item).strip() for item in raw_device_ids if str(item).strip()] if isinstance(raw_device_ids, list) else []
+    matched_device_ids = (
+        [str(item).strip() for item in raw_device_ids if str(item).strip()]
+        if isinstance(raw_device_ids, list)
+        else []
+    )
 
     fallback_count = min(10, max(len(machine_names), len(matched_device_ids)))
     for idx in range(fallback_count):
@@ -1733,7 +1745,9 @@ def create_integration_finding_ticket(
     if connection is None:
         raise HTTPException(status_code=404, detail="Ticket provider integration not configured")
 
-    missing = _missing_required_fields(catalog, dict(connection.config or {}), set(connection.secrets_enc or {}))
+    missing = _missing_required_fields(
+        catalog, dict(connection.config or {}), set(connection.secrets_enc or {})
+    )
     if missing:
         raise HTTPException(
             status_code=400,
@@ -1986,9 +2000,7 @@ def remediate_integration_finding(
         skipped_unsupported_count=int(remediation_result["skipped_unsupported_count"]),
         skipped_not_found_count=int(remediation_result["skipped_not_found_count"]),
         affected_device_ids=list(remediation_result["affected_device_ids"]),
-        skipped_unsupported_device_ids=list(
-            remediation_result["skipped_unsupported_device_ids"]
-        ),
+        skipped_unsupported_device_ids=list(remediation_result["skipped_unsupported_device_ids"]),
         skipped_not_found_device_ids=list(remediation_result["skipped_not_found_device_ids"]),
     )
 
@@ -2033,9 +2045,7 @@ def remediate_integration_insight(
 
     evidence = dict(insight.evidence or {})
     matched_device_ids = [
-        str(raw)
-        for raw in (evidence.get("matched_device_ids") or [])
-        if str(raw or "").strip()
+        str(raw) for raw in (evidence.get("matched_device_ids") or []) if str(raw or "").strip()
     ]
     remediation_result = _apply_policy_remediation(
         db,
@@ -2127,9 +2137,7 @@ def remediate_integration_insight(
         skipped_unsupported_count=int(remediation_result["skipped_unsupported_count"]),
         skipped_not_found_count=int(remediation_result["skipped_not_found_count"]),
         affected_device_ids=list(remediation_result["affected_device_ids"]),
-        skipped_unsupported_device_ids=list(
-            remediation_result["skipped_unsupported_device_ids"]
-        ),
+        skipped_unsupported_device_ids=list(remediation_result["skipped_unsupported_device_ids"]),
         skipped_not_found_device_ids=list(remediation_result["skipped_not_found_device_ids"]),
     )
 

@@ -24,9 +24,7 @@ def upgrade() -> None:
     bind = op.get_bind()
     uuid_type = sa.UUID().with_variant(sa.String(36), "sqlite")
     created_at_default = (
-        sa.text("CURRENT_TIMESTAMP")
-        if bind.dialect.name == "sqlite"
-        else sa.text("now()")
+        sa.text("CURRENT_TIMESTAMP") if bind.dialect.name == "sqlite" else sa.text("now()")
     )
 
     proof_status = postgresql.ENUM(

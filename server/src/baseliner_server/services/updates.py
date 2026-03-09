@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.time import utcnow
@@ -279,7 +278,6 @@ def sync_update_offers_from_command(
 ) -> None:
     if not is_update_command(row):
         return
-    payload = row.payload if isinstance(row.payload, dict) else {}
     output = _command_output_json(row)
     offers_by_source = output.get("offers_by_source")
     if not isinstance(offers_by_source, dict):

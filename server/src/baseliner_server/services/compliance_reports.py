@@ -102,7 +102,9 @@ def _snapshot_as_of_from_payload(payload: dict[str, Any]) -> datetime | None:
         return None
 
 
-def _trend_point_from_snapshot(snapshot: dict[str, Any], *, date_key: str) -> ComplianceTrendPoint | None:
+def _trend_point_from_snapshot(
+    snapshot: dict[str, Any], *, date_key: str
+) -> ComplianceTrendPoint | None:
     control_rows = snapshot.get("control_summary")
     device_rows = snapshot.get("device_summary")
     if not isinstance(control_rows, list) or not isinstance(device_rows, list):
@@ -117,7 +119,9 @@ def _trend_point_from_snapshot(snapshot: dict[str, Any], *, date_key: str) -> Co
         unknown = int(item.get("unknown") or 0)
         if noncompliant == 0 and unknown == 0:
             controls_compliant += 1
-    control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+    control_pass_rate = (
+        round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+    )
 
     devices_compliant = 0
     devices_noncompliant = 0
@@ -129,9 +133,7 @@ def _trend_point_from_snapshot(snapshot: dict[str, Any], *, date_key: str) -> Co
         if not isinstance(controls, list):
             continue
         statuses = [
-            str(item.get("status") or "").lower()
-            for item in controls
-            if isinstance(item, dict)
+            str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)
         ]
         if any(status == "noncompliant" for status in statuses):
             devices_noncompliant += 1
@@ -194,7 +196,10 @@ def _find_completed_snapshot_jobs(
     matched.sort(
         key=lambda job: (
             (_normalize_as_utc(job.completed_at) or _utc_now()),
-            (_snapshot_as_of_from_payload(dict(job.request_payload or {})) or datetime.min.replace(tzinfo=UTC)),
+            (
+                _snapshot_as_of_from_payload(dict(job.request_payload or {}))
+                or datetime.min.replace(tzinfo=UTC)
+            ),
         ),
         reverse=True,
     )
@@ -261,7 +266,9 @@ def _scorecard_from_snapshot_dict(
         controls = device.get("controls")
         if not isinstance(controls, list):
             continue
-        statuses = [str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)]
+        statuses = [
+            str(item.get("status") or "").lower() for item in controls if isinstance(item, dict)
+        ]
         if any(status == "noncompliant" for status in statuses):
             devices_at_risk += 1
         elif statuses and all(status in {"compliant", "waived"} for status in statuses):
@@ -269,7 +276,9 @@ def _scorecard_from_snapshot_dict(
         else:
             devices_unknown += 1
 
-    control_pass_rate = round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+    control_pass_rate = (
+        round((controls_compliant / controls_total) * 100.0, 2) if controls_total > 0 else 0.0
+    )
     return ComplianceScorecardResponse(
         baseline_pack_id=str(baseline_pack_id),
         generated_at=state.generated_at,
@@ -409,12 +418,12 @@ def build_device_posture_trend(
             precomputed_by_day[snapshot_day_key] = point
 
     day_sequence = [
-        datetime.combine(today - timedelta(days=(window_days - idx - 1)), datetime.min.time(), tzinfo=UTC)
+        datetime.combine(
+            today - timedelta(days=(window_days - idx - 1)), datetime.min.time(), tzinfo=UTC
+        )
         for idx in range(window_days)
     ]
-    missing_days = [
-        day for day in day_sequence if day.date().isoformat() not in precomputed_by_day
-    ]
+    missing_days = [day for day in day_sequence if day.date().isoformat() not in precomputed_by_day]
     used_live_fallback = False
     if _is_default_reporting_filter_set(
         framework=framework,
@@ -501,14 +510,21 @@ def build_device_posture_trend(
 
     return ComplianceDevicePostureTrendResponse(
         baseline_pack_id=str(baseline_pack_id),
-        generated_at=(_normalize_as_utc(latest_completed_job.completed_at) if latest_completed_job else _utc_now()) or _utc_now(),
+        generated_at=(
+            _normalize_as_utc(latest_completed_job.completed_at)
+            if latest_completed_job
+            else _utc_now()
+        )
+        or _utc_now(),
         data_as_of=(
             _snapshot_as_of_from_payload(dict(latest_completed_job.request_payload or {}))
             if latest_completed_job is not None
             else (_utc_now() if used_live_fallback else None)
         ),
         freshness_state=freshness_state,  # type: ignore[arg-type]
-        snapshot_source=("live_fallback" if used_live_fallback else ("precomputed" if matched_jobs else None)),  # type: ignore[arg-type]
+        snapshot_source=(
+            "live_fallback" if used_live_fallback else ("precomputed" if matched_jobs else None)
+        ),  # type: ignore[arg-type]
         window_days=window_days,
         points=points,
     )

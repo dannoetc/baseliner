@@ -295,7 +295,9 @@ def test_run_detail_returns_preview_metadata_and_paginated_children(client, db, 
     assert items_payload["truncated"] is True
     assert [row["resource_id"] for row in items_payload["items"]] == ["item-2", "item-3"]
 
-    logs_page = client.get(f"/api/v1/admin/runs/{run.id}/logs?limit=2&offset=1&level=error&q=message")
+    logs_page = client.get(
+        f"/api/v1/admin/runs/{run.id}/logs?limit=2&offset=1&level=error&q=message"
+    )
     assert logs_page.status_code == 200, logs_page.text
     logs_payload = logs_page.json()
     assert logs_payload["total"] == 3
