@@ -1,4 +1,6 @@
 services:
+  db:
+    ports: !reset []
   api:
     image: ghcr.io/dannoetc/baseliner-api:${IMAGE_TAG:-main}
     pull_policy: always

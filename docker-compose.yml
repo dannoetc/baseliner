@@ -50,14 +50,14 @@ services:
       BASELINER_ADMIN_KEY: ${BASELINER_ADMIN_KEY:-change-me-too}
       SERVICE_API_KEY_PEPPER: ${SERVICE_API_KEY_PEPPER:-change-me-too}
       BASELINER_SESSION_SECRET: ${BASELINER_SESSION_SECRET:-change-me-too}
-      BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY}
+      BASELINER_BULK_SECRET_KEY: ${BASELINER_BULK_SECRET_KEY:-}
       JIT_MEMBERSHIP_ENABLED: ${JIT_MEMBERSHIP_ENABLED:-false}
-      PUBLIC_BASE_URL: ${BASE_URL}
+      PUBLIC_BASE_URL: ${BASE_URL:-}
       RATE_LIMIT_REDIS_URL: ${RATE_LIMIT_REDIS_URL:-redis://redis:6379/0}
       RATE_LIMIT_REDIS_PREFIX: ${RATE_LIMIT_REDIS_PREFIX:-baseliner:rate_limit:}
       RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_TIMEOUT_SECONDS:-0.2}
       RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS: ${RATE_LIMIT_REDIS_SOCKET_CONNECT_TIMEOUT_SECONDS:-0.2}
-      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY:-}
       # Server is a src-layout package (server/src/baseliner_server). Ensure it is importable
       # even before the image is rebuilt (and in case the editable install is removed).
       PYTHONPATH: /app/server/src
@@ -259,8 +259,8 @@ services:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-admin}
       KC_PROXY: edge
-      KC_HOSTNAME: ${KEYCLOAK_DOMAIN}
-      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY}
+      KC_HOSTNAME: ${KEYCLOAK_DOMAIN:-}
+      OIDC_SECRET_KEY: ${OIDC_SECRET_KEY:-}
       KC_HTTP_ENABLED: "true"
     volumes:
       - baseliner_keycloak:/opt/keycloak/data
