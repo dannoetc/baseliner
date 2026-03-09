@@ -29,9 +29,12 @@
 - Added an admin UI update panel inside maintenance/admin surfaces for:
   - summary counters
   - approval policy editing
-  - manual scan/install queueing
+  - scoped manual scan/install queueing
+  - reboot-policy selection
   - detected offers
   - recent update command history
+- Added device-detail update controls so operators can queue scan/install from a single endpoint context.
+- Added maintenance schedule form support for `update_scan` / `update_install` payloads without raw JSON editing.
 
 ## Validation
 

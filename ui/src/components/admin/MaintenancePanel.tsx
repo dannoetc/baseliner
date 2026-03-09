@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Button,
+  Checkbox,
   Code,
   Divider,
   Group,
@@ -56,10 +57,17 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
   const [windowReason, setWindowReason] = useState("");
   const [windowDurationHours, setWindowDurationHours] = useState<number | "">(2);
   const [scheduleName, setScheduleName] = useState("Nightly remediation");
+  const [scheduleScopeType, setScheduleScopeType] = useState<"tenant" | "device" | "group">("tenant");
+  const [scheduleScopeId, setScheduleScopeId] = useState("");
   const [scheduleActionType, setScheduleActionType] = useState<
     "trigger_run" | "run_library_script" | "playbook_scan" | "update_scan" | "update_install"
   >("trigger_run");
   const [scheduleIntervalSeconds, setScheduleIntervalSeconds] = useState<number | "">(3600);
+  const [scheduleRebootPolicy, setScheduleRebootPolicy] = useState<"defer" | "allow">("defer");
+  const [scheduleUseWinget, setScheduleUseWinget] = useState(true);
+  const [scheduleUseWindowsUpdate, setScheduleUseWindowsUpdate] = useState(true);
+  const [scheduleUseSecurity, setScheduleUseSecurity] = useState(true);
+  const [scheduleUseQuality, setScheduleUseQuality] = useState(true);
 
   useEffect(() => {
     if (!tenantId) return;
@@ -131,6 +139,24 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
     };
   }, [lastResult]);
 
+  const scheduleSources = [
+    ...(scheduleUseWinget ? (["winget"] as const) : []),
+    ...(scheduleUseWindowsUpdate ? (["windows_update"] as const) : []),
+  ];
+  const scheduleClasses = [
+    ...(scheduleUseSecurity ? (["security"] as const) : []),
+    ...(scheduleUseQuality ? (["quality"] as const) : []),
+  ];
+  const isUpdateSchedule = scheduleActionType === "update_scan" || scheduleActionType === "update_install";
+  const schedulePayloadPreview = useMemo(() => {
+    if (!isUpdateSchedule) return {};
+    return {
+      sources: scheduleSources,
+      windows_classifications: scheduleClasses,
+      reboot_policy: scheduleRebootPolicy,
+    };
+  }, [isUpdateSchedule, scheduleClasses, scheduleRebootPolicy, scheduleSources]);
+
   const createWindowM = useMutation({
     mutationFn: async () => {
       if (!tenantId) throw new Error("Tenant is required");
@@ -163,9 +189,10 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
       return adminApi.createAutomationSchedule(tenantId, {
         name: scheduleName.trim() || "Automation schedule",
         action_type: scheduleActionType,
-        scope_type: "tenant",
+        scope_type: scheduleScopeType,
+        scope_id: scheduleScopeType === "tenant" ? null : (scheduleScopeId.trim() || null),
         interval_seconds: typeof scheduleIntervalSeconds === "number" ? scheduleIntervalSeconds : 3600,
-        payload_json: {},
+        payload_json: isUpdateSchedule ? schedulePayloadPreview : {},
       });
     },
     onSuccess: async () => {
@@ -363,7 +390,7 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
       <Paper p="md" withBorder>
         <Title order={5}>Automation schedules</Title>
         <Text c="dimmed" size="sm" mb="sm">
-          Schedule remediation cycles, patch scripts, or playbook scans.
+          Schedule remediation cycles, update scans, or update installs without hand-editing raw payload JSON.
         </Text>
         <Group align="flex-end" wrap="wrap" mb="sm">
           <TextInput
@@ -396,6 +423,27 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
             ]}
             w={200}
           />
+          <Select
+            label="Scope"
+            value={scheduleScopeType}
+            onChange={(value) =>
+              setScheduleScopeType((value as "tenant" | "device" | "group") || "tenant")
+            }
+            data={[
+              { value: "tenant", label: "Tenant" },
+              { value: "device", label: "Device" },
+              { value: "group", label: "Group" },
+            ]}
+            w={160}
+          />
+          <TextInput
+            label="Scope id"
+            value={scheduleScopeId}
+            onChange={(event) => setScheduleScopeId(event.currentTarget.value)}
+            placeholder={scheduleScopeType === "tenant" ? "Not required" : "UUID"}
+            disabled={scheduleScopeType === "tenant"}
+            w={220}
+          />
           <NumberInput
             label="Interval (seconds)"
             value={scheduleIntervalSeconds}
@@ -408,12 +456,59 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
             Create schedule
           </Button>
         </Group>
+        {isUpdateSchedule ? (
+          <>
+            <Group align="flex-end" wrap="wrap" mb="sm">
+              <Select
+                label="Reboot policy"
+                value={scheduleRebootPolicy}
+                onChange={(value) =>
+                  setScheduleRebootPolicy((value as "defer" | "allow") || "defer")
+                }
+                data={[
+                  { value: "defer", label: "Defer reboot" },
+                  { value: "allow", label: "Allow reboot" },
+                ]}
+                w={180}
+              />
+              <Checkbox
+                label="winget"
+                checked={scheduleUseWinget}
+                onChange={(event) => setScheduleUseWinget(event.currentTarget.checked)}
+              />
+              <Checkbox
+                label="Windows Update"
+                checked={scheduleUseWindowsUpdate}
+                onChange={(event) => setScheduleUseWindowsUpdate(event.currentTarget.checked)}
+              />
+              <Checkbox
+                label="Security"
+                checked={scheduleUseSecurity}
+                onChange={(event) => setScheduleUseSecurity(event.currentTarget.checked)}
+              />
+              <Checkbox
+                label="Quality"
+                checked={scheduleUseQuality}
+                onChange={(event) => setScheduleUseQuality(event.currentTarget.checked)}
+              />
+            </Group>
+            <Alert color="blue" mb="sm" title="Update schedule payload">
+              <Code block>{JSON.stringify(schedulePayloadPreview, null, 2)}</Code>
+              {scheduleActionType === "update_install" ? (
+                <Text size="sm" mt="xs">
+                  Scheduled installs still require an approved scope at execution time.
+                </Text>
+              ) : null}
+            </Alert>
+          </>
+        ) : null}
         <Divider mb="sm" />
         <Table striped highlightOnHover withTableBorder>
           <Table.Thead>
             <Table.Tr>
               <Table.Th>Name</Table.Th>
               <Table.Th>Action</Table.Th>
+              <Table.Th>Scope</Table.Th>
               <Table.Th>Interval</Table.Th>
               <Table.Th>Next run</Table.Th>
               <Table.Th>Enabled</Table.Th>
@@ -422,7 +517,7 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
           <Table.Tbody>
             {schedules.length === 0 ? (
               <Table.Tr>
-                <Table.Td colSpan={5}>
+                <Table.Td colSpan={6}>
                   <Text size="sm" c="dimmed">No schedules configured.</Text>
                 </Table.Td>
               </Table.Tr>
@@ -431,6 +526,7 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
                 <Table.Tr key={row.id}>
                   <Table.Td>{row.name}</Table.Td>
                   <Table.Td>{row.action_type}</Table.Td>
+                  <Table.Td>{row.scope_type}{row.scope_id ? `:${row.scope_id}` : ""}</Table.Td>
                   <Table.Td>{row.interval_seconds}s</Table.Td>
                   <Table.Td>{row.next_run_at ? new Date(row.next_run_at).toLocaleString() : "—"}</Table.Td>
                   <Table.Td>{row.enabled ? "yes" : "no"}</Table.Td>

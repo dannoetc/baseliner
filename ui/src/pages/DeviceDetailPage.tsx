@@ -8,16 +8,19 @@ import {
   Box,
   Button,
   Card,
+  Checkbox,
   Divider,
   Group,
   Loader,
   Menu,
   ScrollArea,
+  Select,
   SimpleGrid,
   Stack,
   Table,
   Tabs,
   Text,
+  TextInput,
 } from '@mantine/core'
 
 import { api } from '../lib/api'
@@ -25,7 +28,10 @@ import {
   cancelDeviceCommand,
   enqueueDeviceCommand,
   getDeviceCommand,
+  listUpdateOffers,
   listDeviceCommands,
+  queueUpdateInstall,
+  queueUpdateScan,
   retryDeviceCommand,
 } from '../lib/adminApi'
 import { loadSession } from '../lib/auth'
@@ -284,6 +290,12 @@ export default function DeviceDetailPage() {
   )
   const [runScriptOpen, setRunScriptOpen] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
+  const [updateUseWinget, setUpdateUseWinget] = useState(true)
+  const [updateUseWindowsUpdate, setUpdateUseWindowsUpdate] = useState(true)
+  const [updateUseSecurity, setUpdateUseSecurity] = useState(true)
+  const [updateUseQuality, setUpdateUseQuality] = useState(true)
+  const [updateRebootPolicy, setUpdateRebootPolicy] = useState<'defer' | 'allow'>('defer')
+  const [updateReason, setUpdateReason] = useState('')
   const [historyFilter, setHistoryFilter] = useState<'all' | 'runs' | 'commands'>(
     initialQueryState.historyFilter
   )
@@ -342,6 +354,12 @@ export default function DeviceDetailPage() {
 
   const runs = (runsQuery.data?.items ?? []) as any[]
   const commands = (commandsQuery.data?.items ?? []) as CommandRecord[]
+  const updateOffersQuery = useQuery({
+    queryKey: ['deviceUpdateOffers', tenantId, deviceId],
+    enabled: !!tenantId && !!deviceId,
+    queryFn: () => listUpdateOffers(tenantId!, { device_id: deviceId!, limit: 20 }),
+    refetchInterval: activeTab === 'overview' || activeTab === 'inventory' ? 10_000 : false,
+  })
 
   const latestPreflightCommand = useMemo(() => {
     return commands.find((cmd) => {
@@ -369,6 +387,16 @@ export default function DeviceDetailPage() {
   const healthSignal = healthSignalMeta(health)
   const title = device?.hostname ?? device?.device_key ?? 'Device'
   const tags = coerceStringArray((device as any)?.tags)
+  const selectedUpdateSources = [
+    ...(updateUseWinget ? (['winget'] as const) : []),
+    ...(updateUseWindowsUpdate ? (['windows_update'] as const) : []),
+  ]
+  const selectedUpdateClasses = [
+    ...(updateUseSecurity ? (['security'] as const) : []),
+    ...(updateUseQuality ? (['quality'] as const) : []),
+  ]
+  const updateActionDisabled =
+    selectedUpdateSources.length === 0 || selectedUpdateClasses.length === 0
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
   const lastRunItems = asArray<DeviceLastRunItem>(data?.last_run_items)
   const pendingCommandCount = commands.filter(
@@ -496,6 +524,13 @@ export default function DeviceDetailPage() {
     return notes
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
+  const updateOffers = (updateOffersQuery.data ?? []).slice(0, 5)
+  const recentUpdateCommands = commands
+    .filter((cmd) => {
+      const op = String((cmd.payload as any)?.op ?? '')
+      return cmd.type === 'one_off' && (op === 'update_scan' || op === 'update_install')
+    })
+    .slice(0, 5)
   const lastRunSummary = (data?.last_run?.summary ?? null) as Record<string, unknown> | null
   const latestValidationMode =
     runSummaryString(lastRunSummary, 'validation_mode', 'validationMode') ?? 'full'
@@ -556,6 +591,46 @@ export default function DeviceDetailPage() {
         source: 'device_detail.manual',
       },
     })
+  }
+
+  async function handleQueueUpdateAction(action: 'scan' | 'install') {
+    if (!tenantId || !deviceId) return
+    if (updateActionDisabled) {
+      notifications.show({
+        title: 'Update selection required',
+        message: 'Choose at least one source and one Windows Update classification.',
+        color: 'yellow',
+      })
+      return
+    }
+
+    const label = action === 'scan' ? 'Scan updates' : 'Install updates'
+    setActionLoading(label)
+    try {
+      const fn = action === 'scan' ? queueUpdateScan : queueUpdateInstall
+      const res = await fn(tenantId, {
+        scope_type: 'device',
+        scope_id: deviceId,
+        sources: selectedUpdateSources,
+        windows_classifications: selectedUpdateClasses,
+        reboot_policy: updateRebootPolicy,
+        reason: updateReason.trim() || null,
+      })
+      notifications.show({
+        title: `${label} queued`,
+        message: `Queued ${action} for ${res.queued_count} device(s).`,
+        color: 'olive',
+      })
+      await Promise.all([commandsQuery.refetch(), updateOffersQuery.refetch()])
+    } catch (err: any) {
+      notifications.show({
+        title: `${label} failed`,
+        message: String(err?.detail ? JSON.stringify(err.detail) : err?.message ?? err),
+        color: 'red',
+      })
+    } finally {
+      setActionLoading(null)
+    }
   }
 
   async function handleRetryCommand(commandId: string) {
@@ -714,6 +789,25 @@ export default function DeviceDetailPage() {
               loading={actionLoading === 'Refresh inventory'}
             >
               Refresh inventory
+            </Button>
+            <Button
+              size="xs"
+              variant="light"
+              color="teal"
+              onClick={() => handleQueueUpdateAction('scan')}
+              loading={actionLoading === 'Scan updates'}
+              disabled={updateActionDisabled}
+            >
+              Scan updates
+            </Button>
+            <Button
+              size="xs"
+              color="orange"
+              onClick={() => handleQueueUpdateAction('install')}
+              loading={actionLoading === 'Install updates'}
+              disabled={updateActionDisabled}
+            >
+              Install updates
             </Button>
             <Menu withinPortal position="bottom-end">
               <Menu.Target>
@@ -968,6 +1062,126 @@ export default function DeviceDetailPage() {
                     ))}
                   </Stack>
                 ) : null}
+              </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm">
+                  <Text className={classes.sectionTitle}>Update controls</Text>
+                  <Badge variant="light" color="gray">
+                    {updateOffersQuery.data?.length ?? 0} offers
+                  </Badge>
+                </Group>
+                <Stack gap="sm">
+                  <Group gap="md" wrap="wrap">
+                    <Checkbox
+                      label="winget"
+                      checked={updateUseWinget}
+                      onChange={(event) => setUpdateUseWinget(event.currentTarget.checked)}
+                    />
+                    <Checkbox
+                      label="Windows Update"
+                      checked={updateUseWindowsUpdate}
+                      onChange={(event) => setUpdateUseWindowsUpdate(event.currentTarget.checked)}
+                    />
+                    <Checkbox
+                      label="Security"
+                      checked={updateUseSecurity}
+                      onChange={(event) => setUpdateUseSecurity(event.currentTarget.checked)}
+                    />
+                    <Checkbox
+                      label="Quality"
+                      checked={updateUseQuality}
+                      onChange={(event) => setUpdateUseQuality(event.currentTarget.checked)}
+                    />
+                  </Group>
+                  <Group align="flex-end" wrap="wrap">
+                    <Select
+                      label="Reboot policy"
+                      value={updateRebootPolicy}
+                      onChange={(value) =>
+                        setUpdateRebootPolicy((value as 'defer' | 'allow') || 'defer')
+                      }
+                      data={[
+                        { value: 'defer', label: 'Defer reboot' },
+                        { value: 'allow', label: 'Allow reboot' },
+                      ]}
+                      w={180}
+                    />
+                    <TextInput
+                      label="Reason"
+                      value={updateReason}
+                      onChange={(event) => setUpdateReason(event.currentTarget.value)}
+                      placeholder="Optional operator note"
+                      w={220}
+                    />
+                  </Group>
+                  <Group>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      color="teal"
+                      onClick={() => handleQueueUpdateAction('scan')}
+                      loading={actionLoading === 'Scan updates'}
+                      disabled={updateActionDisabled}
+                    >
+                      Queue scan
+                    </Button>
+                    <Button
+                      size="xs"
+                      color="orange"
+                      onClick={() => handleQueueUpdateAction('install')}
+                      loading={actionLoading === 'Install updates'}
+                      disabled={updateActionDisabled}
+                    >
+                      Queue install
+                    </Button>
+                  </Group>
+                  {updateActionDisabled ? (
+                    <Text size="xs" c="dimmed">
+                      Select at least one source and one Windows Update classification.
+                    </Text>
+                  ) : null}
+                  <Table verticalSpacing="xs" highlightOnHover>
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Source</Table.Th>
+                        <Table.Th>Title</Table.Th>
+                        <Table.Th>Version</Table.Th>
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {updateOffers.length === 0 ? (
+                        <Table.Tr>
+                          <Table.Td colSpan={3}>
+                            <Text size="sm" c="dimmed">
+                              No update offers cached yet. Run a scan from this page.
+                            </Text>
+                          </Table.Td>
+                        </Table.Tr>
+                      ) : (
+                        updateOffers.map((offer) => (
+                          <Table.Tr key={offer.id}>
+                            <Table.Td>{offer.source === 'windows_update' ? 'Windows Update' : 'winget'}</Table.Td>
+                            <Table.Td>{offer.title}</Table.Td>
+                            <Table.Td>{offer.available_version || offer.current_version || '—'}</Table.Td>
+                          </Table.Tr>
+                        ))
+                      )}
+                    </Table.Tbody>
+                  </Table>
+                  {recentUpdateCommands.length > 0 ? (
+                    <Stack gap={4}>
+                      {recentUpdateCommands.map((cmd) => (
+                        <Text key={cmd.id} size="xs" c="dimmed">
+                          {String((cmd.payload as any)?.op ?? cmd.type)} · {cmd.status} ·{' '}
+                          {cmd.completed_at
+                            ? new Date(cmd.completed_at).toLocaleString()
+                            : new Date(cmd.created_at || '').toLocaleString()}
+                        </Text>
+                      ))}
+                    </Stack>
+                  ) : null}
+                </Stack>
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
