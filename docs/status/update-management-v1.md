@@ -53,19 +53,21 @@
 
 ## DB Check Rollout
 
-- Date: `2026-03-09 00:30 UTC`
+- Date: `2026-03-09 22:35 UTC`
 - Tenant: `inst-783131dc` (`baseliner-dbcheck1771548489`)
 - Release tag:
-  - `baseliner-api:release-52434c47-20260309002725`
+  - `baseliner-api:release-3fae7f6c-20260309222815`
   - `baseliner-ui:release-52434c47-20260309002725`
 - Rollout order:
-  - integration worker first to apply Alembic head `a1c2e3f4b5d6`
-  - API and UI after worker readiness
+  - integration worker first
+  - API after worker readiness
+  - UI unchanged for this slice
 - Live verification:
   - `/readyz` returned `{"status":"ok"}`
-  - `/version` returned `server_version: 0.7.0`
-  - `/openapi.json` published `/api/v1/admin/updates/...` routes
-  - `GET /api/v1/admin/updates/summary` returned `200`
+  - `/version` returned `server_version: 0.8.0`
+  - `/openapi.json` now publishes `lifecycle_state`, `failure_class`, and `summary` in update history
+  - `GET /api/v1/admin/updates/history` returned `200`
+  - repaired DB Check `alembic_version` state by removing stale ancestor revision `a1c2e3f4b5d6` after confirming descendant head `4a5b6c7d8e9f` was already applied
 
 ## Current Constraints
 

@@ -1963,6 +1963,63 @@ Move completed entries here without deleting context.
 #### Follow-ups
 - None.
 
+### BUG-20260309-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-09 22:34 UTC`
+- Last updated: `2026-03-09 22:39 UTC`
+- Reported by: `DB Check update-hardening rollout`
+- Owner: `codex`
+- Area: `alembic migration state / tenant rollout`
+- Environment: `production tenant DB Check`, instance `inst-783131dc`
+
+#### Symptoms
+- The new integration worker entered `CrashLoopBackOff` during rollout.
+- The new API pod started but stayed unready with `/readyz -> 503`, leaving the old API pod serving traffic.
+- Worker logs showed:
+  - `Requested revision 4a5b6c7d8e9f overlaps with other requested revisions a1c2e3f4b5d6`
+
+#### Reproduction
+1. Deploy a server image that starts the integration worker with `alembic upgrade heads`.
+2. Use a tenant database whose `alembic_version` table contains both:
+   - `a1c2e3f4b5d6`
+   - `4a5b6c7d8e9f`
+3. Observe the worker fail migration startup and the new API pod remain unready due to the alembic readiness check.
+
+#### Evidence
+- Live DB Check `alembic_version` rows during the incident:
+  - `[('4a5b6c7d8e9f',), ('a1c2e3f4b5d6',)]`
+- Worker logs:
+  - `FAILED: Requested revision 4a5b6c7d8e9f overlaps with other requested revisions a1c2e3f4b5d6`
+- API readiness recovered only after the version table was repaired.
+
+#### Impact
+- DB Check could not fully roll the new API/worker image even though the code itself was healthy.
+- The old API pod remained in service until the migration state was corrected.
+
+#### Root Cause
+- The tenant database recorded both an ancestor revision and its descendant as current heads in `alembic_version`.
+- `4a5b6c7d8e9f` already revises `a1c2e3f4b5d6`, so keeping both rows made `alembic upgrade heads` ambiguous.
+- The API readiness check also treated that inconsistent migration state as not ready.
+
+#### Resolution
+- Verified that `4a5b6c7d8e9f` is the sole current repo head and that it descends from `a1c2e3f4b5d6`.
+- Repaired DB Check by deleting the stale ancestor row from `alembic_version`, leaving only:
+  - `4a5b6c7d8e9f`
+- Re-checked the rolled API and integration worker after the repair.
+
+#### Verification
+- Manual:
+  - new API pod became `1/1 Ready`
+  - integration worker recovered from `CrashLoopBackOff` to `1/1 Running`
+  - `GET /readyz` returned `{"status":"ok"}`
+  - `GET /version` returned `server_version: 0.8.0`
+- Result: `pass`
+
+#### Follow-ups
+- Consider adding a guarded operational check or runbook note for descendant+ancestor duplicates in `alembic_version` before worker rollouts.
+
 ### BUG-20260304-001
 
 - Status: `resolved`
