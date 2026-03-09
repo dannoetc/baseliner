@@ -10,7 +10,7 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 ## User-visible changes
 
 - Ops is now a first-class shell navigation destination.
-- The Ops section rail now sits on the right side on desktop and above content on smaller screens.
+- The Ops section rail sits on the left side on desktop, above content on smaller screens, and uses a quieter visual treatment than the primary shell navbar.
 - The old `/ops/maintenance` concept is replaced by:
   - `/ops/operations`
   - `/ops/workflows`
@@ -32,4 +32,4 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 - Verification:
   - public root now serves `/assets/index-5H0J7Jib.js`
   - public Ops layout chunk no longer contains the removed `Ops map` / `Control plane sections` copy
-  - public Ops layout chunk still contains the retained context copy
+  - public Ops layout now renders as a quieter left-side section rail
