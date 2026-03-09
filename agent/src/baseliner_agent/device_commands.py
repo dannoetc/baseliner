@@ -236,6 +236,371 @@ def _dump_json_under_limit(payload: dict[str, Any], limit_bytes: int = _MAX_TEXT
     )
 
 
+def _parse_json_result(stdout: str) -> dict[str, Any]:
+    text = (stdout or "").strip()
+    if not text:
+        return {}
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for line in reversed(lines):
+        if not (line.startswith("{") and line.endswith("}")):
+            continue
+        try:
+            payload = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return {}
+
+
+def _update_scan_script(*, winget_path: str | None, sources: list[str], windows_classes: list[str]) -> str:
+    winget_path_value = json.dumps(winget_path or "")
+    sources_value = json.dumps(sources)
+    windows_classes_value = json.dumps(windows_classes)
+    return f"""
+$ErrorActionPreference = 'Stop'
+$wingetPath = {winget_path_value}
+$sources = {sources_value} | ConvertFrom-Json
+$windowsClasses = {windows_classes_value} | ConvertFrom-Json
+$offersBySource = @{{ winget = @(); windows_update = @() }}
+
+if ($sources -contains 'winget') {{
+  if (-not $wingetPath) {{
+    throw 'winget is not available'
+  }}
+  $wingetJson = & $wingetPath upgrade --accept-source-agreements --disable-interactivity --output json 2>&1
+  $wingetExit = $LASTEXITCODE
+  if ($wingetExit -ne 0) {{
+    throw "winget upgrade scan failed with exit code $wingetExit"
+  }}
+  $wingetText = ($wingetJson | Out-String)
+  $wingetPayload = $null
+  try {{ $wingetPayload = $wingetText | ConvertFrom-Json -Depth 10 }} catch {{ $wingetPayload = $null }}
+  $items = @()
+  if ($wingetPayload -and $wingetPayload.Sources) {{
+    foreach ($src in @($wingetPayload.Sources)) {{
+      foreach ($pkg in @($src.Packages)) {{
+        $items += @{{
+          update_key = [string]($pkg.PackageIdentifier ?? $pkg.Id ?? $pkg.PackageId ?? '')
+          title = [string]($pkg.PackageName ?? $pkg.Name ?? $pkg.PackageIdentifier ?? 'winget upgrade')
+          classification = 'software'
+          kb_ids = @()
+          current_version = [string]($pkg.InstalledVersion ?? '')
+          available_version = [string]($pkg.AvailableVersion ?? $pkg.Version ?? '')
+          reboot_required = $false
+          status = 'available'
+          raw = $pkg
+        }}
+      }}
+    }}
+  }}
+  $offersBySource['winget'] = @($items | Where-Object {{ $_.update_key }})
+}}
+
+if ($sources -contains 'windows_update') {{
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $searchResult = $searcher.Search("IsInstalled=0 and Type='Software' and IsHidden=0")
+  $items = @()
+  foreach ($update in @($searchResult.Updates)) {{
+    $classification = 'quality'
+    $categoryNames = @()
+    foreach ($category in @($update.Categories)) {{
+      if ($category -and $category.Name) {{
+        $categoryNames += [string]$category.Name
+      }}
+    }}
+    $joinedCategories = ($categoryNames -join ' ').ToLowerInvariant()
+    $titleLower = ([string]$update.Title).ToLowerInvariant()
+    if ($joinedCategories.Contains('security') -or $titleLower.Contains('security')) {{
+      $classification = 'security'
+    }}
+    if (-not ($windowsClasses -contains $classification)) {{
+      continue
+    }}
+    $kbIds = @()
+    foreach ($kb in @($update.KBArticleIDs)) {{
+      if ($kb) {{
+        $kbIds += "KB$kb"
+      }}
+    }}
+    $updateId = [string]$update.Identity.UpdateID
+    $items += @{{
+      update_key = if ($updateId) {{ $updateId }} else {{ [string]$update.Title }}
+      title = [string]$update.Title
+      classification = $classification
+      kb_ids = $kbIds
+      current_version = $null
+      available_version = $null
+      reboot_required = [bool]$update.RebootRequired
+      status = 'available'
+      raw = @{{
+        msrcSeverity = $update.MsrcSeverity
+        categories = $categoryNames
+      }}
+    }}
+  }}
+  $offersBySource['windows_update'] = $items
+}}
+
+$available = @($offersBySource['winget']).Count + @($offersBySource['windows_update']).Count
+$result = @{{
+  counts = @{{
+    available = $available
+    installed = 0
+    failed = 0
+    remaining = $available
+  }}
+  offers_by_source = $offersBySource
+}}
+$result | ConvertTo-Json -Depth 10 -Compress
+"""
+
+
+def _update_install_script(
+    *,
+    winget_path: str | None,
+    sources: list[str],
+    windows_classes: list[str],
+    reboot_policy: str,
+) -> str:
+    winget_path_value = json.dumps(winget_path or "")
+    sources_value = json.dumps(sources)
+    windows_classes_value = json.dumps(windows_classes)
+    reboot_policy_value = json.dumps(reboot_policy)
+    return f"""
+$ErrorActionPreference = 'Stop'
+$wingetPath = {winget_path_value}
+$sources = {sources_value} | ConvertFrom-Json
+$windowsClasses = {windows_classes_value} | ConvertFrom-Json
+$rebootPolicy = {reboot_policy_value}
+$installed = 0
+$failed = 0
+$rebootRequired = $false
+$offersBySource = @{{ winget = @(); windows_update = @() }}
+
+if ($sources -contains 'winget') {{
+  if (-not $wingetPath) {{
+    throw 'winget is not available'
+  }}
+  & $wingetPath upgrade --all --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+  $wingetExit = $LASTEXITCODE
+  if ($wingetExit -eq 0) {{
+    $installed += 1
+  }} elseif ($wingetExit -in @(3010, 1641)) {{
+    $installed += 1
+    $rebootRequired = $true
+  }} else {{
+    $failed += 1
+  }}
+}}
+
+if ($sources -contains 'windows_update') {{
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $searchResult = $searcher.Search("IsInstalled=0 and Type='Software' and IsHidden=0")
+  $toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+  foreach ($update in @($searchResult.Updates)) {{
+    $classification = 'quality'
+    $categoryNames = @()
+    foreach ($category in @($update.Categories)) {{
+      if ($category -and $category.Name) {{
+        $categoryNames += [string]$category.Name
+      }}
+    }}
+    $joinedCategories = ($categoryNames -join ' ').ToLowerInvariant()
+    $titleLower = ([string]$update.Title).ToLowerInvariant()
+    if ($joinedCategories.Contains('security') -or $titleLower.Contains('security')) {{
+      $classification = 'security'
+    }}
+    if ($windowsClasses -contains $classification) {{
+      [void]$toInstall.Add($update)
+    }}
+  }}
+  if ($toInstall.Count -gt 0) {{
+    $installer = $session.CreateUpdateInstaller()
+    $installer.Updates = $toInstall
+    $result = $installer.Install()
+    if ($result -and $result.ResultCode -in @(2,3)) {{
+      $installed += [int]$toInstall.Count
+    }} else {{
+      $failed += [int]$toInstall.Count
+    }}
+    if ($result -and $result.RebootRequired) {{
+      $rebootRequired = $true
+    }}
+  }}
+}}
+
+if ($sources -contains 'winget') {{
+  if (-not $wingetPath) {{
+    throw 'winget is not available'
+  }}
+  $wingetJson = & $wingetPath upgrade --accept-source-agreements --disable-interactivity --output json 2>&1
+  $wingetExit = $LASTEXITCODE
+  if ($wingetExit -eq 0) {{
+    $wingetText = ($wingetJson | Out-String)
+    $wingetPayload = $null
+    try {{ $wingetPayload = $wingetText | ConvertFrom-Json -Depth 10 }} catch {{ $wingetPayload = $null }}
+    $items = @()
+    if ($wingetPayload -and $wingetPayload.Sources) {{
+      foreach ($src in @($wingetPayload.Sources)) {{
+        foreach ($pkg in @($src.Packages)) {{
+          $items += @{{
+            update_key = [string]($pkg.PackageIdentifier ?? $pkg.Id ?? $pkg.PackageId ?? '')
+            title = [string]($pkg.PackageName ?? $pkg.Name ?? $pkg.PackageIdentifier ?? 'winget upgrade')
+            classification = 'software'
+            kb_ids = @()
+            current_version = [string]($pkg.InstalledVersion ?? '')
+            available_version = [string]($pkg.AvailableVersion ?? $pkg.Version ?? '')
+            reboot_required = $false
+            status = 'available'
+            raw = $pkg
+          }}
+        }}
+      }}
+    }}
+    $offersBySource['winget'] = @($items | Where-Object {{ $_.update_key }})
+  }}
+}}
+
+if ($sources -contains 'windows_update') {{
+  $session = New-Object -ComObject Microsoft.Update.Session
+  $searcher = $session.CreateUpdateSearcher()
+  $searchResult = $searcher.Search("IsInstalled=0 and Type='Software' and IsHidden=0")
+  $items = @()
+  foreach ($update in @($searchResult.Updates)) {{
+    $classification = 'quality'
+    $categoryNames = @()
+    foreach ($category in @($update.Categories)) {{
+      if ($category -and $category.Name) {{
+        $categoryNames += [string]$category.Name
+      }}
+    }}
+    $joinedCategories = ($categoryNames -join ' ').ToLowerInvariant()
+    $titleLower = ([string]$update.Title).ToLowerInvariant()
+    if ($joinedCategories.Contains('security') -or $titleLower.Contains('security')) {{
+      $classification = 'security'
+    }}
+    if (-not ($windowsClasses -contains $classification)) {{
+      continue
+    }}
+    $kbIds = @()
+    foreach ($kb in @($update.KBArticleIDs)) {{
+      if ($kb) {{
+        $kbIds += "KB$kb"
+      }}
+    }}
+    $updateId = [string]$update.Identity.UpdateID
+    $items += @{{
+      update_key = if ($updateId) {{ $updateId }} else {{ [string]$update.Title }}
+      title = [string]$update.Title
+      classification = $classification
+      kb_ids = $kbIds
+      current_version = $null
+      available_version = $null
+      reboot_required = [bool]$update.RebootRequired
+      status = 'available'
+      raw = @{{
+        msrcSeverity = $update.MsrcSeverity
+        categories = $categoryNames
+      }}
+    }}
+  }}
+  $offersBySource['windows_update'] = $items
+}}
+
+$remaining = @($offersBySource['winget']).Count + @($offersBySource['windows_update']).Count
+$result = @{{
+  counts = @{{
+    available = $remaining
+    installed = $installed
+    failed = $failed
+    remaining = $remaining
+  }}
+  reboot_required = $rebootRequired
+  reboot_policy = $rebootPolicy
+  offers_by_source = $offersBySource
+}}
+$result | ConvertTo-Json -Depth 10 -Compress
+"""
+
+
+def _collect_windows_update_status(*, winget_path: str | None) -> dict[str, Any]:
+    res = run_ps(
+        _update_scan_script(
+            winget_path=winget_path,
+            sources=["windows_update"],
+            windows_classes=["security", "quality"],
+        ),
+        timeout_s=120,
+    )
+    payload = _parse_json_result(res.stdout)
+    reboot_res = run_ps(
+        "if (Test-Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired') { Write-Output '{\"reboot_pending\":true}' } else { Write-Output '{\"reboot_pending\":false}' }",
+        timeout_s=20,
+    )
+    reboot_payload = _parse_json_result(reboot_res.stdout)
+    offers = []
+    if isinstance(payload.get("offers_by_source"), dict):
+        offers = payload["offers_by_source"].get("windows_update") or []
+    return {
+        "scan_exit_code": int(res.exit_code or 0),
+        "available_count": len(offers) if isinstance(offers, list) else 0,
+        "reboot_pending": bool(reboot_payload.get("reboot_pending")),
+        "scan_result": payload,
+    }
+
+
+def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[str, Any]:
+    sources = [str(item).strip().lower() for item in (payload.get("sources") or []) if str(item).strip()]
+    if not sources:
+        sources = ["winget", "windows_update"]
+    windows_classes = [
+        str(item).strip().lower()
+        for item in (payload.get("windows_classifications") or [])
+        if str(item).strip()
+    ]
+    if not windows_classes:
+        windows_classes = ["security", "quality"]
+    reboot_policy = str(payload.get("reboot_policy") or "defer").strip().lower()
+    winget_diag = resolve_winget_with_diagnostics()
+    winget_path = winget_diag.resolved_path
+    script = (
+        _update_install_script(
+            winget_path=winget_path,
+            sources=sources,
+            windows_classes=windows_classes,
+            reboot_policy=reboot_policy,
+        )
+        if install
+        else _update_scan_script(
+            winget_path=winget_path,
+            sources=sources,
+            windows_classes=windows_classes,
+        )
+    )
+    res = run_ps(script, timeout_s=1800 if install else 300)
+    output = _parse_json_result(res.stdout)
+    if res.exit_code != 0 and not output:
+        raise RuntimeError(
+            f"{'update_install' if install else 'update_scan'} exit_code={res.exit_code}: {res.stderr.strip() or res.stdout.strip()}"
+        )
+    output.setdefault("engine", res.engine)
+    output.setdefault("exit_code", int(res.exit_code or 0))
+    output.setdefault("stderr", _truncate_utf8(res.stderr))
+    output.setdefault("stdout", _truncate_utf8(res.stdout))
+    if install and reboot_policy == "defer":
+        output["reboot_deferred"] = bool(
+            output.get("reboot_required")
+            or (
+                isinstance(output.get("scan_result"), dict)
+                and output["scan_result"].get("reboot_required")
+            )
+        )
+    return output
+
+
 def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
     """
     Collect a comprehensive preflight snapshot for MSP onboarding.
@@ -254,6 +619,7 @@ def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
         "actionable_message": actionable_message,
         "resolution": winget_resolution_to_dict(winget_diag),
     }
+    windows_update = _collect_windows_update_status(winget_path=winget_diag.resolved_path)
 
     # Installed software inventory
     installed_software = get_installed_software(max_items=200)
@@ -265,6 +631,7 @@ def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:
         "collected_at": collected_at,
         "diagnostics": diagnostics,
         "winget": winget_info,
+        "windows_update": windows_update,
         "installed_software": installed_software,
         "network": network,
     }
@@ -653,6 +1020,12 @@ def process_device_commands_once(
             elif op == "preflight_summary":
                 preflight = _collect_preflight_summary(state)
                 output = _dump_json_under_limit(preflight)
+            elif op == "update_scan":
+                result = _execute_update_action(payload, install=False)
+                output = _dump_json_under_limit(result)
+            elif op == "update_install":
+                result = _execute_update_action(payload, install=True)
+                output = _dump_json_under_limit(result)
             else:
                 raise RuntimeError(f"Unsupported one_off op: {op!r}")
         elif ctype == "run_library_script":

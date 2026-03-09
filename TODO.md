@@ -208,6 +208,24 @@ Backlog for deferred engineering follow-ups.
   - Acceptance:
     - Device linking telemetry shows parity with Syncro path and conflict handling is explicit.
 
+## Update Management Follow-ups
+
+- [ ] Expand update management from quality/security patching to fuller WUfB lifecycle coverage
+  - Scope:
+    - Add feature update posture and approval workflows.
+    - Add driver update reporting/controls where Windows/Intune surfaces are reliable.
+    - Decide whether Baseliner should model Intune update rings as first-class policy objects or remain a reporting/orchestration overlay.
+  - Acceptance:
+    - Operators can distinguish quality/security vs feature/driver policy state and control each explicitly.
+
+- [ ] Add safer reboot orchestration and rollback guidance for update installs
+  - Scope:
+    - Add reboot scheduling/notification controls beyond the current defer/allow policy.
+    - Document operator recovery steps for failed patch installs and post-update instability.
+    - Add execution/reporting hooks for pre-reboot and post-reboot verification.
+  - Acceptance:
+    - Update install workflows expose deterministic reboot handling and operator rollback guidance.
+
 ## Workflow Model Follow-ups
 
 - [ ] Add software library script parity fields (GLOBAL + tenant) for pre-install/post-install/uninstall

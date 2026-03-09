@@ -1,0 +1,75 @@
+# Update Management V1 Status
+
+- Date: 2026-03-09 UTC
+- Scope: approval-gated local update orchestration plus Intune posture ingestion
+
+## Implemented
+
+- Added tenant-scoped update approvals with `approved` / `paused` state for `tenant`, `group`, or `device` scope.
+- Added per-device update offer persistence for local `winget` and local Windows Update scans.
+- Added admin update APIs for:
+  - summary
+  - approvals
+  - detected offers
+  - manual scan/install queueing
+  - update command history
+- Extended automation schedules with:
+  - `update_scan`
+  - `update_install`
+- Scheduled update installs now require an active approval; automation windows still suppress scheduled execution.
+- Extended the Windows agent one-off command surface with:
+  - `update_scan`
+  - `update_install`
+- Extended agent preflight summary with a `windows_update` block.
+- Added server-side command completion parsing that upserts detected update offers from device command output.
+- Extended Microsoft Graph `microsoft365` ingestion with Intune Windows Update for Business configuration collection.
+- Added Microsoft 365 update-focused insights for:
+  - Windows devices with non-compliant Intune update posture
+  - tenants where no Windows Update for Business configuration was observed
+- Added an admin UI update panel inside maintenance/admin surfaces for:
+  - summary counters
+  - approval policy editing
+  - manual scan/install queueing
+  - detected offers
+  - recent update command history
+
+## Validation
+
+- Server tests:
+  - `server/tests/test_updates_api.py`
+  - targeted `server/tests/test_admin_integrations_api.py` slice
+- Agent tests:
+  - targeted `agent/tests/test_device_commands.py` preflight/update-scan slice
+- Alembic:
+  - `alembic upgrade heads` succeeded against a SQLite verification database with the new update tables
+- UI:
+  - `cd /opt/baseliner/ui && npm run build`
+
+## DB Check Rollout
+
+- Date: `2026-03-09 00:30 UTC`
+- Tenant: `inst-783131dc` (`baseliner-dbcheck1771548489`)
+- Release tag:
+  - `baseliner-api:release-52434c47-20260309002725`
+  - `baseliner-ui:release-52434c47-20260309002725`
+- Rollout order:
+  - integration worker first to apply Alembic head `a1c2e3f4b5d6`
+  - API and UI after worker readiness
+- Live verification:
+  - `/readyz` returned `{"status":"ok"}`
+  - `/version` returned `server_version: 0.7.0`
+  - `/openapi.json` published `/api/v1/admin/updates/...` routes
+  - `GET /api/v1/admin/updates/summary` returned `200`
+
+## Current Constraints
+
+- Windows Update scope is limited to quality/security software updates and reboot state.
+- Manual update installs remain allowed even when scheduled installs are paused.
+- Intune update reporting is currently posture/configuration-oriented; it does not yet model the full WUfB lifecycle.
+- DB Check tenant server/UI/worker are rolled, but endpoint agents still need a freshly rebuilt Windows payload published through the tenant agent-release flow before devices can execute the new `update_scan` / `update_install` operations.
+
+## Next Likely Expansions
+
+- richer reboot orchestration and post-reboot verification
+- feature update and driver update handling
+- deeper Intune/WUfB policy correlation beyond update-ring presence and device compliance posture

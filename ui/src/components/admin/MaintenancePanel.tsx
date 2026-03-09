@@ -19,6 +19,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as adminApi from "../../lib/adminApi";
 import type { MaintenanceRunRecord } from "../../lib/adminTypes";
 import ConfirmDangerModal from "./ConfirmDangerModal";
+import UpdatesPanel from "./UpdatesPanel";
 
 type MaintenancePanelProps = {
   tenantId: string | null;
@@ -56,7 +57,7 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
   const [windowDurationHours, setWindowDurationHours] = useState<number | "">(2);
   const [scheduleName, setScheduleName] = useState("Nightly remediation");
   const [scheduleActionType, setScheduleActionType] = useState<
-    "trigger_run" | "run_library_script" | "playbook_scan"
+    "trigger_run" | "run_library_script" | "playbook_scan" | "update_scan" | "update_install"
   >("trigger_run");
   const [scheduleIntervalSeconds, setScheduleIntervalSeconds] = useState<number | "">(3600);
 
@@ -376,13 +377,22 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
             value={scheduleActionType}
             onChange={(value) =>
               setScheduleActionType(
-                (value as "trigger_run" | "run_library_script" | "playbook_scan") || "trigger_run"
+                (
+                  value as
+                    | "trigger_run"
+                    | "run_library_script"
+                    | "playbook_scan"
+                    | "update_scan"
+                    | "update_install"
+                ) || "trigger_run"
               )
             }
             data={[
               { value: "trigger_run", label: "Trigger run" },
               { value: "run_library_script", label: "Run library script" },
               { value: "playbook_scan", label: "Playbook scan" },
+              { value: "update_scan", label: "Update scan" },
+              { value: "update_install", label: "Update install" },
             ]}
             w={200}
           />
@@ -442,6 +452,8 @@ export default function MaintenancePanel({ tenantId }: MaintenancePanelProps) {
         confirmButtonLabel="Run prune"
         loading={pruneM.isPending}
       />
+
+      <UpdatesPanel tenantId={tenantId} />
     </Stack>
   );
 }

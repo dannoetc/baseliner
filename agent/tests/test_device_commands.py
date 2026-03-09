@@ -748,6 +748,15 @@ def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path
             "errors": [],
         },
     )
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._collect_windows_update_status",
+        lambda **kwargs: {
+            "scan_exit_code": 0,
+            "available_count": 2,
+            "reboot_pending": False,
+            "scan_result": {"counts": {"available": 2}},
+        },
+    )
 
     processed = process_device_commands_once(
         server="http://example", state_dir=str(tmp_path), client=client
@@ -773,6 +782,7 @@ def test_process_device_commands_one_off_preflight_summary(monkeypatch, tmp_path
 
     assert "network" in out
     assert len(out["network"]["adapters"]) > 0
+    assert out["windows_update"]["available_count"] == 2
 
 
 def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_path):
@@ -840,6 +850,15 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
         "baseliner_agent.device_commands.get_installed_software", lambda max_items: huge_software
     )
     monkeypatch.setattr(
+        "baseliner_agent.device_commands._collect_windows_update_status",
+        lambda **kwargs: {
+            "scan_exit_code": 0,
+            "available_count": 0,
+            "reboot_pending": False,
+            "scan_result": {},
+        },
+    )
+    monkeypatch.setattr(
         "baseliner_agent.device_commands.get_network_info",
         lambda max_items: {"adapters": [], "ip_addresses": [], "dns_servers": [], "errors": []},
     )
@@ -862,6 +881,74 @@ def test_process_device_commands_preflight_summary_truncation(monkeypatch, tmp_p
     if "installed_software" in out:
         assert out["installed_software"]["truncated"] is True
         assert out["installed_software"]["returned"] < 2000
+
+
+def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
+    (tmp_path / "state.json").write_text(
+        json.dumps({"device_id": "d1", "device_key": "k1", "agent_version": "0.3.0"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(AgentState, "load_device_token", lambda self, sd: "tok")
+
+    cmd_id = "77777777-7777-7777-7777-777777777777"
+    client = _FakeClient(
+        responses={
+            ("GET", "/api/v1/device/commands/next"): ApiResponse(
+                data={
+                    "id": cmd_id,
+                    "type": "one_off",
+                    "payload": {"op": "update_scan", "source": "updates"},
+                },
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/lease"): ApiResponse(
+                data={"id": cmd_id, "status": "leased"}, status=200, headers={}, request_id=None
+            ),
+            ("POST", f"/api/v1/device/commands/{cmd_id}/complete"): ApiResponse(
+                data={"id": cmd_id, "status": "succeeded"},
+                status=200,
+                headers={},
+                request_id=None,
+            ),
+        },
+        calls=[],
+    )
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands._execute_update_action",
+        lambda payload, install: {
+            "counts": {"available": 1, "installed": 0, "failed": 0, "remaining": 1},
+            "offers_by_source": {
+                "winget": [
+                    {
+                        "update_key": "Vendor.App",
+                        "title": "Vendor App",
+                        "classification": "software",
+                        "kb_ids": [],
+                        "current_version": "1.0",
+                        "available_version": "1.1",
+                        "reboot_required": False,
+                        "status": "available",
+                    }
+                ],
+                "windows_update": [],
+            },
+        },
+    )
+
+    processed = process_device_commands_once(
+        server="http://example", state_dir=str(tmp_path), client=client
+    )
+    assert processed is True
+
+    complete_call = [c for c in client.calls if c[1].endswith("/complete")][0]
+    body = complete_call[2]
+    assert body["status"] == "succeeded"
+    out = json.loads(body["output"])
+    assert out["counts"]["available"] == 1
+    assert out["offers_by_source"]["winget"][0]["update_key"] == "Vendor.App"
 
 
 def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):

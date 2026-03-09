@@ -32,6 +32,12 @@ from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
     resolved_script_content,
 )
+from baseliner_server.services.updates import (
+    enqueue_update_command,
+    get_effective_update_approval,
+    normalize_sources,
+    normalize_windows_classifications,
+)
 from baseliner_server.services.webhooks import build_run_event_payload, enqueue_webhook_event
 
 _ACTIVE_PLAYBOOK_STATUSES = {"queued", "running", "paused"}
@@ -230,6 +236,58 @@ def process_due_automation_schedules(db: Session, *, max_enqueues: int | None = 
             elif action_type == "playbook_scan":
                 # no-op for now: heuristic triggers are report-driven.
                 continue
+            elif action_type == "update_scan":
+                enqueue_update_command(
+                    db,
+                    tenant_id=schedule.tenant_id,
+                    device_id=device_id,
+                    action="scan",
+                    trigger="automation_schedule",
+                    sources=normalize_sources(payload.get("sources")),
+                    windows_classifications=normalize_windows_classifications(
+                        payload.get("windows_classifications")
+                    ),
+                    reboot_policy=str(payload.get("reboot_policy") or "defer"),
+                    reason=str(payload.get("reason") or "") or None,
+                    schedule_id=str(schedule.id),
+                )
+                total_enqueued += 1
+            elif action_type == "update_install":
+                approval = get_effective_update_approval(
+                    db,
+                    tenant_id=schedule.tenant_id,
+                    scope_type=schedule.scope_type,
+                    scope_id=schedule.scope_id,
+                )
+                if approval is None or approval.status != "approved":
+                    continue
+                schedule_sources = normalize_sources(payload.get("sources"))
+                approval_sources = normalize_sources(approval.sources_json)
+                sources = [source for source in schedule_sources if source in approval_sources]
+                if not sources:
+                    sources = approval_sources
+                schedule_classes = normalize_windows_classifications(
+                    payload.get("windows_classifications")
+                )
+                approval_classes = normalize_windows_classifications(
+                    approval.windows_classifications_json
+                )
+                windows_classes = [
+                    item for item in schedule_classes if item in approval_classes
+                ] or approval_classes
+                enqueue_update_command(
+                    db,
+                    tenant_id=schedule.tenant_id,
+                    device_id=device_id,
+                    action="install",
+                    trigger="automation_schedule",
+                    sources=sources,
+                    windows_classifications=windows_classes,
+                    reboot_policy=str(payload.get("reboot_policy") or approval.reboot_policy),
+                    reason=str(payload.get("reason") or approval.reason or "") or None,
+                    schedule_id=str(schedule.id),
+                )
+                total_enqueued += 1
         schedule.last_run_at = now
         schedule.next_run_at = _next_schedule_run(schedule, now=now)
         db.add(schedule)

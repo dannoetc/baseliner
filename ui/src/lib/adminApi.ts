@@ -182,7 +182,13 @@ export interface AutomationScheduleRecord {
   id: string;
   tenant_id: string;
   name: string;
-  action_type: "trigger_run" | "run_library_script" | "playbook_scan" | string;
+  action_type:
+    | "trigger_run"
+    | "run_library_script"
+    | "playbook_scan"
+    | "update_scan"
+    | "update_install"
+    | string;
   scope_type: "tenant" | "device" | "group" | string;
   scope_id?: string | null;
   interval_seconds: number;
@@ -194,6 +200,66 @@ export interface AutomationScheduleRecord {
   last_run_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface UpdateApprovalRecord {
+  id: string;
+  tenant_id: string;
+  scope_type: "tenant" | "device" | "group" | string;
+  scope_id?: string | null;
+  status: "approved" | "paused" | string;
+  sources: Array<"winget" | "windows_update" | string>;
+  windows_classifications: Array<"security" | "quality" | string>;
+  reboot_policy: "defer" | "allow" | string;
+  approval_required: boolean;
+  reason?: string | null;
+  created_by?: string | null;
+  approved_at?: string | null;
+  paused_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DeviceUpdateOfferRecord {
+  id: string;
+  tenant_id: string;
+  device_id: string;
+  source: "winget" | "windows_update" | string;
+  update_key: string;
+  title: string;
+  classification?: string | null;
+  kb_ids: string[];
+  current_version?: string | null;
+  available_version?: string | null;
+  reboot_required: boolean;
+  status: string;
+  raw: Record<string, unknown>;
+  detected_at: string;
+  last_seen_at: string;
+}
+
+export interface UpdateCommandHistoryRecord {
+  command_id: string;
+  device_id: string;
+  device_hostname?: string | null;
+  action: "scan" | "install" | string;
+  trigger: string;
+  status: string;
+  created_at: string;
+  finished_at?: string | null;
+  payload: Record<string, unknown>;
+  output: Record<string, unknown>;
+  error?: string | null;
+}
+
+export interface UpdatesSummary {
+  total_available: number;
+  winget_available: number;
+  windows_update_available: number;
+  reboot_required_devices: number;
+  approved_scopes: number;
+  paused_scopes: number;
+  intune_open_insights: number;
 }
 
 export interface TenantOidcSettings {
@@ -987,7 +1053,7 @@ export async function createAutomationSchedule(
   tenantId: string,
   payload: {
     name: string
-    action_type: "trigger_run" | "run_library_script" | "playbook_scan"
+    action_type: "trigger_run" | "run_library_script" | "playbook_scan" | "update_scan" | "update_install"
     scope_type?: "tenant" | "device" | "group"
     scope_id?: string | null
     interval_seconds?: number
@@ -999,6 +1065,105 @@ export async function createAutomationSchedule(
 ): Promise<AutomationScheduleRecord> {
   return apiFetch(
     `/api/v1/admin/automation/schedules`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function getUpdatesSummary(tenantId: string): Promise<UpdatesSummary> {
+  return apiFetch(`/api/v1/admin/updates/summary`, withTenant(undefined, tenantId))
+}
+
+export async function listUpdateApprovals(tenantId: string): Promise<UpdateApprovalRecord[]> {
+  return apiFetch(`/api/v1/admin/updates/approvals`, withTenant(undefined, tenantId))
+}
+
+export async function putUpdateApproval(
+  tenantId: string,
+  payload: {
+    scope_type?: "tenant" | "device" | "group"
+    scope_id?: string | null
+    status: "approved" | "paused"
+    sources?: Array<"winget" | "windows_update">
+    windows_classifications?: Array<"security" | "quality">
+    reboot_policy?: "defer" | "allow"
+    approval_required?: boolean
+    reason?: string | null
+  }
+): Promise<UpdateApprovalRecord> {
+  return apiFetch(
+    `/api/v1/admin/updates/approvals`,
+    withTenant(
+      {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function listUpdateOffers(
+  tenantId: string,
+  params?: { device_id?: string | null; source?: string | null; limit?: number }
+): Promise<DeviceUpdateOfferRecord[]> {
+  return apiFetch(
+    `/api/v1/admin/updates/offers${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  )
+}
+
+export async function listUpdateHistory(
+  tenantId: string,
+  params?: { limit?: number }
+): Promise<UpdateCommandHistoryRecord[]> {
+  return apiFetch(
+    `/api/v1/admin/updates/history${buildQueryString(params)}`,
+    withTenant(undefined, tenantId)
+  )
+}
+
+export async function queueUpdateScan(
+  tenantId: string,
+  payload: {
+    scope_type?: "tenant" | "device" | "group"
+    scope_id?: string | null
+    sources?: Array<"winget" | "windows_update">
+    windows_classifications?: Array<"security" | "quality">
+    reboot_policy?: "defer" | "allow"
+    reason?: string | null
+  }
+): Promise<{ queued_count: number; device_ids: string[] }> {
+  return apiFetch(
+    `/api/v1/admin/updates/scan`,
+    withTenant(
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      tenantId
+    )
+  )
+}
+
+export async function queueUpdateInstall(
+  tenantId: string,
+  payload: {
+    scope_type?: "tenant" | "device" | "group"
+    scope_id?: string | null
+    sources?: Array<"winget" | "windows_update">
+    windows_classifications?: Array<"security" | "quality">
+    reboot_policy?: "defer" | "allow"
+    reason?: string | null
+  }
+): Promise<{ queued_count: number; device_ids: string[] }> {
+  return apiFetch(
+    `/api/v1/admin/updates/install`,
     withTenant(
       {
         method: "POST",

@@ -1503,6 +1503,105 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260309-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-09 00:24 UTC`
+- Last updated: `2026-03-09 00:26 UTC`
+- Reported by: `update-management verification`
+- Owner: `codex`
+- Area: `ui typecheck / logs api typing`
+- Environment: `local repo shell`, `npm --prefix /opt/baseliner/ui run build`
+
+#### Symptoms
+- The UI build fails during TypeScript typecheck before Vite bundling completes.
+- Error observed:
+  - `src/api/logs.ts(171,5): error TS2322: Type 'Timeout' is not assignable to type 'number'.`
+
+#### Reproduction
+1. Run:
+   - `cd /opt/baseliner/ui && npm run build`
+2. Observe TypeScript exits non-zero during `tsc --noEmit`.
+
+#### Evidence
+- Local verification before the fix returned:
+  - `> baseliner-ui@0.1.0 build`
+  - `> tsc --noEmit && vite build`
+  - `src/api/logs.ts(171,5): error TS2322: Type 'Timeout' is not assignable to type 'number'.`
+
+#### Impact
+- UI-wide build verification was blocked for unrelated frontend changes.
+- This task’s UI additions could not be validated with a clean full build until the timer typing bug was corrected.
+
+#### Root Cause
+- `src/api/logs.ts` typed the polling interval handle as a browser `number`.
+- In the repo’s current type environment, `globalThis.setInterval(...)` resolves to `Timeout`, creating a compile-time mismatch.
+
+#### Resolution
+- Updated `ui/src/api/logs.ts` to type the interval handle as `ReturnType<typeof globalThis.setInterval>`.
+
+#### Verification
+- Manual:
+  - `cd /opt/baseliner/ui && npm run build`
+- Outcome:
+  - `tsc --noEmit` passed
+  - Vite production build completed successfully
+- Result: `pass`
+
+### BUG-20260308-006
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-08 22:26 UTC`
+- Last updated: `2026-03-08 22:40 UTC`
+- Reported by: `user request to fix nvm/npm setup`
+- Owner: `codex`
+- Area: `developer shell bootstrap / node runtime selection`
+- Environment: `local repo shell`, `~/.nvm`, Baseliner workspace
+
+#### Symptoms
+- Non-interactive shells resolved `node` and `npm` from `/usr/bin` instead of `nvm`.
+- The workspace still pinned Node `22.12.0` in `.nvmrc` and `.node-version` even though the requested runtime was `24.14.0`.
+- `nvm` default alias pointed at `v25.8.0`, which made `npm` usage unreliable in the active shell path.
+
+#### Reproduction
+1. Open a non-interactive shell from the repo root.
+2. Run:
+   - `command -v node`
+   - `node -v`
+   - `npm -v`
+3. Observe the shell resolves `/usr/bin/node` and `/usr/bin/npm` (`v22.22.1` / `10.9.4`) instead of the `nvm` runtime.
+4. Inspect the workspace pin files and observe both still specify `22.12.0`.
+
+#### Evidence
+- Local shell state during this task:
+  - `command -v node` -> `/usr/bin/node`
+  - `command -v npm` -> `/usr/bin/npm`
+  - `node -v` -> `v22.22.1`
+  - `npm -v` -> `10.9.4`
+- `~/.bashrc` loaded `nvm` only after an early return for non-interactive shells.
+- `bash -ic 'nvm ls'` showed `default -> 25.8.0`.
+
+#### Impact
+- Tooling executed through automation or non-interactive shells did not honor the repo Node version.
+- Developers could install packages or run scripts against the wrong runtime.
+
+#### Root Cause
+- `nvm` initialization lived below the non-interactive guard in `~/.bashrc`, so non-interactive shells never sourced `nvm.sh`.
+- The repo pin files and shell default alias had drifted away from the desired Node version.
+
+#### Resolution
+- Updated the workspace pin files `.nvmrc` and `.node-version` to `24.14.0`.
+- Updated `internal-docs/development/dev-setup.md` to document Node `24.14.0`.
+- Reset the host `nvm` default alias to `24.14.0` and moved shell initialization so `nvm` is available in non-interactive shells.
+
+#### Verification
+- Manual:
+  - `bash -lc 'source ~/.bashrc >/dev/null 2>&1; nvm use >/dev/null; node -v; npm -v'`
+  - `bash -lc 'cd /opt/baseliner && source ~/.bashrc >/dev/null 2>&1; nvm use >/dev/null; cat .nvmrc; cat .node-version'`
+- Result: `pass`
+
 ### BUG-20260306-012
 
 - Status: `resolved`

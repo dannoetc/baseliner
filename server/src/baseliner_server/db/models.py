@@ -2321,6 +2321,90 @@ class AutomationSchedule(Base):
     )
 
 
+class UpdateApproval(Base):
+    __tablename__ = "update_approvals"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    scope_type: Mapped[str] = mapped_column(String(32), nullable=False, default="tenant")
+    scope_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="paused")
+    sources_json: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    windows_classifications_json: Mapped[list[str]] = mapped_column(
+        JSON_COL, nullable=False, default=list
+    )
+    reboot_policy: Mapped[str] = mapped_column(String(32), nullable=False, default="defer")
+    approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paused_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "scope_type", "scope_id", name="uq_update_approvals_tenant_scope"
+        ),
+        Index("ix_update_approvals_tenant_status", "tenant_id", "status"),
+    )
+
+
+class DeviceUpdateOffer(Base):
+    __tablename__ = "device_update_offers"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="CASCADE"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    device_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("devices.id", ondelete="CASCADE"), nullable=False
+    )
+    source: Mapped[str] = mapped_column(String(32), nullable=False)
+    update_key: Mapped[str] = mapped_column(String(256), nullable=False)
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    kb_ids_json: Mapped[list[str]] = mapped_column(JSON_COL, nullable=False, default=list)
+    current_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    available_version: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reboot_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="available")
+    raw: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    detected_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "device_id",
+            "source",
+            "update_key",
+            name="uq_device_update_offers_tenant_device_source_key",
+        ),
+        Index("ix_device_update_offers_tenant_device", "tenant_id", "device_id"),
+        Index("ix_device_update_offers_tenant_source", "tenant_id", "source"),
+        Index("ix_device_update_offers_tenant_status", "tenant_id", "status"),
+    )
+
+
 class RemediationPlaybook(Base):
     __tablename__ = "remediation_playbooks"
 

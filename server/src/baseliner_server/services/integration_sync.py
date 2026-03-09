@@ -752,6 +752,7 @@ def _inventory_to_assets(
         "entra_devices": "entra_device",
         "intune_managed_devices": "intune_managed_device",
         "intune_device_configurations": "intune_device_configuration",
+        "intune_windows_update_rings": "intune_windows_update_ring",
         "intune_device_compliance_policies": "intune_device_compliance_policy",
     }
     rows: list[dict[str, Any]] = []
@@ -880,6 +881,76 @@ def _inventory_to_findings(
         )
 
     return findings
+
+
+def build_microsoft365_update_insights(
+    *,
+    inventory: dict[str, list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    insights: list[dict[str, Any]] = []
+    managed_devices = [
+        item for item in inventory.get("intune_managed_devices", []) if isinstance(item, dict)
+    ]
+    windows_rings = [
+        item for item in inventory.get("intune_windows_update_rings", []) if isinstance(item, dict)
+    ]
+
+    for item in managed_devices:
+        operating_system = str(item.get("operatingSystem") or "").strip().lower()
+        if operating_system != "windows":
+            continue
+        external_id = str(item.get("id") or "").strip()
+        if not external_id:
+            continue
+        compliance_state = _coerce_status(item.get("complianceState"))
+        if compliance_state not in {"noncompliant", "error", "conflict"}:
+            continue
+        device_name = str(item.get("deviceName") or external_id)
+        insights.append(
+            {
+                "insight_key": f"microsoft365:intune-update-posture:{external_id}",
+                "category": "software_update",
+                "title": "Intune Windows device has non-compliant update posture",
+                "summary": f"{device_name} is reporting a non-compliant Intune state for Windows update posture.",
+                "severity": "high",
+                "priority_score": 85,
+                "status": "open",
+                "affected_asset_count": 1,
+                "affected_finding_count": 1,
+                "recommended_action_type": "review_intune_update_posture",
+                "recommended_action_payload": {
+                    "provider": "microsoft365",
+                    "managed_device_id": external_id,
+                },
+                "evidence": {
+                    "deviceName": item.get("deviceName"),
+                    "operatingSystem": item.get("operatingSystem"),
+                    "osVersion": item.get("osVersion"),
+                    "complianceState": item.get("complianceState"),
+                    "lastSyncDateTime": item.get("lastSyncDateTime"),
+                },
+            }
+        )
+
+    if not windows_rings:
+        insights.append(
+            {
+                "insight_key": "microsoft365:intune-update-rings:missing",
+                "category": "software_update",
+                "title": "No Intune Windows Update for Business configuration observed",
+                "summary": "The Microsoft 365 sync did not observe any Windows Update for Business configurations in Intune.",
+                "severity": "medium",
+                "priority_score": 40,
+                "status": "open",
+                "affected_asset_count": 0,
+                "affected_finding_count": 0,
+                "recommended_action_type": "review_intune_update_rings",
+                "recommended_action_payload": {"provider": "microsoft365"},
+                "evidence": {"windows_update_ring_count": 0},
+            }
+        )
+
+    return insights
 
 
 def _normalize_hostname(value: str | None) -> str:
@@ -1510,9 +1581,12 @@ def process_claimed_sync_job(
             stats["findings_resolved"] += 1
 
         stats["insights_resolved"] = 0
-        if connection.provider == "defender":
+        if connection.provider in {"defender", "microsoft365"}:
             seen_insight_keys: set[str] = set()
-            insights = build_defender_insights(findings=persisted_findings)
+            if connection.provider == "defender":
+                insights = build_defender_insights(findings=persisted_findings)
+            else:
+                insights = build_microsoft365_update_insights(inventory=inventory)
             for insight in insights:
                 seen_insight_keys.add(str(insight["insight_key"]))
                 _, created = _upsert_insight(
@@ -1587,7 +1661,7 @@ def process_claimed_sync_job(
             f"Synced {stats['assets_fetched']} assets, {len(findings)} findings"
             + (
                 f", {stats['insights_upserted'] + stats['insights_updated']} insights."
-                if connection.provider == "defender"
+                if connection.provider in {"defender", "microsoft365"}
                 else "."
             )
         )

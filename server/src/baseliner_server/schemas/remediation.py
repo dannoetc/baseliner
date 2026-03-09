@@ -54,7 +54,9 @@ class AutomationWindowOut(BaseModel):
 
 class AutomationScheduleCreate(BaseModel):
     name: str
-    action_type: Literal["trigger_run", "run_library_script", "playbook_scan"]
+    action_type: Literal[
+        "trigger_run", "run_library_script", "playbook_scan", "update_scan", "update_install"
+    ]
     scope_type: Literal["tenant", "device", "group"] = "tenant"
     scope_id: str | None = None
     interval_seconds: int = Field(default=3600, ge=60, le=60 * 60 * 24 * 30)

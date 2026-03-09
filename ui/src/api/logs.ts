@@ -131,7 +131,7 @@ export function tailLogs(
   const intervalMs = params.pollIntervalMs ?? 2000
   const reconnectMs = params.streamReconnectMs ?? 1000
   const controller = new AbortController()
-  let pollingHandle: number | null = null
+  let pollingHandle: ReturnType<typeof globalThis.setInterval> | null = null
   const baseFilters = {
     run_id: params.run_id,
     run_item_id: params.run_item_id,

@@ -183,6 +183,16 @@ class MicrosoftGraphClient:
             "deviceManagement/deviceConfigurations?$select=id,displayName,lastModifiedDateTime",
             top=page_limit,
         )
+        windows_update_rings = self._get_paginated(
+            (
+                "deviceManagement/deviceConfigurations/"
+                "microsoft.graph.windowsUpdateForBusinessConfiguration"
+                "?$select=id,displayName,lastModifiedDateTime,"
+                "qualityUpdatesDeferralPeriodInDays,featureUpdatesDeferralPeriodInDays,"
+                "automaticUpdateMode,deliveryOptimizationMode"
+            ),
+            top=page_limit,
+        )
         compliance_policies = self._get_paginated(
             "deviceManagement/deviceCompliancePolicies?$select=id,displayName,lastModifiedDateTime",
             top=page_limit,
@@ -212,5 +222,6 @@ class MicrosoftGraphClient:
             "entra_devices": devices,
             "intune_managed_devices": managed_devices,
             "intune_device_configurations": device_configurations,
+            "intune_windows_update_rings": windows_update_rings,
             "intune_device_compliance_policies": compliance_policies,
         }

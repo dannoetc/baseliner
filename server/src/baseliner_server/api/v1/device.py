@@ -65,6 +65,7 @@ from baseliner_server.services.script_library import (
 from baseliner_server.services.software_library_resolution import (
     resolve_visible_software_library_item,
 )
+from baseliner_server.services.updates import sync_update_offers_from_command
 from baseliner_server.services.webhooks import enqueue_run_events
 
 router = APIRouter(tags=["device"])
@@ -1050,6 +1051,11 @@ def complete_command(
             "finished_at": payload.finished_at.isoformat() if payload.finished_at else None,
         },
     )
+
+    try:
+        sync_update_offers_from_command(db, row=row)
+    except Exception:
+        logger.exception("Failed to sync update offers from command %s", row.id)
 
     db.commit()
 

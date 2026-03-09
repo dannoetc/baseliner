@@ -115,7 +115,9 @@ Supported command types:
 - `trigger_run` — triggers an immediate agent run (policy evaluation)
 - `one_off` — one-off operations:
   - `{ "op": "collect_diagnostics" }` — collect agent state snapshot
-  - `{ "op": "preflight_summary" }` — comprehensive MSP onboarding snapshot (includes diagnostics, winget status, installed software inventory, network info)
+  - `{ "op": "preflight_summary" }` — comprehensive MSP onboarding snapshot (includes diagnostics, winget status, Windows Update status, installed software inventory, network info)
+  - `{ "op": "update_scan", "source": "updates", "sources": ["winget", "windows_update"], "windows_classifications": ["security", "quality"] }` — collect available local software/OS update offers
+  - `{ "op": "update_install", "source": "updates", "sources": ["winget", "windows_update"], "windows_classifications": ["security", "quality"], "reboot_policy": "defer" | "allow" }` — install local approved/manual updates
 - `run_library_script` — payload shape `{ "script_id": "<string>", "params": { ...optional... } }`
 
 ### Policies + assignments
@@ -194,6 +196,13 @@ Tenant-scoped keys:
 - `POST /api/v1/admin/automation/schedules`
 - `PATCH /api/v1/admin/automation/schedules/{schedule_id}`
 - `DELETE /api/v1/admin/automation/schedules/{schedule_id}`
+- `GET /api/v1/admin/updates/summary`
+- `GET /api/v1/admin/updates/approvals`
+- `PUT /api/v1/admin/updates/approvals`
+- `GET /api/v1/admin/updates/offers`
+- `POST /api/v1/admin/updates/scan`
+- `POST /api/v1/admin/updates/install`
+- `GET /api/v1/admin/updates/history`
 - `GET /api/v1/admin/remediation/playbooks`
 - `POST /api/v1/admin/remediation/playbooks`
 - `PATCH /api/v1/admin/remediation/playbooks/{playbook_id}`
