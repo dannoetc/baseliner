@@ -160,7 +160,9 @@ def _finalize_report_response(
     response.headers["X-Baseliner-Report-Source"] = str(snapshot_source)
     response.headers["X-Baseliner-Report-Freshness"] = str(freshness_state)
     if data_as_of is not None:
-        response.headers["X-Baseliner-Data-As-Of"] = _normalize_as_utc(data_as_of).isoformat()
+        normalized_as_of = _normalize_as_utc(data_as_of)
+        if normalized_as_of is not None:
+            response.headers["X-Baseliner-Data-As-Of"] = normalized_as_of.isoformat()
     record_report_request(
         family=family,
         source=str(snapshot_source),
@@ -179,7 +181,7 @@ def _schedule_report_refresh(
     filters: dict,
 ) -> None:
     filters = canonical_report_filters(family=family, filters=filters)
-    if settings.env.lower() in {"test", "ci", "local"} and db is not None:
+    if settings.env.lower() in {"dev", "development", "test", "ci", "local"} and db is not None:
         materialize_report_family(db, tenant_id=tenant_id, family=family, filters=filters)
         return
     background_tasks.add_task(

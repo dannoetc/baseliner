@@ -1415,7 +1415,10 @@ def run_once(
     # snapshot yet (or this is a forced run) we still need the full document to
     # execute the run.
     if policy_not_modified and pol is None:
-        cached_pol = _load_policy_cache(state_dir, server)
+        should_refetch_after_304 = bool(
+            force or state.force_full_sweep_pending or getattr(state, "drift_suspected", False)
+        )
+        cached_pol = None if should_refetch_after_304 else _load_policy_cache(state_dir, server)
         if cached_pol is not None:
             cached_hash: str | None = None
             if isinstance(cached_pol, dict):

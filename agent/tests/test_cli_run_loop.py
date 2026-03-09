@@ -64,7 +64,14 @@ class _DiskBackedLoopState:
         self.next_heartbeat_due_at = snapshot.get("next_heartbeat_due_at")
         self.next_command_poll_due_at = snapshot.get("next_command_poll_due_at")
         self.policy_agent_settings: dict[str, object] = {}
-        self.subsystem_status = snapshot.get("subsystem_status") or {}
+        raw_subsystem_status = snapshot.get("subsystem_status")
+        self.subsystem_status: dict[str, dict[str, object]] = {}
+        if isinstance(raw_subsystem_status, dict):
+            self.subsystem_status = {
+                str(key): value
+                for key, value in raw_subsystem_status.items()
+                if isinstance(value, dict)
+            }
 
     @classmethod
     def load(cls, _state_dir: str) -> "_DiskBackedLoopState":

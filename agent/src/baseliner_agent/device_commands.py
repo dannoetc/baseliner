@@ -615,7 +615,7 @@ def _collect_windows_update_status(*, winget_path: str | None) -> dict[str, Any]
         timeout_s=20,
     )
     reboot_payload = _parse_json_result(reboot_res.stdout)
-    offers = []
+    offers: list[dict[str, Any]] = []
     if isinstance(payload.get("offers_by_source"), dict):
         offers = payload["offers_by_source"].get("windows_update") or []
     return {

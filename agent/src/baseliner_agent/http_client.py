@@ -58,7 +58,8 @@ class ApiClient:
         self.device_token = device_token
         self.timeout_s = timeout_s
         self.correlation_id = correlation_id
-        self._session = None
+        self._session: Any | None = None
+        self._session_failed = False
 
     def _require_requests(self) -> Any:
         if requests is None:
@@ -70,12 +71,12 @@ class ApiClient:
 
     def _request_callable(self) -> Callable[..., Any]:
         req = self._require_requests()
-        if self._session is None:
+        if self._session is None and not self._session_failed:
             try:
                 self._session = req.Session()
             except Exception:
-                self._session = False
-        if self._session not in (None, False):
+                self._session_failed = True
+        if self._session is not None:
             return self._session.request
         return req.request
 
@@ -343,7 +344,7 @@ class ApiClient:
     def close(self) -> None:
         session = self._session
         self._session = None
-        if session in (None, False):
+        if session is None:
             return
         try:
             session.close()

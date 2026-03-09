@@ -205,38 +205,41 @@ def collect_ui_snapshot(
         "connection": {
             "server_url": config.get("server_url")
             or health.get("server_url")
-            or state.last_server_url,
+            or getattr(state, "last_server_url", None),
             "last_http_ok_at": last_http_ok_at,
             "last_http_ok_age_seconds": _age_seconds(last_http_ok_at, now=now_dt),
-            "last_heartbeat_at": state.last_heartbeat_at,
-            "last_heartbeat_status": state.last_heartbeat_status,
-            "last_policy_poll_at": state.last_policy_poll_at,
+            "last_heartbeat_at": getattr(state, "last_heartbeat_at", None),
+            "last_heartbeat_status": getattr(state, "last_heartbeat_status", None),
+            "last_policy_poll_at": getattr(state, "last_policy_poll_at", None),
         },
         "agent": {
-            "version": status_data.get("version") or state.agent_version,
+            "version": status_data.get("version") or getattr(state, "agent_version", None),
             "service_name": service.get("name"),
             "service_exists": bool(service.get("exists")),
             "service_state": service.get("state"),
             "start_type": service.get("start_type"),
             "enrolled": bool(enrollment.get("enrolled")),
-            "device_id": enrollment.get("device_id") or state.device_id,
-            "device_key": enrollment.get("device_key") or state.device_key,
+            "device_id": enrollment.get("device_id") or getattr(state, "device_id", None),
+            "device_key": enrollment.get("device_key") or getattr(state, "device_key", None),
             "token_present": bool(enrollment.get("token_present")),
         },
         "policy": {
-            "last_applied_hash": policy.get("last_applied_hash") or state.last_applied_policy_hash,
+            "last_applied_hash": policy.get("last_applied_hash")
+            or getattr(state, "last_applied_policy_hash", None),
             "last_reported_hash": policy.get("last_reported_hash")
-            or state.last_reported_policy_hash,
-            "last_full_sweep_hash": state.last_full_sweep_policy_hash,
-            "last_full_sweep_at": state.last_full_sweep_at,
-            "last_quick_run_at": state.last_quick_run_at,
-            "drift_suspected": bool(state.drift_suspected),
-            "drift_reasons": list(state.drift_reasons or []),
-            "force_full_sweep_pending": bool(state.force_full_sweep_pending),
+            or getattr(state, "last_reported_policy_hash", None),
+            "last_full_sweep_hash": getattr(state, "last_full_sweep_policy_hash", None),
+            "last_full_sweep_at": getattr(state, "last_full_sweep_at", None),
+            "last_quick_run_at": getattr(state, "last_quick_run_at", None),
+            "drift_suspected": bool(getattr(state, "drift_suspected", False)),
+            "drift_reasons": list(getattr(state, "drift_reasons", []) or []),
+            "force_full_sweep_pending": bool(getattr(state, "force_full_sweep_pending", False)),
             "last_run_at": last_run_at,
             "last_run_age_seconds": _age_seconds(last_run_at, now=now_dt),
-            "last_run_status": health_status.get("last_run_status") or state.last_run_status,
-            "last_run_exit": health_status.get("last_run_exit") or state.last_run_exit,
+            "last_run_status": health_status.get("last_run_status")
+            or getattr(state, "last_run_status", None),
+            "last_run_exit": health_status.get("last_run_exit")
+            or getattr(state, "last_run_exit", None),
             "consecutive_failures": int(health_status.get("consecutive_failures") or 0),
         },
         "statistics": {
@@ -244,10 +247,10 @@ def collect_ui_snapshot(
             "queue_bytes": queue_bytes,
             "queue_max_files": queue_health.get("max_files"),
             "queue_max_bytes": queue_health.get("max_bytes"),
-            "apply_interval_seconds": state.apply_interval_seconds,
-            "heartbeat_interval_seconds": state.heartbeat_interval_seconds,
-            "next_apply_due_at": state.next_apply_due_at,
-            "next_heartbeat_due_at": state.next_heartbeat_due_at,
+            "apply_interval_seconds": getattr(state, "apply_interval_seconds", None),
+            "heartbeat_interval_seconds": getattr(state, "heartbeat_interval_seconds", None),
+            "next_apply_due_at": getattr(state, "next_apply_due_at", None),
+            "next_heartbeat_due_at": getattr(state, "next_heartbeat_due_at", None),
             "service_runtime_mode": service_runtime_health.get("mode")
             or getattr(state, "service_runtime_mode", None),
             "service_run_loop_thread_alive": (

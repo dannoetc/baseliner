@@ -1,7 +1,7 @@
 """add proof of control tables
 
 Revision ID: 4a5b6c7d8e9f
-Revises: d765c46c0c61
+Revises: a1c2e3f4b5d6
 Create Date: 2026-03-08
 """
 
@@ -15,7 +15,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "4a5b6c7d8e9f"
-down_revision: Union[str, Sequence[str], None] = "d765c46c0c61"
+down_revision: Union[str, Sequence[str], None] = "a1c2e3f4b5d6"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

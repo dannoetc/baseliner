@@ -3,12 +3,14 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import sys
 from base64 import b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
 from re import sub
+from shutil import which
 from subprocess import CompletedProcess, TimeoutExpired, run
 from tempfile import NamedTemporaryFile
 from time import sleep
@@ -20,6 +22,16 @@ from urllib.request import Request, urlopen
 import psycopg
 from psycopg import sql
 from sqlalchemy.engine import make_url
+
+_WINDOWS_NATIVE_EXECUTABLE_SUFFIXES = {
+    ".bat",
+    ".cmd",
+    ".com",
+    ".exe",
+    ".ps1",
+    ".py",
+    ".pyw",
+}
 
 
 def _read_secret_env(name: str) -> str | None:
@@ -38,6 +50,69 @@ def _read_secret_env(name: str) -> str | None:
         except OSError as exc:
             raise RuntimeError(f"Unable to read {name}_FILE at {file_path}: {exc}") from exc
     return None
+
+
+def _resolve_script_interpreter(command: list[str]) -> list[str]:
+    if os.name != "nt" or not command:
+        return command
+
+    executable = Path(command[0])
+    if not executable.exists() or executable.suffix.lower() in _WINDOWS_NATIVE_EXECUTABLE_SUFFIXES:
+        return command
+
+    try:
+        with executable.open("r", encoding="utf-8") as handle:
+            first_line = handle.readline().strip()
+    except OSError:
+        return command
+
+    if not first_line.startswith("#!"):
+        return command
+
+    interpreter_parts = shlex.split(first_line[2:].strip())
+    if not interpreter_parts:
+        return command
+    if Path(interpreter_parts[0]).name.lower() == "env" and len(interpreter_parts) > 1:
+        interpreter_parts = interpreter_parts[1:]
+    if not interpreter_parts:
+        return command
+
+    interpreter_name = Path(interpreter_parts[0]).name.lower()
+    interpreter: str | None
+    if interpreter_name.startswith("python"):
+        interpreter = sys.executable
+    elif interpreter_name in {"bash", "sh"}:
+        interpreter = _resolve_shell_executable(interpreter_name)
+    else:
+        interpreter = which(interpreter_parts[0]) or which(interpreter_name)
+    if not interpreter:
+        return command
+
+    return [interpreter, str(executable), *command[1:]]
+
+
+def _run_command(command: list[str], **kwargs) -> CompletedProcess[str]:
+    return run(_resolve_script_interpreter(command), **kwargs)
+
+
+def _resolve_shell_executable(name: str) -> str | None:
+    if os.name == "nt" and name in {"bash", "sh"}:
+        git_bash_candidates = (
+            Path("C:/Program Files/Git/bin/bash.exe"),
+            Path("C:/Program Files/Git/usr/bin/bash.exe"),
+        )
+        for candidate in git_bash_candidates:
+            if candidate.exists():
+                return str(candidate)
+
+    resolved = which(name)
+    if not resolved:
+        return None
+    resolved_path = Path(resolved)
+    if os.name == "nt" and resolved_path.name.lower() == "bash.exe":
+        if any(part.lower() == "system32" for part in resolved_path.parts):
+            return None
+    return resolved
 
 
 @dataclass(frozen=True)
@@ -342,7 +417,7 @@ class ProvisioningExecutor:
                     env["KUBECONFIG"] = self.kubeconfig
 
             kubectl_cmd = [self.kubectl_path, "version", "--client=true"]
-            kubectl_check = run(
+            kubectl_check = _run_command(
                 kubectl_cmd,
                 cwd=str(self.workdir),
                 text=True,
@@ -407,7 +482,7 @@ class ProvisioningExecutor:
             )
 
         cmd = [
-            *shlex.split(cleaned),
+            *shlex.split(cleaned, posix=os.name != "nt"),
             "--action",
             action,
             "--slug",
@@ -420,7 +495,7 @@ class ProvisioningExecutor:
         steps: list[dict[str, str]] = []
         last_error: str | None = None
         for attempt in range(1, self.dns_retry_attempts + 1):
-            proc = run(
+            proc = _run_command(
                 cmd,
                 cwd=str(self.workdir),
                 text=True,
@@ -824,7 +899,7 @@ class ProvisioningExecutor:
                 )
 
             for command, label, payload in commands:
-                proc = run(
+                proc = _run_command(
                     command,
                     cwd=str(self.workdir),
                     text=True,
@@ -924,7 +999,7 @@ class ProvisioningExecutor:
             )
 
         steps.append(self._step("execute_provision", "running", "running provision script"))
-        proc: CompletedProcess[str] = run(
+        proc: CompletedProcess[str] = _run_command(
             cmd,
             cwd=str(self.workdir),
             text=True,
@@ -952,7 +1027,7 @@ class ProvisioningExecutor:
                 steps.append(
                     self._step("rollback", "running", "running rollback destroy --keep-data")
                 )
-                rollback = run(
+                rollback = _run_command(
                     rollback_cmd,
                     cwd=str(self.workdir),
                     text=True,
@@ -1007,7 +1082,7 @@ class ProvisioningExecutor:
             )
 
         steps.append(self._step("execute_destroy", "running", "running destroy script"))
-        proc: CompletedProcess[str] = run(
+        proc: CompletedProcess[str] = _run_command(
             cmd,
             cwd=str(self.workdir),
             text=True,
@@ -1191,7 +1266,7 @@ class ProvisioningExecutor:
         steps.append(self._step("apply", "running", "applying kubernetes resources"))
         proc: CompletedProcess[str]
         try:
-            proc = run(
+            proc = _run_command(
                 cmd,
                 cwd=str(self.workdir),
                 text=True,
@@ -1370,7 +1445,7 @@ class ProvisioningExecutor:
             f"deployment/{api_deployment_name}",
             f"--timeout={self.verify_rollout_timeout_seconds}s",
         ]
-        api_rollout = run(
+        api_rollout = _run_command(
             api_rollout_cmd,
             cwd=str(self.workdir),
             text=True,
@@ -1409,7 +1484,7 @@ class ProvisioningExecutor:
             f"deployment/{ui_deployment_name}",
             f"--timeout={self.verify_rollout_timeout_seconds}s",
         ]
-        ui_rollout = run(
+        ui_rollout = _run_command(
             ui_rollout_cmd,
             cwd=str(self.workdir),
             text=True,
@@ -1454,7 +1529,7 @@ class ProvisioningExecutor:
             f"deployment/{integration_worker_deployment_name}",
             f"--timeout={self.verify_rollout_timeout_seconds}s",
         ]
-        worker_rollout = run(
+        worker_rollout = _run_command(
             worker_rollout_cmd,
             cwd=str(self.workdir),
             text=True,
@@ -1512,7 +1587,7 @@ class ProvisioningExecutor:
             while attempt < self.verify_endpoint_retries:
                 attempt += 1
                 curl_cmd = ["curl", "-skf", "--max-time", "10", target]
-                curl_run = run(
+                curl_run = _run_command(
                     curl_cmd,
                     cwd=str(self.workdir),
                     text=True,
@@ -1616,7 +1691,7 @@ class ProvisioningExecutor:
         steps.append(self._step("delete", "running", "deleting kubernetes namespace"))
         proc: CompletedProcess[str]
         try:
-            proc = run(
+            proc = _run_command(
                 cmd,
                 cwd=str(self.workdir),
                 text=True,

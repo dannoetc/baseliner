@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from typing import Optional, Protocol
 
 from fastapi import Depends, Header, HTTPException, Request
-from redis import Redis
-from redis.exceptions import RedisError
+from redis import Redis  # type: ignore[import-untyped]
+from redis.exceptions import RedisError  # type: ignore[import-untyped]
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from starlette.status import HTTP_429_TOO_MANY_REQUESTS

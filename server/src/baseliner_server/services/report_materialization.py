@@ -76,7 +76,7 @@ def canonical_report_filters(*, family: ReportRefreshFamily, filters: dict) -> d
             "bucket": str(filters.get("bucket") or "day"),
         }
     if family in {"compliance_scorecard", "compliance_device_posture_trend"}:
-        base = {
+        base: dict[str, object] = {
             "baseline_pack_id": str(filters.get("baseline_pack_id") or ""),
             "framework": (str(filters.get("framework")).strip() or None)
             if filters.get("framework") is not None
