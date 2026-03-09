@@ -80,7 +80,10 @@ function OpsLayoutContent() {
     <Stack gap="md">
       <OpsHeader />
       <Grid gutter="lg" align="start">
-        <Grid.Col span={{ base: 12, xl: 3 }}>
+        <Grid.Col span={{ base: 12, xl: 9 }} order={{ base: 2, xl: 1 }}>
+          <Outlet />
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, xl: 3 }} order={{ base: 1, xl: 2 }}>
           <Paper
             withBorder
             p="lg"
@@ -94,18 +97,6 @@ function OpsLayoutContent() {
             }}
           >
             <Stack gap="md">
-              <Stack gap={6}>
-                <Text size="xs" tt="uppercase" fw={800} c="dimmed" style={{ letterSpacing: '0.12em' }}>
-                  Ops map
-                </Text>
-                <Text fw={700} size="lg">
-                  Control plane sections
-                </Text>
-                <Text size="sm" c="dimmed">
-                  Use Operations for live intervention and Workflows for rules that persist.
-                </Text>
-              </Stack>
-
               <Stack gap="xs">
                 {visibleItems.map((item) => {
                   const active = location.pathname === item.to
@@ -194,9 +185,6 @@ function OpsLayoutContent() {
               </Card>
             </Stack>
           </Paper>
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, xl: 9 }}>
-          <Outlet />
         </Grid.Col>
       </Grid>
     </Stack>

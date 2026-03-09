@@ -10,6 +10,7 @@ Ops navigation and page structure were reorganized so operators can distinguish 
 ## User-visible changes
 
 - Ops is now a first-class shell navigation destination.
+- The Ops section rail now sits on the right side on desktop and above content on smaller screens.
 - The old `/ops/maintenance` concept is replaced by:
   - `/ops/operations`
   - `/ops/workflows`
