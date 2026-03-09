@@ -56,7 +56,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-09 03:03 UTC`
-- Last updated: `2026-03-09 03:04 UTC`
+- Last updated: `2026-03-09 03:31 UTC`
 - Reported by: `live tenant validation on DESKTOP-FTVVO4A`
 - Owner: `codex`
 - Area: `agent update command execution / PowerShell payload generation`
@@ -80,6 +80,12 @@ Purpose:
   - PowerShell parser error:
     - `Line | 4 | $sources = ["winget", "windows_update"] | ConvertFrom-Json`
     - `Missing type name after '['.`
+- Live retry after agent `0.18.1` for `1d335c46-4bd6-4986-8595-58d77e3f8810` returned:
+  - `status: failed`
+  - `error: update_scan exit_code=1`
+  - PowerShell parser error:
+    - `Line | 4 | $sources = "[\"winget\", \"windows_update\"]" | ConvertFrom-Json`
+    - `Unexpected token 'winget\", \"windows_update\"]"' in expression or statement.`
 
 #### Impact
 - The new agent-side `update_scan` operation is unusable on live Windows devices.
@@ -90,7 +96,7 @@ Purpose:
 - In PowerShell, `["winget", "windows_update"]` is parsed as invalid syntax instead of as a JSON string for `ConvertFrom-Json`.
 
 #### Resolution
-- Updated `agent/src/baseliner_agent/device_commands.py` so `sources` and `windows_classifications` are serialized as quoted JSON strings before piping to `ConvertFrom-Json`.
+- Updated `agent/src/baseliner_agent/device_commands.py` so `sources` and `windows_classifications` are serialized as PowerShell-safe single-quoted JSON strings before piping to `ConvertFrom-Json`.
 - Added a regression test in `agent/tests/test_device_commands.py` that asserts the generated scripts quote the JSON arrays correctly.
 
 #### Verification

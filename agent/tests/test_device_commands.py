@@ -67,14 +67,11 @@ def test_update_scripts_quote_json_arrays_for_powershell():
         reboot_policy="defer",
     )
 
-    assert '$sources = "[\\"winget\\", \\"windows_update\\"]" | ConvertFrom-Json' in scan_script
+    assert "$sources = '[\"winget\", \"windows_update\"]' | ConvertFrom-Json" in scan_script
+    assert "$windowsClasses = '[\"security\", \"quality\"]' | ConvertFrom-Json" in scan_script
+    assert "$sources = '[\"winget\", \"windows_update\"]' | ConvertFrom-Json" in install_script
     assert (
-        '$windowsClasses = "[\\"security\\", \\"quality\\"]" | ConvertFrom-Json'
-        in scan_script
-    )
-    assert '$sources = "[\\"winget\\", \\"windows_update\\"]" | ConvertFrom-Json' in install_script
-    assert (
-        '$windowsClasses = "[\\"security\\", \\"quality\\"]" | ConvertFrom-Json'
+        "$windowsClasses = '[\"security\", \"quality\"]' | ConvertFrom-Json"
         in install_script
     )
 
