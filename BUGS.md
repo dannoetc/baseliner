@@ -51,6 +51,52 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-008
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-10 04:27 UTC`
+- Last updated: `2026-03-10 04:32 UTC`
+- Reported by: `operator live tenant validation`
+- Owner: `codex`
+- Area: `microsoft365 integration / Entra group sync`
+- Environment: `DB Check tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Entra groups appear missing from group membership views.
+- Devices no longer appear as active members of synced Entra groups.
+- The operator reports the backing Entra group definitely still exists.
+
+#### Reproduction
+1. Open the tenant’s group/integration views after the latest Microsoft 365 sync.
+2. Inspect synced Entra groups such as `DEV_WINDOWS_ALL`.
+3. Observe the group marked inactive / missing and memberships shown as unmatched or absent.
+
+#### Evidence
+- Live API returned 7 synced Microsoft 365 groups for the tenant.
+- The latest sync at `2026-03-10 04:04:57 UTC` marked most groups with:
+  - `integration_metadata.state = "missing_in_source"`
+- Example:
+  - `DEV_WINDOWS_ALL` (`ce3dbbce-3dfe-4874-98de-053a5733a899`) is present in Baseliner but marked inactive.
+  - Its memberships now show:
+    - `matched = false`
+    - `reason = {"source":"entra_sync","state":"missing_in_source"}`
+- The tenant connection itself still reports `last_sync_status = "ok"` and `last_sync_message = "Synced 6 assets, 1 findings, 2 insights."`
+
+#### Impact
+- Group-targeted policy and visibility workflows become misleading or nonfunctional.
+- Operators cannot trust whether Entra-backed scope loss is real or caused by sync misclassification.
+
+#### Current Hypothesis
+- The Microsoft 365 inventory path is misclassifying current groups as absent from the source.
+- This may be an issue in how `entra_groups` is fetched, normalized, or reconciled against `entra_group_memberships`.
+- The fact that `DEV_WINDOWS_ALL` carries current-looking membership counts while also being marked `missing_in_source` suggests an integration sync logic bug rather than actual source deletion.
+
+#### Next Steps
+- Inspect the exact `microsoft365` sync run payload around sync job `b82194bc-54be-4081-8d12-92e58c498f19`.
+- Verify what `m365_graph.fetch_inventory()` returned for `entra_groups` versus `entra_group_memberships`.
+- Add a regression test once the reconciliation bug is isolated.
+
 ### BUG-20260310-007
 
 - Status: `resolved`
