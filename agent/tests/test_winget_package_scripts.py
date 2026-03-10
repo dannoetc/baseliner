@@ -27,7 +27,10 @@ ctypes.WinDLL = _dummy_windll  # type: ignore[misc,assignment,attr-defined]
 
 from baseliner_agent.agent import _hydrate_powershell_script_refs  # noqa: E402
 from baseliner_agent.powershell import PowerShellResult  # noqa: E402
-from baseliner_agent.resources.winget_package import WingetPackageHandler  # noqa: E402
+from baseliner_agent.resources.winget_package import (  # noqa: E402
+    WingetPackageHandler,
+    _probe_local_install_footprint,
+)
 from baseliner_agent.winget import WingetResult  # noqa: E402
 
 
@@ -303,6 +306,23 @@ def test_handler_emits_progress_for_inventory_and_validate(monkeypatch):
     assert "detect_complete" in stages
     assert "validate_start" in stages
     assert "validate_complete" in stages
+
+
+def test_local_install_footprint_probe_degrades_without_powershell(monkeypatch):
+    monkeypatch.setattr(
+        "baseliner_agent.resources.winget_package.run_ps",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            RuntimeError("No PowerShell host found (pwsh.exe or powershell.exe).")
+        ),
+    )
+
+    payload = _probe_local_install_footprint("Contoso App")
+
+    assert payload == {
+        "status": "error",
+        "display_name": "Contoso App",
+        "error": "No PowerShell host found (pwsh.exe or powershell.exe).",
+    }
 
 
 def test_preflight_timeout_falls_back_to_default_source(monkeypatch):

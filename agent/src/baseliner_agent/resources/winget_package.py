@@ -434,7 +434,14 @@ def _probe_local_install_footprint(display_name: str | None) -> dict[str, Any] |
     old_target = os.environ.get("BASELINER_FOOTPRINT_DISPLAY_NAME")
     os.environ["BASELINER_FOOTPRINT_DISPLAY_NAME"] = str(display_name).strip()
     try:
-        ps = run_ps(_LOCAL_FOOTPRINT_PROBE_SCRIPT, timeout_s=30)
+        try:
+            ps = run_ps(_LOCAL_FOOTPRINT_PROBE_SCRIPT, timeout_s=30)
+        except RuntimeError as exc:
+            return {
+                "status": "error",
+                "display_name": display_name,
+                "error": str(exc),
+            }
     finally:
         if old_target is None:
             os.environ.pop("BASELINER_FOOTPRINT_DISPLAY_NAME", None)
