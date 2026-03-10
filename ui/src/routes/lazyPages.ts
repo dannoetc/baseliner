@@ -13,7 +13,6 @@ const reportsPageLoader = () => import('../pages/ReportsPage')
 const incidentsPageLoader = () => import('../pages/IncidentsPage')
 const logsPageLoader = () => import('../pages/LogsPage')
 const compliancePageLoader = () => import('../pages/CompliancePage')
-const settingsPageLoader = () => import('../pages/SettingsPage')
 const opsLayoutLoader = () => import('../components/ops/OpsLayout')
 const opsOverviewPageLoader = () => import('../pages/ops/OpsOverviewPage')
 const opsTenantsPageLoader = () => import('../pages/ops/OpsTenantsPage')
@@ -38,7 +37,6 @@ export const ReportsPage = lazy(reportsPageLoader)
 export const IncidentsPage = lazy(incidentsPageLoader)
 export const LogsPage = lazy(logsPageLoader)
 export const CompliancePage = lazy(compliancePageLoader)
-export const SettingsPage = lazy(settingsPageLoader)
 export const OpsLayout = lazy(opsLayoutLoader)
 export const OpsOverviewPage = lazy(opsOverviewPageLoader)
 export const OpsTenantsPage = lazy(opsTenantsPageLoader)
@@ -62,7 +60,6 @@ const uiRoutePrefetchLoaders: Record<string, () => Promise<unknown>> = {
   '/incidents': incidentsPageLoader,
   '/logs': logsPageLoader,
   '/compliance': compliancePageLoader,
-  '/settings': settingsPageLoader,
   '/ops': opsOverviewPageLoader,
   '/ops/tenants': opsTenantsPageLoader,
   '/ops/integrations': opsIntegrationsPageLoader,

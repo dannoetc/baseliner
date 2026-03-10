@@ -279,7 +279,6 @@ function BaselinePacksPanel() {
                         <Table.Tr key={item.id}>
                           <Table.Td>
                             <Text fw={600}>{item.name || item.id}</Text>
-                            <Text size="xs" c="dimmed">{item.id}</Text>
                           </Table.Td>
                           <Table.Td>
                             <Group gap={6}>
@@ -482,7 +481,6 @@ function AssignmentsPanel() {
                     <Table.Tr key={row.assignment_id}>
                       <Table.Td>
                         <Text fw={600}>{row.policy_name}</Text>
-                        <Text size="xs" c="dimmed">{row.policy_id}</Text>
                         {row.policy_is_baseline_pack ? (
                           <Badge size="xs" variant="light" color="indigo" mt={4}>Baseline pack</Badge>
                         ) : null}
@@ -490,14 +488,13 @@ function AssignmentsPanel() {
                       <Table.Td>
                         <Badge size="xs" variant="light">{row.target_type}</Badge>
                         <Text size="sm" mt={4}>{row.target_name || row.target_id}</Text>
-                        <Text size="xs" c="dimmed">{row.target_id}</Text>
                       </Table.Td>
                       <Table.Td>
                         <Text size="sm">{row.mode}</Text>
                         <Text size="xs" c="dimmed">priority {row.priority}</Text>
                       </Table.Td>
                       <Table.Td>
-                        <Badge color={row.active ? 'olive' : 'gray'} variant="light">
+                        <Badge color={row.active ? 'olive' : 'gray'} variant="light" style={{ whiteSpace: 'nowrap' }}>
                           {row.active ? 'Active' : 'Inactive'}
                         </Badge>
                       </Table.Td>

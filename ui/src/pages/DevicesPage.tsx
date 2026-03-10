@@ -1786,7 +1786,18 @@ export default function DevicesPage() {
                       <Table.Th>Device</Table.Th>
                       <Table.Th>Compliance</Table.Th>
                       <Table.Th>Last seen</Table.Th>
-                      <Table.Th>Signals</Table.Th>
+                      <Table.Th>
+                        <Tooltip
+                          label="Three status signals per device — Lifecycle (enrolled/deleted), Run (last run result), Health (endpoint health). Hover each icon for details."
+                          withArrow
+                          multiline
+                          w={280}
+                        >
+                          <Text component="span" style={{ cursor: 'help', borderBottom: '1px dotted currentColor' }}>
+                            Signals
+                          </Text>
+                        </Tooltip>
+                      </Table.Th>
                       <Table.Th style={{ width: 56, textAlign: "right" }} />
                     </Table.Tr>
                   </Table.Thead>

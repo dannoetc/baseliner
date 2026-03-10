@@ -39,7 +39,6 @@ import {
   IconPlus,
   IconShieldCheck,
   IconSearch,
-  IconSettings,
   IconTrash,
 } from '@tabler/icons-react'
 import { api, type ApiError, type TenantSummary } from '../lib/api'
@@ -85,7 +84,6 @@ const navItems: NavItem[] = [
   { label: 'Reports', icon: IconChartBar, to: '/reports' },
   { label: 'Library', icon: IconLibrary, to: '/library' },
   { label: 'Ops', icon: IconAdjustmentsHorizontal, to: '/ops', adminOnly: true },
-  { label: 'Settings', icon: IconSettings, to: '/settings' },
 ]
 
 function NavEntry({
@@ -840,7 +838,6 @@ export default function Shell() {
                   </Menu.Target>
                   <Menu.Dropdown>
                     <Menu.Item>Profile</Menu.Item>
-                    <Menu.Item>Settings</Menu.Item>
                     <Menu.Item color="red" onClick={handleSignOut}>Sign Out</Menu.Item>
                   </Menu.Dropdown>
                 </Menu>

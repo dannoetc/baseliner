@@ -27,7 +27,6 @@ import {
   PolicyDetailPage,
   ReportsPage,
   RunsPage,
-  SettingsPage,
 } from './routes/lazyPages'
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
@@ -70,7 +69,6 @@ export default function App() {
           <Route path="incidents" element={<IncidentsPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="compliance" element={<CompliancePage />} />
-          <Route path="settings" element={<SettingsPage />} />
           <Route path="ops" element={<OpsLayout />}>
             <Route index element={<OpsOverviewPage />} />
             <Route path="tenants" element={<OpsTenantsPage />} />
