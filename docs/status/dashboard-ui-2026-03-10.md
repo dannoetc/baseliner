@@ -30,3 +30,13 @@
 - `curl -fsSL https://dbcheck1771548489.baseliner.online/`
 - `curl -fsSL https://dbcheck1771548489.baseliner.online/assets/DashboardPage-D6Bf08JM.js | grep -o "Open incident center\\|Pulse pattern\\|Review\\|Operational Pulse" | sort -u`
 - `curl -fsSL https://dbcheck1771548489.baseliner.online/assets/DashboardPage-D6Bf08JM.js | grep -q "Open in Incident Center"`
+
+## DB Check Refresh
+
+- Date: `2026-03-10 04:16 UTC`
+- UI image: `baseliner-ui:release-4cc24e54-20260310041428`
+- Public root: `/assets/index-zJwc1otx.js`
+- Dashboard bundle: `/assets/DashboardPage-QWH1Vr9Z.js`
+- Refresh scope:
+  - tighter utility button sizing for `Open pulse console`, `Open incident center`, and `View all`
+  - dashboard still serves the graph-first `Operational Pulse` summary

@@ -40,3 +40,13 @@
     - `Add item to policy`
     - `Resource library`
     - `Stage resources in batches, adjust per-item mode, then commit once`
+
+## DB Check Refresh
+
+- Date: `2026-03-10 04:16 UTC`
+- UI image: `baseliner-ui:release-4cc24e54-20260310041428`
+- Public root serves: `/assets/index-zJwc1otx.js`
+- Policy Detail bundle serves: `/assets/PolicyDetailPage-LULxlSXL.js`
+- Refresh scope:
+  - fixed stale `resourceId` query-param selection loops when switching between policy resources
+  - retained compact `Add item` modal layout and policy builder recovery actions
