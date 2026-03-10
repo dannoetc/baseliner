@@ -51,6 +51,57 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-007
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-10 04:26 UTC`
+- Last updated: `2026-03-10 04:26 UTC`
+- Reported by: `live DB Check browser errors`
+- Owner: `codex`
+- Area: `tenant UI nginx asset routing / lazy-loaded route chunks`
+- Environment: `DB Check UI`
+
+#### Symptoms
+- Lazy-loaded pages such as Device Detail, Policy Center, and Incident Center fail to load after deploy.
+- Browser console shows strict MIME-type errors for chunk URLs under `/assets/*.js`.
+- The failed chunk URLs return HTML instead of JavaScript.
+
+#### Reproduction
+1. Load the tenant UI after a fresh UI deploy or with a stale hashed bundle in the browser cache.
+2. Navigate to a lazy-loaded route such as Device Detail or Policy Center.
+3. Observe module-load failures for `/assets/<chunk>.js`.
+
+#### Evidence
+- Live `curl -I` checks against DB Check returned `content-type: text/html` for missing chunk URLs such as:
+  - `/assets/IncidentCenterPage-_ycuIE5Z.js`
+  - `/assets/DeviceDetailPage-DskN6Dou.js`
+- The UI pod had only the current hashed files on disk, while nginx route handling still sent unknown asset paths through the SPA fallback.
+
+#### Impact
+- Any stale or mismatched hashed asset request can break page navigation outright.
+- The browser cannot recover because the chunk request is treated as a JavaScript module but receives HTML.
+
+#### Root Cause
+- `ui/docker/nginx.conf` only defined a generic SPA fallback:
+  - `location / { try_files $uri $uri/ /index.html; }`
+- Missing asset requests under `/assets/` were therefore rewritten to `index.html` instead of returning `404`.
+
+#### Resolution
+- Added a dedicated `/assets/` location in `ui/docker/nginx.conf` that:
+  - serves existing assets directly
+  - returns `404` for missing hashed assets
+  - applies immutable cache headers for versioned bundles
+- Rebuilt and rolled DB Check UI with the corrected nginx config.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm run build`
+- Live:
+  - `curl -I https://dbcheck1771548489.baseliner.online/assets/IncidentCenterPage-_ycuIE5Z.js`
+  - `curl -I https://dbcheck1771548489.baseliner.online/assets/DeviceDetailPage-DskN6Dou.js`
+- Result: `resolved`
+
 ### BUG-20260310-006
 
 - Status: `resolved`
