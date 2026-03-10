@@ -45,10 +45,10 @@ describe('parseCommandOutput', () => {
 describe('DeviceDetailPage URL state', () => {
   test('parses supported tab/filter/selection values', () => {
     const parsed = parseDeviceDetailQueryState(
-      new URLSearchParams('tab=history&historyFilter=commands&runId=run-1&commandId=cmd-9')
+      new URLSearchParams('tab=updates&historyFilter=commands&runId=run-1&commandId=cmd-9')
     )
     expect(parsed).toEqual({
-      tab: 'history',
+      tab: 'updates',
       historyFilter: 'commands',
       runId: 'run-1',
       commandId: 'cmd-9',
@@ -78,12 +78,12 @@ describe('DeviceDetailPage URL state', () => {
     ).toBe('')
 
     const serialized = buildDeviceDetailQueryStateParams({
-      tab: 'history',
+      tab: 'updates',
       historyFilter: 'runs',
       runId: 'run-2',
       commandId: null,
     }).toString()
-    expect(serialized).toContain('tab=history')
+    expect(serialized).toContain('tab=updates')
     expect(serialized).toContain('historyFilter=runs')
     expect(serialized).toContain('runId=run-2')
   })

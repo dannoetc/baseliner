@@ -94,7 +94,7 @@ type TimelineEvent =
       raw: CommandRecord
     }
 
-type DetailTab = 'overview' | 'inventory' | 'policies' | 'history' | 'raw'
+type DetailTab = 'overview' | 'updates' | 'inventory' | 'policies' | 'history' | 'raw'
 type DetailQueryState = {
   tab: DetailTab
   historyFilter: 'all' | 'runs' | 'commands'
@@ -102,7 +102,7 @@ type DetailQueryState = {
   commandId: string | null
 }
 
-const VALID_DETAIL_TABS = new Set<DetailTab>(['overview', 'inventory', 'policies', 'history', 'raw'])
+const VALID_DETAIL_TABS = new Set<DetailTab>(['overview', 'updates', 'inventory', 'policies', 'history', 'raw'])
 
 export function parseDeviceDetailQueryState(params: URLSearchParams): DetailQueryState {
   const tabRaw = (params.get('tab') ?? 'overview') as DetailTab
@@ -286,6 +286,15 @@ function truncateHash(value?: string | null): string {
   return `${value.slice(0, 8)}...${value.slice(-8)}`
 }
 
+function updateStatusTone(status: string): 'olive' | 'yellow' | 'orange' | 'red' | 'gray' | 'teal' {
+  const s = status.toLowerCase()
+  if (['succeeded', 'current', 'verified'].includes(s)) return 'olive'
+  if (['pending', 'leased', 'running', 'in_progress', 'executing'].includes(s)) return 'teal'
+  if (['scan_succeeded', 'partial', 'install_partial'].includes(s)) return 'yellow'
+  if (['failed', 'error', 'stalled', 'expired', 'reboot_pending'].includes(s)) return 'orange'
+  return 'gray'
+}
+
 export default function DeviceDetailPage() {
   const { deviceId } = useParams()
   const location = useLocation()
@@ -355,7 +364,7 @@ export default function DeviceDetailPage() {
     enabled: !!tenantId && !!deviceId,
     queryFn: () => listDeviceCommands(tenantId!, deviceId!, { limit: 100, offset: 0 }),
     refetchInterval:
-      activeTab === 'overview' || activeTab === 'inventory' || activeTab === 'history'
+      activeTab === 'overview' || activeTab === 'updates' || activeTab === 'inventory' || activeTab === 'history'
         ? 10_000
         : false,
   })
@@ -366,7 +375,7 @@ export default function DeviceDetailPage() {
     queryKey: ['deviceUpdateOffers', tenantId, deviceId],
     enabled: !!tenantId && !!deviceId,
     queryFn: () => listUpdateOffers(tenantId!, { device_id: deviceId!, limit: 20 }),
-    refetchInterval: activeTab === 'overview' || activeTab === 'inventory' ? 10_000 : false,
+    refetchInterval: activeTab === 'overview' || activeTab === 'updates' || activeTab === 'inventory' ? 10_000 : false,
   })
 
   const latestPreflightCommand = useMemo(() => {
@@ -532,13 +541,68 @@ export default function DeviceDetailPage() {
     return notes
   }, [latestPreflightCommand, inventorySummary.wingetAvailable, inventorySummary.totalAdapters])
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
-  const updateOffers = (updateOffersQuery.data ?? []).slice(0, 5)
+  const allUpdateOffers = updateOffersQuery.data ?? []
+  const updateOffers = allUpdateOffers.slice(0, 8)
   const recentUpdateCommands = commands
     .filter((cmd) => {
       const op = String((cmd.payload as any)?.op ?? '')
       return cmd.type === 'one_off' && (op === 'update_scan' || op === 'update_install')
     })
     .slice(0, 5)
+  const latestUpdateCommand = recentUpdateCommands[0] ?? null
+  const updateOfferBreakdown = useMemo(() => {
+    return allUpdateOffers.reduce(
+      (acc, offer) => {
+        if (offer.source === 'windows_update') acc.windowsUpdate += 1
+        else acc.winget += 1
+        if (offer.reboot_required) acc.reboot += 1
+        return acc
+      },
+      { winget: 0, windowsUpdate: 0, reboot: 0 }
+    )
+  }, [allUpdateOffers])
+  const updateStatusSummary = useMemo(() => {
+    if (!latestUpdateCommand && allUpdateOffers.length === 0) {
+      return {
+        label: 'Not scanned',
+        hint: 'No cached device-specific offers yet.',
+        tone: 'gray' as const,
+      }
+    }
+    if (latestUpdateCommand) {
+      const active = ['pending', 'leased', 'running', 'in_progress'].includes(
+        String(latestUpdateCommand.status ?? '').toLowerCase()
+      )
+      if (active) {
+        return {
+          label: String(latestUpdateCommand.progress_state ?? latestUpdateCommand.status)
+            .replace(/_/g, ' ')
+            .replace(/\b\w/g, (c) => c.toUpperCase()),
+          hint:
+            latestUpdateCommand.last_progress_message ||
+            'Patch activity is in flight on this endpoint.',
+          tone: updateStatusTone(String(latestUpdateCommand.progress_state ?? latestUpdateCommand.status)),
+        }
+      }
+    }
+    if (allUpdateOffers.length > 0) {
+      return {
+        label: `${allUpdateOffers.length} pending`,
+        hint:
+          updateOfferBreakdown.reboot > 0
+            ? `${updateOfferBreakdown.reboot} update(s) may require reboot.`
+            : 'Cached offers are ready for review.',
+        tone: 'yellow' as const,
+      }
+    }
+    return {
+      label: 'Current',
+      hint:
+        latestUpdateCommand?.last_progress_message ||
+        'The latest scan did not leave pending offers.',
+      tone: 'olive' as const,
+    }
+  }, [allUpdateOffers.length, latestUpdateCommand, updateOfferBreakdown.reboot])
   const lastRunSummary = (data?.last_run?.summary ?? null) as Record<string, unknown> | null
   const latestValidationMode =
     runSummaryString(lastRunSummary, 'validation_mode', 'validationMode') ?? 'full'
@@ -798,25 +862,6 @@ export default function DeviceDetailPage() {
             >
               Refresh inventory
             </Button>
-            <Button
-              size="xs"
-              variant="light"
-              color="teal"
-              onClick={() => handleQueueUpdateAction('scan')}
-              loading={actionLoading === 'Scan updates'}
-              disabled={updateActionDisabled}
-            >
-              Scan updates
-            </Button>
-            <Button
-              size="xs"
-              color="orange"
-              onClick={() => handleQueueUpdateAction('install')}
-              loading={actionLoading === 'Install updates'}
-              disabled={updateActionDisabled}
-            >
-              Install updates
-            </Button>
             <Menu withinPortal position="bottom-end">
               <Menu.Target>
                 <ActionIcon variant="subtle" size="lg" aria-label="Actions">
@@ -843,7 +888,7 @@ export default function DeviceDetailPage() {
           </Group>
         </Group>
 
-        <SimpleGrid cols={{ base: 2, md: 4 }} spacing="xs" className={classes.pulseRail}>
+        <SimpleGrid cols={{ base: 2, md: 5 }} spacing="xs" className={classes.pulseRail}>
           <Box className={classes.pulseTile}>
             <Text className={classes.pulseLabel}>Last seen</Text>
             <Text className={classes.pulseValue}>{lastSeenRelative}</Text>
@@ -870,6 +915,22 @@ export default function DeviceDetailPage() {
                 : 'Snapshot not collected'}
             </Text>
           </Box>
+          <button
+            type="button"
+            className={`${classes.pulseTile} ${classes.pulseTileInteractive}`}
+            onClick={() => setActiveTab('updates')}
+          >
+            <Group justify="space-between" align="flex-start" wrap="nowrap">
+              <Stack gap={2}>
+                <Text className={classes.pulseLabel}>Patch posture</Text>
+                <Text className={classes.pulseValue}>{updateStatusSummary.label}</Text>
+              </Stack>
+              <Badge variant="light" color={updateStatusSummary.tone}>
+                {allUpdateOffers.length} offers
+              </Badge>
+            </Group>
+            <Text className={classes.pulseHint}>{updateStatusSummary.hint}</Text>
+          </button>
         </SimpleGrid>
       </Card>
 
@@ -881,6 +942,9 @@ export default function DeviceDetailPage() {
         <Tabs.List className={classes.tabsList}>
           <Tabs.Tab value="overview" className={classes.tabsTab}>
             Overview
+          </Tabs.Tab>
+          <Tabs.Tab value="updates" className={classes.tabsTab}>
+            Updates
           </Tabs.Tab>
           <Tabs.Tab value="inventory" className={classes.tabsTab}>
             Inventory
@@ -1072,126 +1136,49 @@ export default function DeviceDetailPage() {
                 ) : null}
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
-                <Group justify="space-between" mb="sm">
-                  <Text className={classes.sectionTitle}>Update controls</Text>
-                  <Badge variant="light" color="gray">
-                    {updateOffersQuery.data?.length ?? 0} offers
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.patchStatusCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm" align="flex-start">
+                  <Box>
+                    <Text className={classes.sectionTitle}>Patch posture</Text>
+                    <Text size="xs" c="dimmed">
+                      Device-level cached patch state and recent activity.
+                    </Text>
+                  </Box>
+                  <Badge variant="light" color={updateStatusSummary.tone}>
+                    {updateStatusSummary.label}
                   </Badge>
                 </Group>
-                <Stack gap="sm">
-                  <Group gap="md" wrap="wrap">
-                    <Checkbox
-                      label="winget"
-                      checked={updateUseWinget}
-                      onChange={(event) => setUpdateUseWinget(event.currentTarget.checked)}
-                    />
-                    <Checkbox
-                      label="Windows Update"
-                      checked={updateUseWindowsUpdate}
-                      onChange={(event) => setUpdateUseWindowsUpdate(event.currentTarget.checked)}
-                    />
-                    <Checkbox
-                      label="Security"
-                      checked={updateUseSecurity}
-                      onChange={(event) => setUpdateUseSecurity(event.currentTarget.checked)}
-                    />
-                    <Checkbox
-                      label="Quality"
-                      checked={updateUseQuality}
-                      onChange={(event) => setUpdateUseQuality(event.currentTarget.checked)}
-                    />
-                  </Group>
-                  <Group align="flex-end" wrap="wrap">
-                    <Select
-                      label="Reboot policy"
-                      value={updateRebootPolicy}
-                      onChange={(value) =>
-                        setUpdateRebootPolicy((value as 'defer' | 'allow') || 'defer')
-                      }
-                      data={[
-                        { value: 'defer', label: 'Defer reboot' },
-                        { value: 'allow', label: 'Allow reboot' },
-                      ]}
-                      w={180}
-                    />
-                    <TextInput
-                      label="Reason"
-                      value={updateReason}
-                      onChange={(event) => setUpdateReason(event.currentTarget.value)}
-                      placeholder="Optional operator note"
-                      w={220}
-                    />
-                  </Group>
-                  <Group>
-                    <Button
-                      size="xs"
-                      variant="light"
-                      color="teal"
-                      onClick={() => handleQueueUpdateAction('scan')}
-                      loading={actionLoading === 'Scan updates'}
-                      disabled={updateActionDisabled}
-                    >
-                      Queue scan
-                    </Button>
-                    <Button
-                      size="xs"
-                      color="orange"
-                      onClick={() => handleQueueUpdateAction('install')}
-                      loading={actionLoading === 'Install updates'}
-                      disabled={updateActionDisabled}
-                    >
-                      Queue install
-                    </Button>
-                  </Group>
-                  {updateActionDisabled ? (
-                    <Text size="xs" c="dimmed">
-                      Select at least one source and one Windows Update classification.
-                    </Text>
-                  ) : null}
-                  <Table verticalSpacing="xs" highlightOnHover>
-                    <Table.Thead>
-                      <Table.Tr>
-                        <Table.Th>Source</Table.Th>
-                        <Table.Th>Title</Table.Th>
-                        <Table.Th>Version</Table.Th>
-                      </Table.Tr>
-                    </Table.Thead>
-                    <Table.Tbody>
-                      {updateOffers.length === 0 ? (
-                        <Table.Tr>
-                          <Table.Td colSpan={3}>
-                            <Text size="sm" c="dimmed">
-                              No update offers cached yet. Run a scan from this page.
-                            </Text>
-                          </Table.Td>
-                        </Table.Tr>
-                      ) : (
-                        updateOffers.map((offer) => (
-                          <Table.Tr key={offer.id}>
-                            <Table.Td>{offer.source === 'windows_update' ? 'Windows Update' : 'winget'}</Table.Td>
-                            <Table.Td>{offer.title}</Table.Td>
-                            <Table.Td>{offer.available_version || offer.current_version || '—'}</Table.Td>
-                          </Table.Tr>
-                        ))
-                      )}
-                    </Table.Tbody>
-                  </Table>
-                  {recentUpdateCommands.length > 0 ? (
-                    <Stack gap={4}>
-                      {recentUpdateCommands.map((cmd) => (
-                        <Text key={cmd.id} size="xs" c="dimmed">
-                          {String((cmd.payload as any)?.op ?? cmd.type)} ·{' '}
-                          {String(cmd.progress_state ?? cmd.status)} ·{' '}
-                          {cmd.last_progress_message ||
-                            (cmd.completed_at
-                              ? new Date(cmd.completed_at).toLocaleString()
-                              : new Date(cmd.created_at || '').toLocaleString())}
-                        </Text>
-                      ))}
-                    </Stack>
-                  ) : null}
-                </Stack>
+                <div className={classes.patchStatusBand}>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Pending offers</Text>
+                    <Text className={classes.patchBandValue}>{allUpdateOffers.length}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>winget</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.winget}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Windows Update</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.windowsUpdate}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Reboot flags</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.reboot}</Text>
+                  </div>
+                </div>
+                <Text size="sm" className={classes.patchNarrative}>
+                  {updateStatusSummary.hint}
+                </Text>
+                <Group justify="space-between" align="center" mt="md">
+                  <Text size="xs" c="dimmed">
+                    {latestUpdateCommand
+                      ? `Latest: ${String((latestUpdateCommand.payload as any)?.op ?? latestUpdateCommand.type)}`
+                      : 'No patch command history yet.'}
+                  </Text>
+                  <Button size="compact-sm" variant="light" onClick={() => setActiveTab('updates')}>
+                    Open Updates
+                  </Button>
+                </Group>
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
@@ -1287,6 +1274,264 @@ export default function DeviceDetailPage() {
                       No command history.
                     </Text>
                   ) : null}
+                </Stack>
+              </Card>
+            </Stack>
+          </div>
+        </Tabs.Panel>
+
+        <Tabs.Panel value="updates" pt="md">
+          <div className={classes.updatesLayout}>
+            <Stack gap="lg" className={classes.updatesMain}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.updatesHeroCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" align="flex-start" mb="md">
+                  <Stack gap={4}>
+                    <Text className={classes.sectionTitle}>Patch lane</Text>
+                    <Text size="sm" c="dimmed">
+                      Run scans, choose update sources, and queue installs without crowding the device overview.
+                    </Text>
+                  </Stack>
+                  <Badge variant="light" color={updateStatusSummary.tone}>
+                    {updateStatusSummary.label}
+                  </Badge>
+                </Group>
+
+                <div className={classes.patchConsoleBand}>
+                  <div className={classes.patchConsoleCell}>
+                    <Text className={classes.patchBandLabel}>Sources</Text>
+                    <Group gap="md" mt={8}>
+                      <Checkbox
+                        label="winget"
+                        checked={updateUseWinget}
+                        onChange={(event) => setUpdateUseWinget(event.currentTarget.checked)}
+                      />
+                      <Checkbox
+                        label="Windows Update"
+                        checked={updateUseWindowsUpdate}
+                        onChange={(event) => setUpdateUseWindowsUpdate(event.currentTarget.checked)}
+                      />
+                    </Group>
+                  </div>
+                  <div className={classes.patchConsoleCell}>
+                    <Text className={classes.patchBandLabel}>Classifications</Text>
+                    <Group gap="md" mt={8}>
+                      <Checkbox
+                        label="Security"
+                        checked={updateUseSecurity}
+                        onChange={(event) => setUpdateUseSecurity(event.currentTarget.checked)}
+                      />
+                      <Checkbox
+                        label="Quality"
+                        checked={updateUseQuality}
+                        onChange={(event) => setUpdateUseQuality(event.currentTarget.checked)}
+                      />
+                    </Group>
+                  </div>
+                </div>
+
+                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm" mt="md">
+                  <Select
+                    label="Reboot policy"
+                    value={updateRebootPolicy}
+                    onChange={(value) =>
+                      setUpdateRebootPolicy((value as 'defer' | 'allow') || 'defer')
+                    }
+                    data={[
+                      { value: 'defer', label: 'Defer reboot' },
+                      { value: 'allow', label: 'Allow reboot' },
+                    ]}
+                  />
+                  <TextInput
+                    label="Reason"
+                    value={updateReason}
+                    onChange={(event) => setUpdateReason(event.currentTarget.value)}
+                    placeholder="Change ticket, maintenance note, or operator context"
+                  />
+                </SimpleGrid>
+
+                <Group mt="md" gap="sm">
+                  <Button
+                    color="teal"
+                    onClick={() => handleQueueUpdateAction('scan')}
+                    loading={actionLoading === 'Scan updates'}
+                    disabled={updateActionDisabled}
+                  >
+                    Scan updates
+                  </Button>
+                  <Button
+                    color="orange"
+                    onClick={() => handleQueueUpdateAction('install')}
+                    loading={actionLoading === 'Install updates'}
+                    disabled={updateActionDisabled}
+                  >
+                    Queue install
+                  </Button>
+                  <Button
+                    variant="light"
+                    onClick={() =>
+                      queueCommand('Refresh inventory', {
+                        type: 'one_off',
+                        priority: 20,
+                        payload: { op: 'preflight_summary', source: 'device_detail.manual' },
+                      })
+                    }
+                    loading={actionLoading === 'Refresh inventory'}
+                  >
+                    Refresh inventory context
+                  </Button>
+                </Group>
+
+                {updateActionDisabled ? (
+                  <Text size="xs" c="dimmed" mt="sm">
+                    Select at least one source and one Windows Update classification.
+                  </Text>
+                ) : null}
+              </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm">
+                  <Stack gap={2}>
+                    <Text className={classes.sectionTitle}>Detected offers</Text>
+                    <Text size="xs" c="dimmed">
+                      Cached offers for this endpoint from local update sources.
+                    </Text>
+                  </Stack>
+                  <Badge variant="light" color="gray">
+                    {allUpdateOffers.length} total
+                  </Badge>
+                </Group>
+                <Table verticalSpacing="sm" highlightOnHover>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>Source</Table.Th>
+                      <Table.Th>Title</Table.Th>
+                      <Table.Th>Available</Table.Th>
+                      <Table.Th>Classification</Table.Th>
+                      <Table.Th style={{ textAlign: 'right' }}>Reboot</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {updateOffers.length === 0 ? (
+                      <Table.Tr>
+                        <Table.Td colSpan={5}>
+                          <Text size="sm" c="dimmed">
+                            No update offers cached yet. Run a device scan from this tab.
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ) : (
+                      updateOffers.map((offer) => (
+                        <Table.Tr key={offer.id}>
+                          <Table.Td>
+                            <Badge
+                              variant="light"
+                              color={offer.source === 'windows_update' ? 'blue' : 'grape'}
+                            >
+                              {offer.source === 'windows_update' ? 'Windows Update' : 'winget'}
+                            </Badge>
+                          </Table.Td>
+                          <Table.Td>
+                            <Text fw={700}>{offer.title}</Text>
+                            <Text size="xs" c="dimmed">
+                              {offer.current_version ? `Current ${offer.current_version}` : 'Current version unknown'}
+                            </Text>
+                          </Table.Td>
+                          <Table.Td>{offer.available_version || '—'}</Table.Td>
+                          <Table.Td>{offer.classification || 'software'}</Table.Td>
+                          <Table.Td style={{ textAlign: 'right' }}>
+                            <Badge variant="light" color={offer.reboot_required ? 'orange' : 'gray'}>
+                              {offer.reboot_required ? 'Required' : 'No'}
+                            </Badge>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))
+                    )}
+                  </Table.Tbody>
+                </Table>
+              </Card>
+            </Stack>
+
+            <Stack gap="lg" className={classes.updatesRail}>
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.patchStatusCard} ${classes.motionReveal}`}>
+                <Text className={classes.sectionTitle} mb="sm">
+                  Patch snapshot
+                </Text>
+                <div className={classes.patchStatusBand}>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Posture</Text>
+                    <Text className={classes.patchBandValue}>{updateStatusSummary.label}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>winget</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.winget}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Windows</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.windowsUpdate}</Text>
+                  </div>
+                  <div>
+                    <Text className={classes.patchBandLabel}>Reboot</Text>
+                    <Text className={classes.patchBandValue}>{updateOfferBreakdown.reboot}</Text>
+                  </div>
+                </div>
+                <Text size="sm" className={classes.patchNarrative}>
+                  {updateStatusSummary.hint}
+                </Text>
+              </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm">
+                  <Text className={classes.sectionTitle}>Recent patch activity</Text>
+                  <Badge variant="light" color="gray">
+                    {recentUpdateCommands.length}
+                  </Badge>
+                </Group>
+                <Stack gap="xs">
+                  {recentUpdateCommands.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No patch commands have run on this device yet.
+                    </Text>
+                  ) : (
+                    recentUpdateCommands.map((cmd) => (
+                      <button
+                        key={cmd.id}
+                        type="button"
+                        className={classes.patchEventRow}
+                        onClick={() => setSelectedCommandId(cmd.id)}
+                      >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={2}>
+                            <Text size="sm" fw={700}>
+                              {String((cmd.payload as any)?.op ?? cmd.type).replace(/_/g, ' ')}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {cmd.last_progress_message ||
+                                (cmd.completed_at
+                                  ? new Date(cmd.completed_at).toLocaleString()
+                                  : new Date(cmd.created_at || '').toLocaleString())}
+                            </Text>
+                          </Stack>
+                          <Badge variant="light" color={updateStatusTone(String(cmd.progress_state ?? cmd.status))}>
+                            {String(cmd.progress_state ?? cmd.status).replace(/_/g, ' ')}
+                          </Badge>
+                        </Group>
+                      </button>
+                    ))
+                  )}
+                </Stack>
+              </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
+                <Text className={classes.sectionTitle} mb="sm">
+                  Operator notes
+                </Text>
+                <Stack gap={6}>
+                  <Text size="sm" c="dimmed">
+                    Use scans here for device-specific intervention. Tenant defaults and schedules still live under Ops.
+                  </Text>
+                  <Text size="sm" c="dimmed">
+                    Refresh inventory before installs if the endpoint has been idle and you need fresh Windows Update context.
+                  </Text>
                 </Stack>
               </Card>
             </Stack>

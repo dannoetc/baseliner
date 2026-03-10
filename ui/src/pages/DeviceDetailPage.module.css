@@ -61,6 +61,22 @@
   min-height: 84px;
 }
 
+.pulseTileInteractive {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  transition: transform 140ms ease, border-color 140ms ease, background-color 140ms ease;
+}
+
+.pulseTileInteractive:hover {
+  border-color: rgba(97, 115, 82, 0.34);
+  background: rgba(244, 241, 233, 0.96);
+  transform: translateY(-1px);
+}
+
 .pulseLabel {
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -112,12 +128,21 @@
   gap: 16px;
 }
 
+.updatesLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(300px, 0.9fr);
+  gap: 16px;
+}
+
 .overviewMain,
-.overviewRail {
+.overviewRail,
+.updatesMain,
+.updatesRail {
   min-width: 0;
 }
 
-.overviewRail {
+.overviewRail,
+.updatesRail {
   position: sticky;
   top: 16px;
   align-self: start;
@@ -134,6 +159,80 @@
 
 .utilityCard {
   background: rgba(255, 255, 255, 0.98);
+}
+
+.patchStatusCard {
+  border-color: rgba(119, 107, 71, 0.14);
+  background:
+    radial-gradient(circle at top right, rgba(230, 211, 169, 0.18), transparent 34%),
+    linear-gradient(180deg, rgba(255, 252, 245, 0.98), rgba(249, 244, 232, 0.98));
+}
+
+.updatesHeroCard {
+  border-color: rgba(101, 113, 83, 0.14);
+  background:
+    radial-gradient(circle at top left, rgba(154, 183, 142, 0.12), transparent 28%),
+    radial-gradient(circle at bottom right, rgba(225, 189, 119, 0.12), transparent 30%),
+    rgba(255, 255, 255, 0.98);
+}
+
+.patchConsoleBand {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.patchConsoleCell {
+  border: 1px solid rgba(93, 101, 80, 0.1);
+  border-radius: 14px;
+  background: rgba(250, 248, 243, 0.92);
+  padding: 14px 16px;
+}
+
+.patchStatusBand {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.patchBandLabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #877b61;
+}
+
+.patchBandValue {
+  margin-top: 3px;
+  font-size: 20px;
+  line-height: 1.05;
+  font-weight: 850;
+  color: #3e433b;
+}
+
+.patchNarrative {
+  margin-top: 12px;
+  color: #5e6258;
+}
+
+.patchEventRow {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(81, 87, 81, 0.08);
+  border-radius: 12px;
+  background: rgba(248, 247, 247, 0.82);
+  padding: 10px 12px;
+  font: inherit;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.patchEventRow:hover {
+  background: rgba(243, 239, 228, 0.88);
+  border-color: rgba(125, 117, 86, 0.26);
+  transform: translateY(-1px);
 }
 
 .actionCard {
@@ -323,7 +422,12 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .overviewRail {
+  .updatesLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overviewRail,
+  .updatesRail {
     position: static;
   }
 }
@@ -341,6 +445,11 @@
   .historyFilters {
     width: 100%;
     justify-content: flex-end;
+  }
+
+  .patchConsoleBand,
+  .patchStatusBand {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

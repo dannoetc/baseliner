@@ -39,6 +39,7 @@
   - detected offers
   - recent update command history
 - Added device-detail update controls so operators can queue scan/install from a single endpoint context.
+- Refined Device Detail so update controls live in a dedicated `Updates` tab while overview surfaces only compact patch posture/status.
 - Added maintenance schedule form support for `update_scan` / `update_install` payloads without raw JSON editing.
 
 ## Validation

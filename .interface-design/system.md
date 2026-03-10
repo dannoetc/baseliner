@@ -52,6 +52,20 @@
   - semantic colors only (`olive`, `orange`, `red`, `gray`)
   - avoid mixed filled/dark badge styles inside comparable list tables
 
+### Device Detail Pattern
+- Device Detail should keep overview high-signal and intervention-light:
+  - overview carries compact status cards and posture summaries only
+  - device-specific operational controls that require repeated operator input belong in their own tab, not the hero rail
+- For endpoint patching:
+  - overview uses a compact patch posture tile plus one supporting rail card
+  - dedicated `Updates` tab owns scan/install controls, source/class filters, reboot policy, offer inventory, and recent patch activity
+- Use a "lane" treatment for high-focus operational tabs:
+  - one larger control surface on the left
+  - a narrower right rail for posture snapshot, recent activity, and operator hints
+- Distinctive accent for patch surfaces:
+  - warm maintenance palette (parchment/amber/olive) rather than default neutral cards
+  - still restrained: subtle radial washes, no heavy shadows, no saturated marketing gradients
+
 ### Status and Badges
 - Status palette mapping:
   - healthy/synced/supported/stable -> olive
