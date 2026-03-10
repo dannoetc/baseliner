@@ -31,6 +31,8 @@ class _FakeClient:
         **_: Any,
     ) -> ApiResponse:
         self.calls.append((method, path, payload))
+        if (method, path) not in self.responses and path.endswith("/progress"):
+            return ApiResponse(data={"ok": True}, status=200, headers={}, request_id=None)
         return self.responses[(method, path)]
 
 
@@ -969,24 +971,36 @@ def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
 
     monkeypatch.setattr(
         "baseliner_agent.device_commands._execute_update_action",
-        lambda payload, install: {
-            "counts": {"available": 1, "installed": 0, "failed": 0, "remaining": 1},
-            "offers_by_source": {
-                "winget": [
-                    {
-                        "update_key": "Vendor.App",
-                        "title": "Vendor App",
-                        "classification": "software",
-                        "kb_ids": [],
-                        "current_version": "1.0",
-                        "available_version": "1.1",
-                        "reboot_required": False,
-                        "status": "available",
-                    }
-                ],
-                "windows_update": [],
+        lambda payload, install, progress=None: (
+            progress("prepare", "info", "Resolving update sources and policy.", None)
+            if progress
+            else None,
+            progress("execute", "info", "Scanning winget upgrades.", None) if progress else None,
+            progress("collect", "info", "Winget scan complete: 1 offer(s) found.", None)
+            if progress
+            else None,
+            progress("collect", "info", "Update scan summarized: 1 available update(s).", None)
+            if progress
+            else None,
+            {
+                "counts": {"available": 1, "installed": 0, "failed": 0, "remaining": 1},
+                "offers_by_source": {
+                    "winget": [
+                        {
+                            "update_key": "Vendor.App",
+                            "title": "Vendor App",
+                            "classification": "software",
+                            "kb_ids": [],
+                            "current_version": "1.0",
+                            "available_version": "1.1",
+                            "reboot_required": False,
+                            "status": "available",
+                        }
+                    ],
+                    "windows_update": [],
+                },
             },
-        },
+        )[-1],
     )
 
     processed = process_device_commands_once(
@@ -1000,6 +1014,25 @@ def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
     out = json.loads(body["output"])
     assert out["counts"]["available"] == 1
     assert out["offers_by_source"]["winget"][0]["update_key"] == "Vendor.App"
+
+    progress_calls = [
+        payload
+        for method, path, payload in client.calls
+        if method == "POST" and path.endswith("/progress")
+    ]
+    assert [item["phase"] for item in progress_calls] == [
+        "lease",
+        "prepare",
+        "prepare",
+        "execute",
+        "collect",
+        "collect",
+        "upload",
+    ]
+    assert progress_calls[2]["message"] == "Resolving update sources and policy."
+    assert progress_calls[3]["message"] == "Scanning winget upgrades."
+    assert progress_calls[4]["message"] == "Winget scan complete: 1 offer(s) found."
+    assert progress_calls[5]["message"] == "Update scan summarized: 1 available update(s)."
 
 
 def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):

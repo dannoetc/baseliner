@@ -25,6 +25,8 @@
 - Hardened update queueing so devices must support update commands (reported capability or agent version fallback) before commands are enqueued.
 - Added duplicate suppression for active `update_scan` / `update_install` commands so one device does not accumulate parallel update jobs for the same operation.
 - Enriched update command history with derived lifecycle states and failure classes so operators can distinguish queued, scanning/installing, scan success, reboot-pending installs, partial installs, and failed executions without parsing raw command output.
+- Added step-complete agent progress reporting for `one_off`, `run_library_script`, `agent_update`, `update_scan`, and `update_install` execution paths so active commands can report meaningful progress before terminal completion.
+- Reworked the command-execution UI into a unified horizontal phase timeline with recent checkpoints and step details, replacing the old split between execution timeline and transport diagnostics for active command inspection.
 - Extended Microsoft Graph `microsoft365` ingestion with Intune Windows Update for Business configuration collection.
 - Added Microsoft 365 update-focused insights for:
   - Windows devices with non-compliant Intune update posture
@@ -50,6 +52,7 @@
   - `alembic upgrade heads` succeeded against a SQLite verification database with the new update tables
 - UI:
   - `cd /opt/baseliner/ui && npm run build`
+  - `cd /opt/baseliner/ui && npm test -- --run src/pages/logs/__tests__/CommandExecutionModal.test.tsx`
 
 ## DB Check Rollout
 
@@ -79,5 +82,6 @@
 ## Next Likely Expansions
 
 - richer reboot orchestration and post-reboot verification
+- install-plan confirmation tied to concrete package/KB selections before execution
 - feature update and driver update handling
 - deeper Intune/WUfB policy correlation beyond update-ring presence and device compliance posture

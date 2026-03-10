@@ -51,6 +51,57 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-001
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-10 00:05 UTC`
+- Last updated: `2026-03-10 00:05 UTC`
+- Reported by: `local CI run during command-progress work`
+- Owner: `codex`
+- Area: `agent tests / winget package resource portability`
+- Environment: `local Linux workspace /opt/baseliner without pwsh or powershell`
+
+#### Symptoms
+- `cd agent && pytest -q` fails on this Linux host even though the command-progress changes only touched `device_commands` and UI code.
+- The failures come from `agent/tests/test_winget_package_scripts.py` and stop the full agent suite from passing in non-Windows environments without a PowerShell host.
+
+#### Reproduction
+1. Run `cd /opt/baseliner/agent && PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q`.
+2. Let the suite reach `tests/test_winget_package_scripts.py`.
+3. Observe failures in tests that call the local install-footprint probe.
+
+#### Evidence
+- Failing tests on `2026-03-10 00:05 UTC`:
+  - `test_inventory_snapshot_is_reused_across_resources`
+  - `test_handler_emits_progress_for_inventory_and_validate`
+  - `test_present_shadow_mode_emits_signal_warning_when_corroboration_missing`
+  - `test_present_enforce_mode_fails_when_corroboration_missing`
+  - `test_present_enforce_mode_passes_with_appx_corroboration`
+- Shared error:
+  - `RuntimeError: No PowerShell host found (pwsh.exe or powershell.exe).`
+- The failure originates from:
+  - `agent/src/baseliner_agent/resources/winget_package.py`
+  - `agent/src/baseliner_agent/powershell.py`
+
+#### Impact
+- Full local agent CI is not portable to Linux hosts that do not have `pwsh` installed.
+- Engineers can still validate targeted agent changes, but the default full-suite command is unreliable in this environment.
+
+#### Root Cause
+- Recent `winget_package` coverage now exercises `_probe_local_install_footprint()`, which always calls `run_ps(...)`.
+- Those tests do not currently stub the PowerShell probe or gate themselves on PowerShell availability, so they fail before asserting the intended package logic.
+
+#### Current Workaround
+- Use targeted agent tests for unrelated changes, for example:
+  - `PYTHONPATH=/opt/baseliner/agent/src /opt/baseliner/.venv/bin/pytest -q agent/tests/test_device_commands.py`
+- Or install `pwsh` in the local/CI environment before running the full agent suite.
+
+#### Next Step
+- Make the affected tests PowerShell-aware by either:
+  - stubbing the local footprint probe in non-PowerShell environments, or
+  - skipping/gating those cases when no PowerShell host is available.
+
 ### BUG-20260309-002
 
 - Status: `resolved`

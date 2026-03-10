@@ -23,6 +23,12 @@ import {
   listDeviceCommandEvents,
   type DeviceCommandEventRecord,
 } from '../../lib/adminApi'
+import {
+  buildCommandPhaseSteps,
+  commandPhaseLabel,
+  currentPhaseSummary,
+  normalizeCommandPhase,
+} from '../../lib/commandProgress'
 import classes from './CommandExecutionModal.module.css'
 import modalClasses from '../../styles/modalChrome.module.css'
 
@@ -46,7 +52,6 @@ type ParsedCommandOutput = {
 
 const ACTIVE_STATUSES = new Set(['pending', 'leased', 'running', 'in_progress'])
 const TERMINAL_STATUSES = new Set(['succeeded', 'failed', 'canceled', 'expired'])
-const TRANSPORT_PHASES = new Set(['upload', 'complete', 'watchdog', 'transport', 'lease'])
 
 function statusColor(status?: string | null) {
   const s = String(status ?? '').toLowerCase()
@@ -116,10 +121,6 @@ function leaseLabel(leaseExpiresAt?: string | null): string {
   return `expired ${Math.abs(seconds)}s ago`
 }
 
-function renderTransportEvidence(events: DeviceCommandEventRecord[]) {
-  return events.filter((event) => TRANSPORT_PHASES.has(String(event.phase || '').toLowerCase()))
-}
-
 function isActiveStatus(status?: string | null): boolean {
   return ACTIVE_STATUSES.has(String(status ?? '').toLowerCase())
 }
@@ -171,7 +172,9 @@ export default function CommandExecutionModal({
   const command = commandQuery.data ?? null
   const commandIsActive = isActiveStatus(command?.status)
   const commandIsTerminal = isTerminalStatus(command?.status)
-  const transportEvents = useMemo(() => renderTransportEvidence(events), [events])
+  const phaseSteps = useMemo(() => buildCommandPhaseSteps(command, events), [command, events])
+  const currentPhase = useMemo(() => currentPhaseSummary(command, events), [command, events])
+  const recentEvents = useMemo(() => [...events].slice(-8), [events])
 
   const parsedOutput = useMemo(() => {
     const raw = command?.output ?? ''
@@ -312,6 +315,7 @@ export default function CommandExecutionModal({
         <Stack className={`${modalClasses.shell} ${classes.shell}`}>
           <div aria-live="polite" className={modalClasses.srOnly}>
             Command {statusLabel(command.status)}. {command.progress_state ? `${statusLabel(command.progress_state)}.` : ''}
+            {' '}Current phase {currentPhase}.
             {' '}{command.last_progress_message || 'No progress reported yet.'}
           </div>
 
@@ -377,39 +381,65 @@ export default function CommandExecutionModal({
             </Group>
           </Card>
 
+          <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
+            <Group justify="space-between" align="flex-start" gap="md">
+              <Stack gap={4}>
+                <Text className={modalClasses.sectionTitle}>Execution progress</Text>
+                <Text size="sm" c="dimmed">
+                  {currentPhase} • {command.last_progress_message || 'No progress reported yet.'}
+                </Text>
+              </Stack>
+              <Group gap={6}>
+                <Badge variant="light" color="gray">
+                  {events.length} events
+                </Badge>
+                {!autoFollow && newEventsWhilePaused > 0 ? (
+                  <Button size="compact-xs" variant="light" onClick={scrollToLatest}>
+                    Jump to latest ({newEventsWhilePaused})
+                  </Button>
+                ) : null}
+              </Group>
+            </Group>
+            <Group justify="space-between" mt={10} mb={12}>
+              <Switch
+                size="sm"
+                label={autoFollow ? 'Auto-follow live events' : 'Paused follow'}
+                checked={autoFollow}
+                onChange={(event) => setAutoFollow(event.currentTarget.checked)}
+              />
+              <Text size="xs" c="dimmed">
+                {eventsQuery.isFetching
+                  ? 'Syncing…'
+                  : commandIsActive
+                    ? 'Polling every 2s'
+                    : commandIsTerminal
+                      ? 'Command complete'
+                      : 'Idle'}
+              </Text>
+            </Group>
+
+            <div className={classes.phaseRail} role="list" aria-label="Command progress phases">
+              {phaseSteps.map((step, index) => (
+                <div key={step.key} className={classes.phaseItem} data-state={step.state} role="listitem">
+                  <div className={classes.phaseNode}>
+                    <span className={classes.phaseNodeInner}>{index + 1}</span>
+                  </div>
+                  <Text className={classes.phaseLabel}>{step.label}</Text>
+                  {index < phaseSteps.length - 1 ? <div className={classes.phaseConnector} aria-hidden="true" /> : null}
+                </div>
+              ))}
+            </div>
+          </Card>
+
           <SimpleGrid cols={{ base: 1, md: 2 }} spacing="md">
             <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
               <Group justify="space-between" align="center">
-                <Text className={modalClasses.sectionTitle}>Execution timeline</Text>
-                <Group gap={6}>
-                  <Badge variant="light" color="gray">
-                    {events.length} events
-                  </Badge>
-                  {!autoFollow && newEventsWhilePaused > 0 ? (
-                    <Button size="compact-xs" variant="light" onClick={scrollToLatest}>
-                      Jump to latest ({newEventsWhilePaused})
-                    </Button>
-                  ) : null}
-                </Group>
+                <Text className={modalClasses.sectionTitle}>Recent checkpoints</Text>
+                <Badge variant="light" color="gray">
+                  {recentEvents.length} shown
+                </Badge>
               </Group>
-              <Group justify="space-between" mt={8} mb={8}>
-                <Switch
-                  size="sm"
-                  label={autoFollow ? 'Auto-follow live events' : 'Paused follow'}
-                  checked={autoFollow}
-                  onChange={(event) => setAutoFollow(event.currentTarget.checked)}
-                />
-                <Text size="xs" c="dimmed">
-                  {eventsQuery.isFetching
-                    ? 'Syncing…'
-                    : commandIsActive
-                      ? 'Polling every 2s'
-                      : commandIsTerminal
-                        ? 'Command complete'
-                        : 'Idle'}
-                </Text>
-              </Group>
-              <Divider mb="sm" />
+              <Divider my="sm" />
 
               {eventsQuery.isLoading && events.length === 0 ? (
                 <Group justify="center" py="lg">
@@ -417,12 +447,12 @@ export default function CommandExecutionModal({
                 </Group>
               ) : events.length === 0 ? (
                 <Text size="sm" c="dimmed">
-                  No execution timeline events yet.
+                  No progress checkpoints yet.
                 </Text>
               ) : (
                 <ScrollArea h={360} viewportRef={viewportRef} className={classes.timelineViewport}>
                   <Stack gap={8}>
-                  {events.map((event) => {
+                    {recentEvents.map((event) => {
                       const isSelected = selectedEvent?.id === event.id
                       const toneClass = levelToneClass(event.level)
                       return (
@@ -441,8 +471,8 @@ export default function CommandExecutionModal({
                               </Text>
                             </Stack>
                             <Group gap={6}>
-                              <Badge size="xs" variant="light" color={phaseColor(event.phase)}>
-                                {statusLabel(event.phase)}
+                              <Badge size="xs" variant="light" color={phaseColor(normalizeCommandPhase(event.phase))}>
+                                {commandPhaseLabel(normalizeCommandPhase(event.phase))}
                               </Badge>
                               <Badge size="xs" variant="outline" color={statusColor(event.level)}>
                                 {statusLabel(event.level)}
@@ -458,12 +488,12 @@ export default function CommandExecutionModal({
             </Card>
 
             <Card withBorder radius="md" className={`${modalClasses.sectionCard} ${classes.sectionCard}`}>
-              <Text className={modalClasses.sectionTitle}>Event inspector</Text>
+              <Text className={modalClasses.sectionTitle}>Step details</Text>
               {selectedEvent ? (
                 <Stack gap="sm" mt={6}>
                   <Group gap={6}>
-                    <Badge variant="light" color={phaseColor(selectedEvent.phase)}>
-                      {statusLabel(selectedEvent.phase)}
+                    <Badge variant="light" color={phaseColor(normalizeCommandPhase(selectedEvent.phase))}>
+                      {commandPhaseLabel(normalizeCommandPhase(selectedEvent.phase))}
                     </Badge>
                     <Badge variant="outline" color={statusColor(selectedEvent.level)}>
                       {statusLabel(selectedEvent.level)}
@@ -486,16 +516,15 @@ export default function CommandExecutionModal({
                 </Stack>
               ) : (
                 <Text mt="sm" size="sm" c="dimmed">
-                  Select a timeline event to inspect details.
+                  Select a checkpoint to inspect details.
                 </Text>
               )}
             </Card>
           </SimpleGrid>
 
-            <Tabs defaultValue="output">
+          <Tabs defaultValue="output">
             <Tabs.List className={modalClasses.tabsList}>
               <Tabs.Tab value="output">Endpoint output</Tabs.Tab>
-              <Tabs.Tab value="transport">Transport diagnostics</Tabs.Tab>
               <Tabs.Tab value="raw">Raw payloads</Tabs.Tab>
             </Tabs.List>
 
@@ -534,40 +563,6 @@ export default function CommandExecutionModal({
                   </pre>
                 </Spoiler>
               </Stack>
-            </Tabs.Panel>
-
-            <Tabs.Panel value="transport" pt="md">
-              {transportEvents.length === 0 ? (
-                <Text size="sm" c="dimmed">
-                  No transport diagnostics captured yet.
-                </Text>
-              ) : (
-                <Stack gap="xs">
-                  {transportEvents.map((event) => (
-                    <Group
-                      key={event.id}
-                      justify="space-between"
-                      wrap="nowrap"
-                      className={`${classes.transportRow} ${levelToneClass(event.level)}`}
-                    >
-                      <Stack gap={2}>
-                        <Text size="sm">{event.message}</Text>
-                        <Text size="xs" c="dimmed">
-                          {formatLocal(event.created_at)} • seq {event.sequence}
-                        </Text>
-                      </Stack>
-                      <Group gap={6}>
-                        <Badge size="xs" variant="outline" color={statusColor(event.level)}>
-                          {statusLabel(event.level)}
-                        </Badge>
-                        <Badge size="xs" variant="light" color={phaseColor(event.phase)}>
-                          {statusLabel(event.phase)}
-                        </Badge>
-                      </Group>
-                    </Group>
-                  ))}
-                </Stack>
-              )}
             </Tabs.Panel>
 
             <Tabs.Panel value="raw" pt="md">

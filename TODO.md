@@ -215,6 +215,9 @@ Backlog for deferred engineering follow-ups.
     - add agent capability reporting/gating for update commands instead of blind queueing
     - add duplicate-job suppression so the same device cannot accumulate parallel `update_scan` / `update_install` commands
     - add explicit update execution lifecycle states (`queued`, `scan_succeeded`, `approval_blocked`, `installing`, `reboot_pending`, `verified`, `failed`)
+    - add step-level agent progress reporting for long-running update operations so the UI does not wait for terminal completion to show activity
+    - add a unified command progress model for `one_off` and update commands with phase checkpoints instead of duplicate transport/timeline views
+    - add a condensed horizontal phase timeline UI that surfaces current phase, completed phases, and recent step evidence for active commands
     - add install-plan confirmation so operators approve a concrete package/KB set, not just a scope
     - add reboot orchestration and post-reboot verification hooks
     - classify failures by parser, transport, Windows Update, winget, policy block, and reboot-required partial success
@@ -224,6 +227,8 @@ Backlog for deferred engineering follow-ups.
   - Acceptance:
     - update queueing is capability-aware and idempotent for active commands
     - operator history/reporting can distinguish failure classes and reboot-pending state
+    - active commands expose step-complete progress without materially increasing agent/server load
+    - `one_off` and update command UX use a single phase-oriented execution model instead of separate transport and execution timelines
     - approval/install workflow is tied to a concrete install plan rather than only a broad scope
 
 - [ ] Expand update management from quality/security patching to fuller WUfB lifecycle coverage
@@ -251,6 +256,20 @@ Backlog for deferred engineering follow-ups.
   - Acceptance:
     - operators can convert an update offer into a managed software policy when a matching library item exists
     - operators get an explicit add-to-library/validate suggestion when no safe library match exists
+
+- [x] Add live execution visibility for device commands
+  - Scope:
+    - define a shared phase taxonomy for `one_off`, `run_library_script`, `update_scan`, and `update_install` commands such as `queued`, `lease`, `prepare`, `execute`, `collect`, `complete`
+    - have the agent emit structured step-complete progress events at meaningful boundaries instead of only terminal output
+    - keep progress emission lightweight by avoiding raw stdout streaming and limiting events to major milestones plus occasional long-running heartbeats
+    - collapse the current command modal/device-detail duplication into one timeline-bar UI that shows current phase, finished phases, and the latest structured progress message
+    - reuse existing command event storage/API rather than introducing a second live-logging transport
+    - show the same execution treatment for generic `one_off` commands, not just update operations
+  - Acceptance:
+    - operators can tell what a command is doing while it is still running
+    - active commands update in near real time from structured progress events
+    - UI no longer presents transport diagnostics and execution timeline as two separate primary views for the same command
+    - the added reporting overhead stays bounded to a small number of progress posts per command
 
 ## Workflow Model Follow-ups
 

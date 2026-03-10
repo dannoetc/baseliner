@@ -131,7 +131,7 @@ function renderModal() {
 }
 
 describe('CommandExecutionModal', () => {
-  test('renders timeline-first diagnostics and failure actions', async () => {
+  test('renders horizontal phase progress and failure actions', async () => {
     vi.mocked(getDeviceCommand).mockResolvedValue(commandBase)
     vi.mocked(listDeviceCommandEvents).mockResolvedValue({
       items: timelineEvents,
@@ -141,8 +141,11 @@ describe('CommandExecutionModal', () => {
 
     renderModal()
 
-    expect(await screen.findByText('Execution timeline')).toBeTruthy()
-    expect(screen.getByText('Event inspector')).toBeTruthy()
+    expect(await screen.findByText('Execution progress')).toBeTruthy()
+    expect(screen.getByText('Recent checkpoints')).toBeTruthy()
+    expect(screen.getByText('Step details')).toBeTruthy()
+    expect(screen.getAllByText('Claimed').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('Execute').length).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Copy evidence' })).toBeTruthy()
     expect(screen.getByText(/Command FAILED/i)).toBeTruthy()
@@ -152,6 +155,7 @@ describe('CommandExecutionModal', () => {
 
     expect(screen.getAllByText('PowerShell parser error.').length).toBeGreaterThan(0)
     expect(screen.getByRole('tab', { name: 'Endpoint output' })).toBeTruthy()
+    expect(screen.queryByRole('tab', { name: 'Transport diagnostics' })).toBeNull()
     expect(screen.getAllByText('stalled'.toUpperCase()).length).toBeGreaterThan(0)
   })
 

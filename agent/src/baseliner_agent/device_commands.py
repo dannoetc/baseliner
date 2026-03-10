@@ -33,6 +33,7 @@ _RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS = 300
 _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
 _COMMAND_COMPLETION_RETRY_LIMIT = 20
+ProgressFn = Callable[[str, str, str, dict[str, Any] | None], None]
 
 
 def _sha256_file(path: Path) -> str:
@@ -626,7 +627,9 @@ def _collect_windows_update_status(*, winget_path: str | None) -> dict[str, Any]
     }
 
 
-def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[str, Any]:
+def _execute_update_action(
+    payload: dict[str, Any], *, install: bool, progress: ProgressFn | None = None
+) -> dict[str, Any]:
     sources = [
         str(item).strip().lower() for item in (payload.get("sources") or []) if str(item).strip()
     ]
@@ -640,6 +643,17 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
     if not windows_classes:
         windows_classes = ["security", "quality"]
     reboot_policy = str(payload.get("reboot_policy") or "defer").strip().lower()
+    _report_progress(
+        progress,
+        phase="prepare",
+        message="Resolving update sources and policy.",
+        data={
+            "install": install,
+            "sources": sources,
+            "windows_classifications": windows_classes,
+            "reboot_policy": reboot_policy,
+        },
+    )
     winget_path = None
     if "winget" in sources:
         winget_diag = resolve_winget_with_diagnostics()
@@ -653,6 +667,12 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
         if "winget" in sources:
             if not winget_path:
                 raise RuntimeError("update_scan exit_code=1: winget is not available")
+            _report_progress(
+                progress,
+                phase="execute",
+                message="Scanning winget upgrades.",
+                data={"source": "winget"},
+            )
             winget_offers, winget_res = scan_available_upgrades(
                 winget_path=winget_path, timeout_s=300
             )
@@ -661,12 +681,24 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
                     f"update_scan exit_code={winget_res.exit_code}: {winget_res.stderr.strip() or winget_res.stdout.strip()}"
                 )
             offers_by_source["winget"] = winget_offers
+            _report_progress(
+                progress,
+                phase="collect",
+                message=f"Winget scan complete: {len(winget_offers)} offer(s) found.",
+                data={"source": "winget", "available": len(winget_offers)},
+            )
             if winget_res.stdout:
                 stdout_parts.append(winget_res.stdout)
             if winget_res.stderr:
                 stderr_parts.append(winget_res.stderr)
 
         if "windows_update" in sources:
+            _report_progress(
+                progress,
+                phase="execute",
+                message="Scanning Windows Update catalog.",
+                data={"source": "windows_update", "classifications": windows_classes},
+            )
             res = run_ps(
                 _update_scan_script(
                     winget_path=None,
@@ -685,12 +717,37 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
                 offers_by_source["windows_update"] = (
                     output["offers_by_source"].get("windows_update") or []
                 )
+            _report_progress(
+                progress,
+                phase="collect",
+                message=(
+                    "Windows Update scan complete: "
+                    f"{len(offers_by_source['windows_update'])} offer(s) found."
+                ),
+                data={
+                    "source": "windows_update",
+                    "available": len(offers_by_source["windows_update"]),
+                },
+            )
             if res.stdout:
                 stdout_parts.append(res.stdout)
             if res.stderr:
                 stderr_parts.append(res.stderr)
 
         available = len(offers_by_source["winget"]) + len(offers_by_source["windows_update"])
+        _report_progress(
+            progress,
+            phase="collect",
+            message=f"Update scan summarized: {available} available update(s).",
+            data={
+                "counts": {
+                    "available": available,
+                    "installed": 0,
+                    "failed": 0,
+                    "remaining": available,
+                }
+            },
+        )
         scan_output: dict[str, Any] = {
             "counts": {
                 "available": available,
@@ -721,6 +778,12 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
             windows_classes=windows_classes,
         )
     )
+    _report_progress(
+        progress,
+        phase="execute",
+        message="Executing update install plan.",
+        data={"sources": sources, "windows_classifications": windows_classes},
+    )
     res = run_ps(script, timeout_s=1800 if install else 300)
     output = _parse_json_result(res.stdout)
     if res.exit_code != 0 and not output:
@@ -739,6 +802,22 @@ def _execute_update_action(payload: dict[str, Any], *, install: bool) -> dict[st
                 and output["scan_result"].get("reboot_required")
             )
         )
+    counts = output.get("counts") if isinstance(output.get("counts"), dict) else {}
+    _report_progress(
+        progress,
+        phase="collect",
+        message=(
+            "Install results collected: "
+            f"{int(counts.get('installed') or 0)} installed, "
+            f"{int(counts.get('failed') or 0)} failed, "
+            f"{int(counts.get('remaining') or 0)} remaining."
+        ),
+        data={
+            "counts": counts,
+            "reboot_required": bool(output.get("reboot_required")),
+            "reboot_deferred": bool(output.get("reboot_deferred")),
+        },
+    )
     return output
 
 
@@ -929,6 +1008,22 @@ def _emit_command_progress(
         pass
 
 
+def _report_progress(
+    progress: ProgressFn | None,
+    *,
+    phase: str,
+    message: str,
+    level: str = "info",
+    data: dict[str, Any] | None = None,
+) -> None:
+    if progress is None:
+        return
+    try:
+        progress(phase, level, message, data)
+    except Exception:
+        pass
+
+
 def _submit_command_completion(
     *,
     client: ApiClient,
@@ -1097,6 +1192,19 @@ def process_device_commands_once(
         data={"command_type": str(cmd.get("type") or "")},
     )
 
+    def report_progress(
+        phase: str, level: str, message: str, data: dict[str, Any] | None = None
+    ) -> None:
+        _emit_command_progress(
+            client=client,
+            command_id=cmd_id,
+            correlation_id=corr,
+            phase=phase,
+            level=level,
+            message=message,
+            data=data,
+        )
+
     started_at = utcnow_iso()
     status = "succeeded"
     output: str | None = None
@@ -1146,38 +1254,32 @@ def process_device_commands_once(
             output = json.dumps({"message": "force_full_sweep queued"}, sort_keys=True)
         elif ctype == "one_off":
             op = payload.get("op") if isinstance(payload, dict) else None
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="prepare",
-                level="info",
-                message="Executing one-off command.",
-                data={"op": str(op or "")},
+            report_progress(
+                "prepare",
+                "info",
+                "Preparing one-off command.",
+                {"op": str(op or "")},
             )
             if op == "collect_diagnostics":
+                report_progress("collect", "info", "Collecting diagnostics snapshot.", {"op": "collect_diagnostics"})
                 diag = _collect_diagnostics(state)
+                report_progress("collect", "info", "Diagnostics snapshot ready.", {"op": "collect_diagnostics"})
                 output = json.dumps(diag, sort_keys=True)
             elif op == "preflight_summary":
+                report_progress("collect", "info", "Collecting preflight summary.", {"op": "preflight_summary"})
                 preflight = _collect_preflight_summary(state)
+                report_progress("collect", "info", "Preflight summary ready.", {"op": "preflight_summary"})
                 output = _dump_json_under_limit(preflight)
             elif op == "update_scan":
-                result = _execute_update_action(payload, install=False)
+                result = _execute_update_action(payload, install=False, progress=report_progress)
                 output = _dump_json_under_limit(result)
             elif op == "update_install":
-                result = _execute_update_action(payload, install=True)
+                result = _execute_update_action(payload, install=True, progress=report_progress)
                 output = _dump_json_under_limit(result)
             else:
                 raise RuntimeError(f"Unsupported one_off op: {op!r}")
         elif ctype == "run_library_script":
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="prepare",
-                level="info",
-                message="Preparing script execution.",
-            )
+            report_progress("prepare", "info", "Preparing script execution.")
             if not allow_run_library_script_commands:
                 raise RuntimeError(
                     "run_library_script is disabled by agent configuration "
@@ -1216,16 +1318,19 @@ def process_device_commands_once(
                     "fetched script body sha256 mismatch (command payload vs content)"
                 )
 
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="execute",
-                level="info",
-                message="Running PowerShell script.",
-                data={"script_id": script_id, "script_version_id": script_version_id},
+            report_progress(
+                "execute",
+                "info",
+                "Running PowerShell script.",
+                {"script_id": script_id, "script_version_id": script_version_id},
             )
             res = _run_library_script(script_body, params, timeout_s=timeout_seconds)
+            report_progress(
+                "collect",
+                "info",
+                f"Script execution finished with exit code {int(res.get('exit_code') or 0)}.",
+                {"exit_code": int(res.get("exit_code") or 0), "script_id": script_id},
+            )
 
             status = "succeeded" if int(res.get("exit_code") or 0) == 0 else "failed"
             output = json.dumps(
@@ -1244,14 +1349,7 @@ def process_device_commands_once(
             if status == "failed" and not error:
                 error = f"run_library_script exit_code={res.get('exit_code')}"
         elif ctype == "agent_update":
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="prepare",
-                level="info",
-                message="Preparing agent update.",
-            )
+            report_progress("prepare", "info", "Preparing agent update.")
             version = str(payload.get("version") or "").strip()
             download_url = str(payload.get("download_url") or "").strip()
             sha256_expected = str(payload.get("sha256") or "").strip().lower()
@@ -1289,34 +1387,37 @@ def process_device_commands_once(
             ext = os.path.splitext(parsed.path or "")[1] or ".bin"
             target_path = update_dir / f"agent-update-{version}-{cmd_id}{ext}"
 
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="execute",
-                level="info",
-                message="Downloading update artifact.",
-                data={"version": version, "download_url": download_url},
+            report_progress(
+                "execute",
+                "info",
+                "Downloading update artifact.",
+                {"version": version, "download_url": download_url},
             )
             bytes_downloaded = _download_file(download_url, target_path, timeout_s=120)
             sha256_actual = _sha256_file(target_path)
             if sha256_actual != sha256_expected:
                 raise RuntimeError("agent_update payload sha256 mismatch after download")
 
-            _emit_command_progress(
-                client=client,
-                command_id=cmd_id,
-                correlation_id=corr,
-                phase="execute",
-                level="info",
-                message="Launching update installer.",
-                data={"installer_kind": installer_kind, "bytes_downloaded": bytes_downloaded},
+            report_progress(
+                "execute",
+                "info",
+                "Launching update installer.",
+                {"installer_kind": installer_kind, "bytes_downloaded": bytes_downloaded},
             )
             install = _run_agent_update_installer(
                 installer_path=target_path,
                 installer_kind=installer_kind,
                 install_args=install_args,
                 timeout_s=timeout_seconds,
+            )
+            report_progress(
+                "collect",
+                "info",
+                f"Installer finished with exit code {int(install.get('exit_code') or 0)}.",
+                {
+                    "exit_code": int(install.get("exit_code") or 0),
+                    "reboot_required": bool(install.get("reboot_required")),
+                },
             )
             status = "succeeded" if bool(install.get("succeeded")) else "failed"
             output = json.dumps(
@@ -1343,15 +1444,7 @@ def process_device_commands_once(
     except Exception as e:
         status = "failed"
         error = str(e)
-        _emit_command_progress(
-            client=client,
-            command_id=cmd_id,
-            correlation_id=corr,
-            phase="execute",
-            level="error",
-            message="Command execution failed.",
-            data={"error": str(e)},
-        )
+        report_progress("execute", "error", "Command execution failed.", {"error": str(e)})
 
     if status == "succeeded" and ctype in {"run_library_script", "agent_update"}:
         state.mark_drift(f"{ctype}_succeeded")
@@ -1370,15 +1463,7 @@ def process_device_commands_once(
             body["output"] = _truncate_utf8(output)
         if error:
             body["error"] = _truncate_utf8(error)
-        _emit_command_progress(
-            client=client,
-            command_id=cmd_id,
-            correlation_id=corr,
-            phase="upload",
-            level="info",
-            message="Submitting command completion.",
-            data={"status": status},
-        )
+        report_progress("upload", "info", "Submitting command completion.", {"status": status})
         _submit_command_completion(
             client=client,
             state_dir=state_dir,

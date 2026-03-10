@@ -68,6 +68,8 @@ type CommandRecord = {
   created_at?: string
   leased_at?: string
   completed_at?: string
+  last_progress_message?: string | null
+  progress_state?: string | null
 }
 
 type TimelineEvent =
@@ -227,6 +229,12 @@ function relativeTimeLabel(value?: string | null): string {
 }
 
 function summarizeCommand(command: CommandRecord): string {
+  const active = ['pending', 'leased', 'running', 'in_progress'].includes(
+    String(command.status ?? '').toLowerCase(),
+  )
+  if (active && command.last_progress_message) {
+    return command.last_progress_message
+  }
   if (command.type === 'force_full_sweep') {
     const reason = typeof command.payload?.reason === 'string' ? command.payload.reason : ''
     return reason || 'Force full sweep'
@@ -1173,10 +1181,12 @@ export default function DeviceDetailPage() {
                     <Stack gap={4}>
                       {recentUpdateCommands.map((cmd) => (
                         <Text key={cmd.id} size="xs" c="dimmed">
-                          {String((cmd.payload as any)?.op ?? cmd.type)} · {cmd.status} ·{' '}
-                          {cmd.completed_at
-                            ? new Date(cmd.completed_at).toLocaleString()
-                            : new Date(cmd.created_at || '').toLocaleString()}
+                          {String((cmd.payload as any)?.op ?? cmd.type)} ·{' '}
+                          {String(cmd.progress_state ?? cmd.status)} ·{' '}
+                          {cmd.last_progress_message ||
+                            (cmd.completed_at
+                              ? new Date(cmd.completed_at).toLocaleString()
+                              : new Date(cmd.created_at || '').toLocaleString())}
                         </Text>
                       ))}
                     </Stack>
