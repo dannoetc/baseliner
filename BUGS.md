@@ -51,6 +51,62 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-004
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-10 01:28 UTC`
+- Last updated: `2026-03-10 01:28 UTC`
+- Reported by: `operator UI review`
+- Owner: `codex`
+- Area: `compliance drilldown / policy linkage navigation`
+- Environment: `tenant UI Compliance page`
+
+#### Symptoms
+- The Compliance page `Drilldown` modal is dense, visually flat, and hard to read.
+- Policy linkage is awkwardly presented as static text blocks.
+- Operators cannot meaningfully navigate from the drilldown into the actual baseline pack policy context for the mapped resources.
+
+#### Reproduction
+1. Open the Compliance page.
+2. Click `Drilldown` on any control row.
+3. Inspect the device evidence and policy linkage sections.
+4. Try to move from linkage details into the selected baseline pack or the mapped resource context.
+
+#### Evidence
+- The previous modal consisted of a very wide shell with two dense tabs:
+  - device evidence shown as a raw table
+  - policy linkage shown as stacked static text and a plain anchor
+- Mapped resources were not actionable links into Policy Detail.
+- The only policy-opening control was a generic anchor that did not carry resource context.
+
+#### Impact
+- Control investigation takes more scanning effort than necessary.
+- Operators lose context when trying to verify how a control maps into policy implementation.
+
+#### Root Cause
+- The drilldown grew organically around raw compliance snapshot data instead of being structured as an operator investigation workspace.
+- Policy linkage modeled mapping data, but not the navigation path into Policy Detail.
+
+#### Resolution
+- Reworked `ui/src/pages/CompliancePage.tsx` into a readable drilldown workspace with:
+  - a control-summary hero
+  - clearer device evidence cards
+  - a structured policy-linkage section
+  - direct baseline-pack and mapped-resource navigation
+- Added `ui/src/pages/CompliancePage.module.css` for dedicated drilldown layout and typography.
+- Added `resourceId` deep-link selection support in `ui/src/pages/PolicyDetailPage.tsx`.
+- Added regression coverage in:
+  - `ui/src/pages/CompliancePage.test.tsx`
+  - `ui/src/pages/PolicyDetailPage.test.tsx`
+- Recorded the rollout context in `docs/status/compliance-ui-2026-03-10.md`.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm test -- --run src/pages/CompliancePage.test.tsx src/pages/PolicyDetailPage.test.tsx`
+  - `cd /opt/baseliner/ui && npm run build`
+- Result: `resolved`
+
 ### BUG-20260310-003
 
 - Status: `resolved`

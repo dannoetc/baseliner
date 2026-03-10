@@ -27,6 +27,8 @@ import { getLogs } from '../api/logs'
 import { loadSession } from '../lib/auth'
 import { enqueueDeviceCommand } from '../lib/adminApi'
 import { listAuditEvents } from '../lib/adminApi'
+import classes from './CompliancePage.module.css'
+import { displayResourceType } from '../lib/resourceDisplay'
 
 function pct(n: number, d: number) {
   if (!d) return '0%'
@@ -70,6 +72,32 @@ function formatExposureDuration(seconds?: number | null) {
   const hours = Math.floor(mins / 60)
   const rem = mins % 60
   return rem ? `${hours}h ${rem}m` : `${hours}h`
+}
+
+export function buildPolicyDetailPath(policyId?: string | null, resourceId?: string | null) {
+  const normalizedPolicyId = String(policyId || '').trim()
+  if (!normalizedPolicyId) return '/policies?tab=baseline-packs'
+  const params = new URLSearchParams()
+  const normalizedResourceId = String(resourceId || '').trim()
+  if (normalizedResourceId) params.set('resourceId', normalizedResourceId)
+  const query = params.toString()
+  return query
+    ? `/policies/${encodeURIComponent(normalizedPolicyId)}?${query}`
+    : `/policies/${encodeURIComponent(normalizedPolicyId)}`
+}
+
+function deviceStatusColor(value: string) {
+  const v = String(value || '').toLowerCase()
+  if (v === 'compliant') return 'green'
+  if (v === 'waived') return 'gray'
+  if (v === 'noncompliant') return 'red'
+  return 'yellow'
+}
+
+function shortEvidenceId(value?: string | null) {
+  const normalized = String(value || '').trim()
+  if (!normalized) return '—'
+  return normalized.length > 18 ? `${normalized.slice(0, 10)}…${normalized.slice(-6)}` : normalized
 }
 
 export default function CompliancePage() {
@@ -316,7 +344,22 @@ export default function CompliancePage() {
         })
       }
     }
-    return out
+    const statusRank = new Map([
+      ['noncompliant', 0],
+      ['unknown', 1],
+      ['waived', 2],
+      ['compliant', 3],
+    ])
+    return out.sort((a, b) => {
+      const rankDelta =
+        (statusRank.get(String(a.status || '').toLowerCase()) ?? 9) -
+        (statusRank.get(String(b.status || '').toLowerCase()) ?? 9)
+      if (rankDelta !== 0) return rankDelta
+      return (
+        new Date(String(b.last_evidence_at || 0)).getTime() -
+        new Date(String(a.last_evidence_at || 0)).getTime()
+      )
+    })
   }, [snapshotQ.data, selectedControl])
 
   const selectedControlMapping = useMemo(() => {
@@ -636,12 +679,12 @@ export default function CompliancePage() {
     }
   }
 
-  const copyCommandId = async (commandId: string) => {
+  const copyToken = async (value: string, successMessage: string, failureMessage: string) => {
     try {
-      await navigator.clipboard.writeText(commandId)
-      notifications.show({ message: 'Command ID copied.' })
+      await navigator.clipboard.writeText(value)
+      notifications.show({ message: successMessage })
     } catch {
-      notifications.show({ color: 'red', message: 'Failed to copy command ID.' })
+      notifications.show({ color: 'red', message: failureMessage })
     }
   }
 
@@ -976,89 +1019,140 @@ export default function CompliancePage() {
         opened={!!selectedControl}
         onClose={() => setSelectedControl(null)}
         title={selectedControl ? `${selectedControl.framework} ${selectedControl.control_id} — ${selectedControl.title}` : 'Control'}
-        size="86rem"
+        size="min(82rem, calc(100vw - 2rem))"
+        classNames={{
+          content: classes.drilldownModalContent,
+          header: classes.drilldownModalHeader,
+          title: classes.drilldownModalTitle,
+          body: classes.drilldownModalBody,
+        }}
+        styles={{ content: { maxWidth: '82rem', maxHeight: 'calc(100vh - 2rem)' } }}
       >
-        <Stack gap="md">
-          <Group justify="space-between">
-            <Group gap="xs">
-              <Badge color={severityColor(filteredControls.find((c) => c.framework === selectedControl?.framework && c.control_id === selectedControl?.control_id)?.severity || 'low')}>
-                {selectedControlRow?.severity || 'unknown'}
-              </Badge>
-              <Badge color="blue">{controlDevices.length} devices</Badge>
-              <Badge color={closureColor(selectedControlRow?.closure_stage || 'detected')}>
-                {closureLabel(selectedControlRow?.closure_stage || 'detected')}
-              </Badge>
-              <Badge color={selectedControlMapping.resources.length ? 'green' : 'gray'}>
-                {selectedControlMapping.resources.length} mapped resources
-              </Badge>
+        <Stack gap="md" className={classes.drilldownShell}>
+          <Paper withBorder radius="lg" p="md" className={classes.drilldownHero}>
+            <Group justify="space-between" align="flex-start" wrap="wrap" gap="md">
+              <Stack gap={4} className={classes.drilldownHeroCopy}>
+                <Text className={classes.heroEyebrow}>Control dossier</Text>
+                <Title order={3} className={classes.heroTitle}>
+                  {selectedControl ? `${selectedControl.framework} ${selectedControl.control_id}` : 'Control'}
+                </Title>
+                <Text className={classes.heroSub}>
+                  {selectedControl?.title || 'Review device evidence, policy linkage, and remediation posture.'}
+                </Text>
+              </Stack>
+              <Group gap="xs" className={classes.drilldownActions}>
+                <Button
+                  size="xs"
+                  variant="light"
+                  component={Link}
+                  to={buildPolicyDetailPath(selectedPack)}
+                  rightSection={<IconExternalLink size={14} />}
+                  onClick={() => setSelectedControl(null)}
+                >
+                  Open baseline pack
+                </Button>
+                <Button size="xs" onClick={() => setExceptionOpen(true)} disabled={!selectedControl}>
+                  Request exception
+                </Button>
+                <Button
+                  size="xs"
+                  variant="light"
+                  color="orange"
+                  disabled={!nonCompliantDeviceIds.length || remediationM.isPending}
+                  loading={remediationM.isPending}
+                  onClick={() => remediationM.mutate()}
+                >
+                  Queue remediation ({nonCompliantDeviceIds.length})
+                </Button>
+              </Group>
             </Group>
-            <Button size="xs" onClick={() => setExceptionOpen(true)} disabled={!selectedControl}>
-              Request exception
-            </Button>
-            <Button
-              size="xs"
-              variant="light"
-              color="orange"
-              disabled={!nonCompliantDeviceIds.length || remediationM.isPending}
-              loading={remediationM.isPending}
-              onClick={() => remediationM.mutate()}
-            >
-              Queue remediation ({nonCompliantDeviceIds.length})
-            </Button>
-          </Group>
 
-          <Tabs defaultValue="device" keepMounted={false}>
+            <div className={classes.heroStatGrid}>
+              <div className={classes.heroStatCard}>
+                <Text className={classes.heroStatLabel}>Severity</Text>
+                <Badge color={severityColor(selectedControlRow?.severity || 'low')} variant="light">
+                  {selectedControlRow?.severity || 'unknown'}
+                </Badge>
+              </div>
+              <div className={classes.heroStatCard}>
+                <Text className={classes.heroStatLabel}>Closure stage</Text>
+                <Badge color={closureColor(selectedControlRow?.closure_stage || 'detected')} variant="light">
+                  {closureLabel(selectedControlRow?.closure_stage || 'detected')}
+                </Badge>
+              </div>
+              <div className={classes.heroStatCard}>
+                <Text className={classes.heroStatLabel}>Affected endpoints</Text>
+                <Text className={classes.heroStatValue}>{controlDevices.length}</Text>
+              </div>
+              <div className={classes.heroStatCard}>
+                <Text className={classes.heroStatLabel}>Mapped resources</Text>
+                <Text className={classes.heroStatValue}>{selectedControlMapping.resources.length}</Text>
+              </div>
+            </div>
+          </Paper>
+
+          <Tabs
+            defaultValue="device"
+            keepMounted={false}
+            classNames={{
+              root: classes.drilldownTabs,
+              list: classes.drilldownTabsList,
+              tab: classes.drilldownTab,
+              panel: classes.drilldownPanel,
+            }}
+          >
             <Tabs.List>
-              <Tabs.Tab value="device">Device status/evidence</Tabs.Tab>
+              <Tabs.Tab value="device">Device evidence</Tabs.Tab>
               <Tabs.Tab value="linkage">Policy linkage</Tabs.Tab>
             </Tabs.List>
 
             <Tabs.Panel value="device" pt="sm">
-              <Paper withBorder radius="md" p="sm" style={{ minWidth: 0 }}>
-              <Text size="sm" fw={600} mb={8}>Device status and evidence</Text>
-              {selectedRemediationAudit ? (
-                <Paper withBorder radius="sm" p="xs" mb="xs">
-                  <Group justify="space-between" align="flex-start">
-                    <div>
-                      <Text size="xs" c="dimmed">Last remediation queued</Text>
-                      <Text size="sm" fw={600}>
-                        {new Date(selectedRemediationAudit.queuedAt).toLocaleString()}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {selectedRemediationAudit.deviceIds.length} device
-                        {selectedRemediationAudit.deviceIds.length === 1 ? '' : 's'} · {selectedRemediationAudit.commandType}
-                      </Text>
-                    </div>
-                    <Badge color="orange" variant="light">
-                      {selectedRemediationAudit.commandIds.length} commands
-                    </Badge>
+              <Stack gap="md">
+                <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                  <Text className={classes.sectionEyebrow}>Closure ladder</Text>
+                  <Group gap="xs" wrap="wrap" mt="xs">
+                    {CLOSURE_STAGES.map((stage) => (
+                      <Badge
+                        key={stage}
+                        variant={stage === (selectedControlRow?.closure_stage || 'detected') ? 'filled' : 'light'}
+                        color={closureColor(stage)}
+                      >
+                        {closureLabel(stage)} {selectedControlRow?.closure_counts?.[stage] || 0}
+                      </Badge>
+                    ))}
                   </Group>
-                  {selectedRemediationAudit.commandIds.length <= 2 ? (
-                    <Stack gap={4} mt={6}>
-                      {selectedRemediationAudit.commandIds.map((commandId) => (
-                        <Group key={commandId} gap={6} wrap="nowrap">
-                          <Text size="xs" style={{ wordBreak: 'break-all' }}>{commandId}</Text>
-                          <ActionIcon
-                            size="xs"
-                            variant="subtle"
-                            onClick={() => copyCommandId(commandId)}
-                            aria-label="Copy command ID"
-                          >
-                            <IconCopy size={12} />
-                          </ActionIcon>
-                        </Group>
-                      ))}
-                    </Stack>
-                  ) : (
-                    <ScrollArea h={56 + Math.min(selectedRemediationAudit.commandIds.length, 4) * 20} mt={6}>
-                      <Stack gap={4}>
+                </Paper>
+
+                {selectedRemediationAudit ? (
+                  <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                    <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+                      <Stack gap={2}>
+                        <Text className={classes.sectionEyebrow}>Last remediation queued</Text>
+                        <Text className={classes.sectionTitle}>
+                          {new Date(selectedRemediationAudit.queuedAt).toLocaleString()}
+                        </Text>
+                        <Text size="sm" c="dimmed">
+                          {selectedRemediationAudit.deviceIds.length} device
+                          {selectedRemediationAudit.deviceIds.length === 1 ? '' : 's'} · {selectedRemediationAudit.commandType}
+                        </Text>
+                      </Stack>
+                      <Badge color="orange" variant="light">
+                        {selectedRemediationAudit.commandIds.length} commands
+                      </Badge>
+                    </Group>
+                    <ScrollArea className={classes.auditScroll} type="scroll" mt="sm">
+                      <Stack gap="xs" pr="xs">
                         {selectedRemediationAudit.commandIds.map((commandId) => (
-                          <Group key={commandId} gap={6} wrap="nowrap">
-                            <Text size="xs" style={{ wordBreak: 'break-all' }}>{commandId}</Text>
+                          <Group key={commandId} justify="space-between" wrap="nowrap" className={classes.auditRow}>
+                            <Text size="xs" className={classes.auditToken}>
+                              {commandId}
+                            </Text>
                             <ActionIcon
-                              size="xs"
+                              size="sm"
                               variant="subtle"
-                              onClick={() => copyCommandId(commandId)}
+                              onClick={() =>
+                                copyToken(commandId, 'Command ID copied.', 'Failed to copy command ID.')
+                              }
                               aria-label="Copy command ID"
                             >
                               <IconCopy size={12} />
@@ -1067,129 +1161,218 @@ export default function CompliancePage() {
                         ))}
                       </Stack>
                     </ScrollArea>
+                  </Paper>
+                ) : null}
+
+                <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm" mb="sm">
+                    <Stack gap={2}>
+                      <Text className={classes.sectionTitle}>Endpoint evidence</Text>
+                      <Text size="sm" c="dimmed">
+                        Start with noncompliant endpoints first, then inspect evidence and blockers.
+                      </Text>
+                    </Stack>
+                    <Badge color="blue" variant="light">
+                      {controlDevices.length} endpoints
+                    </Badge>
+                  </Group>
+
+                  {controlDevices.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No endpoint evidence is available for this control yet.
+                    </Text>
+                  ) : (
+                    <ScrollArea className={classes.deviceScroll} type="scroll">
+                      <Stack gap="sm" pr="xs">
+                        {controlDevices.map((row) => (
+                          <Paper key={row.device_id} withBorder radius="md" p="md" className={classes.deviceCard}>
+                            <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md">
+                              <Stack gap={2} className={classes.deviceIdentity}>
+                                <Text fw={700} className={classes.deviceName}>
+                                  {deviceNameById.get(row.device_id) || row.device_id}
+                                </Text>
+                                <Text size="xs" c="dimmed" className={classes.deviceId}>
+                                  {row.device_id}
+                                </Text>
+                              </Stack>
+                              <Group gap="xs" wrap="wrap" justify="flex-end">
+                                <Badge color={deviceStatusColor(row.status)} variant="light">
+                                  {row.status}
+                                </Badge>
+                                <Badge color={closureColor(row.closure_stage || 'detected')} variant="light">
+                                  {closureLabel(row.closure_stage || 'detected')}
+                                </Badge>
+                              </Group>
+                            </Group>
+
+                            <div className={classes.deviceMetaGrid}>
+                              <div className={classes.metaCell}>
+                                <Text className={classes.metaLabel}>Last evidence</Text>
+                                <Text className={classes.metaValue}>
+                                  {row.last_evidence_at ? new Date(row.last_evidence_at).toLocaleString() : '—'}
+                                </Text>
+                              </div>
+                              <div className={classes.metaCell}>
+                                <Text className={classes.metaLabel}>Evidence record</Text>
+                                {!row.evidence_id ? (
+                                  <Text className={classes.metaValue}>—</Text>
+                                ) : (
+                                  <Group gap={6} wrap="nowrap">
+                                    <Text className={classes.metaValue}>{shortEvidenceId(row.evidence_id)}</Text>
+                                    <ActionIcon
+                                      variant="subtle"
+                                      size="sm"
+                                      onClick={() =>
+                                        copyToken(
+                                          row.evidence_id!,
+                                          'Evidence ID copied.',
+                                          'Failed to copy evidence ID.',
+                                        )
+                                      }
+                                      aria-label="Copy evidence ID"
+                                    >
+                                      <IconCopy size={12} />
+                                    </ActionIcon>
+                                    <ActionIcon
+                                      variant="subtle"
+                                      size="sm"
+                                      onClick={() => openEvidenceRun(row.evidence_id!)}
+                                      loading={resolvingEvidenceId === row.evidence_id}
+                                      aria-label="Open evidence run"
+                                    >
+                                      <IconExternalLink size={14} />
+                                    </ActionIcon>
+                                  </Group>
+                                )}
+                              </div>
+                            </div>
+
+                            {row.closure_blockers?.length ? (
+                              <Text size="xs" className={classes.blockerText}>
+                                Blocker: {row.closure_blockers.join(' · ')}
+                              </Text>
+                            ) : null}
+                          </Paper>
+                        ))}
+                      </Stack>
+                    </ScrollArea>
                   )}
                 </Paper>
-              ) : null}
-              <Group gap={6} mb="xs" wrap="wrap">
-                {CLOSURE_STAGES.map((stage) => (
-                  <Badge key={stage} variant={stage === (selectedControlRow?.closure_stage || 'detected') ? 'filled' : 'light'} color={closureColor(stage)}>
-                    {closureLabel(stage)} {selectedControlRow?.closure_counts?.[stage] || 0}
-                  </Badge>
-                ))}
-              </Group>
-              <ScrollArea h={360}>
-                <Table striped highlightOnHover>
-                  <Table.Thead>
-                    <Table.Tr>
-                      <Table.Th w="26%">Device</Table.Th>
-                      <Table.Th w="14%">Status</Table.Th>
-                      <Table.Th w="16%">Closure</Table.Th>
-                      <Table.Th w="22%">Last evidence</Table.Th>
-                      <Table.Th w="22%">Evidence</Table.Th>
-                    </Table.Tr>
-                  </Table.Thead>
-                  <Table.Tbody>
-                    {controlDevices.map((row) => (
-                      <Table.Tr key={row.device_id}>
-                        <Table.Td style={{ maxWidth: 320 }}>
-                          <Stack gap={0}>
-                            <Text size="sm" fw={600} truncate="end">
-                              {deviceNameById.get(row.device_id) || row.device_id}
-                            </Text>
-                            <Text size="xs" c="dimmed">{row.device_id}</Text>
-                          </Stack>
-                        </Table.Td>
-                        <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                          <Badge color={row.status === 'compliant' ? 'green' : row.status === 'waived' ? 'gray' : row.status === 'noncompliant' ? 'red' : 'yellow'}>
-                            {row.status}
-                          </Badge>
-                        </Table.Td>
-                        <Table.Td>
-                          <Stack gap={2}>
-                            <Badge color={closureColor(row.closure_stage || 'detected')} variant="light">
-                              {closureLabel(row.closure_stage || 'detected')}
-                            </Badge>
-                            {row.closure_blockers?.[0] ? (
-                              <Text size="xs" c="dimmed">{row.closure_blockers[0]}</Text>
-                            ) : null}
-                          </Stack>
-                        </Table.Td>
-                        <Table.Td style={{ whiteSpace: 'nowrap' }}>{row.last_evidence_at ? new Date(row.last_evidence_at).toLocaleString() : '—'}</Table.Td>
-                        <Table.Td style={{ wordBreak: 'break-all' }}>
-                          {!row.evidence_id ? (
-                            '—'
-                          ) : (
-                            <Group gap={6} align="flex-start">
-                              <Text size="xs" style={{ wordBreak: 'break-all' }}>
-                                {row.evidence_id}
-                              </Text>
-                              <ActionIcon
-                                variant="subtle"
-                                size="sm"
-                                onClick={() => openEvidenceRun(row.evidence_id!)}
-                                loading={resolvingEvidenceId === row.evidence_id}
-                                aria-label="Open evidence run"
-                              >
-                                <IconExternalLink size={14} />
-                              </ActionIcon>
-                            </Group>
-                          )}
-                        </Table.Td>
-                      </Table.Tr>
-                    ))}
-                  </Table.Tbody>
-                </Table>
-              </ScrollArea>
-            </Paper>
+              </Stack>
             </Tabs.Panel>
 
             <Tabs.Panel value="linkage" pt="sm">
-              <Paper withBorder radius="md" p="sm" style={{ minWidth: 320 }}>
-              <Text size="sm" fw={600}>Policy linkage</Text>
-              <Text size="xs" c="dimmed" mt={4}>
-                This control is considered remediated when policy resources below are applied to targeted devices and a subsequent run records compliant evidence.
-              </Text>
-              <Text size="xs" c="dimmed" mt={4}>
-                Baseline pack
-              </Text>
-              <Text size="sm" fw={500}>{selectedPackLabel}</Text>
-              <Divider my="sm" />
-              <Text size="xs" c="dimmed">Remediation path</Text>
-              {remediationNarrative.length === 0 ? (
-                <Text size="sm" mt={6} c="dimmed">
-                  No remediation path is defined yet because this control has no mapped policy resources.
-                </Text>
-              ) : (
-                <Stack gap={6} mt={6}>
-                  {remediationNarrative.map((item) => (
-                    <Paper key={item.key} withBorder radius="sm" p="xs">
-                      <Text size="sm" fw={600}>{item.label}</Text>
-                      <Text size="xs" c="dimmed">Action: {item.action}</Text>
-                      <Text size="xs" c="dimmed">Evidence: {item.evidence}</Text>
-                    </Paper>
-                  ))}
-                </Stack>
-              )}
-              <Divider my="sm" />
-              <Text size="xs" c="dimmed">Mapped resources carrying this control</Text>
-              {selectedControlMapping.resources.length === 0 ? (
-                <Text size="sm" mt={6} c="dimmed">No resources in this baseline pack are mapped to this control.</Text>
-              ) : (
-                <Stack gap={6} mt={6}>
-                  {selectedControlMapping.resources.map((resource) => (
-                    <Paper key={`${resource.resource_type}:${resource.resource_id}`} withBorder radius="sm" p="xs">
-                      <Text size="xs" tt="uppercase" c="dimmed">{resource.resource_type}</Text>
-                      <Text size="sm" fw={600}>{resource.resource_name || resource.resource_id}</Text>
-                      <Text size="xs" c="dimmed">{resource.resource_id}</Text>
-                    </Paper>
-                  ))}
-                </Stack>
-              )}
-              <Divider my="sm" />
-              <Anchor size="sm" href={`/policies/${selectedPack}`}>
-                Open baseline pack policy
-              </Anchor>
-            </Paper>
+              <Stack gap="md">
+                <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+                    <Stack gap={2}>
+                      <Text className={classes.sectionEyebrow}>Baseline pack</Text>
+                      <Text className={classes.sectionTitle}>{selectedPackLabel}</Text>
+                      <Text size="sm" c="dimmed">
+                        This control closes when mapped resources apply and a later run emits compliant evidence.
+                      </Text>
+                    </Stack>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      component={Link}
+                      to={buildPolicyDetailPath(selectedPack)}
+                      rightSection={<IconExternalLink size={14} />}
+                      onClick={() => setSelectedControl(null)}
+                    >
+                      Open baseline pack
+                    </Button>
+                  </Group>
+                </Paper>
+
+                <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                  <Text className={classes.sectionEyebrow}>Closure path</Text>
+                  <Text className={classes.sectionTitle}>How this control remediates</Text>
+                  {remediationNarrative.length === 0 ? (
+                    <Text size="sm" mt="sm" c="dimmed">
+                      No remediation path is defined yet because this control has no mapped policy resources.
+                    </Text>
+                  ) : (
+                    <Stack gap="sm" mt="sm">
+                      {remediationNarrative.map((item) => (
+                        <Paper key={item.key} withBorder radius="md" p="sm" className={classes.narrativeCard}>
+                          <Text fw={700}>{item.label}</Text>
+                          <Text size="sm" c="dimmed">
+                            Action: {item.action}
+                          </Text>
+                          <Text size="sm" c="dimmed">
+                            Evidence: {item.evidence}
+                          </Text>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  )}
+                </Paper>
+
+                <Paper withBorder radius="md" p="md" className={classes.sectionCard}>
+                  <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm" mb="sm">
+                    <Stack gap={2}>
+                      <Text className={classes.sectionEyebrow}>Mapped resources</Text>
+                      <Text className={classes.sectionTitle}>Resources carrying this control</Text>
+                    </Stack>
+                    <Badge color={selectedControlMapping.resources.length ? 'green' : 'gray'} variant="light">
+                      {selectedControlMapping.resources.length} mapped
+                    </Badge>
+                  </Group>
+
+                  {selectedControlMapping.resources.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No resources in this baseline pack are mapped to this control.
+                    </Text>
+                  ) : (
+                    <Stack gap="sm">
+                      {selectedControlMapping.resources.map((resource) => (
+                        <Paper
+                          key={`${resource.resource_type}:${resource.resource_id}`}
+                          withBorder
+                          radius="md"
+                          p="sm"
+                          className={classes.resourceCard}
+                        >
+                          <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
+                            <Stack gap={4} className={classes.resourceCopy}>
+                              <Group gap="xs" wrap="wrap">
+                                <Badge variant="light">{resource.resource_type}</Badge>
+                                {resource.ensure ? (
+                                  <Badge variant="light" color="blue">
+                                    {resource.ensure}
+                                  </Badge>
+                                ) : null}
+                                {resource.package_id ? (
+                                  <Badge variant="light" color="grape">
+                                    {resource.package_id}
+                                  </Badge>
+                                ) : null}
+                              </Group>
+                              <Text fw={700}>
+                                {resource.resource_name || displayResourceType(resource.resource_type)}
+                              </Text>
+                              <Text size="sm" c="dimmed">
+                                {resource.resource_id}
+                              </Text>
+                            </Stack>
+                            <Button
+                              size="xs"
+                              variant="light"
+                              component={Link}
+                              to={buildPolicyDetailPath(selectedPack, resource.resource_id)}
+                              rightSection={<IconExternalLink size={14} />}
+                              onClick={() => setSelectedControl(null)}
+                            >
+                              Open in policy
+                            </Button>
+                          </Group>
+                        </Paper>
+                      ))}
+                    </Stack>
+                  )}
+                </Paper>
+              </Stack>
             </Tabs.Panel>
           </Tabs>
         </Stack>

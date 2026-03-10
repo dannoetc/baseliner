@@ -4,9 +4,12 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MantineProvider } from '@mantine/core'
-import PolicyDetailPage from './PolicyDetailPage'
+import PolicyDetailPage, { resolveSelectedResourceId } from './PolicyDetailPage'
 
 const mocks = vi.hoisted(() => ({
+  listPolicies: vi.fn(),
+  getPolicy: vi.fn(),
+  upsertPolicy: vi.fn(),
   listGlobalSoftwareLibrary: vi.fn(),
   listTenantSoftwareLibrary: vi.fn(),
   getSoftwareLibraryItem: vi.fn(),
@@ -16,9 +19,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../lib/api', () => ({
   api: {
-    listPolicies: vi.fn(),
-    getPolicy: vi.fn(),
-    upsertPolicy: vi.fn(),
+    listPolicies: mocks.listPolicies,
+    getPolicy: mocks.getPolicy,
+    upsertPolicy: mocks.upsertPolicy,
     listGlobalSoftwareLibrary: mocks.listGlobalSoftwareLibrary,
     listTenantSoftwareLibrary: mocks.listTenantSoftwareLibrary,
     getSoftwareLibraryItem: mocks.getSoftwareLibraryItem,
@@ -33,6 +36,9 @@ vi.mock('../lib/auth', () => ({
 
 afterEach(() => {
   cleanup()
+  mocks.listPolicies.mockReset()
+  mocks.getPolicy.mockReset()
+  mocks.upsertPolicy.mockReset()
   mocks.listGlobalSoftwareLibrary.mockReset()
   mocks.listTenantSoftwareLibrary.mockReset()
   mocks.getSoftwareLibraryItem.mockReset()
@@ -59,12 +65,12 @@ const libraryItem = {
   updated_at: '2024-01-02'
 }
 
-function renderPage() {
+function renderPage(initialEntry = '/policies/new') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
       <MantineProvider>
-        <MemoryRouter initialEntries={['/policies/new']}>
+        <MemoryRouter initialEntries={[initialEntry]}>
           <Routes>
             <Route path="/policies/:policyId" element={<PolicyDetailPage />} />
           </Routes>
@@ -227,5 +233,14 @@ describe('PolicyDetailPage library integration', () => {
       expect(screen.getByRole('button', { name: /revert to last valid/i })).toBeInTheDocument()
       expect(screen.getByRole('button', { name: /apply builder state/i })).toBeInTheDocument()
     })
+  })
+
+  test('resolveSelectedResourceId prefers a valid query-param resource', () => {
+    expect(
+      resolveSelectedResourceId(['pkg-webex', 'reg-defender'], 'pkg-webex', 'reg-defender')
+    ).toBe('reg-defender')
+    expect(resolveSelectedResourceId(['pkg-webex', 'reg-defender'], null, 'missing')).toBe(
+      'pkg-webex'
+    )
   })
 })
