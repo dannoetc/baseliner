@@ -434,24 +434,33 @@ export default function SoftwareLibraryPicker({
       opened={opened}
       onClose={onClose}
       title="Add item to policy"
-      size="88vw"
+      size="min(72rem, calc(100vw - 1.5rem))"
       classNames={{
         content: classes.modalContent,
         header: classes.modalHeader,
         title: classes.modalTitle,
         body: classes.modalBody,
       }}
-      styles={{ content: { maxWidth: 1440 } }}
+      styles={{ content: { maxWidth: '72rem', maxHeight: 'calc(100vh - 1.5rem)' } }}
       centered
     >
       <Stack gap="md" className={classes.shell}>
-        <Box className={classes.introPanel}>
-          <Text className={classes.introEyebrow}>Policy Builder</Text>
-          <Text className={classes.introTitle}>Resource Library</Text>
-          <Text className={classes.introSub}>
-            Stage software and scripts with per-item modes, then add them in one commit.
-          </Text>
-        </Box>
+        <Group justify="space-between" align="flex-start" wrap="wrap" className={classes.summaryStrip}>
+          <Box className={classes.summaryCopy}>
+            <Text className={classes.introTitle}>Resource library</Text>
+            <Text className={classes.introSub}>
+              Stage resources in batches, adjust per-item mode, then commit once.
+            </Text>
+          </Box>
+          <Group gap="xs" className={classes.summaryBadges}>
+            <Badge variant="light" color={softwareCount > 0 ? 'olive' : 'gray'}>
+              Software {softwareCount}
+            </Badge>
+            <Badge variant="light" color={scriptCount > 0 ? 'blue' : 'gray'}>
+              Scripts {scriptCount}
+            </Badge>
+          </Group>
+        </Group>
         <Tabs
           value={activeTab}
           onChange={(value) => {
@@ -459,7 +468,7 @@ export default function SoftwareLibraryPicker({
             setSoftwareOffset(0)
             setScriptOffset(0)
           }}
-          classNames={{ list: classes.tabsList, tab: classes.tab, panel: classes.panel }}
+          classNames={{ root: classes.tabsRoot, list: classes.tabsList, tab: classes.tab, panel: classes.panel }}
         >
           <Tabs.List>
             <Tabs.Tab value="create">Create new</Tabs.Tab>
@@ -468,46 +477,50 @@ export default function SoftwareLibraryPicker({
           </Tabs.List>
 
           <Tabs.Panel value="create" pt="md">
-            <Stack gap="md">
+            <Stack gap="md" className={classes.createPanel}>
               <Text size="sm" c="dimmed">
                 Start quickly with a template, then finish configuration in the details panel.
               </Text>
-              {CREATE_TEMPLATE_SECTIONS.map((section) => (
-                <Stack key={section.title} gap="xs">
-                  <Group justify="space-between" align="baseline" wrap="wrap">
-                    <Text size="sm" fw={700}>
-                      {section.title}
-                    </Text>
-                    <Text size="xs" c="dimmed">
-                      {section.subtitle}
-                    </Text>
-                  </Group>
-                  <div className={classes.templateGrid}>
-                    {section.cards.map((card) => (
-                      <Paper withBorder radius="md" p="md" className={classes.templateCard} key={card.resourceType}>
-                        <Stack gap="xs">
-                          <Badge variant="light">{card.badge}</Badge>
-                          <Text fw={600} size="sm">
-                            {card.title}
-                          </Text>
-                          <Text size="sm" c="dimmed">
-                            {card.description}
-                          </Text>
-                          <Button
-                            onClick={() => {
-                              onAddTemplate?.(card.resourceType)
-                              onClose()
-                            }}
-                            disabled={!onAddTemplate}
-                          >
-                            {card.cta}
-                          </Button>
-                        </Stack>
-                      </Paper>
-                    ))}
-                  </div>
+              <ScrollArea className={classes.createScroller} type="scroll">
+                <Stack gap="md" pr="xs">
+                  {CREATE_TEMPLATE_SECTIONS.map((section) => (
+                    <Stack key={section.title} gap="xs">
+                      <Group justify="space-between" align="baseline" wrap="wrap">
+                        <Text size="sm" fw={700}>
+                          {section.title}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {section.subtitle}
+                        </Text>
+                      </Group>
+                      <div className={classes.templateGrid}>
+                        {section.cards.map((card) => (
+                          <Paper withBorder radius="md" p="md" className={classes.templateCard} key={card.resourceType}>
+                            <Stack gap="xs">
+                              <Badge variant="light">{card.badge}</Badge>
+                              <Text fw={600} size="sm">
+                                {card.title}
+                              </Text>
+                              <Text size="sm" c="dimmed">
+                                {card.description}
+                              </Text>
+                              <Button
+                                onClick={() => {
+                                  onAddTemplate?.(card.resourceType)
+                                  onClose()
+                                }}
+                                disabled={!onAddTemplate}
+                              >
+                                {card.cta}
+                              </Button>
+                            </Stack>
+                          </Paper>
+                        ))}
+                      </div>
+                    </Stack>
+                  ))}
                 </Stack>
-              ))}
+              </ScrollArea>
             </Stack>
           </Tabs.Panel>
 
@@ -539,7 +552,7 @@ export default function SoftwareLibraryPicker({
                       No software items found.
                     </Text>
                   ) : (
-                    <ScrollArea h={520}>
+                    <ScrollArea className={classes.catalogScroller} type="scroll">
                       <Stack gap="sm" pr="xs">
                         {softwareItems.map((item) => {
                           const checked = !!stagedSoftware[item.id]
@@ -655,7 +668,7 @@ export default function SoftwareLibraryPicker({
                   <Text size="xs" c="dimmed">
                     Check cards on the left, adjust ensure mode, then add all at once.
                   </Text>
-                  <ScrollArea h={390}>
+                  <ScrollArea className={classes.stagedScroller} type="scroll">
                     <Stack gap="xs">
                       {stagedSoftwareRows.length === 0 ? (
                         <Text size="sm" c="dimmed">No staged software.</Text>
@@ -725,7 +738,7 @@ export default function SoftwareLibraryPicker({
                       No scripts found.
                     </Text>
                   ) : (
-                    <ScrollArea h={520}>
+                    <ScrollArea className={classes.catalogScroller} type="scroll">
                       <Stack gap="sm" pr="xs">
                         {scriptItems.map((item) => {
                           const checked = !!stagedScripts[item.id]
@@ -848,7 +861,7 @@ export default function SoftwareLibraryPicker({
                   <Text size="xs" c="dimmed">
                     Check script cards and choose apply mode per item before adding.
                   </Text>
-                  <ScrollArea h={390}>
+                  <ScrollArea className={classes.stagedScroller} type="scroll">
                     <Stack gap="xs">
                       {stagedScriptRows.length === 0 ? (
                         <Text size="sm" c="dimmed">No staged scripts.</Text>

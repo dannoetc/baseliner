@@ -51,6 +51,107 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-003
+
+- Status: `resolved`
+- Severity: `S4`
+- First seen: `2026-03-10 01:16 UTC`
+- Last updated: `2026-03-10 01:16 UTC`
+- Reported by: `operator UI review`
+- Owner: `codex`
+- Area: `device detail / updates overview cards`
+- Environment: `device detail overview in tenant UI`
+
+#### Symptoms
+- The `Patch posture` rail card used a warmer custom background treatment than the rest of the device-detail surfaces.
+- `Recent activity` and `Queue summary` split one operational story across two separate cards, making the overview noisier than necessary.
+
+#### Reproduction
+1. Open a device detail page with update history and pending commands.
+2. Compare the `Patch posture` rail card against adjacent overview cards.
+3. Observe the separate `Recent activity` and `Queue summary` cards in the same overview.
+
+#### Evidence
+- Local code review showed `patchStatusCard` using a distinct gold-tinted gradient not shared by surrounding cards.
+- Queue metrics and recent command shortcuts lived in a separate rail card instead of being grouped with the recent event feed they describe.
+
+#### Impact
+- The device overview visually drifts from the rest of the shell.
+- Operators have to scan two cards to understand one command-activity state.
+
+#### Root Cause
+- The original patch-posture treatment used a one-off gradient palette.
+- Queue summary was added as a separate utility card after the recent-activity card already existed, duplicating adjacent context instead of integrating it.
+
+#### Resolution
+- Updated `ui/src/pages/DeviceDetailPage.module.css` so `Patch posture` uses the same neutral surface language as adjacent cards, with only a restrained green accent.
+- Updated `ui/src/pages/DeviceDetailPage.tsx` to fold queue posture into `Recent activity` via a compact metric band and recent-command chips.
+- Removed the standalone `Queue summary` card.
+- Recorded the UI adjustment in `docs/status/update-management-v1.md`.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm test -- --run src/pages/DeviceDetailPage.test.ts src/pages/logs/__tests__/CommandExecutionModal.test.tsx`
+  - `cd /opt/baseliner/ui && npm run build`
+- Result: `resolved`
+
+### BUG-20260310-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-10 01:02 UTC`
+- Last updated: `2026-03-10 01:02 UTC`
+- Reported by: `operator UI feedback with screenshot`
+- Owner: `codex`
+- Area: `policy builder / software library picker modal`
+- Environment: `policy builder add-item modal in tenant UI`
+
+#### Symptoms
+- The `Add item` modal in policy builder opens with an oversized shell that does not fit cleanly within shorter laptop-height viewports.
+- Header copy, fixed panel heights, and the wide staged rail combine to make the dialog feel like a full page crammed into a modal.
+- Operators have to fight the dialog to reach lower controls instead of browsing resources inside a stable picker.
+
+#### Reproduction
+1. Open a policy in the builder UI.
+2. Click `Add item`.
+3. Observe the modal on a shorter viewport or constrained browser window.
+4. Note that the modal chrome consumes too much space and important controls sit below the fold.
+
+#### Evidence
+- User report with screenshot reference: `https://imgur.com/a/55heGGV`
+- Local code review showed:
+  - modal width set to `88vw`
+  - fixed `ScrollArea` heights of `520` and `390`
+  - a large intro panel above the actual picker content
+  - a `360px` staged rail competing with the catalog column
+
+#### Impact
+- Policy composition is harder than necessary on common laptop screens.
+- The add-item flow looks unstable and wastes viewport space in a high-use operator workflow.
+
+#### Root Cause
+- The modal was designed with page-like proportions instead of a bounded dialog layout.
+- Fixed internal heights and a large decorative header consumed vertical space before the actual picker content.
+- The staged rail was wider than necessary for a secondary summary panel.
+
+#### Resolution
+- Updated `ui/src/components/softwareLibrary/SoftwareLibraryPicker.tsx` to:
+  - cap modal width and viewport height
+  - replace the oversized intro block with a compact summary strip
+  - keep scrolling inside the create/catalog/staged panes
+- Updated `ui/src/components/softwareLibrary/SoftwareLibraryPicker.module.css` to:
+  - make the modal body and tabs flex within the viewport
+  - narrow the staged rail
+  - size scroll regions with viewport-aware clamps instead of oversized fixed values
+- Added regression coverage in `ui/src/components/softwareLibrary/SoftwareLibraryPicker.test.tsx` for the compact staged-count summary.
+- Recorded the UI refresh in `docs/status/policy-builder-ui-2026-03-10.md`.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm test -- --run src/components/softwareLibrary/SoftwareLibraryPicker.test.tsx src/pages/PolicyDetailPage.test.tsx`
+  - `cd /opt/baseliner/ui && npm run build`
+- Result: `resolved`
+
 ### BUG-20260309-002
 
 - Status: `resolved`

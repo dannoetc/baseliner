@@ -14,6 +14,7 @@
 .modalHeader {
   border-bottom: 1px solid var(--picker-section-border);
   background: var(--mantine-color-gray-0);
+  padding-block: 0.8rem;
 }
 
 .modalTitle {
@@ -24,29 +25,33 @@
 
 .modalBody {
   padding: 0.95rem 1rem 1.05rem;
+  overflow: hidden;
 }
 
 .shell {
   gap: 0.9rem;
+  min-height: 0;
+  height: min(46rem, calc(100vh - 8rem));
 }
 
-.introPanel {
+.summaryStrip {
   border: 1px solid var(--picker-section-border);
-  border-radius: 0.9rem;
+  border-radius: 0.85rem;
   background: var(--mantine-color-gray-0);
-  padding: 0.72rem 0.85rem;
+  padding: 0.7rem 0.85rem;
 }
 
-.introEyebrow {
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  font-size: 0.64rem;
-  font-weight: 700;
-  color: var(--picker-muted);
+.summaryCopy {
+  flex: 1;
+  min-width: 16rem;
+}
+
+.summaryBadges {
+  align-self: center;
 }
 
 .introTitle {
-  font-size: 1.05rem;
+  font-size: 0.98rem;
   font-weight: 800;
   color: var(--picker-title);
 }
@@ -54,6 +59,13 @@
 .introSub {
   font-size: 0.8rem;
   color: var(--picker-muted);
+}
+
+.tabsRoot {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
 }
 
 .tabsList {
@@ -79,6 +91,20 @@
 
 .panel {
   padding-top: 0.95rem;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.createPanel {
+  min-height: 0;
+  flex: 1;
+}
+
+.createScroller {
+  min-height: 0;
+  flex: 1;
 }
 
 .templateGrid {
@@ -97,11 +123,14 @@
   align-items: flex-start;
   gap: 1rem;
   flex-wrap: nowrap;
+  min-height: 0;
+  flex: 1;
 }
 
 .catalogColumn {
   flex: 1;
   min-width: 0;
+  min-height: 0;
 }
 
 .searchBar {
@@ -116,6 +145,12 @@
   border-radius: 0.85rem;
   background: var(--picker-section);
   padding: 0.6rem;
+  flex: 1;
+  min-height: 0;
+}
+
+.catalogScroller {
+  height: clamp(18rem, 46vh, 31rem);
 }
 
 .catalogCard {
@@ -160,18 +195,24 @@
 }
 
 .stagedRail {
-  width: 360px;
+  width: 19rem;
   position: sticky;
   top: 0;
   border: 1px solid rgba(116, 129, 92, 0.16);
   border-radius: 0.9rem;
   background: rgba(244, 245, 241, 0.7);
+  align-self: stretch;
+  max-height: clamp(18rem, 46vh, 31rem);
 }
 
 .stagedRow {
   border: 1px solid rgba(81, 87, 81, 0.1);
   border-radius: 0.68rem;
   background: var(--mantine-color-white);
+}
+
+.stagedScroller {
+  height: clamp(10rem, 28vh, 20rem);
 }
 
 .actionBar {
@@ -187,10 +228,16 @@
   .stagedRail {
     width: 100%;
     position: static;
+    max-height: none;
   }
 
   .tabsList {
     width: 100%;
+  }
+
+  .catalogScroller,
+  .stagedScroller {
+    height: 18rem;
   }
 }
 
@@ -199,8 +246,16 @@
     padding: 0.72rem;
   }
 
+  .shell {
+    height: min(44rem, calc(100vh - 6.5rem));
+  }
+
   .catalogShell {
     padding: 0.5rem;
+  }
+
+  .summaryCopy {
+    min-width: 0;
   }
 }
 

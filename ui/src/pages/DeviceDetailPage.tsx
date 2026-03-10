@@ -1052,13 +1052,66 @@ export default function DeviceDetailPage() {
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
-                <Group justify="space-between" mb="sm">
-                  <Text className={classes.sectionTitle}>Recent activity</Text>
+                <Group justify="space-between" mb="sm" align="flex-start">
+                  <Stack gap={2}>
+                    <Text className={classes.sectionTitle}>Recent activity</Text>
+                    <Text size="xs" c="dimmed">
+                      Command flow and live queue posture for this endpoint.
+                    </Text>
+                  </Stack>
                   <Button size="compact-xs" variant="subtle" onClick={() => setActiveTab('history')}>
                     Open full history
                   </Button>
                 </Group>
+                <SimpleGrid cols={{ base: 1, sm: 3 }} spacing="sm" mb="sm">
+                  <Box className={`${classes.metricCell} ${classes.activityMetricCell}`}>
+                    <Text className={classes.metricLabel}>Pending commands</Text>
+                    <Text className={classes.metricValue}>{pendingCommandCount}</Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.activityMetricCell}`}>
+                    <Text className={classes.metricLabel}>Recent commands</Text>
+                    <Text className={classes.metricValue}>{Math.min(commands.length, 4)}</Text>
+                    <Text className={classes.pulseHint}>
+                      {commands.length > 0
+                        ? `Showing ${Math.min(commands.length, 4)} recent command${Math.min(commands.length, 4) === 1 ? '' : 's'}.`
+                        : 'No command history yet.'}
+                    </Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.activityMetricCell}`}>
+                    <Text className={classes.metricLabel}>Last inventory refresh</Text>
+                    <Text className={classes.metricValue}>
+                      {latestPreflightCommand?.created_at
+                        ? relativeTimeLabel(latestPreflightCommand.created_at)
+                        : 'Never'}
+                    </Text>
+                    <Text className={classes.pulseHint}>
+                      {latestPreflightCommand?.created_at
+                        ? new Date(latestPreflightCommand.created_at).toLocaleString()
+                        : 'No preflight refresh recorded yet.'}
+                    </Text>
+                  </Box>
+                </SimpleGrid>
                 <Stack gap="xs">
+                  {commands.length > 0 ? (
+                    <Group gap="sm" wrap="wrap" mb={4}>
+                      {commands.slice(0, 4).map((cmd) => (
+                        <Button
+                          key={cmd.id}
+                          variant="light"
+                          size="compact-sm"
+                          className={classes.commandChip}
+                          rightSection={
+                            <StatusSignal meta={runSignalMeta(cmd.status)} mode="compact" withTooltip={false} />
+                          }
+                          onClick={() => {
+                            setSelectedCommandId(cmd.id)
+                          }}
+                        >
+                          {cmd.type}
+                        </Button>
+                      ))}
+                    </Group>
+                  ) : null}
                   {timeline.slice(0, 4).map((event) => (
                     <Group key={`${event.source}-peek-${event.id}`} justify="space-between" className={classes.activityRow}>
                       <Stack gap={0}>
@@ -1238,44 +1291,6 @@ export default function DeviceDetailPage() {
                 </SimpleGrid>
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.actionCard} ${classes.motionReveal}`}>
-                <Text className={classes.sectionTitle} mb="sm">
-                  Queue summary
-                </Text>
-                <Text fz={13}>
-                  <b>Pending commands:</b> {pendingCommandCount}
-                </Text>
-                <Text fz={13}>
-                  <b>Last inventory refresh:</b>{' '}
-                  {latestPreflightCommand?.created_at
-                    ? new Date(latestPreflightCommand.created_at).toLocaleString()
-                    : 'Never'}
-                </Text>
-                <Divider my="sm" />
-                <Text className={classes.metricLabel}>Recent commands</Text>
-                <Stack gap={4} mt={6}>
-                  {commands.slice(0, 4).map((cmd) => (
-                    <Group key={cmd.id} justify="space-between" wrap="nowrap">
-                      <Button
-                        variant="subtle"
-                        size="compact-xs"
-                        className={classes.commandLink}
-                        onClick={() => {
-                          setSelectedCommandId(cmd.id)
-                        }}
-                      >
-                        {cmd.type}
-                      </Button>
-                      <StatusSignal meta={runSignalMeta(cmd.status)} mode="compact" withTooltip={false} />
-                    </Group>
-                  ))}
-                  {commands.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      No command history.
-                    </Text>
-                  ) : null}
-                </Stack>
-              </Card>
             </Stack>
           </div>
         </Tabs.Panel>
