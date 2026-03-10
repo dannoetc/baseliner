@@ -593,8 +593,10 @@ def test_command_progress_endpoint_and_event_feed(client: TestClient, db, admin_
     )
     assert events.status_code == 200, events.text
     items = events.json()["items"]
-    assert len(items) >= 2
-    assert any(item["phase"] == "execute" for item in items)
+    assert len(items) >= 3
+    assert [item["phase"] for item in items[:3]] == ["enqueue", "lease", "execute"]
+    assert items[1]["message"] == "Command leased by endpoint."
+    assert items[2]["message"] == "Running trigger_run command"
 
     detail = client.get(
         f"/api/v1/admin/tenants/{DEFAULT_TENANT_ID}/device-commands/{cmd_id}",

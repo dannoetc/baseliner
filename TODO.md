@@ -257,6 +257,20 @@ Backlog for deferred engineering follow-ups.
     - operators can convert an update offer into a managed software policy when a matching library item exists
     - operators get an explicit add-to-library/validate suggestion when no safe library match exists
 
+## Agent Desktop UX Follow-ups
+
+- [ ] Replace the Python tray/status UI with a Windows-native .NET desktop app
+  - Scope:
+    - keep the existing Python service/runtime in place initially and target the user-session tray/status surface first
+    - freeze and document the local UI broker contract so a .NET client can replace the current Python tray without changing agent runtime behavior
+    - build a Windows-only .NET tray/status app that covers broker-backed status, logs access, support bundle actions, and startup controls
+    - update installer/autostart wiring so the .NET tray can ship side-by-side, then replace `baseliner-tray.exe` after validation
+    - reassess later whether any remaining Python service/runtime pieces still justify a deeper rewrite
+  - Acceptance:
+    - a .NET tray/status client can replace the current Python tray without changing the service-side broker contract
+    - installer-managed deployments can ship the .NET tray as the default user-session UI
+    - the service/runtime rewrite question is deferred until the tray replacement is stable and operator feedback confirms whether the remaining Python surface is still a problem
+
 - [x] Add live execution visibility for device commands
   - Scope:
     - define a shared phase taxonomy for `one_off`, `run_library_script`, `update_scan`, and `update_install` commands such as `queued`, `lease`, `prepare`, `execute`, `collect`, `complete`

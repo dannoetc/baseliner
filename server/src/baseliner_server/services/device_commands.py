@@ -20,7 +20,19 @@ def as_utc_naive(value: datetime | None) -> datetime | None:
     return value.astimezone(timezone.utc).replace(tzinfo=None)
 
 
+def _lock_command_event_sequence_source(db: Session, *, command_id) -> None:
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        return
+    db.execute(
+        select(DeviceCommand.id)
+        .where(DeviceCommand.id == command_id)
+        .with_for_update()
+    ).scalar_one_or_none()
+
+
 def next_command_event_sequence(db: Session, *, command_id) -> int:
+    _lock_command_event_sequence_source(db, command_id=command_id)
     current = db.scalar(
         select(func.max(DeviceCommandEvent.sequence)).where(
             DeviceCommandEvent.command_id == command_id

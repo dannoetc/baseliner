@@ -1182,16 +1182,6 @@ def process_device_commands_once(
     if lease.status != 200:
         return False
 
-    _emit_command_progress(
-        client=client,
-        command_id=cmd_id,
-        correlation_id=corr,
-        phase="lease",
-        level="info",
-        message="Command leased by endpoint.",
-        data={"command_type": str(cmd.get("type") or "")},
-    )
-
     def report_progress(
         phase: str, level: str, message: str, data: dict[str, Any] | None = None
     ) -> None:

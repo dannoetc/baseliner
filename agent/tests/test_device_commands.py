@@ -1021,7 +1021,6 @@ def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
         if method == "POST" and path.endswith("/progress")
     ]
     assert [item["phase"] for item in progress_calls] == [
-        "lease",
         "prepare",
         "prepare",
         "execute",
@@ -1029,10 +1028,10 @@ def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
         "collect",
         "upload",
     ]
-    assert progress_calls[2]["message"] == "Resolving update sources and policy."
-    assert progress_calls[3]["message"] == "Scanning winget upgrades."
-    assert progress_calls[4]["message"] == "Winget scan complete: 1 offer(s) found."
-    assert progress_calls[5]["message"] == "Update scan summarized: 1 available update(s)."
+    assert progress_calls[1]["message"] == "Resolving update sources and policy."
+    assert progress_calls[2]["message"] == "Scanning winget upgrades."
+    assert progress_calls[3]["message"] == "Winget scan complete: 1 offer(s) found."
+    assert progress_calls[4]["message"] == "Update scan summarized: 1 available update(s)."
 
 
 def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):

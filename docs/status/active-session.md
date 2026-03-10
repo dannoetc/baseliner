@@ -23,3 +23,15 @@
 ## Next Steps
 - Follow `internal-docs/operations/runbook.md` for any operational tasks.
 - Keep `BUGS.md` updated if new issues are found.
+
+## DB Check Rollout Handoff
+- Fold in the local command-progress cleanup from this branch before the next DB Check rebuild:
+  - agent-side duplicate `lease` progress post removed in `agent/src/baseliner_agent/device_commands.py`
+  - server-side event sequencing/order cleanup added in:
+    - `server/src/baseliner_server/services/device_commands.py`
+    - `server/src/baseliner_server/api/v1/admin/devices.py`
+- Rebuild/redeploy the DB Check tenant API after pulling those changes.
+- Verify on DB Check with a fresh `update_scan` that:
+  - the command event feed shows a single `lease` event, not a duplicate pair
+  - event ordering is stable in the admin event feed
+  - command completes successfully and history still records the expected lifecycle state

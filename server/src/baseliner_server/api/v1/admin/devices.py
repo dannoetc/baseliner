@@ -1358,7 +1358,15 @@ def list_device_command_events(
         stmt = stmt.where(DeviceCommandEvent.sequence > int(after_sequence))
 
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
-    rows = list(db.scalars(stmt.order_by(asc(DeviceCommandEvent.sequence)).limit(limit)).all())
+    rows = list(
+        db.scalars(
+            stmt.order_by(
+                asc(DeviceCommandEvent.sequence),
+                asc(DeviceCommandEvent.created_at),
+                asc(DeviceCommandEvent.id),
+            ).limit(limit)
+        ).all()
+    )
     return DeviceCommandEventListResponse(
         items=[
             DeviceCommandEventRecord(
