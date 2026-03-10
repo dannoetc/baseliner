@@ -14,3 +14,28 @@
 
 - `cd /opt/baseliner/ui && npm test -- --run src/components/softwareLibrary/SoftwareLibraryPicker.test.tsx src/pages/PolicyDetailPage.test.tsx`
 - `cd /opt/baseliner/ui && npm run build`
+
+## DB Check Rollout
+
+- Date: `2026-03-10 01:17 UTC`
+- Tenant: `inst-783131dc` (`baseliner-dbcheck1771548489`)
+- UI image:
+  - `baseliner-ui:release-e3afc83f-20260310011531`
+- Deployment:
+  - `baseliner-dbcheck1771548489-ui`
+- Included UI scope:
+  - compact policy-builder `Add item` modal
+  - normalized Device Detail `Patch posture` surface
+  - merged `Recent activity` + queue posture card
+- Live verification:
+  - deployment updated to `baseliner-ui:release-e3afc83f-20260310011531`
+  - public root serves `/assets/index-DQtbqCzE.js`
+  - Device Detail route chunk serves:
+    - `Command flow and live queue posture for this endpoint`
+    - `Recent activity`
+    - `Patch posture`
+    - `Open Updates`
+  - Policy Detail route chunk serves:
+    - `Add item to policy`
+    - `Resource library`
+    - `Stage resources in batches, adjust per-item mode, then commit once`
