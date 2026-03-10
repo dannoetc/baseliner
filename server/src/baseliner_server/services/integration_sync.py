@@ -10,7 +10,11 @@ from sqlalchemy import Select, and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.core.integration_secrets import decrypt_secret, looks_encrypted_secret
+from baseliner_server.core.integration_secrets import (
+    IntegrationSecretError,
+    decrypt_secret,
+    looks_encrypted_secret,
+)
 from baseliner_server.db.models import (
     Device,
     DeviceGroup,
@@ -59,6 +63,8 @@ def _decrypted_secrets(raw: dict[str, Any] | None) -> dict[str, str]:
             out[key] = decrypt_secret(text).strip()
         except Exception as exc:
             if looks_encrypted_secret(text):
+                if isinstance(exc, IntegrationSecretError):
+                    raise exc
                 raise RuntimeError(
                     f"Integration secret '{key}' is encrypted but could not be decrypted. "
                     "Re-save the secret or restore INTEGRATION_SECRET_KEY/OIDC_SECRET_KEY."
@@ -1692,7 +1698,8 @@ def process_claimed_sync_job(
         max_attempts = max(1, int(settings.integration_worker_max_attempts))
         retry_schedule = settings.integration_worker_retry_schedule_seconds
         attempt = max(1, int(job.attempt or 1))
-        if attempt < max_attempts and retry_schedule:
+        retry_allowed = not isinstance(exc, IntegrationSecretError)
+        if retry_allowed and attempt < max_attempts and retry_schedule:
             backoff_seconds = retry_schedule[min(attempt - 1, len(retry_schedule) - 1)]
             available_at = datetime.fromtimestamp(
                 now.timestamp() + max(1, int(backoff_seconds)),

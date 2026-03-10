@@ -364,6 +364,12 @@ class TenantIntegrationConnection(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="disconnected")
     config: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
     secrets_enc: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    secret_key_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    secret_key_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_secret_saved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_secret_saved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_sync_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     last_sync_message: Mapped[str | None] = mapped_column(Text, nullable=True)

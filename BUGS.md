@@ -109,10 +109,10 @@ Purpose:
 
 ### BUG-20260310-009
 
-- Status: `triaged`
+- Status: `fixed_pending_operator_action`
 - Severity: `S2`
 - First seen: `2026-03-10 05:19 UTC`
-- Last updated: `2026-03-10 05:34 UTC`
+- Last updated: `2026-03-10 07:06 UTC`
 - Reported by: `live DB Check M365 sync validation`
 - Owner: `codex`
 - Area: `microsoft365 integration / encrypted client secret decryption`
@@ -141,12 +141,39 @@ Purpose:
 - Baseliner cannot perform a real Microsoft 365 sync for the tenant.
 - Entra groups and memberships cannot be restored live until the correct client secret is re-saved or the original integration encryption key is restored.
 
-#### Current Hypothesis
-- The tenant’s stored Microsoft 365 `client_secret` was encrypted with a Fernet key that is no longer available in the DB Check runtime or on this control-plane host.
-- Because the sync path previously fell back to passing undecrypted ciphertext as the secret, the live symptom surfaced as an Azure `401` instead of a local decryption error.
+#### Root Cause
+- The tenant’s stored Microsoft 365 `client_secret` was encrypted with Fernet key material that is no longer available in the DB Check runtime.
+- Integration secret handling allowed encrypted values to fall into provider auth paths without first classifying the local decryption failure, so the visible symptom looked like a remote Azure `401` instead of a local key-management failure.
 
-#### Next Steps
-- Deploy the secret-decryption hardening change so DB Check surfaces the real decryption failure explicitly.
+#### Resolution
+- Added a first-class integration secret health model for connection summary, validation, and health endpoints:
+  - `ok`
+  - `legacy_fallback`
+  - `missing_secret`
+  - `missing_key`
+  - `undecryptable_secret`
+  - `auth_failed`
+  - `not_configured`
+- Added integration-secret metadata to `tenant_integration_connections`:
+  - `secret_key_source`
+  - `secret_key_version`
+  - `last_secret_saved_at`
+  - `last_secret_saved_by`
+- Added `POST /api/v1/admin/integrations/connections/{provider}/rotate-secrets` so existing encrypted secrets can be re-encrypted under the current `INTEGRATION_SECRET_KEY`.
+- Stopped using `OIDC_SECRET_KEY` as the write path for new integration-secret encryption; it remains decrypt-only fallback for legacy data.
+- Changed sync queueing and worker processing to fail fast on local secret faults and to suppress retries for undecryptable or missing-key conditions.
+- Updated connection test and health responses so operators get explicit restore/re-save guidance instead of a misleading provider-auth error.
+
+#### Verification
+- Automated:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-hardening.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py`
+  - `python3 -m py_compile server/src/baseliner_server/core/config.py server/src/baseliner_server/core/integration_secrets.py server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/integration_sync.py server/tests/test_admin_integrations_api.py`
+  - `cd /opt/baseliner/server && ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-alembic.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/alembic upgrade heads`
+- Expected live behavior after rollout:
+  - `POST /api/v1/admin/integrations/connections/microsoft365/test` returns `ok=false` with explicit `secret_health`
+  - `POST /api/v1/admin/integrations/connections/microsoft365/sync` returns `409` for `missing_key` or `undecryptable_secret` instead of queueing retries
+
+#### Remaining Operator Action
 - Re-save the Microsoft 365 `client_secret` for tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` or restore the original integration encryption key.
 - Re-run Microsoft 365 sync and verify active Entra group memberships repopulate.
 

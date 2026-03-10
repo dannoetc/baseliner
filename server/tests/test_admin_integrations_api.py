@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import uuid
 
+from cryptography.fernet import Fernet
+
 from baseliner_server.core.config import settings
+from baseliner_server.core.integration_secrets import decrypt_secret_with_metadata
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     Device,
@@ -81,9 +84,10 @@ def test_tenant_admin_can_sync_after_secret_set(client, monkeypatch):
 
     monkeypatch.setattr(
         settings,
-        "oidc_secret_key",
+        "integration_secret_key",
         "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
     )
+    monkeypatch.setattr(settings, "integration_secret_key_version", "test-v1")
     monkeypatch.setattr(settings, "integration_worker_stub_mode", True)
 
     upsert = client.put(
@@ -168,7 +172,91 @@ def test_microsoft365_connection_test_reports_encrypted_secret_decryption_failur
     assert resp.status_code == 200, resp.text
     payload = resp.json()
     assert payload["ok"] is False
-    assert "could not be decrypted" in payload["message"]
+    assert "Restore INTEGRATION_SECRET_KEY" in payload["message"]
+
+
+def test_trigger_sync_rejects_undecryptable_secret_before_queue(client, db, monkeypatch):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", False)
+    monkeypatch.setattr(settings, "integration_secret_key", None)
+    monkeypatch.setattr(settings, "oidc_secret_key", None)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={
+            "client_secret": (
+                "gAAAAABpnd3bFEhsxw1IfS4fVQnc6vVYmkU3ZmUb5B_tIZQg-Ywio6ZjB2OJy2ouo4faib_ED"
+                "cc3GFxNdZDEpAYTMPCO-CaAx7CyML4l6YN5h4w5RElrbXjnZv18yWefFkukxFNa6Xjx"
+            )
+        },
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.commit()
+
+    resp = client.post(
+        "/api/v1/admin/integrations/connections/microsoft365/sync",
+        headers=headers,
+        json={"reason": "secret-health-check"},
+    )
+    assert resp.status_code == 409, resp.text
+    payload = resp.json()["detail"]
+    assert payload["secret_health"] == "missing_key"
+    assert "restore integration_secret_key" in payload["message"].lower()
+
+    runs = client.get("/api/v1/admin/integrations/sync-runs?provider=microsoft365", headers=headers)
+    assert runs.status_code == 200, runs.text
+    assert runs.json()["total"] == 0
+
+
+def test_connection_summary_and_health_expose_legacy_fallback_state(client, db, monkeypatch):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    legacy_key = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", False)
+    monkeypatch.setattr(settings, "integration_secret_key", None)
+    monkeypatch.setattr(settings, "oidc_secret_key", legacy_key)
+
+    encrypted = Fernet(legacy_key.encode("utf-8")).encrypt(b"legacy-secret").decode("utf-8")
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={"client_secret": encrypted},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.commit()
+
+    listed = client.get("/api/v1/admin/integrations/connections", headers=headers)
+    assert listed.status_code == 200, listed.text
+    connection_row = listed.json()["items"][0]
+    assert connection_row["secret_health"] == "legacy_fallback"
+    assert connection_row["secret_key_source"] is None
+
+    health = client.get(
+        "/api/v1/admin/integrations/connections/microsoft365/health",
+        headers=headers,
+    )
+    assert health.status_code == 200, health.text
+    payload = health.json()
+    assert payload["secret_health"] == "legacy_fallback"
+    assert payload["healthy"] is False
 
 
 def test_tenant_integration_worker_status_visible(client):
@@ -569,9 +657,56 @@ def test_microsoft365_sync_reports_encrypted_secret_decryption_failure(db, monke
     db.refresh(job)
     db.refresh(connection)
     assert job.status == "failed"
-    assert "could not be decrypted" in str(job.error_summary or "")
+    assert "Restore INTEGRATION_SECRET_KEY" in str(job.error_summary or "")
     assert connection.last_sync_status == "error"
-    assert "could not be decrypted" in str(connection.last_sync_message or "")
+    assert "Restore INTEGRATION_SECRET_KEY" in str(connection.last_sync_message or "")
+
+
+def test_rotate_integration_secrets_reencrypts_under_primary_key(client, db, monkeypatch):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    legacy_key = Fernet.generate_key().decode("utf-8")
+    primary_key = Fernet.generate_key().decode("utf-8")
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", False)
+    monkeypatch.setattr(settings, "oidc_secret_key", legacy_key)
+    monkeypatch.setattr(settings, "integration_secret_key", primary_key)
+    monkeypatch.setattr(settings, "integration_secret_key_version", "rotate-v2")
+
+    encrypted = Fernet(legacy_key.encode("utf-8")).encrypt(b"legacy-secret").decode("utf-8")
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={"client_secret": encrypted},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.commit()
+
+    resp = client.post(
+        "/api/v1/admin/integrations/connections/microsoft365/rotate-secrets",
+        headers=headers,
+        json={"reason": "rotate-to-primary"},
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["rotated_secret_count"] == 1
+    assert payload["connection"]["secret_key_source"] == "integration_secret_key"
+    assert payload["connection"]["secret_key_version"] == "rotate-v2"
+    assert payload["connection"]["last_secret_saved_by"]
+
+    db.refresh(connection)
+    assert connection.secrets_enc["client_secret"] != encrypted
+    decrypted = decrypt_secret_with_metadata(connection.secrets_enc["client_secret"])
+    assert decrypted.key_source == "integration_secret_key"
+    assert decrypted.key_version == "rotate-v2"
+    assert decrypted.plaintext == "legacy-secret"
 
 
 def test_defender_insight_recommended_policies_and_remediation(client, db):

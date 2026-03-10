@@ -164,6 +164,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Integrations Follow-ups
 
+- [ ] Complete phase 2 integration secret hardening after runtime key migration
+  - Scope:
+    - enforce `INTEGRATION_SECRET_KEY` as a startup requirement in production once all tenant runtimes have a dedicated Fernet key
+    - add a bulk re-encryption/runbook flow for legacy `OIDC_SECRET_KEY`-backed integration secrets
+    - surface secret health and key version in the integrations UI, including rotate/re-save guidance
+    - stop retrying obviously invalid auth failures once provider-specific auth classification is in place
+  - Acceptance:
+    - production runtimes never rely on OIDC fallback for integration secret encryption
+    - operators can rotate or re-save legacy secrets without DB surgery
+    - connection health clearly distinguishes local secret issues from remote provider auth failures
+
 - [ ] Replace stub sync connector behavior with full provider API ingestion flows
   - Scope:
     - Implement production API clients for Microsoft Defender vulnerability ingestion and Syncro asset/ticket APIs.
