@@ -517,7 +517,7 @@ function ViewAllButton({
       size="xs"
       styles={{
         root: {
-          height: rem(26),
+          height: rem(24),
           paddingInline: rem(10),
           minWidth: 0,
           backgroundColor: 'var(--mantine-color-olive-0)',
@@ -526,6 +526,7 @@ function ViewAllButton({
         label: {
           color: 'var(--mantine-color-gray-9)',
           fontWeight: 600,
+          lineHeight: 1,
         },
       }}
     >
@@ -1071,7 +1072,10 @@ export default function DashboardPage() {
                 })}
                 size="xs"
                 className={classes.dashboardActionButton}
-                styles={{ root: { paddingInline: rem(10), height: rem(26) } }}
+                styles={{
+                  root: { paddingInline: rem(10), height: rem(24) },
+                  label: { lineHeight: 1 },
+                }}
               >
                 Open incident center
               </Button>
@@ -1160,7 +1164,10 @@ export default function DashboardPage() {
                   size="xs"
                   onClick={() => setPulseModalOpened(true)}
                   className={classes.dashboardActionButton}
-                  styles={{ root: { paddingInline: rem(10), height: rem(26) } }}
+                  styles={{
+                    root: { paddingInline: rem(10), height: rem(24) },
+                    label: { lineHeight: 1 },
+                  }}
                 >
                   Open pulse console
                 </Button>

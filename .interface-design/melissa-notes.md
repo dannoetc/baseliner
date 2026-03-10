@@ -23,6 +23,7 @@ How to use:
 ### Button Density
 - Secondary action buttons should pick up the same compactness as pills.
 - Favor tighter horizontal padding on utility buttons like `Open pulse console` and `View all`.
+- Keep utility-button text vertically balanced; top and bottom inset should read evenly.
 
 ### Operational Pulse
 - Avoid repeating the generic mini-metric-box pattern when a visual signal can do the job.

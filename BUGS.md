@@ -56,7 +56,7 @@ Purpose:
 - Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-10 03:58 UTC`
-- Last updated: `2026-03-10 03:58 UTC`
+- Last updated: `2026-03-10 04:20 UTC`
 - Reported by: `operator policy builder validation`
 - Owner: `codex`
 - Area: `policy builder / selected resource routing sync`
@@ -89,6 +89,7 @@ Purpose:
 - Added a guarded selection helper and tracked whether the query value actually changed before applying it.
 - Added regression coverage in `ui/src/pages/PolicyDetailPage.test.tsx` for the stale-query/manual-selection case.
 - Tightened dashboard utility button sizing in `ui/src/pages/DashboardPage.tsx` so secondary actions match the new compact pill density.
+- Balanced the utility-button vertical inset so dashboard actions no longer read top-heavy against the card background.
 
 #### Verification
 - Automated:
