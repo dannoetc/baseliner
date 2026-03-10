@@ -11,6 +11,9 @@
 - Updated the groups UI to request inactive Entra groups so sync regressions stay visible.
 - Hardened encrypted integration-secret handling so encrypted values no longer fall through as raw ciphertext.
 - Added integration secret health reporting, key metadata, fail-fast sync blocking, and a rotate-secrets endpoint for admin recovery workflows.
+- Rolled DB Check API/integration worker to `baseliner-api:release-05aaadb6-20260310071500`.
+- Added a dedicated DB Check `INTEGRATION_SECRET_KEY` (`v1`) to the tenant env secret so new writes use a dedicated integration key.
+- Applied migration `b0c1d2e3f4a5` with postgres ownership after rollout exposed table-ownership drift on `tenant_integration_connections`.
 
 ### Current Live State
 
@@ -29,6 +32,11 @@
 - Live DB Check test path:
   - `POST /api/v1/admin/integrations/connections/microsoft365/sync`
   - `POST /api/v1/admin/integrations/connections/microsoft365/test`
+- Live post-rollout responses:
+  - `GET /api/v1/admin/integrations/connections` now returns `secret_health = "undecryptable_secret"` for the Microsoft 365 and Defender connections.
+  - `GET /api/v1/admin/integrations/connections/microsoft365/health` returns `healthy = false` with explicit secret guidance.
+  - `POST /api/v1/admin/integrations/connections/microsoft365/test` returns `ok = false` and `secret_health = "undecryptable_secret"`.
+  - `POST /api/v1/admin/integrations/connections/microsoft365/sync` returns `409` with `secret_health = "undecryptable_secret"` and does not enqueue a new manual sync run.
 - Database evidence:
   - `tenant_integration_connections.secrets_enc.client_secret` is stored as a Fernet token (`gAAAAA...`)
 - Runtime evidence:

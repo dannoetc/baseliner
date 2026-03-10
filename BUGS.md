@@ -169,13 +169,63 @@ Purpose:
   - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-hardening.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py`
   - `python3 -m py_compile server/src/baseliner_server/core/config.py server/src/baseliner_server/core/integration_secrets.py server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/integration_sync.py server/tests/test_admin_integrations_api.py`
   - `cd /opt/baseliner/server && ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-alembic.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/alembic upgrade heads`
-- Expected live behavior after rollout:
+- Live:
+  - DB Check rolled to `baseliner-api:release-05aaadb6-20260310071500`
+  - `GET /api/v1/admin/integrations/connections` now exposes `secret_health`, `secret_health_message`, `secret_key_source`, `secret_key_version`, `last_secret_saved_at`, and `last_secret_saved_by`
+  - `GET /api/v1/admin/integrations/connections/microsoft365/health` returns `healthy=false` with `secret_health = "undecryptable_secret"`
   - `POST /api/v1/admin/integrations/connections/microsoft365/test` returns `ok=false` with explicit `secret_health`
-  - `POST /api/v1/admin/integrations/connections/microsoft365/sync` returns `409` for `missing_key` or `undecryptable_secret` instead of queueing retries
+  - `POST /api/v1/admin/integrations/connections/microsoft365/sync` now returns `409` with `secret_health = "undecryptable_secret"` and does not create a new sync run for `reason = secret-health-live-check`
 
 #### Remaining Operator Action
 - Re-save the Microsoft 365 `client_secret` for tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` or restore the original integration encryption key.
 - Re-run Microsoft 365 sync and verify active Entra group memberships repopulate.
+
+### BUG-20260310-010
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-10 18:59 UTC`
+- Last updated: `2026-03-10 19:04 UTC`
+- Reported by: `DB Check rollout verification`
+- Owner: `codex`
+- Area: `DB Check database ownership / alembic rollout`
+- Environment: `DB Check instance dbcheck1771548489`
+
+#### Symptoms
+- The new DB Check API pod for the integration-secret hardening release stayed unready with `503` on `/readyz`.
+- The integration worker failed its startup migration instead of serving the new release.
+
+#### Reproduction
+1. Roll DB Check API and integration worker to `baseliner-api:release-05aaadb6-20260310071500`.
+2. Inspect the integration-worker logs.
+3. Observe Alembic fail on `tenant_integration_connections` during `b0c1d2e3f4a5`.
+
+#### Evidence
+- Integration-worker log:
+  - `psycopg.errors.InsufficientPrivilege: must be owner of table tenant_integration_connections`
+- Ownership query against DB Check:
+  - `tenant_integration_connections | postgres`
+- Ownership distribution in the tenant database:
+  - `baseliner | 4 tables`
+  - `postgres | 57 tables`
+
+#### Impact
+- New schema migrations can fail during rollout even when the app image is correct.
+- API readiness stalls until the migration is applied by a privileged role.
+
+#### Root Cause
+- DB Check schema ownership drift left most public tables owned by `postgres` instead of the runtime `baseliner` role.
+- Alembic migrations run under the application connection string, so `ALTER TABLE` failed on postgres-owned tables.
+
+#### Resolution
+- Applied migration `b0c1d2e3f4a5` once using the postgres superuser connection inside the tenant runtime.
+- Completed the API rollout after the schema version matched head.
+- Recorded the ownership drift so future DB Check schema changes do not assume app-role DDL privileges.
+
+#### Verification
+- `kubectl -n baseliner-dbcheck1771548489 logs deployment/baseliner-dbcheck1771548489-integration-worker --tail=200`
+- `kubectl -n baseliner-dbcheck1771548489 rollout status deployment/baseliner-dbcheck1771548489-api --timeout=120s`
+- `https://api-dbcheck1771548489.baseliner.online/readyz` returned `{"status":"ok"}`
 
 ### BUG-20260310-007
 
