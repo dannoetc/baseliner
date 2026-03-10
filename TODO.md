@@ -218,6 +218,17 @@ Backlog for deferred engineering follow-ups.
     - add step-level agent progress reporting for long-running update operations so the UI does not wait for terminal completion to show activity
     - add a unified command progress model for `one_off` and update commands with phase checkpoints instead of duplicate transport/timeline views
     - add a condensed horizontal phase timeline UI that surfaces current phase, completed phases, and recent step evidence for active commands
+
+## UX Notes Follow-ups
+
+- [ ] Continue ingesting Melissa UX notes into `.interface-design/melissa-notes.md`
+  - Scope:
+    - add dated notes as they come in from Melissa
+    - mirror stable system-level rules into `.interface-design/system.md`
+    - review dashboard, incident, and modal surfaces against those notes during active UI work
+  - Acceptance:
+    - Melissa's current feedback is durable in repo context
+    - future UI changes can reference one canonical preference log
     - add install-plan confirmation so operators approve a concrete package/KB set, not just a scope
     - add reboot orchestration and post-reboot verification hooks
     - classify failures by parser, transport, Windows Update, winget, policy block, and reboot-required partial success

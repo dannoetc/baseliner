@@ -7,6 +7,16 @@ import type { ComponentProps } from 'react'
 import OperationalPulseModal from './OperationalPulseModal'
 import type { DashboardPulseResponse } from '../../lib/api'
 
+vi.mock('react-chartjs-2', () => ({
+  Chart: () => <div data-testid="chart-mock" />,
+  Line: () => <div data-testid="line-chart-mock" />,
+  Doughnut: () => <div data-testid="doughnut-chart-mock" />,
+}))
+
+vi.mock('./PulseTrendChart', () => ({
+  default: ({ title = 'Trend canvas' }: { title?: string }) => <div>{title}</div>,
+}))
+
 afterEach(() => {
   cleanup()
 })
@@ -88,6 +98,7 @@ describe('OperationalPulseModal', () => {
 
     expect(await screen.findByText('Command Center')).toBeInTheDocument()
     expect(screen.getByText('Pulse Snapshot')).toBeInTheDocument()
+    expect(screen.getByText('Trend canvas')).toBeInTheDocument()
     expect(screen.getByText('Drivers')).toBeInTheDocument()
     expect(screen.getByText('Hotspots')).toBeInTheDocument()
     expect(screen.getByText('Recommended Actions')).toBeInTheDocument()

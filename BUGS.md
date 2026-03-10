@@ -51,6 +51,67 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-005
+
+- Status: `resolved`
+- Severity: `S4`
+- First seen: `2026-03-10 01:58 UTC`
+- Last updated: `2026-03-10 01:58 UTC`
+- Reported by: `Melissa UI review`
+- Owner: `codex`
+- Area: `dashboard / shared pill styling / triage CTA density / operational pulse summary`
+- Environment: `tenant UI dashboard and shared badge usage`
+
+#### Symptoms
+- Red pills across the UI read orange-red instead of a consistent critical red.
+- Pill geometry drifted toward squared rectangles with too much horizontal padding.
+- The dashboard `Triage Cockpit` repeated Incident Center navigation too many times.
+- `Operational Pulse` summarized telemetry with another grid of boxes instead of a more visual trend treatment.
+
+#### Reproduction
+1. Open dashboard, incident, and status-heavy operator pages.
+2. Compare critical badges and confidence/status pills across cards and modals.
+3. Open the dashboard `Triage Cockpit` and count the Incident Center buttons.
+4. Open the dashboard `Operational Pulse` summary and compare it against the richer drilldown intent.
+
+#### Evidence
+- Shared badge styles in `ui/src/theme.ts` used a squarer radius and wider padding.
+- The red palette skewed warm in the lighter shades used by `variant="light"` badges.
+- `ui/src/pages/DashboardPage.tsx` rendered:
+  - `Incidents`
+  - `Open incident center`
+  - `Open in Incident Center` on each triage row
+- `Operational Pulse` on the dashboard used four mini cards rather than a graph-led summary.
+
+#### Impact
+- Status signals feel inconsistent and less deliberate than the rest of the shell.
+- The dashboard burns action affordance on repeated navigation instead of prioritizing the primary path.
+- Pulse telemetry reads like generic admin boxes rather than a control-plane signal surface.
+
+#### Root Cause
+- Badge styling drifted through local component overrides without a stronger shared pill rule.
+- Dashboard triage actions were added incrementally around the Incident Center migration.
+- The first pulse summary used convenient stat cards before a dedicated visual summary pattern existed.
+
+#### Resolution
+- Added Melissa's UX preference log in `.interface-design/melissa-notes.md` and mirrored the stable badge/action rules into `.interface-design/system.md`.
+- Updated `ui/src/theme.ts` so shared badges use softer pill geometry, tighter horizontal spacing, and a truer red scale.
+- Redesigned `ui/src/pages/DashboardPage.tsx` and `ui/src/pages/DashboardPage.module.css` to:
+  - remove redundant Incident Center buttons
+  - use quieter per-row incident navigation
+  - replace the pulse mini-card grid with a graph-first summary surface
+- Added `ui/src/components/dashboard/PulseTrendChart.tsx` and reused it in `ui/src/components/dashboard/OperationalPulseModal.tsx` so the dashboard and modal share one richer pulse visualization.
+- Added regression coverage in:
+  - `ui/src/pages/DashboardPage.test.tsx`
+  - `ui/src/components/dashboard/OperationalPulseModal.test.tsx`
+- Recorded the refresh in `docs/status/dashboard-ui-2026-03-10.md`.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm test -- --run src/pages/DashboardPage.test.tsx src/components/dashboard/OperationalPulseModal.test.tsx`
+  - `cd /opt/baseliner/ui && npm run build`
+- Result: `resolved`
+
 ### BUG-20260310-004
 
 - Status: `resolved`

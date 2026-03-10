@@ -24,6 +24,7 @@ import {
 import { Link } from 'react-router-dom'
 import type { DashboardPulseBand, DashboardPulseResponse } from '../../lib/api'
 import classes from './OperationalPulseModal.module.css'
+import PulseTrendChart from './PulseTrendChart'
 
 type PulseWindow = '24h' | '7d'
 type HealthState = 'stable' | 'elevated' | 'critical'
@@ -420,6 +421,14 @@ export default function OperationalPulseModal({
                 </Group>
                 <Progress value={model.healthGauge} size={10} radius="xl" color={toneColor(model.healthState)} />
               </Box>
+
+              <PulseTrendChart
+                points={pulseData?.points ?? []}
+                window={pulseData?.window ?? pulseWindow}
+                title="Trend canvas"
+                caption="Use the graph to spot burst windows before diving into drivers and hotspots."
+                height={244}
+              />
 
               <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
                 {model.snapshot.map((item) => (

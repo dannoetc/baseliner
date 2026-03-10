@@ -48,6 +48,7 @@ import { buildIncidentCenterHref } from './incidentCenterQueryState'
 import OperationalPulseModal, {
   buildOperationalPulseViewModel,
 } from '../components/dashboard/OperationalPulseModal'
+import PulseTrendChart from '../components/dashboard/PulseTrendChart'
 
 ChartJS.register(
   CategoryScale,
@@ -346,18 +347,19 @@ function KpiCard({
 
 function SeverityBadge({ severity }: { severity: Severity }) {
   const common = {
-    variant: 'filled' as const,
-    radius: 'sm' as const,
+    variant: 'light' as const,
+    radius: 'xl' as const,
     size: 'md' as const,
     styles: {
       root: {
-        height: rem(22),
-        paddingInline: rem(10),
+        minHeight: rem(20),
+        paddingInline: rem(8),
+        borderRadius: rem(999),
       },
       label: {
-        fontSize: rem(12),
+        fontSize: rem(11.5),
         fontWeight: 700,
-        letterSpacing: rem(0.2),
+        letterSpacing: rem(0.1),
       },
     },
   }
@@ -1057,20 +1059,7 @@ export default function DashboardPage() {
           <Group justify="space-between" mb="sm" wrap="nowrap">
             <Text className={classes.needsAttentionTitle}>Triage Cockpit</Text>
             <Group gap="xs">
-              <Badge variant="light" color="red">{triageSummary.critical || 0} critical</Badge>
-              <Button
-                component={Link}
-                to={buildIncidentCenterHref({
-                  source: 'dashboard',
-                  window: pulseWindow,
-                  status: 'active',
-                  tab: 'triage',
-                })}
-                size="xs"
-                variant="subtle"
-              >
-                Incidents
-              </Button>
+              <Badge color="red">{triageSummary.critical || 0} critical</Badge>
               <Button
                 component={Link}
                 to={buildIncidentCenterHref({
@@ -1099,7 +1088,31 @@ export default function DashboardPage() {
                     <Group justify="space-between" align="flex-start" wrap="nowrap">
                       <Group gap="xs" align="flex-start" wrap="nowrap" style={{ minWidth: 0 }}>
                         <SeverityBadge severity={item.severity} />
-                        <Text fw={700} style={{ overflowWrap: 'anywhere' }}>{item.title}</Text>
+                        <Button
+                          component={Link}
+                          to={buildIncidentCenterHref({
+                            source: 'dashboard',
+                            window: pulseWindow,
+                            status: statusFilterFromWorkflowStatus(item.workflow.status),
+                            severity: severityFilterFromIncidentSeverity(item.severity),
+                            incidentId: item.incident_id,
+                            tab: 'triage',
+                          })}
+                          variant="subtle"
+                          size="compact-xs"
+                          px={0}
+                          styles={{
+                            root: { height: 'auto' },
+                            label: {
+                              fontWeight: 700,
+                              whiteSpace: 'normal',
+                              textAlign: 'left',
+                              overflowWrap: 'anywhere',
+                            },
+                          }}
+                        >
+                          {item.title}
+                        </Button>
                       </Group>
                       <PriorityScorePill score={item.priority_score} />
                     </Group>
@@ -1119,12 +1132,12 @@ export default function DashboardPage() {
                           incidentId: item.incident_id,
                           tab: 'triage',
                         })}
-                        size="xs"
-                        radius="md"
+                        size="compact-xs"
                         color="olive"
-                        className={classes.triageActionButton}
+                        variant="subtle"
+                        className={classes.triageSecondaryAction}
                       >
-                        Open in Incident Center
+                        Review
                       </Button>
                     </Group>
                   </Stack>
@@ -1167,33 +1180,76 @@ export default function DashboardPage() {
             {pulseData ? (
               <Stack gap="xs">
                 <Group justify="space-between" align="center" className={classes.pulseStrip}>
-                  <Stack gap={0}>
-                    <Text size="xs" c="gray.6">Overall posture</Text>
-                    <Text fw={800} size="xl">{pulseViewModel.healthLabel}</Text>
-                    <Text size="xs" c="gray.7">{pulseViewModel.healthDetail}</Text>
-                  </Stack>
-                  <Badge
-                    variant="light"
-                    color={
-                      pulseViewModel.healthState === 'critical'
-                        ? 'red'
-                        : pulseViewModel.healthState === 'elevated'
-                          ? 'orange'
-                          : 'olive'
-                    }
-                  >
-                    {pulseViewModel.healthGauge}% confidence
-                  </Badge>
+                  <Group gap="md" align="flex-start" wrap="nowrap" className={classes.pulseHeaderBand}>
+                    <MiniRing
+                      labelValue={`${pulseViewModel.healthGauge}%`}
+                      values={[pulseViewModel.healthGauge, 100 - pulseViewModel.healthGauge]}
+                      maxSize={118}
+                    />
+                    <Stack gap={4} style={{ minWidth: 0 }}>
+                      <Text size="xs" c="gray.6">Overall posture</Text>
+                      <Group gap="xs" wrap="wrap">
+                        <Text fw={800} size="xl">{pulseViewModel.healthLabel}</Text>
+                        <Badge
+                          color={
+                            pulseViewModel.healthState === 'critical'
+                              ? 'red'
+                              : pulseViewModel.healthState === 'elevated'
+                                ? 'orange'
+                                : 'olive'
+                          }
+                        >
+                          {pulseViewModel.healthGauge}% confidence
+                        </Badge>
+                      </Group>
+                      <Text size="sm" c="gray.7">{pulseViewModel.healthDetail}</Text>
+                    </Stack>
+                  </Group>
                 </Group>
-                <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="xs">
-                  {pulseViewModel.snapshot.map((item) => (
-                    <Card key={item.label} withBorder radius="md" p="sm" className={classes.pulseMiniCard}>
-                      <Text size="xs" c="gray.6">{item.label}</Text>
-                      <Text fw={700} size="lg">{item.value}</Text>
-                      <Text size="xs" c="gray.7">{item.caption}</Text>
-                    </Card>
-                  ))}
-                </SimpleGrid>
+
+                <Box className={classes.pulseBoard}>
+                  <PulseTrendChart
+                    points={pulseData.points}
+                    window={pulseData.window}
+                    height={210}
+                    title="Pulse pattern"
+                    caption="Failure rate and throughput in one view so burst windows stand out immediately."
+                  />
+                  <Stack gap={0} className={classes.pulseMetricRail}>
+                    {pulseViewModel.snapshot.map((item) => (
+                      <Group key={item.label} justify="space-between" align="flex-start" className={classes.pulseMetricRow}>
+                        <Stack gap={2} style={{ minWidth: 0 }}>
+                          <Text size="xs" className={classes.pulseMetricLabel}>{item.label}</Text>
+                          <Text size="xs" c="gray.6" style={{ overflowWrap: 'anywhere' }}>
+                            {item.caption}
+                          </Text>
+                        </Stack>
+                        <Badge
+                          color={
+                            item.tone === 'critical'
+                              ? 'red'
+                              : item.tone === 'elevated'
+                                ? 'orange'
+                                : 'olive'
+                          }
+                          className={classes.pulseMetricValue}
+                        >
+                          {item.value}
+                        </Badge>
+                      </Group>
+                    ))}
+                    {pulseViewModel.drivers.slice(0, 2).map((driver) => (
+                      <Group key={driver.key} justify="space-between" align="center" className={classes.pulseDriverRow}>
+                        <Text size="sm" fw={600}>{driver.label}</Text>
+                        <Badge color={driver.delta > 0 ? 'red' : driver.delta < 0 ? 'olive' : 'gray'}>
+                          {driver.delta > 0 ? '+' : ''}
+                          {driver.delta.toFixed(1)}
+                          {driver.unit}
+                        </Badge>
+                      </Group>
+                    ))}
+                  </Stack>
+                </Box>
               </Stack>
             ) : (
               <Text size="sm" c="dimmed">Pulse data unavailable.</Text>
@@ -1243,11 +1299,9 @@ export default function DashboardPage() {
                       <Table.Td c="gray.8">{run.os}</Table.Td>
                       <Table.Td>
                         <Badge
-                          radius="sm"
-                          variant="filled"
                           styles={{
-                            root: { height: rem(22), paddingInline: rem(10) },
-                            label: { fontSize: rem(12), fontWeight: 700, letterSpacing: rem(0.2) },
+                            root: { minHeight: rem(20), paddingInline: rem(8), borderRadius: rem(999) },
+                            label: { fontSize: rem(11.5), fontWeight: 700, letterSpacing: rem(0.1) },
                           }}
                           color={statusBadgeColor(run.status)}
                         >
