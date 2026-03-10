@@ -15,3 +15,17 @@
 
 - `cd /opt/baseliner/ui && npm test -- --run src/pages/DashboardPage.test.tsx src/components/dashboard/OperationalPulseModal.test.tsx`
 - `cd /opt/baseliner/ui && npm run build`
+
+## DB Check Rollout
+
+- UI image: `baseliner-ui:release-ee496d1b-20260310033741`
+- Deployment: `baseliner-dbcheck1771548489-ui`
+- Public root: `https://dbcheck1771548489.baseliner.online/`
+- Live bundle: `/assets/index-BeOeB4xR.js`
+
+## Live Verification
+
+- `kubectl -n baseliner-dbcheck1771548489 get deployment baseliner-dbcheck1771548489-ui -o jsonpath='{.spec.template.spec.containers[0].image}'`
+- `curl -fsSL https://dbcheck1771548489.baseliner.online/`
+- `curl -fsSL https://dbcheck1771548489.baseliner.online/assets/DashboardPage-D6Bf08JM.js | grep -o "Open incident center\\|Pulse pattern\\|Review\\|Operational Pulse" | sort -u`
+- `curl -fsSL https://dbcheck1771548489.baseliner.online/assets/DashboardPage-D6Bf08JM.js | grep -q "Open in Incident Center"`
