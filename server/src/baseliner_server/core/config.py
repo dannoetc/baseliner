@@ -178,7 +178,7 @@ class Settings(BaseSettings):
     )
     integration_worker_m365_page_limit: int = 200
     integration_worker_m365_timeout_seconds: int = 20
-    integration_worker_stub_mode: bool = True
+    integration_worker_stub_mode: bool = False
     remediation_worker_enabled: bool = True
     remediation_worker_poll_interval_seconds: int = 20
     remediation_worker_batch_size: int = 8

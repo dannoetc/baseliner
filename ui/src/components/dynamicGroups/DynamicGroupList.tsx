@@ -47,6 +47,7 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
         queryFn: () =>
             adminApi.listIntegrationDirectoryGroups(tenantId as string, {
                 provider: 'microsoft365',
+                include_inactive: true,
                 limit: 100,
                 offset: 0,
             }),
@@ -294,6 +295,11 @@ export default function DynamicGroupList({ onGroupSelected }: DynamicGroupListPr
                                                 <Badge color="blue" variant="light">
                                                     Entra
                                                 </Badge>
+                                                {!group.active ? (
+                                                    <Badge color="orange" variant="light">
+                                                        Inactive
+                                                    </Badge>
+                                                ) : null}
                                             </Group>
                                         </Table.Td>
                                         <Table.Td>{group.synced_member_count}</Table.Td>

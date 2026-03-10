@@ -84,6 +84,7 @@ def test_tenant_admin_can_sync_after_secret_set(client, monkeypatch):
         "oidc_secret_key",
         "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
     )
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", True)
 
     upsert = client.put(
         "/api/v1/admin/integrations/connections/syncro",
