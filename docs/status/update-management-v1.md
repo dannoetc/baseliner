@@ -73,6 +73,23 @@
   - `GET /api/v1/admin/updates/history` returned `200`
   - repaired DB Check `alembic_version` state by removing stale ancestor revision `a1c2e3f4b5d6` after confirming descendant head `4a5b6c7d8e9f` was already applied
 
+## DB Check UI Refresh
+
+- Date: `2026-03-10 00:36 UTC`
+- Tenant: `inst-783131dc` (`baseliner-dbcheck1771548489`)
+- UI image:
+  - `baseliner-ui:release-1bbc28a8-20260310003346`
+- Deployment:
+  - `baseliner-dbcheck1771548489-ui`
+- Live verification:
+  - public root serves `/assets/index-gN9PCf9Z.js`
+  - device detail chunk serves the new patch-lane strings:
+    - `Patch posture`
+    - `Patch lane`
+    - `Open Updates`
+    - `Refresh inventory context`
+  - rollout completed with pod `baseliner-dbcheck1771548489-ui-569db6db89-k5fcw` in `Running`
+
 ## Current Constraints
 
 - Windows Update scope is limited to quality/security software updates and reboot state.
