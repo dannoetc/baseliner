@@ -131,6 +131,46 @@ def test_tenant_admin_can_sync_after_secret_set(client, monkeypatch):
     assert reruns.json()["items"][0]["status"] == "completed"
 
 
+def test_microsoft365_connection_test_reports_encrypted_secret_decryption_failure(
+    client, db, monkeypatch
+):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", False)
+    monkeypatch.setattr(settings, "integration_secret_key", None)
+    monkeypatch.setattr(settings, "oidc_secret_key", None)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={
+            "client_secret": (
+                "gAAAAABpnd3bFEhsxw1IfS4fVQnc6vVYmkU3ZmUb5B_tIZQg-Ywio6ZjB2OJy2ouo4faib_ED"
+                "cc3GFxNdZDEpAYTMPCO-CaAx7CyML4l6YN5h4w5RElrbXjnZv18yWefFkukxFNa6Xjx"
+            )
+        },
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.commit()
+
+    resp = client.post(
+        "/api/v1/admin/integrations/connections/microsoft365/test",
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload["ok"] is False
+    assert "could not be decrypted" in payload["message"]
+
+
 def test_tenant_integration_worker_status_visible(client):
     tenant_id, admin_key = _create_tenant_and_key(client)
     headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
@@ -484,6 +524,54 @@ def test_defender_sync_creates_actionable_software_insight(client, db, monkeypat
     assert insight["recommended_action_payload"]["package_id"] == "Google.Chrome"
     assert insight["affected_asset_count"] == 2
     assert insight["affected_finding_count"] == 2
+
+
+def test_microsoft365_sync_reports_encrypted_secret_decryption_failure(db, monkeypatch):
+    tenant_uuid = uuid.uuid4()
+
+    monkeypatch.setattr(settings, "integration_worker_stub_mode", False)
+    monkeypatch.setattr(settings, "integration_secret_key", None)
+    monkeypatch.setattr(settings, "oidc_secret_key", None)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="M365",
+        enabled=True,
+        status="connected",
+        config={"tenant_id": "tenant-1", "client_id": "client-1"},
+        secrets_enc={
+            "client_secret": (
+                "gAAAAABpnd3bFEhsxw1IfS4fVQnc6vVYmkU3ZmUb5B_tIZQg-Ywio6ZjB2OJy2ouo4faib_ED"
+                "cc3GFxNdZDEpAYTMPCO-CaAx7CyML4l6YN5h4w5RElrbXjnZv18yWefFkukxFNa6Xjx"
+            )
+        },
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add(connection)
+    db.flush()
+
+    job, created = enqueue_sync_job(
+        db,
+        tenant_id=tenant_uuid,
+        connection=connection,
+        sync_type="full",
+        trigger="manual",
+        reason="decryption-failure-test",
+        requested_by="test",
+    )
+    assert created is True
+
+    processed = process_pending_sync_jobs(db, max_jobs=1, lease_owner="test-worker")
+    assert processed == 1
+
+    db.refresh(job)
+    db.refresh(connection)
+    assert job.status == "failed"
+    assert "could not be decrypted" in str(job.error_summary or "")
+    assert connection.last_sync_status == "error"
+    assert "could not be decrypted" in str(connection.last_sync_message or "")
 
 
 def test_defender_insight_recommended_policies_and_remediation(client, db):

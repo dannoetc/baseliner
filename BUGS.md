@@ -56,7 +56,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-10 04:27 UTC`
-- Last updated: `2026-03-10 05:25 UTC`
+- Last updated: `2026-03-10 05:34 UTC`
 - Reported by: `operator live tenant validation`
 - Owner: `codex`
 - Area: `microsoft365 integration / Entra group sync`
@@ -103,7 +103,52 @@ Purpose:
   - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-tests.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py -k 'sync_after_secret_set or tenant_admin_lists_providers'`
   - `cd /opt/baseliner/ui && npm run build`
 - Live:
-  - pending DB Check rollout and forced Microsoft 365 re-sync
+  - DB Check rolled to `baseliner-api:release-90adc563-20260310053000` and `baseliner-ui:release-90adc563-20260310053000`
+  - integration worker runtime now reports `INTEGRATION_WORKER_STUB_MODE=unset` and uses the non-stub code path
+  - forced Microsoft 365 sync no longer used synthetic inventory, but exposed a second tenant-specific credential/decryption issue tracked in `BUG-20260310-009`
+
+### BUG-20260310-009
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-10 05:19 UTC`
+- Last updated: `2026-03-10 05:34 UTC`
+- Reported by: `live DB Check M365 sync validation`
+- Owner: `codex`
+- Area: `microsoft365 integration / encrypted client secret decryption`
+- Environment: `DB Check tenant b1002faf-9dae-4f94-a233-e9d51224d0aa`
+
+#### Symptoms
+- Once the Microsoft 365 sync stopped using stub inventory, manual and retry sync jobs failed immediately.
+- The connection test path reported Azure token failures rather than syncing live Entra data.
+- Entra groups still cannot be refreshed from source, so active memberships remain stale.
+
+#### Reproduction
+1. Trigger `POST /api/v1/admin/integrations/connections/microsoft365/sync` for DB Check.
+2. Inspect the resulting sync run or call `POST /api/v1/admin/integrations/connections/microsoft365/test`.
+3. Observe the Microsoft 365 connection fail before inventory fetch begins.
+
+#### Evidence
+- The stored Microsoft 365 connection secret is encrypted in the database:
+  - `tenant_integration_connections.secrets_enc.client_secret = "gAAAAA..."`
+- DB Check runtime originally had neither `INTEGRATION_SECRET_KEY` nor `OIDC_SECRET_KEY` set for the API or integration worker.
+- No existing secret value in the control-plane `.env` or DB Check env secret successfully decrypted the stored Microsoft 365 `client_secret`.
+- Live connection test:
+  - `POST /api/v1/admin/integrations/connections/microsoft365/test`
+  - returned `Connection test failed: Client error '401 Unauthorized' ...` before the hardening fix
+
+#### Impact
+- Baseliner cannot perform a real Microsoft 365 sync for the tenant.
+- Entra groups and memberships cannot be restored live until the correct client secret is re-saved or the original integration encryption key is restored.
+
+#### Current Hypothesis
+- The tenant’s stored Microsoft 365 `client_secret` was encrypted with a Fernet key that is no longer available in the DB Check runtime or on this control-plane host.
+- Because the sync path previously fell back to passing undecrypted ciphertext as the secret, the live symptom surfaced as an Azure `401` instead of a local decryption error.
+
+#### Next Steps
+- Deploy the secret-decryption hardening change so DB Check surfaces the real decryption failure explicitly.
+- Re-save the Microsoft 365 `client_secret` for tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` or restore the original integration encryption key.
+- Re-run Microsoft 365 sync and verify active Entra group memberships repopulate.
 
 ### BUG-20260310-007
 

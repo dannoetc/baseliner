@@ -16,7 +16,11 @@ from baseliner_server.api.deps import (
 )
 from baseliner_server.api.v1.admin._common import _invalidate_device_policies
 from baseliner_server.core.config import settings
-from baseliner_server.core.integration_secrets import decrypt_secret, encrypt_secret
+from baseliner_server.core.integration_secrets import (
+    decrypt_secret,
+    encrypt_secret,
+    looks_encrypted_secret,
+)
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -409,7 +413,12 @@ def _decrypted_connection_secrets(connection: TenantIntegrationConnection) -> di
             continue
         try:
             decrypted[key] = decrypt_secret(secret).strip()
-        except Exception:
+        except Exception as exc:
+            if looks_encrypted_secret(secret):
+                raise RuntimeError(
+                    f"Integration secret '{key}' is encrypted but could not be decrypted. "
+                    "Re-save the secret or restore INTEGRATION_SECRET_KEY/OIDC_SECRET_KEY."
+                ) from exc
             decrypted[key] = secret
     return decrypted
 
@@ -1066,19 +1075,19 @@ def test_integration_connection(
 
     if catalog.provider == "microsoft365":
         config = dict(row.config or {})
-        secrets = _decrypted_connection_secrets(row)
-        tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
-        client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-        client_secret = str(secrets.get("client_secret") or "").strip()
-        if not tenant_id or not client_id or not client_secret:
-            return ValidateTenantIntegrationConnectionResponse(
-                provider=catalog.provider,
-                ok=False,
-                message="Connection requires tenant_id, client_id, and client_secret.",
-                missing_fields=["tenant_id", "client_id", "client_secret"],
-            )
-        if not settings.integration_worker_stub_mode:
-            try:
+        try:
+            secrets = _decrypted_connection_secrets(row)
+            tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
+            client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
+            client_secret = str(secrets.get("client_secret") or "").strip()
+            if not tenant_id or not client_id or not client_secret:
+                return ValidateTenantIntegrationConnectionResponse(
+                    provider=catalog.provider,
+                    ok=False,
+                    message="Connection requires tenant_id, client_id, and client_secret.",
+                    missing_fields=["tenant_id", "client_id", "client_secret"],
+                )
+            if not settings.integration_worker_stub_mode:
                 client = MicrosoftGraphClient(
                     creds=M365ClientCredentials(
                         tenant_id=tenant_id,
@@ -1088,13 +1097,13 @@ def test_integration_connection(
                     timeout_seconds=settings.integration_worker_m365_timeout_seconds,
                 )
                 client.test_connection()
-            except Exception as exc:
-                return ValidateTenantIntegrationConnectionResponse(
-                    provider=catalog.provider,
-                    ok=False,
-                    message=f"Connection test failed: {exc}",
-                    missing_fields=[],
-                )
+        except Exception as exc:
+            return ValidateTenantIntegrationConnectionResponse(
+                provider=catalog.provider,
+                ok=False,
+                message=f"Connection test failed: {exc}",
+                missing_fields=[],
+            )
         return ValidateTenantIntegrationConnectionResponse(
             provider=catalog.provider,
             ok=True,
@@ -1108,19 +1117,19 @@ def test_integration_connection(
 
     if catalog.provider == "defender":
         config = dict(row.config or {})
-        secrets = _decrypted_connection_secrets(row)
-        tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
-        client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-        client_secret = str(secrets.get("client_secret") or "").strip()
-        if not tenant_id or not client_id or not client_secret:
-            return ValidateTenantIntegrationConnectionResponse(
-                provider=catalog.provider,
-                ok=False,
-                message="Connection requires tenant_id, client_id, and client_secret.",
-                missing_fields=["tenant_id", "client_id", "client_secret"],
-            )
-        if not settings.integration_worker_stub_mode:
-            try:
+        try:
+            secrets = _decrypted_connection_secrets(row)
+            tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
+            client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
+            client_secret = str(secrets.get("client_secret") or "").strip()
+            if not tenant_id or not client_id or not client_secret:
+                return ValidateTenantIntegrationConnectionResponse(
+                    provider=catalog.provider,
+                    ok=False,
+                    message="Connection requires tenant_id, client_id, and client_secret.",
+                    missing_fields=["tenant_id", "client_id", "client_secret"],
+                )
+            if not settings.integration_worker_stub_mode:
                 client = DefenderClient(
                     creds=DefenderClientCredentials(
                         tenant_id=tenant_id,
@@ -1130,13 +1139,13 @@ def test_integration_connection(
                     timeout_seconds=settings.integration_worker_m365_timeout_seconds,
                 )
                 client.test_connection()
-            except Exception as exc:
-                return ValidateTenantIntegrationConnectionResponse(
-                    provider=catalog.provider,
-                    ok=False,
-                    message=f"Connection test failed: {exc}",
-                    missing_fields=[],
-                )
+        except Exception as exc:
+            return ValidateTenantIntegrationConnectionResponse(
+                provider=catalog.provider,
+                ok=False,
+                message=f"Connection test failed: {exc}",
+                missing_fields=[],
+            )
         return ValidateTenantIntegrationConnectionResponse(
             provider=catalog.provider,
             ok=True,

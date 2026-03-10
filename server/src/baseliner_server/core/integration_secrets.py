@@ -5,6 +5,11 @@ from cryptography.fernet import Fernet, InvalidToken
 from baseliner_server.core.config import settings
 
 
+def looks_encrypted_secret(value: str | None) -> bool:
+    text = str(value or "").strip()
+    return text.startswith("gAAAAA")
+
+
 def _candidate_keys() -> list[tuple[str, str]]:
     keys: list[tuple[str, str]] = []
     if settings.integration_secret_key:

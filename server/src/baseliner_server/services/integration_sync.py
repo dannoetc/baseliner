@@ -10,7 +10,7 @@ from sqlalchemy import Select, and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.core.integration_secrets import decrypt_secret
+from baseliner_server.core.integration_secrets import decrypt_secret, looks_encrypted_secret
 from baseliner_server.db.models import (
     Device,
     DeviceGroup,
@@ -57,7 +57,12 @@ def _decrypted_secrets(raw: dict[str, Any] | None) -> dict[str, str]:
             continue
         try:
             out[key] = decrypt_secret(text).strip()
-        except Exception:
+        except Exception as exc:
+            if looks_encrypted_secret(text):
+                raise RuntimeError(
+                    f"Integration secret '{key}' is encrypted but could not be decrypted. "
+                    "Re-save the secret or restore INTEGRATION_SECRET_KEY/OIDC_SECRET_KEY."
+                ) from exc
             out[key] = text
     return out
 
