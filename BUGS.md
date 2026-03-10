@@ -51,6 +51,51 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260310-006
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-10 03:58 UTC`
+- Last updated: `2026-03-10 03:58 UTC`
+- Reported by: `operator policy builder validation`
+- Owner: `codex`
+- Area: `policy builder / selected resource routing sync`
+- Environment: `tenant UI Policy Detail page`
+
+#### Symptoms
+- Clicking the first resource in a policy works normally.
+- Clicking a second resource can cause the selection to flicker back and forth between the first and second items until the browser locks up.
+
+#### Reproduction
+1. Open a policy with at least two resources, for example `Test Policy`.
+2. Select the first resource.
+3. Select the second resource.
+4. Observe the resource workspace switching rapidly between the old and new selection.
+
+#### Evidence
+- `ui/src/pages/PolicyDetailPage.tsx` synced `selectedResourceId` from the `resourceId` query param on every render cycle.
+- Manual selection changed local state before the URL updated, so the stale query param immediately forced selection back to the previous resource.
+- The URL sync effect then pushed the old value back into the query string, causing a selection loop.
+
+#### Impact
+- Resource editing becomes unstable in multi-item policies.
+- In the reported case the browser can lock up entirely, blocking policy work.
+
+#### Root Cause
+- Query-param synchronization treated the current URL as authoritative even when it had not changed and the operator had just made a local selection.
+
+#### Resolution
+- Updated `ui/src/pages/PolicyDetailPage.tsx` so stale query params no longer override a valid manual selection.
+- Added a guarded selection helper and tracked whether the query value actually changed before applying it.
+- Added regression coverage in `ui/src/pages/PolicyDetailPage.test.tsx` for the stale-query/manual-selection case.
+- Tightened dashboard utility button sizing in `ui/src/pages/DashboardPage.tsx` so secondary actions match the new compact pill density.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/ui && npm test -- --run src/pages/PolicyDetailPage.test.tsx src/pages/DashboardPage.test.tsx src/components/dashboard/OperationalPulseModal.test.tsx`
+  - `cd /opt/baseliner/ui && npm run build`
+- Result: `resolved`
+
 ### BUG-20260310-005
 
 - Status: `resolved`

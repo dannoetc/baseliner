@@ -243,4 +243,15 @@ describe('PolicyDetailPage library integration', () => {
       'pkg-webex'
     )
   })
+
+  test('resolveSelectedResourceId keeps a valid manual selection when the query did not change', () => {
+    expect(
+      resolveSelectedResourceId(
+        ['agent-settings', 'notepad-plus-plus'],
+        'notepad-plus-plus',
+        'agent-settings',
+        false,
+      ),
+    ).toBe('notepad-plus-plus')
+  })
 })

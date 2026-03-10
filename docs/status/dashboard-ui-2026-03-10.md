@@ -7,6 +7,7 @@
 
 - added Melissa's UX preference log in `.interface-design/melissa-notes.md`
 - updated shared badge styling so pills are softer, tighter, and use a truer critical red
+- tightened dashboard utility button spacing so secondary actions match the new pill density
 - reduced repeated Incident Center CTAs in the dashboard triage surface
 - replaced the dashboard `Operational Pulse` mini-card grid with a graph-first summary surface
 - added a shared pulse trend chart to the richer pulse drilldown modal

@@ -84,9 +84,16 @@ export function resolveSelectedResourceId(
   resourceIds: string[],
   currentSelectedResourceId: string | null,
   requestedResourceId: string | null,
+  queryChanged = true,
 ): string | null {
   if (resourceIds.length === 0) return null
-  if (requestedResourceId && resourceIds.includes(requestedResourceId)) return requestedResourceId
+  if (
+    requestedResourceId &&
+    resourceIds.includes(requestedResourceId) &&
+    (queryChanged || !currentSelectedResourceId || !resourceIds.includes(currentSelectedResourceId))
+  ) {
+    return requestedResourceId
+  }
   if (currentSelectedResourceId && resourceIds.includes(currentSelectedResourceId)) {
     return currentSelectedResourceId
   }
@@ -1031,6 +1038,7 @@ export default function PolicyDetailPage() {
 
   const resources = useMemo(() => documentValue.resources ?? [], [documentValue.resources])
   const requestedResourceId = (searchParams.get('resourceId') || '').trim() || null
+  const lastAppliedRequestedResourceId = useRef<string | null>(requestedResourceId)
 
   const currentSnapshot = useMemo(
     () =>
@@ -1047,12 +1055,15 @@ export default function PolicyDetailPage() {
   const hasUnsavedChanges = currentSnapshot !== lastSavedSnapshot
 
   useEffect(() => {
+    const queryChanged = requestedResourceId !== lastAppliedRequestedResourceId.current
+    lastAppliedRequestedResourceId.current = requestedResourceId
     const nextSelectedResourceId = resolveSelectedResourceId(
       resources
         .map((resource) => String(resource.resource_id || '').trim())
         .filter((resourceId): resourceId is string => Boolean(resourceId)),
       selectedResourceId,
       requestedResourceId,
+      queryChanged,
     )
     if (nextSelectedResourceId !== selectedResourceId) {
       setSelectedResourceId(nextSelectedResourceId)

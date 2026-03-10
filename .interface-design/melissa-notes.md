@@ -20,6 +20,10 @@ How to use:
 - Prefer one clear primary route-level CTA.
 - Row-level navigation should be quieter and more specific than repeating the same label.
 
+### Button Density
+- Secondary action buttons should pick up the same compactness as pills.
+- Favor tighter horizontal padding on utility buttons like `Open pulse console` and `View all`.
+
 ### Operational Pulse
 - Avoid repeating the generic mini-metric-box pattern when a visual signal can do the job.
 - Favor graph-first summaries for posture and trend data.

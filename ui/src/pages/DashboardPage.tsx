@@ -517,8 +517,9 @@ function ViewAllButton({
       size="xs"
       styles={{
         root: {
-          height: rem(28),
-          paddingInline: rem(12),
+          height: rem(26),
+          paddingInline: rem(10),
+          minWidth: 0,
           backgroundColor: 'var(--mantine-color-olive-0)',
           border: '1px solid var(--mantine-color-olive-2)',
         },
@@ -1069,6 +1070,8 @@ export default function DashboardPage() {
                   tab: 'triage',
                 })}
                 size="xs"
+                className={classes.dashboardActionButton}
+                styles={{ root: { paddingInline: rem(10), height: rem(26) } }}
               >
                 Open incident center
               </Button>
@@ -1153,7 +1156,12 @@ export default function DashboardPage() {
               <Text fw={700} size="lg">Operational Pulse</Text>
               <Group gap="xs">
                 <ViewAllButton to="/reports">View all ›</ViewAllButton>
-                <Button size="xs" onClick={() => setPulseModalOpened(true)}>
+                <Button
+                  size="xs"
+                  onClick={() => setPulseModalOpened(true)}
+                  className={classes.dashboardActionButton}
+                  styles={{ root: { paddingInline: rem(10), height: rem(26) } }}
+                >
                   Open pulse console
                 </Button>
               </Group>

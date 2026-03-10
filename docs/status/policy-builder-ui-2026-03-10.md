@@ -9,6 +9,7 @@
 - replaced the oversized intro treatment with a compact summary strip and staged-count badges
 - moved scrolling into the create/catalog/staged panes so the modal shell stays stable while operators browse resources
 - narrowed the staged rail so the picker reads like a working dialog instead of a pseudo-fullscreen workspace
+- fixed resource-selection routing so a stale `resourceId` query param no longer fights a new manual selection and lock up the editor
 
 ## Verification
 

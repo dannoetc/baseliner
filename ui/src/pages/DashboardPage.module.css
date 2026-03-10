@@ -46,6 +46,10 @@
     color: var(--mantine-color-gray-8);
 }
 
+.dashboardActionButton {
+    min-width: 0;
+}
+
 .pulseBoard {
     display: grid;
     grid-template-columns: minmax(0, 1.45fr) minmax(220px, 0.8fr);
