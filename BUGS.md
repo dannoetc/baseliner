@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260310-008
 
-- Status: `triaged`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-10 04:27 UTC`
-- Last updated: `2026-03-10 04:32 UTC`
+- Last updated: `2026-03-10 05:25 UTC`
 - Reported by: `operator live tenant validation`
 - Owner: `codex`
 - Area: `microsoft365 integration / Entra group sync`
@@ -87,15 +87,23 @@ Purpose:
 - Group-targeted policy and visibility workflows become misleading or nonfunctional.
 - Operators cannot trust whether Entra-backed scope loss is real or caused by sync misclassification.
 
-#### Current Hypothesis
-- The Microsoft 365 inventory path is misclassifying current groups as absent from the source.
-- This may be an issue in how `entra_groups` is fetched, normalized, or reconciled against `entra_group_memberships`.
-- The fact that `DEV_WINDOWS_ALL` carries current-looking membership counts while also being marked `missing_in_source` suggests an integration sync logic bug rather than actual source deletion.
+#### Root Cause
+- `server/src/baseliner_server/core/config.py` defaulted `integration_worker_stub_mode` to `True`.
+- DB Check did not set `INTEGRATION_WORKER_STUB_MODE`, so the integration worker silently fell back to `_synthetic_inventory()` for Microsoft 365 sync jobs.
+- Real Entra-backed `DeviceGroup` rows were then reconciled against synthetic inventory containing only `stub-group-1`, which marked genuine groups and memberships as `missing_in_source`.
 
-#### Next Steps
-- Inspect the exact `microsoft365` sync run payload around sync job `b82194bc-54be-4081-8d12-92e58c498f19`.
-- Verify what `m365_graph.fetch_inventory()` returned for `entra_groups` versus `entra_group_memberships`.
-- Add a regression test once the reconciliation bug is isolated.
+#### Resolution
+- Changed the default `integration_worker_stub_mode` to `False` so production-like environments do not silently use synthetic integration inventory.
+- Updated `server/tests/test_admin_integrations_api.py` so tests that intentionally rely on stub sync behavior now set `settings.integration_worker_stub_mode = True` explicitly.
+- Updated `ui/src/components/dynamicGroups/DynamicGroupList.tsx` to request `include_inactive=true` and label inactive Entra groups, so a future sync regression is visible instead of making groups disappear from the UI entirely.
+- Bumped the server version to `0.8.1` for the live behavior fix.
+
+#### Verification
+- Automated:
+  - `ENV=ci BASELINER_ENV=ci DATABASE_URL=sqlite:////tmp/baseliner-integrations-tests.db PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py -k 'sync_after_secret_set or tenant_admin_lists_providers'`
+  - `cd /opt/baseliner/ui && npm run build`
+- Live:
+  - pending DB Check rollout and forced Microsoft 365 re-sync
 
 ### BUG-20260310-007
 
