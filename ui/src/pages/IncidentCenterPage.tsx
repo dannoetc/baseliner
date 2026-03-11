@@ -788,7 +788,7 @@ export default function IncidentCenterPage() {
           <Stack gap={2}>
             <Title order={2} m={0} fz={18} c="gray.9">Operations Command Deck</Title>
             <Text size="sm" c="gray.7">
-              Triage incidents, approve queue actions, and launch reusable remediations from a single control surface.
+              Triage incidents, review evidence, and launch the next safe action from one operator surface.
             </Text>
           </Stack>
           <Group gap="xs" wrap="wrap">
@@ -961,24 +961,44 @@ export default function IncidentCenterPage() {
                 {selectedIncident ? (
                   <Stack gap="md">
                     {/* Incident header */}
-                    <Group justify="space-between" align="flex-start" wrap="nowrap">
-                      <Stack gap={4} style={{ minWidth: 0 }}>
+                    <Group justify="space-between" align="flex-start" wrap="nowrap" className={classes.incidentHeader}>
+                      <Stack gap={8} style={{ minWidth: 0 }}>
                         <Group gap={6} wrap="wrap">
-                          <Badge variant="light" color={severityColor(selectedIncident.severity)}>
+                          <Badge size="sm" variant="light" color={severityColor(selectedIncident.severity)}>
                             {selectedIncident.severity}
                           </Badge>
-                          <Badge variant="light" color={stateColor(selectedIncident.workflow.status)}>
+                          <Badge size="sm" variant="light" color={stateColor(selectedIncident.workflow.status)}>
                             {selectedIncident.workflow.status}
                           </Badge>
-                          <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
+                          <Badge size="sm" variant="light" color={scoreColor(selectedIncident.priority_score)}>
                             Priority {selectedIncident.priority_score}
                           </Badge>
-                          <Badge variant="filled" color={confidenceTone(selectedIncident.confidence_score)}>
+                          <Badge size="sm" variant="light" color={confidenceTone(selectedIncident.confidence_score)}>
                             {selectedIncident.confidence_score}% confidence
                           </Badge>
                         </Group>
-                        <Text fw={700} size="lg">{selectedIncident.title}</Text>
-                        <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
+                        <Text fw={700} size="lg" lh={1.2}>{selectedIncident.title}</Text>
+                        <Text size="sm" c="gray.7" lh={1.5}>{selectedIncident.detail}</Text>
+                        <Group gap={8} wrap="wrap" className={classes.incidentMetaRow}>
+                          {selectedIncident.entity.hostname ? (
+                            <Badge size="xs" variant="dot" color="gray">
+                              {selectedIncident.entity.hostname}
+                            </Badge>
+                          ) : null}
+                          {selectedIncident.entity.device_id && !selectedIncident.entity.hostname ? (
+                            <Badge size="xs" variant="dot" color="gray">
+                              {selectedIncident.entity.device_id}
+                            </Badge>
+                          ) : null}
+                          <Text size="xs" c="gray.6">
+                            Seen {formatDateTime(selectedIncident.evidence.event_ts)}
+                          </Text>
+                          {selectedIncident.workflow.assignee ? (
+                            <Text size="xs" c="gray.6">
+                              Assigned {selectedIncident.workflow.assignee}
+                            </Text>
+                          ) : null}
+                        </Group>
                       </Stack>
                     </Group>
 
@@ -1022,12 +1042,12 @@ export default function IncidentCenterPage() {
                     </SimpleGrid>
 
                     {/* Quick links */}
-                    <Group gap="xs">
+                    <Group gap="xs" className={classes.quickLinkRow}>
                       {selectedIncident.entity.device_id ? (
                         <Button
                           component={Link}
                           to={`/devices/${selectedIncident.entity.device_id}`}
-                          size="compact-xs"
+                          size="compact-sm"
                           variant="subtle"
                           rightSection={<IconArrowUpRight size={11} />}
                         >
@@ -1038,7 +1058,7 @@ export default function IncidentCenterPage() {
                         <Button
                           component={Link}
                           to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
-                          size="compact-xs"
+                          size="compact-sm"
                           variant="subtle"
                           rightSection={<IconArrowUpRight size={11} />}
                         >
@@ -1051,7 +1071,7 @@ export default function IncidentCenterPage() {
 
                     {/* ── RECOMMENDED REMEDIATIONS (promoted) ── */}
                     <Stack gap="xs">
-                      <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                      <Text fw={700} size="sm" c="gray.8">
                         Recommended Remediations
                       </Text>
                       {(detail?.recommendations || []).length === 0 ? (
@@ -1077,7 +1097,7 @@ export default function IncidentCenterPage() {
                                 <Text size="xs" c="gray.5" ff="monospace">{row.resource_type}:{row.resource_id}</Text>
                               </Stack>
                               <Button
-                                size="sm"
+                                size="compact-sm"
                                 color="olive"
                                 loading={mutating}
                                 leftSection={<IconPlayerPlay size={13} />}
@@ -1101,14 +1121,15 @@ export default function IncidentCenterPage() {
 
                     {/* ── WORKFLOW ACTIONS (3 tiers) ── */}
                     <Stack gap="sm">
-                      <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
-                        Workflow Actions
+                      <Text fw={700} size="sm" c="gray.8">
+                        Workflow
                       </Text>
 
                       {/* Primary tier: Resolve + Acknowledge */}
                       <div className={classes.workflowPrimary}>
                         <Button
                           color="olive"
+                          size="compact-sm"
                           loading={mutating}
                           leftSection={<IconCheck size={15} />}
                           onClick={() => applyIncidentAction('resolve')}
@@ -1116,7 +1137,8 @@ export default function IncidentCenterPage() {
                           Resolve
                         </Button>
                         <Button
-                          variant="outline"
+                          size="compact-sm"
+                          variant="default"
                           loading={mutating}
                           onClick={() => applyIncidentAction('acknowledge')}
                         >
@@ -1128,6 +1150,7 @@ export default function IncidentCenterPage() {
                       <div className={classes.workflowSecondaryRow}>
                         <TextInput
                           placeholder="Assign to..."
+                          size="sm"
                           value={assigneeInput}
                           onChange={(event) => setAssigneeInput(event.currentTarget.value)}
                           onKeyDown={(e) => {
@@ -1136,7 +1159,7 @@ export default function IncidentCenterPage() {
                         />
                         <ActionIcon
                           variant="light"
-                          size="input-sm"
+                          size="lg"
                           loading={mutating}
                           title="Assign"
                           onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
@@ -1147,6 +1170,7 @@ export default function IncidentCenterPage() {
                       <Stack gap={4}>
                         <Textarea
                           placeholder="Add note..."
+                          size="sm"
                           value={noteInput}
                           autosize
                           minRows={2}
@@ -1155,7 +1179,7 @@ export default function IncidentCenterPage() {
                         />
                         <Group justify="flex-end">
                           <Button
-                            size="xs"
+                            size="compact-sm"
                             variant="light"
                             loading={mutating}
                             onClick={() => applyIncidentAction('add_note')}
@@ -1166,9 +1190,9 @@ export default function IncidentCenterPage() {
                       </Stack>
 
                       {/* Tertiary tier: Suppress + Reopen */}
-                      <Group justify="flex-end" gap="xs" align="flex-end">
+                      <Group justify="flex-start" gap="xs" align="flex-end" wrap="wrap">
                         <Select
-                          size="xs"
+                          size="sm"
                           value={suppressHours}
                           onChange={(value) => setSuppressHours(value || '4')}
                           style={{ width: 110 }}
@@ -1180,7 +1204,7 @@ export default function IncidentCenterPage() {
                           ]}
                         />
                         <Button
-                          size="xs"
+                          size="compact-sm"
                           variant="subtle"
                           loading={mutating}
                           onClick={() =>
@@ -1197,7 +1221,7 @@ export default function IncidentCenterPage() {
                           normalizedWorkflowStatus(selectedIncident.workflow.status)
                         ) ? (
                           <Button
-                            size="xs"
+                            size="compact-sm"
                             variant="subtle"
                             loading={mutating}
                             onClick={() => applyIncidentAction('reopen')}
@@ -1220,7 +1244,7 @@ export default function IncidentCenterPage() {
                         onClick={() => setEvidencePacksOpen((v) => !v)}
                       >
                         <Group justify="space-between">
-                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          <Text fw={700} size="sm" c="gray.8">
                             Evidence Packs
                           </Text>
                           <Group gap={6}>
@@ -1255,7 +1279,7 @@ export default function IncidentCenterPage() {
                         onClick={() => setRecentActionsOpen((v) => !v)}
                       >
                         <Group justify="space-between">
-                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          <Text fw={700} size="sm" c="gray.8">
                             Recent Actions
                           </Text>
                           <Group gap={6}>
@@ -1299,7 +1323,7 @@ export default function IncidentCenterPage() {
                         onClick={() => setTimelinePanelOpen((v) => !v)}
                       >
                         <Group justify="space-between">
-                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          <Text fw={700} size="sm" c="gray.8">
                             Correlated Timeline
                           </Text>
                           <Group gap={6}>
@@ -1402,7 +1426,7 @@ export default function IncidentCenterPage() {
                                 incidentId: row.incident_id,
                                 source: 'incident-queue',
                               })}
-                              size="compact-xs"
+                              size="compact-sm"
                               variant="subtle"
                               leftSection={<IconArrowUpRight size={12} />}
                             >
@@ -1410,7 +1434,7 @@ export default function IncidentCenterPage() {
                             </Button>
                           ) : null}
                           {row.device_id ? (
-                            <Button component={Link} to={`/devices/${row.device_id}`} size="compact-xs" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
+                            <Button component={Link} to={`/devices/${row.device_id}`} size="compact-sm" variant="subtle" leftSection={<IconArrowUpRight size={12} />}>
                               Open device
                             </Button>
                           ) : null}
@@ -1418,7 +1442,7 @@ export default function IncidentCenterPage() {
                             <Button
                               component={Link}
                               to={`/logs?tab=runs&runId=${encodeURIComponent(row.remediation_run_id || row.playbook_run_id || '')}`}
-                              size="compact-xs"
+                              size="compact-sm"
                               variant="subtle"
                               leftSection={<IconArrowUpRight size={12} />}
                             >
@@ -1426,12 +1450,12 @@ export default function IncidentCenterPage() {
                             </Button>
                           ) : null}
                         </Group>
-                        <Group grow>
-                          <Button size="xs" color="green" loading={mutating} onClick={() => applyQueueDecision(row, 'approve')}>Approve</Button>
-                          <Button size="xs" color="orange" variant="light" loading={mutating} onClick={() => applyQueueDecision(row, 'reject')}>
+                        <Group gap={8} wrap="wrap" className={classes.queueActionRow}>
+                          <Button size="compact-sm" color="green" loading={mutating} onClick={() => applyQueueDecision(row, 'approve')}>Approve</Button>
+                          <Button size="compact-sm" color="orange" variant="light" loading={mutating} onClick={() => applyQueueDecision(row, 'reject')}>
                             Reject
                           </Button>
-                          <Button size="xs" variant="default" loading={mutating} onClick={() => applyQueueDecision(row, 'dismiss')}>
+                          <Button size="compact-sm" variant="default" loading={mutating} onClick={() => applyQueueDecision(row, 'dismiss')}>
                             Dismiss
                           </Button>
                         </Group>
@@ -1858,7 +1882,7 @@ export default function IncidentCenterPage() {
 
                   <Group gap="xs" wrap="wrap">
                     <Button
-                      size="xs"
+                      size="compact-sm"
                       variant="default"
                       loading={mutating}
                       onClick={() => applyIntegrationSignalAction('accept')}
@@ -1866,7 +1890,7 @@ export default function IncidentCenterPage() {
                       Accept
                     </Button>
                     <Button
-                      size="xs"
+                      size="compact-sm"
                       variant="default"
                       loading={mutating}
                       onClick={() => applyIntegrationSignalAction('dismiss')}
@@ -1876,7 +1900,7 @@ export default function IncidentCenterPage() {
                     <Button
                       component={Link}
                       to="/ops/integrations"
-                      size="xs"
+                      size="compact-sm"
                       variant="light"
                       leftSection={<IconArrowUpRight size={12} />}
                     >
