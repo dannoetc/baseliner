@@ -14,6 +14,31 @@
   background: var(--ic-shell-bg);
 }
 
+.heroLayout {
+  align-items: flex-start;
+}
+
+.heroIntro {
+  flex: 1;
+  min-width: 260px;
+}
+
+.heroRail {
+  min-width: min(100%, 440px);
+}
+
+.heroMetrics {
+  justify-content: flex-end;
+}
+
+.heroMetric {
+  min-width: 116px;
+  padding: 10px 12px;
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
 .kpiCard {
   border-color: var(--ic-panel-border) !important;
   background: var(--ic-kpi-bg);
@@ -155,25 +180,81 @@
   min-width: 0;
 }
 
-.incidentHeader {
-  padding-bottom: 4px;
-  border-bottom: 1px solid rgba(81, 87, 81, 0.08);
-}
-
-.incidentMetaRow {
-  row-gap: 4px;
-}
-
 .quickLinkRow {
   row-gap: 6px;
 }
 
-/* ── Workflow action tiers ─────────────────────────────────────────── */
+.recordShell {
+  box-shadow: 0 18px 48px rgba(23, 31, 20, 0.05);
+}
 
-.workflowPrimary {
-  display: flex;
-  gap: var(--mantine-spacing-xs);
-  flex-wrap: wrap;
+.recordHeader {
+  gap: var(--mantine-spacing-sm);
+}
+
+.recordHeaderTop {
+  align-items: flex-start;
+}
+
+.recordHero {
+  flex: 1;
+}
+
+.recordTitle {
+  letter-spacing: -0.03em;
+}
+
+.recordPriorityRail {
+  flex-shrink: 0;
+}
+
+.priorityBadge {
+  box-shadow: 0 10px 18px rgba(23, 31, 20, 0.08);
+}
+
+.recordMetaStrip {
+  margin-top: 4px;
+}
+
+.recordMetaItem {
+  min-height: 84px;
+  padding: 12px 14px;
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(249, 250, 245, 0.94), rgba(255, 255, 255, 0.98));
+}
+
+.proofStrip {
+  padding: 12px 14px;
+  border: 1px solid rgba(81, 87, 81, 0.12);
+  border-radius: 16px;
+  background:
+    linear-gradient(180deg, rgba(250, 251, 247, 0.98), rgba(246, 248, 241, 0.96));
+}
+
+.nextActionsBand {
+  padding: 16px 18px;
+  border: 1px solid rgba(116, 129, 92, 0.18);
+  border-radius: 20px;
+  background:
+    radial-gradient(circle at top left, rgba(214, 223, 190, 0.34), transparent 48%),
+    linear-gradient(145deg, rgba(248, 249, 244, 0.98), rgba(255, 255, 255, 0.98));
+}
+
+.actionLeadRow {
+  padding: 12px 14px;
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.88);
+}
+
+.actionLeadContent {
+  flex: 1;
+}
+
+.actionLeadMeta {
+  opacity: 0.82;
 }
 
 .workflowSecondaryRow {
@@ -184,6 +265,13 @@
 
 .workflowSecondaryRow > :first-child {
   flex: 1;
+}
+
+.workflowUtilityGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr) auto;
+  gap: 12px;
+  align-items: start;
 }
 
 /* ── Collapsible section headers ───────────────────────────────────── */
@@ -234,7 +322,40 @@
   row-gap: 6px;
 }
 
+.queueGrid {
+  align-items: stretch;
+}
+
+.queueColumnLead,
+.queueColumnSupport,
+.queueColumnArchive {
+  height: 100%;
+}
+
+.queueIntro {
+  line-height: 1.5;
+}
+
+.queuePendingCard {
+  background:
+    linear-gradient(180deg, rgba(255, 251, 244, 0.98), rgba(255, 255, 255, 0.98)) !important;
+}
+
+.archiveList {
+  padding-bottom: 2px;
+}
+
+.archiveItem {
+  background: rgba(252, 252, 252, 0.92) !important;
+}
+
 @media (max-width: 62rem) {
+  .heroRail,
+  .heroMetrics {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
   .triageSplit {
     flex-direction: column;
   }
@@ -242,16 +363,35 @@
   .streamPane {
     width: 100%;
   }
+
+  .recordHeaderTop {
+    flex-direction: column;
+  }
+
+  .recordPriorityRail {
+    width: 100%;
+    align-items: flex-start;
+  }
+
+  .workflowUtilityGrid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 48rem) {
-  .workflowPrimary,
   .workflowSecondaryRow {
     flex-direction: column;
   }
 
   .workflowSecondaryRow > :first-child {
     width: 100%;
+  }
+
+  .recordMetaItem,
+  .proofStrip,
+  .nextActionsBand,
+  .actionLeadRow {
+    padding: 12px;
   }
 }
 
@@ -327,4 +467,20 @@
 :global([data-mantine-color-scheme='dark']) .signalEvidenceMore,
 :global([data-mantine-color-scheme='dark']) .signalDeviceChip {
   background: rgba(10, 36, 48, 0.86) !important;
+}
+
+:global([data-mantine-color-scheme='dark']) .heroMetric,
+:global([data-mantine-color-scheme='dark']) .recordMetaItem,
+:global([data-mantine-color-scheme='dark']) .proofStrip,
+:global([data-mantine-color-scheme='dark']) .actionLeadRow,
+:global([data-mantine-color-scheme='dark']) .archiveItem {
+  border-color: rgba(125, 211, 252, 0.18) !important;
+  background: rgba(10, 36, 48, 0.86) !important;
+}
+
+:global([data-mantine-color-scheme='dark']) .nextActionsBand {
+  border-color: rgba(163, 230, 53, 0.16);
+  background:
+    radial-gradient(circle at top left, rgba(34, 197, 94, 0.12), transparent 42%),
+    linear-gradient(145deg, rgba(9, 31, 41, 0.94), rgba(12, 42, 54, 0.9));
 }

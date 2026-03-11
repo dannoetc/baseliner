@@ -8,8 +8,8 @@ import {
   Card,
   Collapse,
   Divider,
+  Grid,
   Group,
-  Progress,
   ScrollArea,
   Select,
   SimpleGrid,
@@ -784,33 +784,55 @@ export default function IncidentCenterPage() {
   return (
     <Stack gap="md" className={classes.pageWrap}>
       <Card withBorder radius="lg" className={classes.heroCard}>
-        <Group justify="space-between" align="center" wrap="wrap">
-          <Stack gap={2}>
+        <Group justify="space-between" align="flex-start" wrap="wrap" className={classes.heroLayout}>
+          <Stack gap={2} className={classes.heroIntro}>
             <Title order={2} m={0} fz={18} c="gray.9">Operations Command Deck</Title>
             <Text size="sm" c="gray.7">
               Triage incidents, review evidence, and launch the next safe action from one operator surface.
             </Text>
           </Stack>
-          <Group gap="xs" wrap="wrap">
-            <Badge variant="light" color="red">{summary.critical || 0} critical</Badge>
-            <Badge variant="light" color="orange">{summary.warning || 0} warning</Badge>
-            <Badge variant="light" color="gray">{summary.open || 0} open</Badge>
-            <Badge variant="light" color="blue">{summary.silenced || 0} silenced</Badge>
-            <Button
-              size="xs"
-              variant={filtersOpen ? 'light' : 'subtle'}
-              leftSection={<IconFilter size={13} />}
-              rightSection={filtersOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
-              aria-expanded={filtersOpen}
-              aria-controls="incident-center-filters"
-              onClick={() => setFiltersOpen((v) => !v)}
-            >
-              Filters
-            </Button>
-            <Button size="xs" variant="light" leftSection={<IconRefresh size={14} />} loading={loading || mutating} onClick={loadCore}>
-              Refresh
-            </Button>
-          </Group>
+
+          <Stack gap="xs" align="flex-end" className={classes.heroRail}>
+            <Group gap="xs" wrap="wrap" justify="flex-end">
+              <Badge variant="light" color="red">{summary.critical || 0} critical</Badge>
+              <Badge variant="light" color="orange">{summary.warning || 0} warning</Badge>
+              <Badge variant="light" color="gray">{summary.open || 0} open</Badge>
+              <Badge variant="light" color="blue">{summary.silenced || 0} silenced</Badge>
+              <Button
+                size="xs"
+                variant={filtersOpen ? 'light' : 'subtle'}
+                leftSection={<IconFilter size={13} />}
+                rightSection={filtersOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
+                aria-expanded={filtersOpen}
+                aria-controls="incident-center-filters"
+                onClick={() => setFiltersOpen((v) => !v)}
+              >
+                Filters
+              </Button>
+              <Button size="xs" variant="light" leftSection={<IconRefresh size={14} />} loading={loading || mutating} onClick={loadCore}>
+                Refresh
+              </Button>
+            </Group>
+
+            <Group gap="xs" wrap="wrap" className={classes.heroMetrics}>
+              <Box className={classes.heroMetric}>
+                <Text size="xs" c="gray.6">Critical Open</Text>
+                <Text fw={700} c="red.7">{insights.criticalOpen}</Text>
+              </Box>
+              <Box className={classes.heroMetric}>
+                <Text size="xs" c="gray.6">Pending Queue</Text>
+                <Text fw={700} c="orange.7">{insights.pendingQueue}</Text>
+              </Box>
+              <Box className={classes.heroMetric}>
+                <Text size="xs" c="gray.6">Enabled Remediations</Text>
+                <Text fw={700} c="olive.7">{insights.enabledCatalog}</Text>
+              </Box>
+              <Box className={classes.heroMetric}>
+                <Text size="xs" c="gray.6">Automation Coverage</Text>
+                <Text fw={700}>{insights.automatedCoverage}%</Text>
+              </Box>
+            </Group>
+          </Stack>
         </Group>
 
         <Collapse in={filtersOpen} id="incident-center-filters">
@@ -857,29 +879,6 @@ export default function IncidentCenterPage() {
           </SimpleGrid>
         </Collapse>
       </Card>
-
-      <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
-        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
-          <Text size="xs" c="gray.6">Critical Open</Text>
-          <Title order={3} c="red.7">{insights.criticalOpen}</Title>
-          <Progress value={Math.min(100, insights.criticalOpen * 12)} color="red" size="sm" radius="xl" />
-        </Card>
-        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
-          <Text size="xs" c="gray.6">Pending Queue</Text>
-          <Title order={3} c="orange.7">{insights.pendingQueue}</Title>
-          <Progress value={Math.min(100, insights.pendingQueue * 10)} color="orange" size="sm" radius="xl" />
-        </Card>
-        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
-          <Text size="xs" c="gray.6">Enabled Remediations</Text>
-          <Title order={3} c="olive.7">{insights.enabledCatalog}</Title>
-          <Progress value={Math.min(100, insights.enabledCatalog * 8)} color="olive" size="sm" radius="xl" />
-        </Card>
-        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
-          <Text size="xs" c="gray.6">Automation Coverage</Text>
-          <Title order={3}>{insights.automatedCoverage}%</Title>
-          <Progress value={insights.automatedCoverage} color="teal" size="sm" radius="xl" />
-        </Card>
-      </SimpleGrid>
 
       {error ? (
         <Card withBorder radius="md" className={classes.errorCard}>
@@ -957,429 +956,437 @@ export default function IncidentCenterPage() {
 
             {/* ── Detail workspace (flex: 1) ── */}
             <div className={classes.detailWorkspace}>
-              <Card withBorder radius="lg" className={classes.panelCard}>
+              <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.recordShell}`}>
                 {selectedIncident ? (
                   <Stack gap="md">
-                    {/* Incident header */}
-                    <Group justify="space-between" align="flex-start" wrap="nowrap" className={classes.incidentHeader}>
-                      <Stack gap={8} style={{ minWidth: 0 }}>
-                        <Group gap={6} wrap="wrap">
-                          <Badge size="sm" variant="light" color={severityColor(selectedIncident.severity)}>
-                            {selectedIncident.severity}
-                          </Badge>
-                          <Badge size="sm" variant="light" color={stateColor(selectedIncident.workflow.status)}>
-                            {selectedIncident.workflow.status}
-                          </Badge>
-                          <Badge size="sm" variant="light" color={scoreColor(selectedIncident.priority_score)}>
+                    <Stack gap="sm" className={classes.recordHeader}>
+                      <Group justify="space-between" align="flex-start" wrap="nowrap" gap="md" className={classes.recordHeaderTop}>
+                        <Stack gap={10} style={{ minWidth: 0 }} className={classes.recordHero}>
+                          <Group gap={6} wrap="wrap">
+                            <Badge size="sm" variant="light" color={severityColor(selectedIncident.severity)}>
+                              {selectedIncident.severity}
+                            </Badge>
+                            <Badge size="sm" variant="light" color={stateColor(selectedIncident.workflow.status)}>
+                              {selectedIncident.workflow.status}
+                            </Badge>
+                          </Group>
+                          <Title order={2} lh={1.08} className={classes.recordTitle}>
+                            {selectedIncident.title}
+                          </Title>
+                          <Text size="sm" c="gray.7" lh={1.6} maw={860}>
+                            {selectedIncident.detail}
+                          </Text>
+                        </Stack>
+                        <Stack gap={8} align="flex-end" className={classes.recordPriorityRail}>
+                          <Badge
+                            size="lg"
+                            variant="filled"
+                            color={scoreColor(selectedIncident.priority_score)}
+                            className={classes.priorityBadge}
+                          >
                             Priority {selectedIncident.priority_score}
                           </Badge>
                           <Badge size="sm" variant="light" color={confidenceTone(selectedIncident.confidence_score)}>
                             {selectedIncident.confidence_score}% confidence
                           </Badge>
-                        </Group>
-                        <Text fw={700} size="lg" lh={1.2}>{selectedIncident.title}</Text>
-                        <Text size="sm" c="gray.7" lh={1.5}>{selectedIncident.detail}</Text>
-                        <Group gap={8} wrap="wrap" className={classes.incidentMetaRow}>
-                          {selectedIncident.entity.hostname ? (
-                            <Badge size="xs" variant="dot" color="gray">
-                              {selectedIncident.entity.hostname}
-                            </Badge>
-                          ) : null}
-                          {selectedIncident.entity.device_id && !selectedIncident.entity.hostname ? (
-                            <Badge size="xs" variant="dot" color="gray">
-                              {selectedIncident.entity.device_id}
-                            </Badge>
-                          ) : null}
+                        </Stack>
+                      </Group>
+
+                      <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="xs" className={classes.recordMetaStrip}>
+                        <Box className={classes.recordMetaItem}>
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Host</Text>
+                          <Text fw={600} size="sm">
+                            {selectedIncident.entity.hostname || selectedIncident.entity.device_id || 'Unmapped asset'}
+                          </Text>
+                        </Box>
+                        <Box className={classes.recordMetaItem}>
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Seen</Text>
+                          <Text fw={600} size="sm">{formatDateTime(selectedIncident.evidence.event_ts)}</Text>
+                          <Text size="xs" c="gray.6">{formatRelativeTime(selectedIncident.evidence.event_ts)}</Text>
+                        </Box>
+                        <Box className={classes.recordMetaItem}>
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Exposure Duration</Text>
+                          <Text fw={600} size="sm">
+                            {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
+                          </Text>
                           <Text size="xs" c="gray.6">
-                            Seen {formatDateTime(selectedIncident.evidence.event_ts)}
+                            Opened {selectedIncident.evidence.exposure_opened_at
+                              ? formatDateTime(selectedIncident.evidence.exposure_opened_at)
+                              : '—'}
                           </Text>
-                          {selectedIncident.workflow.assignee ? (
-                            <Text size="xs" c="gray.6">
-                              Assigned {selectedIncident.workflow.assignee}
-                            </Text>
-                          ) : null}
-                        </Group>
-                      </Stack>
-                    </Group>
-
-                    {/* Evidence band */}
-                    <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="xs">
-                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                        <Text size="xs" c="gray.6">Exposure Opened</Text>
-                        <Text fw={700} size="sm">
-                          {selectedIncident.evidence.exposure_opened_at
-                            ? formatDateTime(selectedIncident.evidence.exposure_opened_at)
-                            : '—'}
-                        </Text>
-                      </Card>
-                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                        <Text size="xs" c="gray.6">Exposure Duration</Text>
-                        <Text fw={700} size="sm">
-                          {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
-                        </Text>
-                      </Card>
-                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                        <Text size="xs" c="gray.6">Latest Proof Record</Text>
-                        <Text fw={700} size="sm">
-                          {selectedIncident.evidence.latest_proof_record_id || '—'}
-                        </Text>
-                        {selectedIncident.evidence.latest_proof_record_id ? (
-                          <Text size="xs" c="gray.6" mt={4}>
-                            Latest proof record: {selectedIncident.evidence.latest_proof_record_id}
+                        </Box>
+                        <Box className={classes.recordMetaItem}>
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Proof Records</Text>
+                          <Text fw={600} size="sm">{selectedIncident.evidence.proof_record_count ?? 0}</Text>
+                          <Text size="xs" c="gray.6">
+                            {selectedIncident.workflow.assignee
+                              ? `Assigned ${selectedIncident.workflow.assignee}`
+                              : 'Unassigned'}
                           </Text>
-                        ) : null}
-                      </Card>
-                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                        <Text size="xs" c="gray.6">Proof Records</Text>
-                        <Text fw={700} size="sm">
-                          {selectedIncident.evidence.proof_record_count ?? 0}
-                        </Text>
-                        <Text size="xs" c="gray.6" mt={4}>
-                          {selectedIncident.evidence.proof_record_count ?? 0} proof record
-                          {(selectedIncident.evidence.proof_record_count ?? 0) === 1 ? '' : 's'}
-                        </Text>
-                      </Card>
-                    </SimpleGrid>
+                        </Box>
+                      </SimpleGrid>
 
-                    {/* Quick links */}
-                    <Group gap="xs" className={classes.quickLinkRow}>
-                      {selectedIncident.entity.device_id ? (
-                        <Button
-                          component={Link}
-                          to={`/devices/${selectedIncident.entity.device_id}`}
-                          size="compact-sm"
-                          variant="subtle"
-                          rightSection={<IconArrowUpRight size={11} />}
-                        >
-                          Open device
-                        </Button>
-                      ) : null}
-                      {selectedIncident.entity.run_id ? (
-                        <Button
-                          component={Link}
-                          to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
-                          size="compact-sm"
-                          variant="subtle"
-                          rightSection={<IconArrowUpRight size={11} />}
-                        >
-                          Open run
-                        </Button>
-                      ) : null}
-                    </Group>
-
-                    <Divider />
-
-                    {/* ── RECOMMENDED REMEDIATIONS (promoted) ── */}
-                    <Stack gap="xs">
-                      <Text fw={700} size="sm" c="gray.8">
-                        Recommended Remediations
-                      </Text>
-                      {(detail?.recommendations || []).length === 0 ? (
-                        <Text size="sm" c="dimmed">No automated remediations available.</Text>
-                      ) : (
-                        detail?.recommendations?.map((row) => (
-                          <Card
-                            key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`}
-                            withBorder
-                            radius="md"
-                            p="xs"
-                            className={classes.recommendationCard}
-                          >
-                            <Group justify="space-between" align="flex-start" wrap="nowrap">
-                              <Stack gap={2} style={{ minWidth: 0 }}>
-                                <Group gap={6} wrap="wrap">
-                                  <Text fw={600} size="sm">{row.title}</Text>
-                                  <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
-                                    {row.confidence}%
-                                  </Badge>
-                                </Group>
-                                <Text size="xs" c="gray.7">{row.reason}</Text>
-                                <Text size="xs" c="gray.5" ff="monospace">{row.resource_type}:{row.resource_id}</Text>
-                              </Stack>
-                              <Button
-                                size="compact-sm"
-                                color="olive"
-                                loading={mutating}
-                                leftSection={<IconPlayerPlay size={13} />}
-                                onClick={() =>
-                                  applyIncidentAction('execute_remediation', {
-                                    remediation_id: row.remediation_id,
-                                    resource_type: row.resource_type,
-                                    resource_id: row.resource_id,
-                                  })
-                                }
-                              >
-                                Run
-                              </Button>
-                            </Group>
-                          </Card>
-                        ))
-                      )}
-                    </Stack>
-
-                    <Divider />
-
-                    {/* ── WORKFLOW ACTIONS (3 tiers) ── */}
-                    <Stack gap="sm">
-                      <Text fw={700} size="sm" c="gray.8">
-                        Workflow
-                      </Text>
-
-                      {/* Primary tier: Resolve + Acknowledge */}
-                      <div className={classes.workflowPrimary}>
-                        <Button
-                          color="olive"
-                          size="compact-sm"
-                          loading={mutating}
-                          leftSection={<IconCheck size={15} />}
-                          onClick={() => applyIncidentAction('resolve')}
-                        >
-                          Resolve
-                        </Button>
-                        <Button
-                          size="compact-sm"
-                          variant="default"
-                          loading={mutating}
-                          onClick={() => applyIncidentAction('acknowledge')}
-                        >
-                          Acknowledge
-                        </Button>
-                      </div>
-
-                      {/* Secondary tier: Assign + Note */}
-                      <div className={classes.workflowSecondaryRow}>
-                        <TextInput
-                          placeholder="Assign to..."
-                          size="sm"
-                          value={assigneeInput}
-                          onChange={(event) => setAssigneeInput(event.currentTarget.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') applyIncidentAction('assign', { assignee: assigneeInput })
-                          }}
-                        />
-                        <ActionIcon
-                          variant="light"
-                          size="lg"
-                          loading={mutating}
-                          title="Assign"
-                          onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
-                        >
-                          <IconSend size={14} />
-                        </ActionIcon>
-                      </div>
-                      <Stack gap={4}>
-                        <Textarea
-                          placeholder="Add note..."
-                          size="sm"
-                          value={noteInput}
-                          autosize
-                          minRows={2}
-                          maxRows={4}
-                          onChange={(event) => setNoteInput(event.currentTarget.value)}
-                        />
-                        <Group justify="flex-end">
-                          <Button
-                            size="compact-sm"
-                            variant="light"
-                            loading={mutating}
-                            onClick={() => applyIncidentAction('add_note')}
-                          >
-                            Save note
-                          </Button>
+                      <Box className={classes.proofStrip}>
+                        <Group justify="space-between" gap="sm" wrap="wrap">
+                          <Text size="xs" c="gray.6" tt="uppercase" fw={700}>Latest Proof Record</Text>
                         </Group>
-                      </Stack>
+                        <Text ff="monospace" fw={600} size="sm" mt={6}>
+                          {selectedIncident.evidence.latest_proof_record_id
+                            ? `Latest proof record: ${selectedIncident.evidence.latest_proof_record_id}`
+                            : 'Latest proof record: —'}
+                        </Text>
+                      </Box>
 
-                      {/* Tertiary tier: Suppress + Reopen */}
-                      <Group justify="flex-start" gap="xs" align="flex-end" wrap="wrap">
-                        <Select
-                          size="sm"
-                          value={suppressHours}
-                          onChange={(value) => setSuppressHours(value || '4')}
-                          style={{ width: 110 }}
-                          data={[
-                            { value: '1', label: '1 hour' },
-                            { value: '4', label: '4 hours' },
-                            { value: '12', label: '12 hours' },
-                            { value: '24', label: '24 hours' },
-                          ]}
-                        />
-                        <Button
-                          size="compact-sm"
-                          variant="subtle"
-                          loading={mutating}
-                          onClick={() =>
-                            applyIncidentAction('suppress', {
-                              suppress_until: new Date(
-                                Date.now() + Number(suppressHours) * 60 * 60 * 1000
-                              ).toISOString(),
-                            })
-                          }
-                        >
-                          Suppress
-                        </Button>
-                        {['silenced', 'resolved', 'snoozed'].includes(
-                          normalizedWorkflowStatus(selectedIncident.workflow.status)
-                        ) ? (
+                      <Group gap="xs" className={classes.quickLinkRow}>
+                        {selectedIncident.entity.device_id ? (
                           <Button
+                            component={Link}
+                            to={`/devices/${selectedIncident.entity.device_id}`}
                             size="compact-sm"
                             variant="subtle"
-                            loading={mutating}
-                            onClick={() => applyIncidentAction('reopen')}
+                            rightSection={<IconArrowUpRight size={11} />}
                           >
-                            Reopen
+                            Open device
+                          </Button>
+                        ) : null}
+                        {selectedIncident.entity.run_id ? (
+                          <Button
+                            component={Link}
+                            to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
+                            size="compact-sm"
+                            variant="subtle"
+                            rightSection={<IconArrowUpRight size={11} />}
+                          >
+                            Open run
                           </Button>
                         ) : null}
                       </Group>
                     </Stack>
 
+                    <Box className={classes.nextActionsBand}>
+                      <Group justify="space-between" align="flex-end" wrap="wrap" mb="sm" gap="sm">
+                        <Stack gap={2}>
+                          <Text fw={700} size="sm">Next Actions</Text>
+                          <Text size="sm" c="gray.6">
+                            Put the likely fix first, then close or acknowledge once the path is clear.
+                          </Text>
+                        </Stack>
+                        <Group gap="xs" wrap="wrap">
+                          <Button
+                            color="olive"
+                            size="compact-sm"
+                            loading={mutating}
+                            leftSection={<IconCheck size={15} />}
+                            onClick={() => applyIncidentAction('resolve')}
+                          >
+                            Resolve
+                          </Button>
+                          <Button
+                            size="compact-sm"
+                            variant="default"
+                            loading={mutating}
+                            onClick={() => applyIncidentAction('acknowledge')}
+                          >
+                            Acknowledge
+                          </Button>
+                          {['silenced', 'resolved', 'snoozed'].includes(
+                            normalizedWorkflowStatus(selectedIncident.workflow.status)
+                          ) ? (
+                            <Button
+                              size="compact-sm"
+                              variant="subtle"
+                              loading={mutating}
+                              onClick={() => applyIncidentAction('reopen')}
+                            >
+                              Reopen
+                            </Button>
+                          ) : null}
+                        </Group>
+                      </Group>
+
+                      {(detail?.recommendations || []).length === 0 ? (
+                        <Text size="sm" c="dimmed">No automated remediations available.</Text>
+                      ) : (
+                        <Stack gap="xs">
+                          {detail?.recommendations?.map((row) => (
+                            <Box
+                              key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`}
+                              className={classes.actionLeadRow}
+                            >
+                              <Group justify="space-between" align="flex-start" gap="sm" wrap="nowrap">
+                                <Stack gap={4} style={{ minWidth: 0 }} className={classes.actionLeadContent}>
+                                  <Group gap={6} wrap="wrap">
+                                    <Text fw={700} size="sm">{row.title}</Text>
+                                    <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
+                                      {row.confidence}%
+                                    </Badge>
+                                  </Group>
+                                  <Text size="sm" c="gray.7">{row.reason}</Text>
+                                  <Text size="xs" c="gray.6" ff="monospace" className={classes.actionLeadMeta}>
+                                    {row.resource_type}:{row.resource_id}
+                                  </Text>
+                                </Stack>
+                                <Button
+                                  size="compact-sm"
+                                  color="olive"
+                                  loading={mutating}
+                                  leftSection={<IconPlayerPlay size={13} />}
+                                  onClick={() =>
+                                    applyIncidentAction('execute_remediation', {
+                                      remediation_id: row.remediation_id,
+                                      resource_type: row.resource_type,
+                                      resource_id: row.resource_id,
+                                    })
+                                  }
+                                >
+                                  Run remediation
+                                </Button>
+                              </Group>
+                            </Box>
+                          ))}
+                        </Stack>
+                      )}
+                    </Box>
+
                     <Divider />
 
-                    {/* ── EVIDENCE PACKS (collapsible) ── */}
-                    <Stack gap="xs">
-                      <UnstyledButton
-                        type="button"
-                        className={classes.collapsibleHeader}
-                        aria-expanded={evidencePacksOpen}
-                        aria-controls="incident-center-evidence-packs"
-                        onClick={() => setEvidencePacksOpen((v) => !v)}
-                      >
-                        <Group justify="space-between">
-                          <Text fw={700} size="sm" c="gray.8">
-                            Evidence Packs
+                    <Stack gap="sm">
+                      <Group justify="space-between" align="flex-end" wrap="wrap" gap="sm">
+                        <Stack gap={2}>
+                          <Text fw={700} size="sm" c="gray.8">Operator Utilities</Text>
+                          <Text size="sm" c="gray.6">
+                            Quiet controls for routing, annotation, and temporary suppression.
                           </Text>
-                          <Group gap={6}>
-                            <Badge size="xs" variant="light">{(detail?.evidence_packs || []).length}</Badge>
-                            {evidencePacksOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
-                          </Group>
-                        </Group>
-                      </UnstyledButton>
-                      <Collapse in={evidencePacksOpen} id="incident-center-evidence-packs">
-                        <Stack gap="xs">
-                          {(detail?.evidence_packs || []).length === 0 ? (
-                            <Text size="sm" c="dimmed">No evidence packs available.</Text>
-                          ) : (
-                            (detail?.evidence_packs || []).map((pack) => (
-                              <Card key={pack.source} withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                                <Text fw={600} size="sm">{pack.title}</Text>
-                                <Text size="xs" c="gray.7">{pack.summary}</Text>
-                              </Card>
-                            ))
-                          )}
                         </Stack>
-                      </Collapse>
+                      </Group>
+
+                      <div className={classes.workflowUtilityGrid}>
+                        <div className={classes.workflowSecondaryRow}>
+                          <TextInput
+                            placeholder="Assign to..."
+                            size="sm"
+                            value={assigneeInput}
+                            onChange={(event) => setAssigneeInput(event.currentTarget.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') applyIncidentAction('assign', { assignee: assigneeInput })
+                            }}
+                          />
+                          <ActionIcon
+                            variant="light"
+                            size="lg"
+                            loading={mutating}
+                            title="Assign"
+                            onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
+                          >
+                            <IconSend size={14} />
+                          </ActionIcon>
+                        </div>
+
+                        <Stack gap={4}>
+                          <Textarea
+                            placeholder="Add note..."
+                            size="sm"
+                            value={noteInput}
+                            autosize
+                            minRows={2}
+                            maxRows={4}
+                            onChange={(event) => setNoteInput(event.currentTarget.value)}
+                          />
+                          <Group justify="flex-end">
+                            <Button
+                              size="compact-sm"
+                              variant="light"
+                              loading={mutating}
+                              onClick={() => applyIncidentAction('add_note')}
+                            >
+                              Save note
+                            </Button>
+                          </Group>
+                        </Stack>
+
+                        <Group justify="flex-start" gap="xs" align="flex-end" wrap="wrap">
+                          <Select
+                            size="sm"
+                            value={suppressHours}
+                            onChange={(value) => setSuppressHours(value || '4')}
+                            style={{ width: 110 }}
+                            data={[
+                              { value: '1', label: '1 hour' },
+                              { value: '4', label: '4 hours' },
+                              { value: '12', label: '12 hours' },
+                              { value: '24', label: '24 hours' },
+                            ]}
+                          />
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            loading={mutating}
+                            onClick={() =>
+                              applyIncidentAction('suppress', {
+                                suppress_until: new Date(
+                                  Date.now() + Number(suppressHours) * 60 * 60 * 1000
+                                ).toISOString(),
+                              })
+                            }
+                          >
+                            Suppress
+                          </Button>
+                        </Group>
+                      </div>
                     </Stack>
 
-                    {/* ── RECENT ACTIONS (collapsible) ── */}
-                    <Stack gap="xs">
-                      <UnstyledButton
-                        type="button"
-                        className={classes.collapsibleHeader}
-                        aria-expanded={recentActionsOpen}
-                        aria-controls="incident-center-recent-actions"
-                        onClick={() => setRecentActionsOpen((v) => !v)}
-                      >
-                        <Group justify="space-between">
-                          <Text fw={700} size="sm" c="gray.8">
-                            Recent Actions
-                          </Text>
-                          <Group gap={6}>
-                            <Badge size="xs" variant="light">{(detail?.action_history || []).length}</Badge>
-                            {recentActionsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
-                          </Group>
-                        </Group>
-                      </UnstyledButton>
-                      <Collapse in={recentActionsOpen} id="incident-center-recent-actions">
-                        <Stack gap="xs">
-                          {(detail?.action_history || []).length === 0 ? (
-                            <Text size="sm" c="dimmed">No action history yet.</Text>
-                          ) : (
-                            (detail?.action_history || []).slice(0, 5).map((row) => (
-                              <Card key={row.action_id} withBorder radius="md" p="xs" className={classes.timelineCard}>
-                                <Group justify="space-between" align="flex-start">
-                                  <Stack gap={2}>
-                                    <Text size="sm" fw={600}>{row.action_type.replaceAll('_', ' ')}</Text>
-                                    <Text size="xs" c="gray.6">
-                                      {row.actor_id || 'system'}
-                                      {row.reason ? ` · ${row.reason}` : ''}
-                                      {row.note ? ` · ${row.note}` : ''}
-                                    </Text>
-                                  </Stack>
-                                  <Text size="xs" c="gray.6">{formatDateTime(row.created_at)}</Text>
-                                </Group>
-                              </Card>
-                            ))
-                          )}
-                        </Stack>
-                      </Collapse>
-                    </Stack>
+                    <Divider />
 
-                    {/* ── CORRELATED TIMELINE (collapsible, integrated) ── */}
-                    <Stack gap="xs">
-                      <UnstyledButton
-                        type="button"
-                        className={classes.collapsibleHeader}
-                        aria-expanded={timelinePanelOpen}
-                        aria-controls="incident-center-correlated-timeline"
-                        onClick={() => setTimelinePanelOpen((v) => !v)}
-                      >
-                        <Group justify="space-between">
-                          <Text fw={700} size="sm" c="gray.8">
-                            Correlated Timeline
-                          </Text>
-                          <Group gap={6}>
-                            <Badge size="xs" variant="light">{timeline.length} events</Badge>
-                            {timelinePanelOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                    <Stack gap="sm">
+                      <Text fw={700} size="sm" c="gray.8">Case File</Text>
+
+                      {/* ── EVIDENCE PACKS (collapsible) ── */}
+                      <Stack gap="xs">
+                        <UnstyledButton
+                          type="button"
+                          className={classes.collapsibleHeader}
+                          aria-expanded={evidencePacksOpen}
+                          aria-controls="incident-center-evidence-packs"
+                          onClick={() => setEvidencePacksOpen((v) => !v)}
+                        >
+                          <Group justify="space-between">
+                            <Text fw={700} size="sm" c="gray.8">
+                              Evidence Packs
+                            </Text>
+                            <Group gap={6}>
+                              <Badge size="xs" variant="light">{(detail?.evidence_packs || []).length}</Badge>
+                              {evidencePacksOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                            </Group>
                           </Group>
-                        </Group>
-                      </UnstyledButton>
-                      <Collapse in={timelinePanelOpen} id="incident-center-correlated-timeline">
-                        {timeline.length === 0 ? (
-                          <Text size="sm" c="dimmed">No timeline events yet.</Text>
-                        ) : (
-                          <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
-                            {[
-                              { key: 'detection', label: 'Detection Signals', color: 'blue', items: timelineByLane.detection },
-                              { key: 'human', label: 'Human Actions', color: 'yellow', items: timelineByLane.human },
-                              { key: 'remediation', label: 'Remediation Runs', color: 'green', items: timelineByLane.remediation },
-                            ].map((lane) => (
-                              <Card key={lane.key} withBorder radius="md" className={classes.timelineCard}>
-                                <Group justify="space-between" mb="xs">
-                                  <Text fw={600} size="sm">{lane.label}</Text>
-                                  <Badge size="xs" variant="light" color={lane.color}>{lane.items.length}</Badge>
-                                </Group>
-                                <ScrollArea h={160}>
-                                  <Stack gap="xs">
-                                    {lane.items.length === 0 ? (
-                                      <Text size="xs" c="dimmed">No events.</Text>
-                                    ) : (
-                                      lane.items.map((event) => (
-                                        <Card
-                                          key={`${lane.key}-${event.type}-${event.ts}-${event.message}`}
-                                          withBorder
-                                          radius="md"
-                                          p="xs"
-                                          className={classes.timelineCard}
-                                        >
-                                          <Group justify="space-between" align="flex-start">
-                                            <Stack gap={2}>
-                                              <Text size="sm" fw={600}>{event.message}</Text>
-                                              <Text size="xs" c="gray.6">
-                                                {event.type}
-                                                {event.actor ? ` · ${event.actor}` : ''}
-                                              </Text>
-                                            </Stack>
-                                            <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
-                                          </Group>
-                                        </Card>
-                                      ))
-                                    )}
-                                  </Stack>
-                                </ScrollArea>
-                              </Card>
-                            ))}
-                          </SimpleGrid>
-                        )}
-                      </Collapse>
+                        </UnstyledButton>
+                        <Collapse in={evidencePacksOpen} id="incident-center-evidence-packs">
+                          <Stack gap="xs">
+                            {(detail?.evidence_packs || []).length === 0 ? (
+                              <Text size="sm" c="dimmed">No evidence packs available.</Text>
+                            ) : (
+                              (detail?.evidence_packs || []).map((pack) => (
+                                <Card key={pack.source} withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                                  <Text fw={600} size="sm">{pack.title}</Text>
+                                  <Text size="xs" c="gray.7">{pack.summary}</Text>
+                                </Card>
+                              ))
+                            )}
+                          </Stack>
+                        </Collapse>
+                      </Stack>
+
+                      {/* ── RECENT ACTIONS (collapsible) ── */}
+                      <Stack gap="xs">
+                        <UnstyledButton
+                          type="button"
+                          className={classes.collapsibleHeader}
+                          aria-expanded={recentActionsOpen}
+                          aria-controls="incident-center-recent-actions"
+                          onClick={() => setRecentActionsOpen((v) => !v)}
+                        >
+                          <Group justify="space-between">
+                            <Text fw={700} size="sm" c="gray.8">
+                              Recent Actions
+                            </Text>
+                            <Group gap={6}>
+                              <Badge size="xs" variant="light">{(detail?.action_history || []).length}</Badge>
+                              {recentActionsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                            </Group>
+                          </Group>
+                        </UnstyledButton>
+                        <Collapse in={recentActionsOpen} id="incident-center-recent-actions">
+                          <Stack gap="xs">
+                            {(detail?.action_history || []).length === 0 ? (
+                              <Text size="sm" c="dimmed">No action history yet.</Text>
+                            ) : (
+                              (detail?.action_history || []).slice(0, 5).map((row) => (
+                                <Card key={row.action_id} withBorder radius="md" p="xs" className={classes.timelineCard}>
+                                  <Group justify="space-between" align="flex-start">
+                                    <Stack gap={2}>
+                                      <Text size="sm" fw={600}>{row.action_type.replaceAll('_', ' ')}</Text>
+                                      <Text size="xs" c="gray.6">
+                                        {row.actor_id || 'system'}
+                                        {row.reason ? ` · ${row.reason}` : ''}
+                                        {row.note ? ` · ${row.note}` : ''}
+                                      </Text>
+                                    </Stack>
+                                    <Text size="xs" c="gray.6">{formatDateTime(row.created_at)}</Text>
+                                  </Group>
+                                </Card>
+                              ))
+                            )}
+                          </Stack>
+                        </Collapse>
+                      </Stack>
+
+                      {/* ── CORRELATED TIMELINE (collapsible, integrated) ── */}
+                      <Stack gap="xs">
+                        <UnstyledButton
+                          type="button"
+                          className={classes.collapsibleHeader}
+                          aria-expanded={timelinePanelOpen}
+                          aria-controls="incident-center-correlated-timeline"
+                          onClick={() => setTimelinePanelOpen((v) => !v)}
+                        >
+                          <Group justify="space-between">
+                            <Text fw={700} size="sm" c="gray.8">
+                              Correlated Timeline
+                            </Text>
+                            <Group gap={6}>
+                              <Badge size="xs" variant="light">{timeline.length} events</Badge>
+                              {timelinePanelOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                            </Group>
+                          </Group>
+                        </UnstyledButton>
+                        <Collapse in={timelinePanelOpen} id="incident-center-correlated-timeline">
+                          {timeline.length === 0 ? (
+                            <Text size="sm" c="dimmed">No timeline events yet.</Text>
+                          ) : (
+                            <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+                              {[
+                                { key: 'detection', label: 'Detection Signals', color: 'blue', items: timelineByLane.detection },
+                                { key: 'human', label: 'Human Actions', color: 'yellow', items: timelineByLane.human },
+                                { key: 'remediation', label: 'Remediation Runs', color: 'green', items: timelineByLane.remediation },
+                              ].map((lane) => (
+                                <Card key={lane.key} withBorder radius="md" className={classes.timelineCard}>
+                                  <Group justify="space-between" mb="xs">
+                                    <Text fw={600} size="sm">{lane.label}</Text>
+                                    <Badge size="xs" variant="light" color={lane.color}>{lane.items.length}</Badge>
+                                  </Group>
+                                  <ScrollArea h={160}>
+                                    <Stack gap="xs">
+                                      {lane.items.length === 0 ? (
+                                        <Text size="xs" c="dimmed">No events.</Text>
+                                      ) : (
+                                        lane.items.map((event) => (
+                                          <Card
+                                            key={`${lane.key}-${event.type}-${event.ts}-${event.message}`}
+                                            withBorder
+                                            radius="md"
+                                            p="xs"
+                                            className={classes.timelineCard}
+                                          >
+                                            <Group justify="space-between" align="flex-start">
+                                              <Stack gap={2}>
+                                                <Text size="sm" fw={600}>{event.message}</Text>
+                                                <Text size="xs" c="gray.6">
+                                                  {event.type}
+                                                  {event.actor ? ` · ${event.actor}` : ''}
+                                                </Text>
+                                              </Stack>
+                                              <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
+                                            </Group>
+                                          </Card>
+                                        ))
+                                      )}
+                                    </Stack>
+                                  </ScrollArea>
+                                </Card>
+                              ))}
+                            </SimpleGrid>
+                          )}
+                        </Collapse>
+                      </Stack>
                     </Stack>
                   </Stack>
                 ) : (
@@ -1394,18 +1401,22 @@ export default function IncidentCenterPage() {
         </Tabs.Panel>
 
         <Tabs.Panel value="queue" pt="md">
-          <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
-            <Card withBorder radius="lg" className={classes.panelCard}>
+          <Grid gutter="md" className={classes.queueGrid}>
+            <Grid.Col span={{ base: 12, lg: 6 }}>
+              <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnLead}`}>
               <Group justify="space-between" mb="xs">
                 <Text fw={700}>Pending Decisions</Text>
                 <Badge variant="light" color="orange">{queueByStatus.pending.length}</Badge>
               </Group>
+              <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
+                New work stays wide here so operators can read the reason, inspect context, and act without drilling in.
+              </Text>
               <Stack gap="xs">
                 {queueByStatus.pending.length === 0 ? (
                   <Text size="sm" c="dimmed">No pending queue items.</Text>
                 ) : (
                   queueByStatus.pending.map((row) => (
-                    <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCard}>
+                    <Card key={row.item_id} withBorder radius="md" p="sm" className={`${classes.queueCard} ${classes.queuePendingCard}`}>
                       <Stack gap={6}>
                         <Group justify="space-between" wrap="nowrap" align="flex-start">
                           <Stack gap={2} style={{ minWidth: 0 }}>
@@ -1464,13 +1475,18 @@ export default function IncidentCenterPage() {
                   ))
                 )}
               </Stack>
-            </Card>
+              </Card>
+            </Grid.Col>
 
-            <Card withBorder radius="lg" className={classes.panelCard}>
+            <Grid.Col span={{ base: 12, md: 6, lg: 3 }}>
+              <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnSupport}`}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>In Progress / Approved</Text>
+                <Text fw={700}>Active / Approved</Text>
                 <Badge variant="light" color="green">{queueByStatus.approved.length}</Badge>
               </Group>
+              <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
+                Running work stays visible, but tighter than the pending lane.
+              </Text>
               <ScrollArea h={420}>
                 <Stack gap="xs">
                   {queueByStatus.approved.length === 0 ? (
@@ -1500,15 +1516,20 @@ export default function IncidentCenterPage() {
                   )}
                 </Stack>
               </ScrollArea>
-            </Card>
+              </Card>
+            </Grid.Col>
 
-            <Card withBorder radius="lg" className={classes.panelCard}>
+            <Grid.Col span={{ base: 12, md: 6, lg: 3 }}>
+              <Card withBorder radius="lg" className={`${classes.panelCard} ${classes.queueColumnArchive}`}>
               <Group justify="space-between" mb="xs">
                 <Text fw={700}>Dismissed</Text>
                 <Badge variant="light" color="gray">{queueByStatus.rejected.length}</Badge>
               </Group>
+              <Text size="sm" c="gray.6" mb="sm" className={classes.queueIntro}>
+                Archived decisions are intentionally compressed.
+              </Text>
               <ScrollArea h={420}>
-                <Stack gap="xs">
+                <Stack gap="xs" className={classes.archiveList}>
                   {queueByStatus.rejected.length === 0 ? (
                     <Text size="sm" c="dimmed">No dismissed items.</Text>
                   ) : (
@@ -1519,7 +1540,7 @@ export default function IncidentCenterPage() {
                         : classes.queueCardDismissedDevice
                       const DismissIcon = isRemediation ? IconBolt : IconDeviceDesktop
                       return (
-                        <Card key={row.item_id} withBorder radius="md" p="xs" className={cardClass}>
+                        <Card key={row.item_id} withBorder radius="md" p="xs" className={`${cardClass} ${classes.archiveItem}`}>
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
                             <Stack gap={2} style={{ minWidth: 0 }}>
                               <Group gap={6}>
@@ -1536,8 +1557,9 @@ export default function IncidentCenterPage() {
                   )}
                 </Stack>
               </ScrollArea>
-            </Card>
-          </SimpleGrid>
+              </Card>
+            </Grid.Col>
+          </Grid>
         </Tabs.Panel>
 
         <Tabs.Panel value="catalog" pt="md">

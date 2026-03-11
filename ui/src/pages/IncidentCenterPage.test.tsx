@@ -256,6 +256,8 @@ describe('IncidentCenterPage integration insights', () => {
     expect(await screen.findByText('Exposure Duration')).toBeInTheDocument()
     expect(await screen.findByText('12m')).toBeInTheDocument()
     expect(await screen.findByText(/Latest proof record: proof-1/)).toBeInTheDocument()
+    expect(await screen.findByText('Next Actions')).toBeInTheDocument()
+    expect(await screen.findByText('Operator Utilities')).toBeInTheDocument()
 
     const timelineToggle = screen.getByRole('button', { name: /Correlated Timeline/i })
     expect(timelineToggle).toHaveAttribute('aria-expanded', 'false')
@@ -436,7 +438,7 @@ describe('IncidentCenterPage integration insights', () => {
 
     renderPage('/incident-center?tab=queue')
 
-    expect(await screen.findByText('In Progress / Approved')).toBeInTheDocument()
+    expect(await screen.findByText('Active / Approved')).toBeInTheDocument()
     expect(await screen.findByText('Dismissed')).toBeInTheDocument()
     expect(await screen.findByText('RUNNING')).toBeInTheDocument()
     expect(await screen.findByText('FAILED')).toBeInTheDocument()
