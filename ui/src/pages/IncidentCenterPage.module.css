@@ -112,6 +112,82 @@
     linear-gradient(135deg, rgba(240, 245, 232, 0.96), rgba(255, 255, 255, 0.98)) !important;
 }
 
+/* ── Triage split layout ───────────────────────────────────────────── */
+
+.triageSplit {
+  display: flex;
+  gap: var(--mantine-spacing-md);
+  align-items: flex-start;
+}
+
+.streamPane {
+  width: 300px;
+  flex-shrink: 0;
+}
+
+.detailWorkspace {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Workflow action tiers ─────────────────────────────────────────── */
+
+.workflowPrimary {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+}
+
+.workflowPrimary > * {
+  flex: 1;
+}
+
+.workflowSecondaryRow {
+  display: flex;
+  gap: var(--mantine-spacing-xs);
+  align-items: flex-end;
+}
+
+.workflowSecondaryRow > :first-child {
+  flex: 1;
+}
+
+/* ── Collapsible section headers ───────────────────────────────────── */
+
+.collapsibleHeader {
+  cursor: pointer;
+  user-select: none;
+  border-radius: var(--mantine-radius-sm);
+  padding: 4px 2px;
+  transition: background 100ms ease;
+}
+
+.collapsibleHeader:hover {
+  background: var(--ic-row-hover);
+}
+
+/* ── Action Queue card variants ────────────────────────────────────── */
+
+.queueCardInProgress {
+  border-color: rgba(81, 87, 81, 0.1) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-left: 3px solid var(--mantine-color-blue-5) !important;
+  opacity: 0.92;
+}
+
+.queueCardDismissedDevice {
+  border-color: rgba(81, 87, 81, 0.1) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-left: 3px solid var(--mantine-color-gray-5) !important;
+  opacity: 0.92;
+}
+
+.queueCardDismissedRemediation {
+  border-color: rgba(81, 87, 81, 0.1) !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-left: 3px solid var(--mantine-color-yellow-6) !important;
+  opacity: 0.92;
+}
+
 :global([data-mantine-color-scheme='dark']) .pageWrap {
   --ic-shell-bg: rgba(15, 28, 33, 0.94);
   --ic-shell-border: rgba(148, 163, 184, 0.28);
@@ -142,6 +218,13 @@
 
 :global([data-mantine-color-scheme='dark']) .streamRowActive {
   box-shadow: none;
+}
+
+:global([data-mantine-color-scheme='dark']) .queueCardInProgress,
+:global([data-mantine-color-scheme='dark']) .queueCardDismissedDevice,
+:global([data-mantine-color-scheme='dark']) .queueCardDismissedRemediation {
+  border-color: rgba(125, 211, 252, 0.18) !important;
+  background: rgba(10, 36, 48, 0.84) !important;
 }
 
 :global([data-mantine-color-scheme='dark']) .signalFeedRow {

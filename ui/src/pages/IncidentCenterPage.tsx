@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import {
+  ActionIcon,
   Badge,
   Box,
   Button,
   Card,
+  Collapse,
   Divider,
   Group,
   Progress,
@@ -15,17 +17,24 @@ import {
   Table,
   Tabs,
   Text,
+  Textarea,
   TextInput,
   Title,
 } from '@mantine/core'
 import {
   IconArrowUpRight,
   IconBolt,
+  IconCheck,
   IconChecks,
+  IconChevronDown,
+  IconChevronUp,
   IconClock,
+  IconDeviceDesktop,
   IconEdit,
+  IconFilter,
   IconPlayerPlay,
   IconRefresh,
+  IconSend,
   IconShield,
 } from '@tabler/icons-react'
 import {
@@ -271,6 +280,16 @@ export default function IncidentCenterPage() {
   const [loading, setLoading] = useState(true)
   const [mutating, setMutating] = useState(false)
   const [error, setError] = useState('')
+  const [filtersOpen, setFiltersOpen] = useState(
+    () =>
+      queryState.window !== '24h' ||
+      queryState.status !== 'active' ||
+      queryState.severity !== 'all' ||
+      queryState.search !== ''
+  )
+  const [evidencePacksOpen, setEvidencePacksOpen] = useState(false)
+  const [recentActionsOpen, setRecentActionsOpen] = useState(false)
+  const [timelinePanelOpen, setTimelinePanelOpen] = useState(false)
 
   useEffect(() => {
     setWindowValue(queryState.window)
@@ -772,72 +791,83 @@ export default function IncidentCenterPage() {
             <Badge variant="light" color="orange">{summary.warning || 0} warning</Badge>
             <Badge variant="light" color="gray">{summary.open || 0} open</Badge>
             <Badge variant="light" color="blue">{summary.silenced || 0} silenced</Badge>
+            <Button
+              size="xs"
+              variant={filtersOpen ? 'light' : 'subtle'}
+              leftSection={<IconFilter size={13} />}
+              rightSection={filtersOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
+              onClick={() => setFiltersOpen((v) => !v)}
+            >
+              Filters
+            </Button>
             <Button size="xs" variant="light" leftSection={<IconRefresh size={14} />} loading={loading || mutating} onClick={loadCore}>
               Refresh
             </Button>
           </Group>
         </Group>
 
-        <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" mt="md">
-          <Select
-            label="Window"
-            value={windowValue}
-            onChange={(value) => setWindowValue((value as DashboardWindow) || '24h')}
-            data={[
-              { value: '24h', label: '24h' },
-              { value: '7d', label: '7d' },
-            ]}
-          />
-          <Select
-            label="Status"
-            value={status}
-            onChange={(value) => setStatus((value as IncidentCenterFilterStatus) || 'active')}
-            data={[
-              { value: 'active', label: 'Active' },
-              { value: 'all', label: 'All' },
-              { value: 'open', label: 'Open' },
-              { value: 'acknowledged', label: 'Acknowledged' },
-              { value: 'silenced', label: 'Silenced' },
-              { value: 'resolved', label: 'Resolved' },
-            ]}
-          />
-          <Select
-            label="Severity"
-            value={severity}
-            onChange={(value) => setSeverity((value as IncidentSeverity) || 'all')}
-            data={[
-              { value: 'all', label: 'All' },
-              { value: 'critical', label: 'Critical' },
-              { value: 'warning', label: 'Warning' },
-              { value: 'info', label: 'Info' },
-            ]}
-          />
-          <TextInput
-            label="Search"
-            value={search}
-            onChange={(event) => setSearch(event.currentTarget.value)}
-            placeholder="Incident key, host, details"
-          />
-        </SimpleGrid>
+        <Collapse in={filtersOpen}>
+          <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" mt="md">
+            <Select
+              label="Window"
+              value={windowValue}
+              onChange={(value) => setWindowValue((value as DashboardWindow) || '24h')}
+              data={[
+                { value: '24h', label: '24h' },
+                { value: '7d', label: '7d' },
+              ]}
+            />
+            <Select
+              label="Status"
+              value={status}
+              onChange={(value) => setStatus((value as IncidentCenterFilterStatus) || 'active')}
+              data={[
+                { value: 'active', label: 'Active' },
+                { value: 'all', label: 'All' },
+                { value: 'open', label: 'Open' },
+                { value: 'acknowledged', label: 'Acknowledged' },
+                { value: 'silenced', label: 'Silenced' },
+                { value: 'resolved', label: 'Resolved' },
+              ]}
+            />
+            <Select
+              label="Severity"
+              value={severity}
+              onChange={(value) => setSeverity((value as IncidentSeverity) || 'all')}
+              data={[
+                { value: 'all', label: 'All' },
+                { value: 'critical', label: 'Critical' },
+                { value: 'warning', label: 'Warning' },
+                { value: 'info', label: 'Info' },
+              ]}
+            />
+            <TextInput
+              label="Search"
+              value={search}
+              onChange={(event) => setSearch(event.currentTarget.value)}
+              placeholder="Incident key, host, details"
+            />
+          </SimpleGrid>
+        </Collapse>
       </Card>
 
       <SimpleGrid cols={{ base: 2, md: 4 }} spacing="sm">
-        <Card withBorder radius="md" className={classes.kpiCard}>
+        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
           <Text size="xs" c="gray.6">Critical Open</Text>
           <Title order={3} c="red.7">{insights.criticalOpen}</Title>
           <Progress value={Math.min(100, insights.criticalOpen * 12)} color="red" size="sm" radius="xl" />
         </Card>
-        <Card withBorder radius="md" className={classes.kpiCard}>
+        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
           <Text size="xs" c="gray.6">Pending Queue</Text>
           <Title order={3} c="orange.7">{insights.pendingQueue}</Title>
           <Progress value={Math.min(100, insights.pendingQueue * 10)} color="orange" size="sm" radius="xl" />
         </Card>
-        <Card withBorder radius="md" className={classes.kpiCard}>
+        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
           <Text size="xs" c="gray.6">Enabled Remediations</Text>
           <Title order={3} c="olive.7">{insights.enabledCatalog}</Title>
           <Progress value={Math.min(100, insights.enabledCatalog * 8)} color="olive" size="sm" radius="xl" />
         </Card>
-        <Card withBorder radius="md" className={classes.kpiCard}>
+        <Card withBorder radius="md" py={10} className={classes.kpiCard}>
           <Text size="xs" c="gray.6">Automation Coverage</Text>
           <Title order={3}>{insights.automatedCoverage}%</Title>
           <Progress value={insights.automatedCoverage} color="teal" size="sm" radius="xl" />
@@ -859,335 +889,446 @@ export default function IncidentCenterPage() {
         </Tabs.List>
 
         <Tabs.Panel value="triage" pt="md">
-          <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
-            <Card withBorder radius="lg" className={classes.panelCard}>
-              <Group justify="space-between" mb="xs">
-                <Text fw={700}>Incident Stream</Text>
-                <Badge variant="light">{items.length}</Badge>
-              </Group>
-              {incidentStreamError ? (
-                <Card withBorder radius="md" className={classes.errorCard} mb="sm">
-                  <Text size="sm" c="red.7">{incidentStreamError}</Text>
-                </Card>
-              ) : null}
-              <ScrollArea h="calc(100vh - 380px)">
-                <Stack gap="xs" pt={2}>
-                  {loading ? (
-                    <Text size="sm" c="dimmed">Loading incidents...</Text>
-                  ) : items.length === 0 ? (
-                    <Text size="sm" c="dimmed">No incidents for the current filters.</Text>
-                  ) : (
-                    items.map((item) => (
-                      <Card
-                        key={item.incident_id}
-                        withBorder
-                        radius="md"
-                        p="xs"
-                        className={
-                          item.incident_id === selectedIncident?.incident_id
-                            ? `${classes.streamRow} ${classes.streamRowActive}`
-                            : classes.streamRow
-                        }
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setSelectedIncidentId(item.incident_id)}
-                      >
-                        <Group justify="space-between" align="flex-start" wrap="nowrap">
-                          <Stack gap={3} style={{ minWidth: 0 }}>
-                            <Group gap={6}>
-                              <Badge size="xs" variant="light" color={severityColor(item.severity)}>
-                                {item.severity}
-                              </Badge>
-                              <Badge size="xs" variant="light" color={stateColor(item.workflow.status)}>
-                                {item.workflow.status}
-                              </Badge>
-                            </Group>
-                            <Text fw={600}>{item.title}</Text>
-                            <Text size="xs" c="gray.7">{item.detail}</Text>
-                            <Text size="xs" c="gray.6">
-                              Last event {formatRelativeTime(item.evidence.event_ts)} • Confidence {item.confidence_score}%
-                            </Text>
-                          </Stack>
-                          <Badge variant="light" color={scoreColor(item.priority_score)}>
-                            {item.priority_score}
-                          </Badge>
-                        </Group>
-                      </Card>
-                    ))
-                  )}
-                </Stack>
-              </ScrollArea>
-            </Card>
-
-            <Card withBorder radius="lg" className={classes.panelCard}>
-              <Text fw={700} mb="xs">Incident Detail</Text>
-              {selectedIncident ? (
-                <Stack gap="xs">
-                  <Group justify="space-between" align="flex-start">
-                    <Stack gap={2} style={{ minWidth: 0 }}>
-                      <Group gap={6}>
-                        <Badge variant="light" color={severityColor(selectedIncident.severity)}>
-                          {selectedIncident.severity}
-                        </Badge>
-                        <Badge variant="light" color={stateColor(selectedIncident.workflow.status)}>
-                          {selectedIncident.workflow.status}
-                        </Badge>
-                        <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
-                          Priority {selectedIncident.priority_score}
-                        </Badge>
-                      </Group>
-                      <Text fw={700}>{selectedIncident.title}</Text>
-                    </Stack>
-                    <Badge variant="filled" color={confidenceTone(selectedIncident.confidence_score)}>
-                      {selectedIncident.confidence_score}% confidence
-                    </Badge>
-                  </Group>
-
-                  <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
-                  <Text size="xs" c="gray.6">Class: {selectedIncident.incident_class}</Text>
-                  <Text size="xs" c="gray.6">Last seen: {formatDateTime(selectedIncident.evidence.event_ts)}</Text>
-
-                  <SimpleGrid cols={2} spacing="xs">
-                    <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                      <Text size="xs" c="gray.6">Exposure Opened</Text>
-                      <Text fw={700}>
-                        {selectedIncident.evidence.exposure_opened_at
-                          ? formatDateTime(selectedIncident.evidence.exposure_opened_at)
-                          : '—'}
-                      </Text>
-                    </Card>
-                    <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                      <Text size="xs" c="gray.6">Exposure Duration</Text>
-                      <Text fw={700}>
-                        {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
-                      </Text>
-                    </Card>
-                  </SimpleGrid>
-
-                  {selectedIncident.evidence.latest_proof_record_id ? (
-                    <Text size="xs" c="gray.6">
-                      Latest proof record: {selectedIncident.evidence.latest_proof_record_id}
-                    </Text>
-                  ) : null}
-
-                  <Group gap="xs">
-                    {selectedIncident.entity.device_id ? (
-                      <Button component={Link} to={`/devices/${selectedIncident.entity.device_id}`} size="compact-xs" variant="light">
-                        Open device
-                      </Button>
-                    ) : null}
-                    {selectedIncident.entity.run_id ? (
-                      <Button
-                        component={Link}
-                        to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
-                        size="compact-xs"
-                        variant="light"
-                      >
-                        Open run
-                      </Button>
-                    ) : null}
-                  </Group>
-
-                  <Divider />
-                  <Text fw={600} size="sm">Evidence Packs</Text>
-                  <Stack gap="xs">
-                    {(detail?.evidence_packs || []).slice(0, 3).map((pack) => (
-                      <Card key={pack.source} withBorder radius="md" p="xs" className={classes.evidenceCard}>
-                        <Text fw={600} size="sm">{pack.title}</Text>
-                        <Text size="xs" c="gray.7">{pack.summary}</Text>
-                      </Card>
-                    ))}
-                  </Stack>
-
-                  <Divider />
-                  <Text fw={600} size="sm">Recent Actions</Text>
-                  <ScrollArea h={140}>
-                    <Stack gap="xs">
-                      {(detail?.action_history || []).length === 0 ? (
-                        <Text size="sm" c="dimmed">No action history yet.</Text>
-                      ) : (
-                        (detail?.action_history || []).slice(0, 12).map((row) => (
-                          <Card key={row.action_id} withBorder radius="md" p="xs" className={classes.timelineCard}>
-                            <Group justify="space-between" align="flex-start">
-                              <Stack gap={2}>
-                                <Text size="sm" fw={600}>{row.action_type.replaceAll('_', ' ')}</Text>
-                                <Text size="xs" c="gray.6">
-                                  {row.actor_id || 'system'}
-                                  {row.reason ? ` • ${row.reason}` : ''}
-                                  {row.note ? ` • ${row.note}` : ''}
-                                </Text>
-                              </Stack>
-                              <Text size="xs" c="gray.6">{formatDateTime(row.created_at)}</Text>
-                            </Group>
-                          </Card>
-                        ))
-                      )}
-                    </Stack>
-                  </ScrollArea>
-                </Stack>
-              ) : (
-                <Text size="sm" c="dimmed">Select an incident from the stream.</Text>
-              )}
-            </Card>
-
-            <Card withBorder radius="lg" className={classes.panelCard}>
-              <Text fw={700} mb="xs">Workflow & Remediation</Text>
-              {selectedIncident ? (
-                <Stack gap="xs">
-                  <TextInput
-                    label="Assignee"
-                    placeholder="operator@company"
-                    value={assigneeInput}
-                    onChange={(event) => setAssigneeInput(event.currentTarget.value)}
-                  />
-                  <TextInput
-                    label="Note"
-                    placeholder="Action context"
-                    value={noteInput}
-                    onChange={(event) => setNoteInput(event.currentTarget.value)}
-                  />
-                  <Select
-                    label="Suppress for"
-                    value={suppressHours}
-                    onChange={(value) => setSuppressHours(value || '4')}
-                    data={[
-                      { value: '1', label: '1 hour' },
-                      { value: '4', label: '4 hours' },
-                      { value: '12', label: '12 hours' },
-                      { value: '24', label: '24 hours' },
-                    ]}
-                  />
-
-                  <SimpleGrid cols={2} spacing="xs">
-                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('acknowledge')}>
-                      Acknowledge
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      loading={mutating}
-                      onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
-                    >
-                      Assign
-                    </Button>
-                    <Button
-                      size="xs"
-                      variant="default"
-                      loading={mutating}
-                      onClick={() =>
-                        applyIncidentAction('suppress', {
-                          suppress_until: new Date(
-                            Date.now() + Number(suppressHours) * 60 * 60 * 1000
-                          ).toISOString(),
-                        })
-                      }
-                    >
-                      Suppress
-                    </Button>
-                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('reopen')}>
-                      Reopen
-                    </Button>
-                    <Button size="xs" color="red" loading={mutating} onClick={() => applyIncidentAction('resolve')}>
-                      Resolve
-                    </Button>
-                    <Button size="xs" variant="default" loading={mutating} onClick={() => applyIncidentAction('add_note')}>
-                      Save note
-                    </Button>
-                  </SimpleGrid>
-
-                  <Divider />
-                  <Text fw={600} size="sm">Recommended remediations</Text>
-                  <Stack gap="xs">
-                    {(detail?.recommendations || []).length === 0 ? (
-                      <Text size="sm" c="dimmed">No remediation recommendations available.</Text>
+          <div className={classes.triageSplit}>
+            {/* ── Stream pane (fixed 300px) ── */}
+            <div className={classes.streamPane}>
+              <Card withBorder radius="lg" className={classes.panelCard}>
+                <Group justify="space-between" mb="xs">
+                  <Text fw={700}>Incident Stream</Text>
+                  <Badge variant="light">{items.length}</Badge>
+                </Group>
+                {incidentStreamError ? (
+                  <Card withBorder radius="md" className={classes.errorCard} mb="sm">
+                    <Text size="sm" c="red.7">{incidentStreamError}</Text>
+                  </Card>
+                ) : null}
+                <ScrollArea h="calc(100vh - 340px)">
+                  <Stack gap="xs" pt={2}>
+                    {loading ? (
+                      <Text size="sm" c="dimmed">Loading incidents...</Text>
+                    ) : items.length === 0 ? (
+                      <Text size="sm" c="dimmed">No incidents for the current filters.</Text>
                     ) : (
-                      detail?.recommendations?.map((row) => (
-                        <Card key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`} withBorder radius="md" p="xs" className={classes.recommendationCard}>
+                      items.map((item) => (
+                        <Card
+                          key={item.incident_id}
+                          withBorder
+                          radius="md"
+                          p="xs"
+                          className={
+                            item.incident_id === selectedIncident?.incident_id
+                              ? `${classes.streamRow} ${classes.streamRowActive}`
+                              : classes.streamRow
+                          }
+                          style={{ cursor: 'pointer' }}
+                          onClick={() => setSelectedIncidentId(item.incident_id)}
+                        >
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
-                            <Stack gap={2} style={{ minWidth: 0 }}>
-                              <Text fw={600}>{row.title}</Text>
-                              <Text size="xs" c="gray.7">{row.reason}</Text>
+                            <Stack gap={3} style={{ minWidth: 0 }}>
                               <Group gap={6}>
-                                <Badge size="xs" variant="light" color="gray">{row.binding_source || 'fallback'}</Badge>
-                                <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
-                                  {row.confidence}%
+                                <Badge size="xs" variant="light" color={severityColor(item.severity)}>
+                                  {item.severity}
+                                </Badge>
+                                <Badge size="xs" variant="light" color={stateColor(item.workflow.status)}>
+                                  {item.workflow.status}
                                 </Badge>
                               </Group>
+                              <Text fw={600} size="sm">{item.title}</Text>
+                              <Text size="xs" c="gray.6">
+                                {formatRelativeTime(item.evidence.event_ts)} · {item.confidence_score}% conf
+                              </Text>
                             </Stack>
-                            <Button
-                              size="xs"
-                              color="green"
-                              loading={mutating}
-                              leftSection={<IconPlayerPlay size={12} />}
-                              onClick={() =>
-                                applyIncidentAction('execute_remediation', {
-                                  remediation_id: row.remediation_id,
-                                  resource_type: row.resource_type,
-                                  resource_id: row.resource_id,
-                                })
-                              }
-                            >
-                              Run
-                            </Button>
+                            <Badge variant="light" color={scoreColor(item.priority_score)} size="sm">
+                              {item.priority_score}
+                            </Badge>
                           </Group>
                         </Card>
                       ))
                     )}
                   </Stack>
-                </Stack>
-              ) : (
-                <Text size="sm" c="dimmed">Select an incident from the stream.</Text>
-              )}
-            </Card>
-          </SimpleGrid>
+                </ScrollArea>
+              </Card>
+            </div>
 
-          <Card withBorder radius="lg" className={classes.panelCard} mt="md">
-            <Group justify="space-between" mb="xs">
-              <Text fw={700}>Correlated Timeline</Text>
-              <Badge variant="light">{timeline.length} events</Badge>
-            </Group>
-            {timeline.length === 0 ? (
-              <Text size="sm" c="dimmed">No timeline events yet.</Text>
-            ) : (
-              <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
-                {[
-                  { key: 'detection', label: 'Detection Signals', color: 'blue', items: timelineByLane.detection },
-                  { key: 'human', label: 'Human Actions', color: 'yellow', items: timelineByLane.human },
-                  { key: 'remediation', label: 'Remediation Runs', color: 'green', items: timelineByLane.remediation },
-                ].map((lane) => (
-                  <Card key={lane.key} withBorder radius="md" className={classes.timelineCard}>
-                    <Group justify="space-between" mb="xs">
-                      <Text fw={600} size="sm">{lane.label}</Text>
-                      <Badge size="xs" variant="light" color={lane.color}>
-                        {lane.items.length}
-                      </Badge>
-                    </Group>
-                    <ScrollArea h={200}>
-                      <Stack gap="xs">
-                        {lane.items.length === 0 ? (
-                          <Text size="xs" c="dimmed">No events.</Text>
-                        ) : (
-                          lane.items.map((event) => (
-                            <Card key={`${lane.key}-${event.type}-${event.ts}-${event.message}`} withBorder radius="md" p="xs" className={classes.timelineCard}>
-                              <Group justify="space-between" align="flex-start">
-                                <Stack gap={2}>
-                                  <Text size="sm" fw={600}>{event.message}</Text>
-                                  <Text size="xs" c="gray.6">
-                                    {event.type}
-                                    {event.actor ? ` • ${event.actor}` : ''}
-                                  </Text>
-                                </Stack>
-                                <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
-                              </Group>
-                            </Card>
-                          ))
-                        )}
+            {/* ── Detail workspace (flex: 1) ── */}
+            <div className={classes.detailWorkspace}>
+              <Card withBorder radius="lg" className={classes.panelCard}>
+                {selectedIncident ? (
+                  <Stack gap="md">
+                    {/* Incident header */}
+                    <Group justify="space-between" align="flex-start" wrap="nowrap">
+                      <Stack gap={4} style={{ minWidth: 0 }}>
+                        <Group gap={6} wrap="wrap">
+                          <Badge variant="light" color={severityColor(selectedIncident.severity)}>
+                            {selectedIncident.severity}
+                          </Badge>
+                          <Badge variant="light" color={stateColor(selectedIncident.workflow.status)}>
+                            {selectedIncident.workflow.status}
+                          </Badge>
+                          <Badge variant="light" color={scoreColor(selectedIncident.priority_score)}>
+                            Priority {selectedIncident.priority_score}
+                          </Badge>
+                          <Badge variant="filled" color={confidenceTone(selectedIncident.confidence_score)}>
+                            {selectedIncident.confidence_score}% confidence
+                          </Badge>
+                        </Group>
+                        <Text fw={700} size="lg">{selectedIncident.title}</Text>
+                        <Text size="sm" c="gray.7">{selectedIncident.detail}</Text>
                       </Stack>
-                    </ScrollArea>
-                  </Card>
-                ))}
-              </SimpleGrid>
-            )}
-          </Card>
+                    </Group>
+
+                    {/* Evidence band */}
+                    <SimpleGrid cols={2} spacing="xs">
+                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                        <Text size="xs" c="gray.6">Exposure Opened</Text>
+                        <Text fw={700} size="sm">
+                          {selectedIncident.evidence.exposure_opened_at
+                            ? formatDateTime(selectedIncident.evidence.exposure_opened_at)
+                            : '—'}
+                        </Text>
+                      </Card>
+                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                        <Text size="xs" c="gray.6">Exposure Duration</Text>
+                        <Text fw={700} size="sm">
+                          {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
+                        </Text>
+                      </Card>
+                    </SimpleGrid>
+
+                    {/* Quick links */}
+                    <Group gap="xs">
+                      {selectedIncident.entity.device_id ? (
+                        <Button
+                          component={Link}
+                          to={`/devices/${selectedIncident.entity.device_id}`}
+                          size="compact-xs"
+                          variant="subtle"
+                          rightSection={<IconArrowUpRight size={11} />}
+                        >
+                          Open device
+                        </Button>
+                      ) : null}
+                      {selectedIncident.entity.run_id ? (
+                        <Button
+                          component={Link}
+                          to={`/logs?tab=runs&runId=${encodeURIComponent(selectedIncident.entity.run_id)}`}
+                          size="compact-xs"
+                          variant="subtle"
+                          rightSection={<IconArrowUpRight size={11} />}
+                        >
+                          Open run
+                        </Button>
+                      ) : null}
+                    </Group>
+
+                    <Divider />
+
+                    {/* ── RECOMMENDED REMEDIATIONS (promoted) ── */}
+                    <Stack gap="xs">
+                      <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                        Recommended Remediations
+                      </Text>
+                      {(detail?.recommendations || []).length === 0 ? (
+                        <Text size="sm" c="dimmed">No automated remediations available.</Text>
+                      ) : (
+                        detail?.recommendations?.map((row) => (
+                          <Card
+                            key={`${row.remediation_id}-${row.resource_type}-${row.resource_id}`}
+                            withBorder
+                            radius="md"
+                            p="xs"
+                            className={classes.recommendationCard}
+                          >
+                            <Group justify="space-between" align="flex-start" wrap="nowrap">
+                              <Stack gap={2} style={{ minWidth: 0 }}>
+                                <Group gap={6} wrap="wrap">
+                                  <Text fw={600} size="sm">{row.title}</Text>
+                                  <Badge size="xs" variant="light" color={confidenceTone(row.confidence)}>
+                                    {row.confidence}%
+                                  </Badge>
+                                </Group>
+                                <Text size="xs" c="gray.7">{row.reason}</Text>
+                                <Text size="xs" c="gray.5" ff="monospace">{row.resource_type}:{row.resource_id}</Text>
+                              </Stack>
+                              <Button
+                                size="sm"
+                                color="olive"
+                                loading={mutating}
+                                leftSection={<IconPlayerPlay size={13} />}
+                                onClick={() =>
+                                  applyIncidentAction('execute_remediation', {
+                                    remediation_id: row.remediation_id,
+                                    resource_type: row.resource_type,
+                                    resource_id: row.resource_id,
+                                  })
+                                }
+                              >
+                                Run
+                              </Button>
+                            </Group>
+                          </Card>
+                        ))
+                      )}
+                    </Stack>
+
+                    <Divider />
+
+                    {/* ── WORKFLOW ACTIONS (3 tiers) ── */}
+                    <Stack gap="sm">
+                      <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                        Workflow Actions
+                      </Text>
+
+                      {/* Primary tier: Resolve + Acknowledge */}
+                      <div className={classes.workflowPrimary}>
+                        <Button
+                          color="olive"
+                          loading={mutating}
+                          leftSection={<IconCheck size={15} />}
+                          onClick={() => applyIncidentAction('resolve')}
+                        >
+                          Resolve
+                        </Button>
+                        <Button
+                          variant="outline"
+                          loading={mutating}
+                          onClick={() => applyIncidentAction('acknowledge')}
+                        >
+                          Acknowledge
+                        </Button>
+                      </div>
+
+                      {/* Secondary tier: Assign + Note */}
+                      <div className={classes.workflowSecondaryRow}>
+                        <TextInput
+                          placeholder="Assign to..."
+                          value={assigneeInput}
+                          onChange={(event) => setAssigneeInput(event.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') applyIncidentAction('assign', { assignee: assigneeInput })
+                          }}
+                        />
+                        <ActionIcon
+                          variant="light"
+                          size="input-sm"
+                          loading={mutating}
+                          title="Assign"
+                          onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
+                        >
+                          <IconSend size={14} />
+                        </ActionIcon>
+                      </div>
+                      <Stack gap={4}>
+                        <Textarea
+                          placeholder="Add note..."
+                          value={noteInput}
+                          autosize
+                          minRows={2}
+                          maxRows={4}
+                          onChange={(event) => setNoteInput(event.currentTarget.value)}
+                        />
+                        <Group justify="flex-end">
+                          <Button
+                            size="xs"
+                            variant="light"
+                            loading={mutating}
+                            onClick={() => applyIncidentAction('add_note')}
+                          >
+                            Save note
+                          </Button>
+                        </Group>
+                      </Stack>
+
+                      {/* Tertiary tier: Suppress + Reopen */}
+                      <Group justify="flex-end" gap="xs" align="flex-end">
+                        <Select
+                          size="xs"
+                          value={suppressHours}
+                          onChange={(value) => setSuppressHours(value || '4')}
+                          style={{ width: 110 }}
+                          data={[
+                            { value: '1', label: '1 hour' },
+                            { value: '4', label: '4 hours' },
+                            { value: '12', label: '12 hours' },
+                            { value: '24', label: '24 hours' },
+                          ]}
+                        />
+                        <Button
+                          size="xs"
+                          variant="subtle"
+                          loading={mutating}
+                          onClick={() =>
+                            applyIncidentAction('suppress', {
+                              suppress_until: new Date(
+                                Date.now() + Number(suppressHours) * 60 * 60 * 1000
+                              ).toISOString(),
+                            })
+                          }
+                        >
+                          Suppress
+                        </Button>
+                        {['silenced', 'resolved', 'snoozed'].includes(
+                          normalizedWorkflowStatus(selectedIncident.workflow.status)
+                        ) ? (
+                          <Button
+                            size="xs"
+                            variant="subtle"
+                            loading={mutating}
+                            onClick={() => applyIncidentAction('reopen')}
+                          >
+                            Reopen
+                          </Button>
+                        ) : null}
+                      </Group>
+                    </Stack>
+
+                    <Divider />
+
+                    {/* ── EVIDENCE PACKS (collapsible) ── */}
+                    <Stack gap="xs">
+                      <Group
+                        justify="space-between"
+                        className={classes.collapsibleHeader}
+                        onClick={() => setEvidencePacksOpen((v) => !v)}
+                      >
+                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          Evidence Packs
+                        </Text>
+                        <Group gap={6}>
+                          <Badge size="xs" variant="light">{(detail?.evidence_packs || []).length}</Badge>
+                          {evidencePacksOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        </Group>
+                      </Group>
+                      <Collapse in={evidencePacksOpen}>
+                        <Stack gap="xs">
+                          {(detail?.evidence_packs || []).length === 0 ? (
+                            <Text size="sm" c="dimmed">No evidence packs available.</Text>
+                          ) : (
+                            (detail?.evidence_packs || []).map((pack) => (
+                              <Card key={pack.source} withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                                <Text fw={600} size="sm">{pack.title}</Text>
+                                <Text size="xs" c="gray.7">{pack.summary}</Text>
+                              </Card>
+                            ))
+                          )}
+                        </Stack>
+                      </Collapse>
+                    </Stack>
+
+                    {/* ── RECENT ACTIONS (collapsible) ── */}
+                    <Stack gap="xs">
+                      <Group
+                        justify="space-between"
+                        className={classes.collapsibleHeader}
+                        onClick={() => setRecentActionsOpen((v) => !v)}
+                      >
+                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          Recent Actions
+                        </Text>
+                        <Group gap={6}>
+                          <Badge size="xs" variant="light">{(detail?.action_history || []).length}</Badge>
+                          {recentActionsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        </Group>
+                      </Group>
+                      <Collapse in={recentActionsOpen}>
+                        <Stack gap="xs">
+                          {(detail?.action_history || []).length === 0 ? (
+                            <Text size="sm" c="dimmed">No action history yet.</Text>
+                          ) : (
+                            (detail?.action_history || []).slice(0, 5).map((row) => (
+                              <Card key={row.action_id} withBorder radius="md" p="xs" className={classes.timelineCard}>
+                                <Group justify="space-between" align="flex-start">
+                                  <Stack gap={2}>
+                                    <Text size="sm" fw={600}>{row.action_type.replaceAll('_', ' ')}</Text>
+                                    <Text size="xs" c="gray.6">
+                                      {row.actor_id || 'system'}
+                                      {row.reason ? ` · ${row.reason}` : ''}
+                                      {row.note ? ` · ${row.note}` : ''}
+                                    </Text>
+                                  </Stack>
+                                  <Text size="xs" c="gray.6">{formatDateTime(row.created_at)}</Text>
+                                </Group>
+                              </Card>
+                            ))
+                          )}
+                        </Stack>
+                      </Collapse>
+                    </Stack>
+
+                    {/* ── CORRELATED TIMELINE (collapsible, integrated) ── */}
+                    <Stack gap="xs">
+                      <Group
+                        justify="space-between"
+                        className={classes.collapsibleHeader}
+                        onClick={() => setTimelinePanelOpen((v) => !v)}
+                      >
+                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                          Correlated Timeline
+                        </Text>
+                        <Group gap={6}>
+                          <Badge size="xs" variant="light">{timeline.length} events</Badge>
+                          {timelinePanelOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        </Group>
+                      </Group>
+                      <Collapse in={timelinePanelOpen}>
+                        {timeline.length === 0 ? (
+                          <Text size="sm" c="dimmed">No timeline events yet.</Text>
+                        ) : (
+                          <SimpleGrid cols={{ base: 1, md: 3 }} spacing="sm">
+                            {[
+                              { key: 'detection', label: 'Detection Signals', color: 'blue', items: timelineByLane.detection },
+                              { key: 'human', label: 'Human Actions', color: 'yellow', items: timelineByLane.human },
+                              { key: 'remediation', label: 'Remediation Runs', color: 'green', items: timelineByLane.remediation },
+                            ].map((lane) => (
+                              <Card key={lane.key} withBorder radius="md" className={classes.timelineCard}>
+                                <Group justify="space-between" mb="xs">
+                                  <Text fw={600} size="sm">{lane.label}</Text>
+                                  <Badge size="xs" variant="light" color={lane.color}>{lane.items.length}</Badge>
+                                </Group>
+                                <ScrollArea h={160}>
+                                  <Stack gap="xs">
+                                    {lane.items.length === 0 ? (
+                                      <Text size="xs" c="dimmed">No events.</Text>
+                                    ) : (
+                                      lane.items.map((event) => (
+                                        <Card
+                                          key={`${lane.key}-${event.type}-${event.ts}-${event.message}`}
+                                          withBorder
+                                          radius="md"
+                                          p="xs"
+                                          className={classes.timelineCard}
+                                        >
+                                          <Group justify="space-between" align="flex-start">
+                                            <Stack gap={2}>
+                                              <Text size="sm" fw={600}>{event.message}</Text>
+                                              <Text size="xs" c="gray.6">
+                                                {event.type}
+                                                {event.actor ? ` · ${event.actor}` : ''}
+                                              </Text>
+                                            </Stack>
+                                            <Text size="xs" c="gray.6">{formatDateTime(event.ts)}</Text>
+                                          </Group>
+                                        </Card>
+                                      ))
+                                    )}
+                                  </Stack>
+                                </ScrollArea>
+                              </Card>
+                            ))}
+                          </SimpleGrid>
+                        )}
+                      </Collapse>
+                    </Stack>
+                  </Stack>
+                ) : (
+                  <Stack align="center" justify="center" py={80} gap="sm">
+                    <IconShield size={40} color="var(--mantine-color-gray-4)" />
+                    <Text size="sm" c="dimmed">Select an incident to begin triage.</Text>
+                  </Stack>
+                )}
+              </Card>
+            </div>
+          </div>
         </Tabs.Panel>
 
         <Tabs.Panel value="queue" pt="md">
@@ -1265,7 +1406,7 @@ export default function IncidentCenterPage() {
 
             <Card withBorder radius="lg" className={classes.panelCard}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>Approved</Text>
+                <Text fw={700}>In Progress / Approved</Text>
                 <Badge variant="light" color="green">{queueByStatus.approved.length}</Badge>
               </Group>
               <ScrollArea h={420}>
@@ -1273,13 +1414,27 @@ export default function IncidentCenterPage() {
                   {queueByStatus.approved.length === 0 ? (
                     <Text size="sm" c="dimmed">No approved items yet.</Text>
                   ) : (
-                    queueByStatus.approved.map((row) => (
-                      <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardDone}>
-                        <Text fw={600}>{row.title}</Text>
-                        <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
-                        <Text size="xs" c="gray.6">Updated {formatDateTime(row.updated_at)}</Text>
-                      </Card>
-                    ))
+                    queueByStatus.approved.map((row) => {
+                      const statusLower = String(row.status || '').toLowerCase()
+                      const isFailed = statusLower.includes('fail') || statusLower.includes('error')
+                      const isRunning = statusLower === 'running' || statusLower === 'executing' || statusLower === 'in_progress'
+                      return (
+                        <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardInProgress}>
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={2} style={{ minWidth: 0 }}>
+                              <Text fw={600}>{row.title}</Text>
+                              <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
+                              <Text size="xs" c="gray.6">Updated {formatDateTime(row.updated_at)}</Text>
+                            </Stack>
+                            {isFailed ? (
+                              <Badge size="xs" color="red">FAILED</Badge>
+                            ) : isRunning ? (
+                              <Badge size="xs" color="blue">RUNNING</Badge>
+                            ) : null}
+                          </Group>
+                        </Card>
+                      )
+                    })
                   )}
                 </Stack>
               </ScrollArea>
@@ -1287,21 +1442,35 @@ export default function IncidentCenterPage() {
 
             <Card withBorder radius="lg" className={classes.panelCard}>
               <Group justify="space-between" mb="xs">
-                <Text fw={700}>Rejected / Dismissed</Text>
+                <Text fw={700}>Dismissed</Text>
                 <Badge variant="light" color="gray">{queueByStatus.rejected.length}</Badge>
               </Group>
               <ScrollArea h={420}>
                 <Stack gap="xs">
                   {queueByStatus.rejected.length === 0 ? (
-                    <Text size="sm" c="dimmed">No rejected items.</Text>
+                    <Text size="sm" c="dimmed">No dismissed items.</Text>
                   ) : (
-                    queueByStatus.rejected.map((row) => (
-                      <Card key={row.item_id} withBorder radius="md" p="xs" className={classes.queueCardDone}>
-                        <Text fw={600}>{row.title}</Text>
-                        <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
-                        <Text size="xs" c="gray.6">Status: {row.status} • {formatDateTime(row.updated_at)}</Text>
-                      </Card>
-                    ))
+                    queueByStatus.rejected.map((row) => {
+                      const isRemediation = row.item_type === 'approval' || !!(row.remediation_run_id || row.playbook_run_id)
+                      const cardClass = isRemediation
+                        ? classes.queueCardDismissedRemediation
+                        : classes.queueCardDismissedDevice
+                      const DismissIcon = isRemediation ? IconBolt : IconDeviceDesktop
+                      return (
+                        <Card key={row.item_id} withBorder radius="md" p="xs" className={cardClass}>
+                          <Group justify="space-between" align="flex-start" wrap="nowrap">
+                            <Stack gap={2} style={{ minWidth: 0 }}>
+                              <Group gap={6}>
+                                <DismissIcon size={13} color="var(--mantine-color-gray-5)" />
+                                <Text fw={600}>{row.title}</Text>
+                              </Group>
+                              <Text size="xs" c="gray.6">{row.reason || 'No details'}</Text>
+                              <Text size="xs" c="gray.6">{formatDateTime(row.updated_at)}</Text>
+                            </Stack>
+                          </Group>
+                        </Card>
+                      )
+                    })
                   )}
                 </Stack>
               </ScrollArea>
