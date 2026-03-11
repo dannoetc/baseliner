@@ -30,14 +30,24 @@
 }
 
 .streamRow {
+  width: 100%;
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-xs);
   border-color: rgba(81, 87, 81, 0.1) !important;
   background: var(--ic-panel-soft) !important;
   transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+  text-align: left;
 }
 
 .streamRow:hover {
   border-color: var(--mantine-color-olive-4) !important;
   background: var(--ic-row-hover) !important;
+}
+
+.streamRow:focus-visible {
+  outline: 2px solid var(--mantine-color-olive-5);
+  outline-offset: 2px;
 }
 
 .streamRowActive {
@@ -66,10 +76,15 @@
 }
 
 .signalFeedRow {
+  width: 100%;
+  border: 1px solid rgba(81, 87, 81, 0.1);
+  border-radius: var(--mantine-radius-md);
+  padding: var(--mantine-spacing-sm);
   border-color: rgba(81, 87, 81, 0.1) !important;
   background:
     linear-gradient(135deg, rgba(246, 248, 241, 0.94), rgba(255, 255, 255, 0.98)) !important;
   transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+  text-align: left;
 }
 
 .signalFeedRow:hover {
@@ -82,6 +97,11 @@
   border-color: var(--mantine-color-olive-4) !important;
   background:
     linear-gradient(135deg, rgba(228, 236, 210, 0.98), rgba(255, 255, 255, 0.98)) !important;
+}
+
+.signalFeedRow:focus-visible {
+  outline: 2px solid var(--mantine-color-olive-5);
+  outline-offset: 2px;
 }
 
 .signalSummaryBand {
@@ -154,15 +174,22 @@
 /* ── Collapsible section headers ───────────────────────────────────── */
 
 .collapsibleHeader {
+  width: 100%;
   cursor: pointer;
   user-select: none;
   border-radius: var(--mantine-radius-sm);
   padding: 4px 2px;
   transition: background 100ms ease;
+  text-align: left;
 }
 
 .collapsibleHeader:hover {
   background: var(--ic-row-hover);
+}
+
+.collapsibleHeader:focus-visible {
+  outline: 2px solid var(--mantine-color-olive-5);
+  outline-offset: 2px;
 }
 
 /* ── Action Queue card variants ────────────────────────────────────── */
@@ -186,6 +213,27 @@
   background: rgba(255, 255, 255, 0.96) !important;
   border-left: 3px solid var(--mantine-color-yellow-6) !important;
   opacity: 0.92;
+}
+
+@media (max-width: 62rem) {
+  .triageSplit {
+    flex-direction: column;
+  }
+
+  .streamPane {
+    width: 100%;
+  }
+}
+
+@media (max-width: 48rem) {
+  .workflowPrimary,
+  .workflowSecondaryRow {
+    flex-direction: column;
+  }
+
+  .workflowSecondaryRow > :first-child {
+    width: 100%;
+  }
 }
 
 :global([data-mantine-color-scheme='dark']) .pageWrap {

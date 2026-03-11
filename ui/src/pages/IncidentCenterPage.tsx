@@ -20,6 +20,7 @@ import {
   Textarea,
   TextInput,
   Title,
+  UnstyledButton,
 } from '@mantine/core'
 import {
   IconArrowUpRight,
@@ -740,8 +741,12 @@ export default function IncidentCenterPage() {
 
   const queueByStatus = useMemo(() => {
     const pending = queueItems.filter((item) => item.status === 'pending')
-    const approved = queueItems.filter((item) => item.status === 'approved')
-    const rejected = queueItems.filter((item) => ['rejected', 'dismissed'].includes(item.status))
+    const approved = queueItems.filter(
+      (item) => !['pending', 'rejected', 'dismissed'].includes(String(item.status || '').toLowerCase())
+    )
+    const rejected = queueItems.filter((item) =>
+      ['rejected', 'dismissed'].includes(String(item.status || '').toLowerCase())
+    )
     return { pending, approved, rejected }
   }, [queueItems])
 
@@ -796,6 +801,8 @@ export default function IncidentCenterPage() {
               variant={filtersOpen ? 'light' : 'subtle'}
               leftSection={<IconFilter size={13} />}
               rightSection={filtersOpen ? <IconChevronUp size={12} /> : <IconChevronDown size={12} />}
+              aria-expanded={filtersOpen}
+              aria-controls="incident-center-filters"
               onClick={() => setFiltersOpen((v) => !v)}
             >
               Filters
@@ -806,7 +813,7 @@ export default function IncidentCenterPage() {
           </Group>
         </Group>
 
-        <Collapse in={filtersOpen}>
+        <Collapse in={filtersOpen} id="incident-center-filters">
           <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="sm" mt="md">
             <Select
               label="Window"
@@ -910,17 +917,15 @@ export default function IncidentCenterPage() {
                       <Text size="sm" c="dimmed">No incidents for the current filters.</Text>
                     ) : (
                       items.map((item) => (
-                        <Card
+                        <UnstyledButton
                           key={item.incident_id}
-                          withBorder
-                          radius="md"
-                          p="xs"
                           className={
                             item.incident_id === selectedIncident?.incident_id
                               ? `${classes.streamRow} ${classes.streamRowActive}`
                               : classes.streamRow
                           }
-                          style={{ cursor: 'pointer' }}
+                          type="button"
+                          aria-pressed={item.incident_id === selectedIncident?.incident_id}
                           onClick={() => setSelectedIncidentId(item.incident_id)}
                         >
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -942,7 +947,7 @@ export default function IncidentCenterPage() {
                               {item.priority_score}
                             </Badge>
                           </Group>
-                        </Card>
+                        </UnstyledButton>
                       ))
                     )}
                   </Stack>
@@ -978,7 +983,7 @@ export default function IncidentCenterPage() {
                     </Group>
 
                     {/* Evidence band */}
-                    <SimpleGrid cols={2} spacing="xs">
+                    <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="xs">
                       <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
                         <Text size="xs" c="gray.6">Exposure Opened</Text>
                         <Text fw={700} size="sm">
@@ -991,6 +996,27 @@ export default function IncidentCenterPage() {
                         <Text size="xs" c="gray.6">Exposure Duration</Text>
                         <Text fw={700} size="sm">
                           {formatExposureDuration(selectedIncident.evidence.exposure_duration_seconds)}
+                        </Text>
+                      </Card>
+                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                        <Text size="xs" c="gray.6">Latest Proof Record</Text>
+                        <Text fw={700} size="sm">
+                          {selectedIncident.evidence.latest_proof_record_id || '—'}
+                        </Text>
+                        {selectedIncident.evidence.latest_proof_record_id ? (
+                          <Text size="xs" c="gray.6" mt={4}>
+                            Latest proof record: {selectedIncident.evidence.latest_proof_record_id}
+                          </Text>
+                        ) : null}
+                      </Card>
+                      <Card withBorder radius="md" p="xs" className={classes.evidenceCard}>
+                        <Text size="xs" c="gray.6">Proof Records</Text>
+                        <Text fw={700} size="sm">
+                          {selectedIncident.evidence.proof_record_count ?? 0}
+                        </Text>
+                        <Text size="xs" c="gray.6" mt={4}>
+                          {selectedIncident.evidence.proof_record_count ?? 0} proof record
+                          {(selectedIncident.evidence.proof_record_count ?? 0) === 1 ? '' : 's'}
                         </Text>
                       </Card>
                     </SimpleGrid>
@@ -1186,20 +1212,24 @@ export default function IncidentCenterPage() {
 
                     {/* ── EVIDENCE PACKS (collapsible) ── */}
                     <Stack gap="xs">
-                      <Group
-                        justify="space-between"
+                      <UnstyledButton
+                        type="button"
                         className={classes.collapsibleHeader}
+                        aria-expanded={evidencePacksOpen}
+                        aria-controls="incident-center-evidence-packs"
                         onClick={() => setEvidencePacksOpen((v) => !v)}
                       >
-                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
-                          Evidence Packs
-                        </Text>
-                        <Group gap={6}>
-                          <Badge size="xs" variant="light">{(detail?.evidence_packs || []).length}</Badge>
-                          {evidencePacksOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        <Group justify="space-between">
+                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                            Evidence Packs
+                          </Text>
+                          <Group gap={6}>
+                            <Badge size="xs" variant="light">{(detail?.evidence_packs || []).length}</Badge>
+                            {evidencePacksOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                          </Group>
                         </Group>
-                      </Group>
-                      <Collapse in={evidencePacksOpen}>
+                      </UnstyledButton>
+                      <Collapse in={evidencePacksOpen} id="incident-center-evidence-packs">
                         <Stack gap="xs">
                           {(detail?.evidence_packs || []).length === 0 ? (
                             <Text size="sm" c="dimmed">No evidence packs available.</Text>
@@ -1217,20 +1247,24 @@ export default function IncidentCenterPage() {
 
                     {/* ── RECENT ACTIONS (collapsible) ── */}
                     <Stack gap="xs">
-                      <Group
-                        justify="space-between"
+                      <UnstyledButton
+                        type="button"
                         className={classes.collapsibleHeader}
+                        aria-expanded={recentActionsOpen}
+                        aria-controls="incident-center-recent-actions"
                         onClick={() => setRecentActionsOpen((v) => !v)}
                       >
-                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
-                          Recent Actions
-                        </Text>
-                        <Group gap={6}>
-                          <Badge size="xs" variant="light">{(detail?.action_history || []).length}</Badge>
-                          {recentActionsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        <Group justify="space-between">
+                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                            Recent Actions
+                          </Text>
+                          <Group gap={6}>
+                            <Badge size="xs" variant="light">{(detail?.action_history || []).length}</Badge>
+                            {recentActionsOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                          </Group>
                         </Group>
-                      </Group>
-                      <Collapse in={recentActionsOpen}>
+                      </UnstyledButton>
+                      <Collapse in={recentActionsOpen} id="incident-center-recent-actions">
                         <Stack gap="xs">
                           {(detail?.action_history || []).length === 0 ? (
                             <Text size="sm" c="dimmed">No action history yet.</Text>
@@ -1257,20 +1291,24 @@ export default function IncidentCenterPage() {
 
                     {/* ── CORRELATED TIMELINE (collapsible, integrated) ── */}
                     <Stack gap="xs">
-                      <Group
-                        justify="space-between"
+                      <UnstyledButton
+                        type="button"
                         className={classes.collapsibleHeader}
+                        aria-expanded={timelinePanelOpen}
+                        aria-controls="incident-center-correlated-timeline"
                         onClick={() => setTimelinePanelOpen((v) => !v)}
                       >
-                        <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
-                          Correlated Timeline
-                        </Text>
-                        <Group gap={6}>
-                          <Badge size="xs" variant="light">{timeline.length} events</Badge>
-                          {timelinePanelOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                        <Group justify="space-between">
+                          <Text fw={700} size="sm" tt="uppercase" c="gray.6" style={{ letterSpacing: '0.04em' }}>
+                            Correlated Timeline
+                          </Text>
+                          <Group gap={6}>
+                            <Badge size="xs" variant="light">{timeline.length} events</Badge>
+                            {timelinePanelOpen ? <IconChevronUp size={14} /> : <IconChevronDown size={14} />}
+                          </Group>
                         </Group>
-                      </Group>
-                      <Collapse in={timelinePanelOpen}>
+                      </UnstyledButton>
+                      <Collapse in={timelinePanelOpen} id="incident-center-correlated-timeline">
                         {timeline.length === 0 ? (
                           <Text size="sm" c="dimmed">No timeline events yet.</Text>
                         ) : (
@@ -1650,17 +1688,15 @@ export default function IncidentCenterPage() {
                         item.affected_asset_count - affectedAssetLabels.length
                       )
                       return (
-                        <Card
+                        <UnstyledButton
                           key={item.id}
-                          withBorder
-                          radius="md"
-                          p="sm"
                           className={
                             item.id === selectedIntegrationSignal?.id
                               ? `${classes.signalFeedRow} ${classes.signalFeedRowActive}`
                               : classes.signalFeedRow
                           }
-                          style={{ cursor: 'pointer' }}
+                          type="button"
+                          aria-pressed={item.id === selectedIntegrationSignal?.id}
                           onClick={() => setSelectedIntegrationSignalId(item.id)}
                         >
                           <Group justify="space-between" align="flex-start" wrap="nowrap">
@@ -1719,7 +1755,7 @@ export default function IncidentCenterPage() {
                               {item.priority_score}
                             </Badge>
                           </Group>
-                        </Card>
+                        </UnstyledButton>
                       )
                     })
                   )}

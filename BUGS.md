@@ -2052,6 +2052,69 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260311-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-11 01:09 UTC`
+- Last updated: `2026-03-11 01:18 UTC`
+- Reported by: `Incident Center UI follow-up review`
+- Owner: `codex`
+- Area: `ui / Incident Center detail evidence / regression coverage`
+- Environment: `local UI test run`
+
+#### Symptoms
+- The targeted Incident Center UI test suite did not fully pass after the visual refactor.
+- The incident detail regression expected proof-record text, but the current page no longer rendered that detail.
+- Queue-state display also claimed to support `RUNNING`/`FAILED` sub-badges while grouping logic prevented those items from appearing in the in-progress column.
+
+#### Reproduction
+1. Run `npm --prefix /opt/baseliner/ui test -- --run src/pages/IncidentCenterPage.test.tsx`.
+2. Observe `IncidentCenterPage integration insights > renders exposure telemetry on incident detail`.
+3. Note the assertion failure for `/Latest proof record: proof-1/`.
+4. Inspect the action queue grouping and note that items outside literal `approved` status cannot reach the `In Progress / Approved` column.
+
+#### Evidence
+- Pre-fix automated run result:
+  - `Test Files  1 failed (1)`
+  - `Tests  1 failed | 3 passed (4)`
+- Failing assertion:
+  - `src/pages/IncidentCenterPage.test.tsx` expected `Latest proof record: proof-1`.
+- Code inspection showed:
+  - `ui/src/pages/IncidentCenterPage.tsx` rendered exposure-opened/duration cards but no proof-record label or count.
+  - queue grouping only included `item.status === 'approved'`, making `running` and `failed` sub-badges unreachable.
+
+#### Impact
+- Incident Center detail coverage was not trustworthy after the refactor.
+- Operators lost proof-reference context in the detail pane.
+- The action-queue semantics shown in the UI note were not actually represented by the implementation.
+
+#### Root Cause
+- The visual refactor in commit `0f2ec0a4` reorganized the detail workspace and evidence band without carrying forward the proof-record display or reconciling the regression test.
+- The same refactor wave updated the queue presentation copy but left grouping logic too narrow to surface non-terminal in-progress states.
+
+#### Resolution
+- Updated `ui/src/pages/IncidentCenterPage.tsx` to:
+  - restore proof-record summary cards in the evidence band
+  - add explicit button/disclosure semantics for incident rows, signal rows, and collapsible headers
+  - widen queue-state grouping so non-pending/non-dismissed items appear in `In Progress / Approved`
+  - expose filter disclosure state through `aria-expanded`
+- Updated `ui/src/pages/IncidentCenterPage.module.css` to:
+  - add responsive fallback for the triage split and workflow rows
+  - add focus-visible treatment for the new interactive surfaces
+- Updated `ui/src/pages/IncidentCenterPage.test.tsx` to cover:
+  - proof detail + correlated timeline disclosure
+  - filter collapse default/non-default behavior
+  - queue grouping/status badges
+
+#### Verification
+- Automated:
+  - `npm --prefix /opt/baseliner/ui test -- --run src/pages/IncidentCenterPage.test.tsx`
+  - `npm --prefix /opt/baseliner/ui run build`
+- Result:
+  - Incident Center targeted test file passed: `6 passed`
+  - UI build passed
+
 ### BUG-20260310-001
 
 - Status: `resolved`

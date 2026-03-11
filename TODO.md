@@ -232,6 +232,17 @@ Backlog for deferred engineering follow-ups.
 
 ## UX Notes Follow-ups
 
+- [x] Finish Incident Center post-refactor hardening
+  - Scope:
+    - resolve the proof-record detail contract mismatch between `ui/src/pages/IncidentCenterPage.tsx` and `ui/src/pages/IncidentCenterPage.test.tsx`
+    - add responsive behavior for the fixed stream/detail split and workflow action rows
+    - replace click-only Incident Center row/collapse affordances with explicit interactive semantics where appropriate
+    - add regression coverage for filter-collapse defaults, collapsible sections, and action-queue labeling
+  - Acceptance:
+    - `npm --prefix /opt/baseliner/ui test -- --run src/pages/IncidentCenterPage.test.tsx` passes
+    - Incident Center remains usable on narrow/mobile widths without layout traps
+    - key triage/detail interactions are keyboard-usable and regression-covered
+
 - [ ] Continue ingesting Melissa UX notes into `.interface-design/melissa-notes.md`
   - Scope:
     - add dated notes as they come in from Melissa
