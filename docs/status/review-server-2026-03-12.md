@@ -22,6 +22,9 @@
   - Result: `28 passed`
   - `cd server && DATABASE_URL=sqlite:////tmp/baseliner_migrate_validation.db /opt/baseliner/.venv/bin/alembic upgrade head`
   - Result: `pass`
+- Live DB Check rollout of commit `a60f769c` uncovered an additional launch blocker:
+  - tenant startup-time migration for `c2d3e4f5a6b7` failed under the runtime DB user with `must be owner of table devices`
+  - DB Check required a manual admin migration via `CONTROL_K8S_DATABASE_ADMIN_URL` before the new `api` and `integration-worker` pods became healthy
 
 ## Evidence Used
 
@@ -50,6 +53,7 @@
 - `S2`: compliance scorecard/trend reads could fall back to unbounded live snapshot computation on the request path, tracked and now resolved in `BUG-20260312-006`
 - `S2`: incident-center GET routes performed write-on-read synthesis, UPSERTs, and commits, tracked and now resolved in `BUG-20260312-007`
 - `S2`: integration sync fairness remains unproven because claim order is strict FIFO rather than tenant-aware
+- `S2`: tenant startup migrations are not yet privilege-safe for production databases where the runtime app user does not own existing tables, tracked in `BUG-20260312-010`
 - `S3`: policy cache freshness and policy invalidation previously relied on expensive DB joins and JSON document scans; targeted dependency refs plus generation-based invalidation are now in place and regression-covered
 - `S3`: legacy compatibility paths remain on hot auth/remediation surfaces without a removal deadline
 
@@ -64,10 +68,12 @@
 ## Required Next Actions
 
 1. Add a concrete fairness plan for integration sync workers and validate it under noisy-tenant load.
-2. Audit and retire server legacy compatibility code that no longer has live value.
-3. Re-run the Claude server review after the quota reset and merge any net-new findings.
+2. Make tenant schema migrations privilege-safe or explicitly route them through an owner/admin migration path before wider server rollout.
+3. Audit and retire server legacy compatibility code that no longer has live value.
+4. Re-run the Claude server review after the quota reset and merge any net-new findings.
 
 ## Residual Verification Gaps
 
 - No cross-tenant fairness test evidence exists yet for integration sync workers.
 - No live production-like measurement exists yet for the new dependency-ref invalidation path under large tenant cardinality, even though regression tests and migration validation now pass.
+- DB Check verifies the code works after schema upgrade, but it also shows the current rollout path is not safe when tenant runtime DB users lack DDL ownership.

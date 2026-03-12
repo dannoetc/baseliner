@@ -83,6 +83,16 @@ Backlog for deferred engineering follow-ups.
     - Launch-critical list/report queries have documented indexed plans.
     - Expired operational data has a clear retention/pruning path.
 
+- [ ] Make tenant schema migrations privilege-safe for production databases
+  - Scope:
+    - Audit tenant DB ownership assumptions for startup-time Alembic migrations.
+    - Ensure new tenant schema changes can run through the supported rollout path when the runtime app user is not the table owner.
+    - Add a documented admin-migration fallback and rollout preflight for ownership/privilege mismatches.
+  - Acceptance:
+    - Server rollouts do not strand tenant `api` or `integration-worker` pods on `InsufficientPrivilege` migration failures.
+    - Operators can determine before rollout whether a tenant needs an owner/admin migration path.
+    - DB Check-style ownership mismatches are covered by regression or preflight verification.
+
 - [x] Remove unbounded live compliance snapshot fallback from admin/report read paths
   - Scope:
     - Replace `build_compliance_scorecard(...)` and `build_device_posture_trend(...)` request-path fallbacks with bounded stale/pending behavior or background-only materialization.

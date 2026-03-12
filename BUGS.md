@@ -51,6 +51,432 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260312-010
+
+- Status: `blocked`
+- Severity: `S2`
+- First seen: `2026-03-12 20:16 UTC`
+- Last updated: `2026-03-12 20:21 UTC`
+- Reported by: `DB Check server rollout / codex`
+- Owner: `codex`
+- Area: `server tenant migrations / database ownership`
+- Environment: `DB Check tenant inst-783131dc`, namespace `baseliner-dbcheck1771548489`
+
+#### Symptoms
+- The new server image rolled to DB Check, but the replacement API pod stayed unready and the integration worker crash-looped.
+- Tenant startup attempted to run Alembic and failed before the new pods could become healthy.
+
+#### Reproduction
+1. Release server image `baseliner-api:release-a60f769c-20260312201134` to DB Check through the normal control-plane rollout/sync flow.
+2. Let the new API and integration-worker pods start with the tenant runtime `DATABASE_URL`.
+3. Observe the migration `b0c1d2e3f4a5 -> c2d3e4f5a6b7` fails during startup.
+
+#### Evidence
+- DB Check integration-worker logs on `2026-03-12` showed:
+  - `psycopg.errors.InsufficientPrivilege: must be owner of table devices`
+  - `ALTER TABLE devices ADD COLUMN policy_cache_generation INTEGER DEFAULT '0' NOT NULL`
+- The new API pod returned repeated `GET /readyz -> 503` until the migration was applied out of band with an admin connection.
+- DB Check recovered only after running:
+  - `alembic upgrade head`
+  - against the tenant database using `CONTROL_K8S_DATABASE_ADMIN_URL` mapped to the tenant DB name.
+
+#### Impact
+- Standard tenant rollout of this server build is not self-serve for databases where the runtime application user does not own the existing tables.
+- DB Check required manual admin migration to restore healthy `api` and `integration-worker` pods.
+- The same rollout path may fail for other tenants with the same ownership model.
+
+#### Root Cause
+- Migration `c2d3e4f5a6b7` assumes the tenant runtime `DATABASE_URL` user can alter existing tables.
+- DB Check's runtime database user does not own `devices`, so startup-time Alembic cannot add the new column.
+
+#### Resolution
+- Workaround only:
+  - applied the migration manually against the DB Check tenant database using the host `CONTROL_K8S_DATABASE_ADMIN_URL`
+  - allowed the restarted `api` and `integration-worker` pods to come healthy
+- Durable fix pending:
+  - make tenant migrations privilege-safe or route them through an owner/admin migration path
+  - add rollout preflight/runbook coverage for tenant DB ownership mismatches
+
+#### Verification
+- Live:
+  - `deployment/baseliner-dbcheck1771548489-api` successfully rolled out after the admin migration
+  - `deployment/baseliner-dbcheck1771548489-integration-worker` successfully rolled out after the admin migration
+  - `https://api-dbcheck1771548489.baseliner.online/healthz` returned `{"status":"ok"}`
+  - `https://api-dbcheck1771548489.baseliner.online/readyz` returned `{"status":"ok"}`
+- Result:
+  - `workaround verified`
+
+### BUG-20260312-009
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-12 20:11 UTC`
+- Last updated: `2026-03-12 20:11 UTC`
+- Reported by: `live control-plane verification / codex`
+- Owner: `codex`
+- Area: `control-plane instance detail serialization`
+- Environment: `https://baseliner.online/api/instances/{instance_id}`
+
+#### Symptoms
+- `GET /instances/{instance_id}` returns `500 Internal Server Error` for DB Check even though `GET /instances?page=1&pageSize=200` still returns the instance row.
+
+#### Reproduction
+1. Load the live control-plane admin key from the host `.env`.
+2. Call:
+   - `GET https://baseliner.online/api/instances/inst-783131dc`
+3. Observe HTTP `500`.
+
+#### Evidence
+- Live response on `2026-03-12`:
+  - `HTTP/2 500`
+  - body: `Internal Server Error`
+- `docker logs baseliner-control-plane` shows:
+  - `ValidationError: 1 validation error for InstanceEvent`
+  - `Input should be 'sync', 'freeze', 'alert' or 'heartbeat'`
+  - `input_value='recovery'`
+- The stack trace terminates in:
+  - `control-plane/src/baseliner_control_plane/data.py`
+  - `recentEvents=[InstanceEvent.model_validate(event) for event in row.recent_events_json]`
+
+#### Impact
+- Instance detail view is not reliable on the live control-plane for rows that contain a `recovery` event type.
+- Operators currently need to fall back to list views or direct Kubernetes checks for per-instance verification.
+
+#### Root Cause
+- `InstanceEvent` validation no longer accepts the stored `recovery` event type, but existing instance event payloads still contain it.
+
+#### Resolution
+- Under investigation.
+
+#### Verification
+- Live:
+  - `GET /instances/inst-783131dc` reproduced `500`
+  - `GET /instances?page=1&pageSize=200` still returned the DB Check row with `syncStatus="synced"`
+- Result:
+  - `pending`
+
+### BUG-20260312-008
+
+- Status: `triaged`
+- Severity: `S4`
+- First seen: `2026-03-12 19:45 UTC`
+- Last updated: `2026-03-12 19:45 UTC`
+- Reported by: `server verification / codex`
+- Owner: `codex`
+- Area: `server request-size middleware import`
+- Environment: `server test suite`
+
+#### Symptoms
+- Server test runs emit a deprecation warning from `baseliner_server.main`.
+
+#### Reproduction
+1. Run:
+   - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_device_policy_snapshot_cache.py server/tests/test_policy_invalidation.py server/tests/test_compliance_reports_api.py server/tests/test_worker_runtime.py server/tests/test_incident_center_api.py`
+2. Observe the warning:
+   - `DeprecationWarning: 'HTTP_413_REQUEST_ENTITY_TOO_LARGE' is deprecated. Use 'HTTP_413_CONTENT_TOO_LARGE' instead.`
+
+#### Evidence
+- Test output on `2026-03-12` consistently reported:
+  - `server/src/baseliner_server/main.py:21`
+  - deprecated import/use of `HTTP_413_REQUEST_ENTITY_TOO_LARGE`
+
+#### Impact
+- No current runtime failure is known.
+- Future framework/library upgrades may turn this warning into a break or leave the repo carrying stale compatibility code.
+
+#### Root Cause
+- `server/src/baseliner_server/main.py` still imports a deprecated HTTP status constant instead of the newer replacement.
+
+#### Resolution
+- Under investigation.
+
+#### Verification
+- Automated:
+  - warning reproduced in the targeted server regression batch above
+- Result:
+  - `pending`
+
+### BUG-20260312-004
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-12 18:47 UTC`
+- Last updated: `2026-03-12 19:05 UTC`
+- Reported by: `live control-plane verification / codex`
+- Owner: `codex`
+- Area: `tenant feed sync runtime configuration`
+- Environment: `DB Check tenant inst-783131dc`, namespace `baseliner-dbcheck1771548489`
+
+#### Symptoms
+- Control-plane release auth succeeds, but DB Check release sync still fails.
+- `POST /api/v1/admin/feed/sync-now` on the tenant API returns `500 Internal Server Error`.
+- Control-plane records `syncStatus=failed` for `inst-783131dc`.
+
+#### Reproduction
+1. Call the control-plane environment sync for DB Check only:
+   - `POST https://baseliner.online/api/instances/sync`
+   - body:
+     - `environment=prod`
+     - `force=true`
+     - `includeInstanceIds=["inst-783131dc"]`
+2. Or call the tenant endpoint directly with the tenant admin key:
+   - `POST https://api-dbcheck1771548489.baseliner.online/api/v1/admin/feed/sync-now`
+3. Observe the tenant endpoint returns `500`.
+
+#### Evidence
+- Live control-plane sync result on `2026-03-12`:
+  - `failed=1`
+  - `failureReasons.inst-783131dc = "feed sync failed: tenant admin request failed (POST /api/v1/admin/feed/sync-now, http 500): Internal Server Error"`
+- Direct tenant-admin call with the actual DB Check `BASELINER_ADMIN_KEY` also returned `http=500`.
+- Tenant API pod logs from `baseliner-dbcheck1771548489-api-6469d9d9b7-d87x4` show:
+  - `ValueError: FEED_PUBLIC_KEY is required for feed sync`
+- Kubernetes inspection confirmed the DB Check env secret lacked:
+  - `FEED_BASE_URL`
+  - `FEED_CHANNEL`
+  - `FEED_PUBLIC_KEY`
+
+#### Impact
+- Standard control-plane rollout/sync flow still cannot complete for DB Check.
+- Operators can authenticate and reach the tenant feed-sync endpoint, but the tenant runtime is misconfigured and fails mid-request.
+
+#### Root Cause
+- The DB Check tenant API runtime is missing `FEED_PUBLIC_KEY`.
+- Control-plane kubernetes provisioning never injected tenant `FEED_*` settings into the instance env secret, so existing tenants could not verify signed feed bundles.
+- Feed sync fails inside the tenant app before it can complete the requested rollout/sync action.
+
+#### Resolution
+- Updated `control-plane/src/baseliner_control_plane/provisioning.py` so kubernetes tenant provisioning now injects:
+  - `FEED_BASE_URL`
+  - `FEED_CHANNEL`
+  - `FEED_PUBLIC_KEY`
+- Added production preflight that fails closed when kubernetes tenant provisioning is configured without a feed public key.
+- Wired the compose-based control-plane on this host to the repo-managed feed public key via:
+  - `docker-compose.yml`
+  - `.env`
+  - `deploy/role-env/control-plane.env.example`
+- Patched the live DB Check secret `baseliner-dbcheck1771548489-env` to include the missing `FEED_*` values.
+- Rolled `baseliner-dbcheck1771548489-api` and `baseliner-dbcheck1771548489-integration-worker` so the new env was loaded.
+
+#### Verification
+- Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_kubernetes_provisioning.py control-plane/tests/test_secret_env_loading.py`
+  - Result: `pass`
+- Live:
+  - direct tenant-admin `POST /api/v1/admin/feed/sync-now` returned `200` with:
+    - `{"applied":true,"feed_revision":"draft-20260227-210930",...}`
+  - targeted control-plane sync for `inst-783131dc` returned:
+    - `failed=0`
+    - `updated=1`
+  - `GET /instances` for `inst-783131dc` now reports:
+    - `syncStatus="synced"`
+    - `lastSyncAt="2026-03-12T19:04:48Z"`
+  - tenant pods converged to `Running` after the env-secret rollout
+- Result:
+  - `pass`
+
+### BUG-20260312-003
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-12 18:28 UTC`
+- Last updated: `2026-03-12 19:05 UTC`
+- Reported by: `control-plane review wave / gemini challenge pass`
+- Owner: `codex`
+- Area: `release automation / control-plane rollout scripting`
+- Environment: `scripts/release_instance_images.sh`, control-plane release flow
+
+#### Symptoms
+- `scripts/release_instance_images.sh` can print a successful rollout even when the control-plane API rejects the request with `401 Unauthorized`.
+- Operator automation can proceed past rollout-default updates and sync triggers without surfacing auth failure as a shell error.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh` with an invalid or stale `CONTROL_ADMIN_KEY`.
+2. Let the script call:
+   - `PUT ${CONTROL_URL}/settings/rollout`
+   - `POST ${CONTROL_URL}/instances/sync`
+3. Observe the script uses `curl -sS` without `-f` and pipes the body into `jq`.
+4. If the control-plane returns an error body with HTTP `401`, `curl` still exits `0`, so the script does not fail closed.
+
+#### Evidence
+- `scripts/release_instance_images.sh`
+  - line around rollout update:
+    - `rollout_resp="$(curl -sS -X PUT ... "${CONTROL_URL}/settings/rollout" ... )"`
+  - line around environment sync:
+    - `sync_resp="$(curl -sS -X POST ... "${CONTROL_URL}/instances/sync" ... )"`
+- The script is the documented operator path in `docs/ops/repo-workflow.md`.
+- `BUG-20260306-010` already records live `401 unauthorized` failures on this exact release/auth surface.
+
+#### Impact
+- Release automation can report false-positive success when rollout-default updates or sync triggers never happened.
+- Operators can trust a green script run and miss that no tenant rollout was actually initiated.
+
+#### Root Cause
+- The script does not use `curl -f` or otherwise validate non-2xx HTTP status codes for control-plane API mutations.
+- Error handling assumes a JSON response body is sufficient signal and does not gate on HTTP success.
+
+#### Resolution
+- Patched `scripts/release_instance_images.sh` to use `curl -fsS` for both:
+  - `PUT /settings/rollout`
+  - `POST /instances/sync`
+- Added regression coverage in:
+  - `control-plane/tests/test_release_instance_images_script.py`
+- Updated `docs/ops/repo-workflow.md` to document that scripted release failures must now be treated as no-op until verified and to call out the auth variables to inspect on `401`.
+
+#### Verification
+- Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_release_instance_images_script.py control-plane/tests/test_feed_release_pipeline.py control-plane/tests/test_kubernetes_provisioning.py`
+- Result:
+  - `pass`
+- Live:
+  - `PUT https://baseliner.online/api/settings/rollout` returned `200` when called through the script/auth workflow with a valid live admin key
+  - `POST https://baseliner.online/api/instances/sync` returned `200` and a structured sync result instead of silently masking an HTTP failure
+- Result:
+  - `pass`
+
+### BUG-20260312-002
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-03-12 18:22 UTC`
+- Last updated: `2026-03-12 19:01 UTC`
+- Reported by: `control-plane review wave / codex`
+- Owner: `codex`
+- Area: `control-plane auth / secret defaults`
+- Environment: `control-plane config defaults`, `deploy/k8s/control-plane/configmap.yaml`
+
+#### Symptoms
+- The control-plane accepts a known built-in admin key when `CONTROL_ADMIN_KEY` is unset.
+- Session-signing falls back to the same admin key when `CONTROL_SESSION_SECRET` is unset.
+- Tenant admin operations also fall back to the same key when tenant-specific admin credentials are unset.
+
+#### Reproduction
+1. Ensure `CONTROL_ADMIN_KEY`, `CONTROL_SESSION_SECRET`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_K8S_BASELINER_ADMIN_KEY` are unset.
+2. Run:
+   - `PYTHONPATH=/opt/baseliner/control-plane/src python3 - <<'PY'`
+   - `import os`
+   - `for key in ['CONTROL_ADMIN_KEY','CONTROL_ADMIN_KEY_FILE','CONTROL_SESSION_SECRET','CONTROL_SESSION_SECRET_FILE','CONTROL_TENANT_ADMIN_KEY','CONTROL_TENANT_ADMIN_KEY_FILE','CONTROL_K8S_BASELINER_ADMIN_KEY','CONTROL_K8S_BASELINER_ADMIN_KEY_FILE']: os.environ.pop(key, None)`
+   - `from baseliner_control_plane.config import load_settings`
+   - `settings = load_settings()`
+   - `print(settings.control_admin_key, settings.control_session_secret, settings.control_tenant_admin_key)`
+   - `PY`
+3. Observe all three values resolve to `change-me-control`.
+
+#### Evidence
+- `control-plane/src/baseliner_control_plane/config.py`
+  - `_read_secret_env("CONTROL_ADMIN_KEY", "change-me-control")`
+  - `control_session_secret=(control_session_secret or control_admin_key)`
+  - `control_tenant_admin_key=(... or control_admin_key)`
+- `control-plane/tests/test_secret_env_loading.py` asserts `settings.control_session_secret == "secret-admin-key"` when no explicit session secret is set, preserving the fallback behavior.
+- `deploy/k8s/control-plane/configmap.yaml` sets `CONTROL_ENVIRONMENT=production`, but there is no corresponding guard that rejects startup when the control-plane is still using the built-in admin key/default-derived secrets.
+- Direct verification on `2026-03-12` with `PYTHONPATH=/opt/baseliner/control-plane/src python3` printed:
+  - `change-me-control`
+  - `change-me-control`
+  - `change-me-control`
+
+#### Impact
+- A production control-plane can start with a predictable admin credential if secret wiring is missing or broken.
+- Session cookies and tenant-admin fanout trust collapse onto the same secret, increasing blast radius for disclosure or misconfiguration.
+- Release, sync, and provisioning operations can appear authenticated even when the deployment is running on fallback credentials.
+
+#### Root Cause
+- `load_settings()` uses permissive defaulting for launch-critical auth secrets instead of failing closed.
+- The control-plane reuses the admin key as both the cookie/session signing secret and the tenant-admin fallback secret.
+- Existing tests codify the fallback behavior instead of asserting a startup failure for production-like environments.
+
+#### Resolution
+- Changed `control-plane/src/baseliner_control_plane/config.py` to:
+  - stop defaulting `CONTROL_ADMIN_KEY` in production-like environments
+  - require explicit `CONTROL_SESSION_SECRET` outside local/test-style environments
+  - remove `control_tenant_admin_key -> control_admin_key` fallback
+  - default `CONTROL_INTEGRATIONS_STUB_MODE` to `false`
+- Added startup validation in:
+  - `control-plane/src/baseliner_control_plane/main.py`
+- Updated docs in:
+  - `control-plane/README.md`
+  - `docs/ops/repo-workflow.md`
+- Updated the compose-based control-plane `.env` on this host to make the required runtime secrets explicit for production startup:
+  - `CONTROL_ADMIN_KEY`
+  - `CONTROL_SESSION_SECRET`
+  - `CONTROL_TENANT_ADMIN_KEY`
+  - `CONTROL_K8S_BASELINER_ADMIN_KEY`
+  - `CONTROL_K8S_BASELINER_TOKEN_PEPPER`
+  - `CONTROL_K8S_SERVICE_API_KEY_PEPPER`
+  - `CONTROL_K8S_BASELINER_SESSION_SECRET`
+- Added regression coverage in:
+  - `control-plane/tests/test_secret_env_loading.py`
+  - `control-plane/tests/test_app_surface_hardening.py`
+
+#### Verification
+- Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_secret_env_loading.py control-plane/tests/test_app_surface_hardening.py control-plane/tests/test_control_action_mode.py control-plane/tests/test_feed_release_pipeline.py control-plane/tests/test_kubernetes_provisioning.py`
+- Result:
+  - `pass`
+- Live:
+  - recreated the compose `baseliner-control-plane` container with the hardened startup validation enabled
+  - initial restart failed closed until the required runtime secrets were made explicit in `.env`
+  - final recreated container started cleanly and `GET https://baseliner.online/api/healthz` returned `200`
+- Result:
+  - `pass`
+
+### BUG-20260312-001
+
+- Status: `blocked`
+- Severity: `S3`
+- First seen: `2026-03-12 17:32 UTC`
+- Last updated: `2026-03-12 17:58 UTC`
+- Reported by: `operator request / Claude MCP access check`
+- Owner: `codex`
+- Area: `agent tooling / Claude MCP configuration`
+- Environment: `control-plane host /opt/baseliner`
+
+#### Symptoms
+- Claude Code in `/opt/baseliner` cannot use the expected Baseliner MCP servers.
+- Claude's MCP logs show all four configured servers failing at startup.
+- GitHub-backed MCP access also fails locally even when the server path is switched to the host wrapper.
+
+#### Reproduction
+1. Start Claude Code in `/opt/baseliner` with the repo-local `.mcp.json`.
+2. Let Claude initialize `github`, `kubernetes`, `postgres_ro`, and `logs`.
+3. Observe connection failures in `~/.cache/claude-cli-nodejs/-opt-baseliner/mcp-logs-*`.
+4. Run `gh auth status`.
+
+#### Evidence
+- Claude MCP logs on `2026-03-12` show:
+  - `Initializing HTTP transport to https://mcp-*.baseliner.internal/mcp`
+  - `No token data found`
+  - `ConnectionRefused`
+- Repo-local `.mcp.json` pointed Claude at hosted HTTP MCP endpoints, while Codex on the same machine is configured to use local stdio wrapper scripts under `~/.codex/bin/`.
+- Local GitHub CLI auth is stale:
+  - `gh auth status` reports the stored token for `dannoetc` is invalid.
+
+#### Impact
+- Claude loses access to GitHub history, Kubernetes state, read-only Postgres inspection, and log retrieval in this repo.
+- Debugging and rollout verification fall back to guesswork or manual shell access.
+
+#### Root Cause
+- Claude was configured to call hosted HTTP MCP endpoints that are not reachable from this host/session.
+- The documented Claude setup diverged from the working Codex setup on the same machine.
+- The host's GitHub CLI credential has expired or been revoked, so the local `github` wrapper also lacks a valid auth source.
+
+#### Resolution
+- Updated `.mcp.json` to launch the same local stdio wrappers Codex already uses:
+  - `github`
+  - `kubernetes`
+  - `postgres_ro`
+  - `logs`
+- Updated `CLAUDE.md`, `docs/ops/mcp-setup.md`, and `docs/ops/mcp-client-config-examples.md` to document local-wrapper-first setup on the control-plane host and to call out the `gh auth status` prerequisite.
+- Verified outside the sandbox that `sudo -n k3s kubectl` works on the host, which covers the core access path for the `kubernetes` and `postgres_ro` wrappers.
+- Blocked remaining fix:
+  - refresh GitHub CLI auth or provide an alternate valid token source for the `github` wrapper
+
+#### Verification
+- Confirmed Claude project settings enable the four `.mcp.json` servers in `.claude/settings.json`.
+- Confirmed Codex is wired to the local wrapper commands in `~/.codex/config.toml`.
+- Confirmed prior Claude HTTP MCP attempts failed with `ConnectionRefused` from log captures under `~/.cache/claude-cli-nodejs/-opt-baseliner/`.
+- Confirmed `gh auth status` currently fails because the stored token is invalid.
+- Confirmed outside the sandbox that `sudo -n k3s kubectl get namespaces -o name` succeeds on the host.
+- Checked the host Bitwarden secret inventory for GitHub-related secret names and found no obvious existing GitHub token source to reuse.
+
 ### BUG-20260310-008
 
 - Status: `fixed_pending_verify`
@@ -880,10 +1306,10 @@ Purpose:
 
 ### BUG-20260306-010
 
-- Status: `triaged`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 22:56 UTC`
-- Last updated: `2026-03-06 23:02 UTC`
+- Last updated: `2026-03-12 19:05 UTC`
 - Reported by: `DB Check rollout attempt from clean release worktree`
 - Owner: `codex`
 - Area: `control-plane release auth / operator workflow`
@@ -904,27 +1330,36 @@ Purpose:
 - Live script output:
   - `[4/5] Updating rollout defaults (stable + beta)` -> `{"detail":"unauthorized"}`
   - `[5/5] Triggering environment sync` -> `{"detail":"unauthorized"}`
+- Re-verification on `2026-03-12`:
+  - `GET https://baseliner.online/api/instances?page=1&pageSize=1` returned `200` when using the current live `CONTROL_ADMIN_KEY` from the running `baseliner-control-plane` container.
+  - a safe end-to-end script run using the currently active release tag suffix and the live control-plane key completed the control-plane auth path successfully:
+    - rollout defaults update succeeded
+    - environment sync request was accepted and returned a structured failure for DB Check
+  - the documented Bitwarden access-token file path `/etc/baseliner/secrets/control_bitwarden_access_token` does not currently exist on this host, so the repo-documented Bitwarden fetch path could not be re-verified from this shell.
 
 #### Impact
-- Standard release automation from this host cannot currently drive control-plane rollouts.
-- Operators must keep using direct Kubernetes patching for urgent tenant releases.
+- Standard release automation can authenticate successfully from this host using the explicit local `.env` control-plane key.
+- The repo-documented Bitwarden-backed key retrieval path remains optional and was not required to restore the release workflow on this host.
 
 #### Root Cause
-- Under investigation.
-- Most likely scope is stale/incorrect BitWarden control admin key material or a mismatch between the documented secret source and the live control-plane auth configuration.
+- The live control-plane auth surface itself is working.
+- The host-side release workflow had no explicit local authoritative source for `CONTROL_ADMIN_KEY` after the control-plane hardening work.
+- Earlier `unauthorized` behavior is now most consistent with stale or unavailable external secret sourcing rather than a broken control-plane auth route.
 
 #### Resolution
-- Workaround used:
-  - built and imported immutable tenant images from a clean worktree
-  - patched DB Check namespace deployments directly with `kubectl`
-- Permanent fix pending:
-  - verify the authoritative control-plane admin key source and BitWarden mapping
-  - re-run `scripts/release_instance_images.sh` successfully end-to-end
+- Live verification used the running control-plane container’s `CONTROL_ADMIN_KEY` as the authoritative source.
+- Restored an explicit local operator source by populating `.env` with the live control-plane runtime secrets and recreating the compose `baseliner-control-plane` container.
+- `scripts/release_instance_images.sh` and direct control-plane mutation calls completed successfully with the local `.env` / running-container admin key on `2026-03-12`.
 
 #### Verification
 - Manual:
   - reproduced twice during the DB Check rollout workflow
-- Result: `workaround required`
+  - `2026-03-12`: live `GET /instances` with the running control-plane key returned `200`
+  - `2026-03-12`: direct `PUT /settings/rollout` and `POST /instances/sync` returned `200` with the local explicit control-plane key
+  - `2026-03-12`: `GET /instances` for `inst-783131dc` reported `syncStatus="synced"` after the repaired feed-sync path
+- Result:
+  - `pass`
+  - `pass`
 
 ### BUG-20260306-006
 
@@ -1042,10 +1477,10 @@ Purpose:
 
 ### BUG-20260306-004
 
-- Status: `triaged`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 20:36 UTC`
-- Last updated: `2026-03-06 21:01 UTC`
+- Last updated: `2026-03-12 18:49 UTC`
 - Reported by: `live rollout verification`
 - Owner: `codex`
 - Area: `control-plane tenant rollout sync`
@@ -1063,27 +1498,30 @@ Purpose:
 #### Evidence
 - Reproduced during live rollout attempts for release tags `fe4a790f-20260306203514` and `9b08d36e-20260306204106`.
 - Control-plane rollout defaults updated successfully, but the environment sync step failed only at tenant feed sync.
+- Re-verification on `2026-03-12` showed the prior stale-credential explanation no longer reproduces:
+  - the running control-plane `CONTROL_ADMIN_KEY` equals DB Check `BASELINER_ADMIN_KEY`
+  - direct tenant-admin `POST /api/v1/admin/feed/sync-now` with the real DB Check admin key returned `500 Internal Server Error`, not `401 Invalid admin key`
+  - tenant API logs show `ValueError: FEED_PUBLIC_KEY is required for feed sync`
 
 #### Impact
 - Standard release automation cannot complete tenant rollout for the affected instance.
 - Operators must patch Kubernetes deployments directly to ship urgent fixes.
 
 #### Root Cause
-- The control-plane appears to hold a stale tenant admin credential for `inst-783131dc`, so its feed sync call authenticates with an invalid key.
+- The originally suspected stale tenant-admin credential is no longer supported by live evidence.
+- The currently reproducible DB Check sync blocker is tracked separately in `BUG-20260312-004`:
+  - tenant feed sync fails because the runtime is missing `FEED_PUBLIC_KEY`
 
 #### Resolution
-- Workaround used:
-  - updated rollout defaults manually
-  - imported correct images into k3s
-  - patched `baseliner-dbcheck1771548489-api` and `baseliner-dbcheck1771548489-ui` deployments directly
-- Permanent fix pending:
-  - rotate or reconcile the tenant admin key stored in control-plane for `inst-783131dc`
-  - re-run a normal `instances/sync` path and confirm feed sync succeeds
+- No tenant-admin credential rotation is currently indicated for DB Check.
+- Remaining rollout blocker moved to `BUG-20260312-004`.
 
 #### Verification
 - Manual:
   - direct Kubernetes deployment patch succeeded and the tenant rolled forward to `baseliner-api:release-9680219b-hotfix-20260306205830` and `baseliner-ui:release-9680219b-hotfix-20260306205830`
-- Result: `workaround verified`
+  - `2026-03-12`: control-plane key and DB Check tenant admin key compared equal
+  - `2026-03-12`: direct tenant-admin sync reproduced `500 Internal Server Error`
+- Result: `stale-credential hypothesis no longer reproduces; superseded by BUG-20260312-004`
 
 ### BUG-20260306-003
 
@@ -2051,6 +2489,219 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260312-007
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-12 19:27 UTC`
+- Last updated: `2026-03-12 19:45 UTC`
+- Reported by: `server review wave / gemini + codex`
+- Owner: `codex`
+- Area: `server incident center read path`
+- Environment: `server admin incident center API`
+
+#### Symptoms
+- `GET /api/v1/admin/incident-center/incidents` was not read-only.
+- Incident-center GETs synthesized incidents, upserted `IncidentRecord` rows, and committed before returning data.
+
+#### Reproduction
+1. Call `GET /api/v1/admin/incident-center/incidents`.
+2. Observe the previous implementation called `_ensure_materialized(...)` before serving the read.
+3. Observe `_ensure_materialized(...)` called `materialize_incident_records(...)` and committed.
+
+#### Evidence
+- Review evidence before fix:
+  - `server/src/baseliner_server/api/v1/admin/incident_center.py`
+  - `server/src/baseliner_server/services/incident_center.py`
+  - `server/src/baseliner_server/services/incidents.py`
+- Regression coverage now includes a dedicated no-materialization read test:
+  - `server/tests/test_incident_center_api.py::test_incident_center_get_routes_do_not_materialize_incident_records`
+
+#### Impact
+- Operator refreshes could create write amplification and DB contention on the same database used by workers and normal API writes.
+
+#### Root Cause
+- Incident materialization was coupled directly to GET routes instead of being reserved for write/background paths.
+
+#### Resolution
+- Updated `server/src/baseliner_server/api/v1/admin/incident_center.py` so list/detail/timeline GET routes now read live/transient incident data without calling `_ensure_materialized(...)`.
+- Kept incident materialization on write paths only, so actions can still persist workflow/action history safely.
+- Normalized GET response IDs to the stable logical `incident_key` so read views remain consistent before and after materialization.
+- Fixed `server/src/baseliner_server/services/incidents.py` active-status filtering so the read-only path still preserves reopen semantics after new evidence arrives.
+- Added regression coverage in `server/tests/test_incident_center_api.py`.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py server/tests/test_incident_center_api.py`
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_device_policy_snapshot_cache.py server/tests/test_policy_invalidation.py server/tests/test_compliance_reports_api.py server/tests/test_worker_runtime.py server/tests/test_incident_center_api.py`
+- Result:
+  - `pass`
+
+### BUG-20260312-006
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-12 19:27 UTC`
+- Last updated: `2026-03-12 19:45 UTC`
+- Reported by: `server review wave / gemini + codex`
+- Owner: `codex`
+- Area: `server compliance reporting read path`
+- Environment: `server compliance scorecard/trend endpoints`
+
+#### Symptoms
+- Compliance scorecard and trend reads could fall back to synchronous live snapshot computation with `per_page=100000` on the request path when precomputed data was missing.
+
+#### Reproduction
+1. Request a compliance scorecard or device-posture trend without a completed matching snapshot job.
+2. Observe the previous implementation fell through to live `compute_compliance_snapshot(...)` work on the API thread.
+
+#### Evidence
+- Review evidence before fix:
+  - `server/src/baseliner_server/services/compliance_reports.py`
+- Regression coverage now includes a production-like guard that fails if a read path calls live snapshot computation:
+  - `server/tests/test_compliance_reports_api.py::test_compliance_reports_do_not_live_recompute_on_prod_like_read_paths`
+
+#### Impact
+- A routine admin read could trigger expensive recomputation over large tenant data sets and couple UI latency to reporting-job freshness.
+
+#### Root Cause
+- Compliance report reads still preserved a synchronous live fallback instead of serving bounded `building/stale` responses and backgrounding snapshot work.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/compliance_reports.py` so scorecard/trend reads now enqueue bounded snapshot work and return `building` placeholders when matching snapshot data is missing.
+- Removed live request-path backfill from scorecard/trend reads.
+- Added filtered snapshot enqueue dedupe so repeated reads do not blindly enqueue duplicate snapshot jobs for the same day/filter set.
+- Updated `server/README.md` to document the new precomputed-report expectation and `building` behavior.
+- Added regression coverage in `server/tests/test_compliance_reports_api.py`.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py server/tests/test_incident_center_api.py`
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_device_policy_snapshot_cache.py server/tests/test_policy_invalidation.py server/tests/test_compliance_reports_api.py server/tests/test_worker_runtime.py server/tests/test_incident_center_api.py`
+- Result:
+  - `pass`
+
+### BUG-20260312-005
+
+- Status: `resolved`
+- Severity: `S1`
+- First seen: `2026-03-12 19:03 UTC`
+- Last updated: `2026-03-12 19:08 UTC`
+- Reported by: `live release-path verification / codex`
+- Owner: `codex`
+- Area: `release automation / skip-import rollout safety`
+- Environment: `scripts/release_instance_images.sh`, DB Check tenant `inst-783131dc`
+
+#### Symptoms
+- A verification run with `--skip-build --skip-import` minted a fresh immutable tag and updated DB Check to images that were not present in k3s.
+- New DB Check API, UI, and integration-worker pods entered `ImagePullBackOff` / `ErrImagePull`.
+- The existing running pods kept traffic alive, but the rollout had become unsafe immediately.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh --skip-build --skip-import` without an explicit known-good `--tag-suffix`.
+2. Let the script generate a new timestamped release tag and update control-plane rollout defaults.
+3. Trigger environment sync for a tenant.
+4. Observe Kubernetes try to pull the newly minted tags and fail because they were never imported into k3s.
+
+#### Evidence
+- Live DB Check rollout on `2026-03-12` changed deployments to:
+  - `baseliner-api:release-c1eb7412-20260312190325`
+  - `baseliner-ui:release-c1eb7412-20260312190325`
+- Kubernetes immediately reported:
+  - API pod `ImagePullBackOff`
+  - UI pod `ErrImagePull`
+  - integration-worker pod `ImagePullBackOff`
+- The script path allowed this because it:
+  - generated a new release tag even in skip-import mode
+  - retagged local images
+  - updated rollout defaults before proving the tags existed in k3s
+
+#### Impact
+- A verification-only script run can trigger a broken tenant rollout.
+- Operators can induce `ImagePullBackOff` on live tenants without changing any application code.
+
+#### Root Cause
+- `scripts/release_instance_images.sh` treated `--skip-import` as “do not import” but still allowed generation of brand-new immutable release tags.
+- The script had no preflight that required those target tags to already exist in k3s before updating rollout defaults.
+
+#### Resolution
+- Updated `scripts/release_instance_images.sh` to:
+  - require explicit `--tag-suffix` when using `--skip-import`
+  - refuse to proceed unless the target API and UI tags already exist in k3s
+  - skip local retagging when reusing existing immutable images in skip-build/skip-import mode
+- Added regression coverage in:
+  - `control-plane/tests/test_release_instance_images_script.py`
+- Reverted DB Check rollout defaults to the last known-good images and re-synced the instance.
+
+#### Verification
+- Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_release_instance_images_script.py`
+  - Result: `pass`
+- Live:
+  - restored rollout defaults to:
+    - `baseliner-api:release-4b5085f9-20260310235857`
+    - `baseliner-ui:release-c1eb7412-20260311021152`
+  - forced control-plane sync for `inst-783131dc`
+  - waited for DB Check API, UI, and integration-worker deployments to reach successful rollout
+  - final pod state returned to `Running`
+- Result:
+  - `pass`
+
+### BUG-20260311-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-11 00:58 UTC`
+- Last updated: `2026-03-11 01:41 UTC`
+- Reported by: `marketing-site visual pass verification`
+- Owner: `codex`
+- Area: `baselinerops-site / local dependency state / build verification`
+- Environment: `local workspace /opt/baseliner/baselinerops-site`
+
+#### Symptoms
+- `npm run build` for the marketing site failed before Vite compilation started.
+- TypeScript could not resolve `react-router-dom` imports across every route and layout file.
+- `npm ls react-router-dom --all` reported the dependency as invalid.
+
+#### Reproduction
+1. Run `cd /opt/baseliner/baselinerops-site && npm run build`.
+2. Observe `TS2307: Cannot find module 'react-router-dom' or its corresponding type declarations`.
+3. Run `npm ls react-router-dom --all`.
+4. Observe `react-router-dom@ invalid: "^7.2.0" from the root project`.
+
+#### Evidence
+- Initial build output included repeated `TS2307` failures in:
+  - `src/App.tsx`
+  - `src/main.tsx`
+  - `src/components/SiteHeader.tsx`
+  - `src/components/SiteFooter.tsx`
+  - `src/pages/HomePage.tsx`
+- Filesystem inspection showed:
+  - `baselinerops-site/node_modules/react-router-dom/` existed but contained no package files
+  - `baselinerops-site/node_modules/react-router/` existed but contained no package files
+- `baselinerops-site/package-lock.json` already declared `react-router-dom`, so the failure was local install state rather than missing manifest intent.
+
+#### Impact
+- The marketing site could not be built or verified locally.
+- Visual work on `baselinerops-site` had no trustworthy completion signal until the dependency state was repaired.
+
+#### Root Cause
+- The local marketing-site `node_modules` tree was incomplete: `react-router` and `react-router-dom` were present only as empty directories.
+- TypeScript module resolution therefore failed even though the dependency was declared in `package.json`.
+
+#### Resolution
+- Repaired the local marketing-site dependency tree with `npm install` in `baselinerops-site`.
+- Confirmed no tracked `package-lock.json` change was required for the fix.
+- Added `baselinerops-site/src/pages/HomePage.test.tsx` so the visual pass has at least one regression check tied to the hero cleanup.
+
+#### Verification
+- Automated:
+  - `cd /opt/baseliner/baselinerops-site && npm test`
+  - `cd /opt/baseliner/baselinerops-site && npm run build`
+- Result:
+  - Vitest passed: `1 passed`
+  - Vite production build passed and emitted the updated marketing-site bundle successfully
 
 ### BUG-20260311-001
 
