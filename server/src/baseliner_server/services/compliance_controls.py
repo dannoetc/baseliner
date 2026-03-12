@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from baseliner_server.core.policy_validation import validate_and_normalize_document
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import Control, ControlSeverity, Policy, PolicyResourceControl
+from baseliner_server.services.policy_dependencies import sync_policy_dependency_refs
 
 VALID_SEVERITIES = {"critical", "high", "medium", "low"}
 
@@ -573,6 +574,12 @@ def ensure_default_baseline_packs_seed(db: Session, *, tenant_id: uuid.UUID) -> 
         db.add(policy)
         db.flush()
         sync_policy_resource_controls(
+            db,
+            tenant_id=tenant_id,
+            policy_id=policy.id,
+            document=normalized_document,
+        )
+        sync_policy_dependency_refs(
             db,
             tenant_id=tenant_id,
             policy_id=policy.id,

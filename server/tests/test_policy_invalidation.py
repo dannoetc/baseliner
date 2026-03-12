@@ -3,6 +3,10 @@
 import uuid
 from datetime import datetime, timezone
 
+from baseliner_server.api.v1.admin._common import (
+    _invalidate_policies_for_script_item,
+    _invalidate_policies_for_software_item,
+)
 from baseliner_server.core.config import settings
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
@@ -13,6 +17,7 @@ from baseliner_server.db.models import (
     PolicyAssignment,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.policy_dependencies import sync_policy_dependency_refs
 from sqlalchemy import update
 from sqlalchemy.orm import Session
 
@@ -240,6 +245,142 @@ def test_compiled_policy_includes_group_assignment_after_invalidation(db: Sessio
     sources = (snap2.meta or {}).get("sources") or []
     assert len(sources) > 0
     assert any(s.get("policy_name") == "GROUP-POLICY" for s in sources)
+
+
+def test_script_dependency_index_invalidates_only_referenced_devices(db: Session) -> None:
+    script_id = uuid.uuid4()
+    other_script_id = uuid.uuid4()
+    device_a = _create_device(db, key="SCRIPT-DEP-A")
+    device_b = _create_device(db, key="SCRIPT-DEP-B")
+    policy_a = _create_policy(db, name="SCRIPT-POLICY-A")
+    policy_b = _create_policy(db, name="SCRIPT-POLICY-B")
+    policy_a.document = {
+        "resources": [
+            {"type": "script.powershell", "id": "script-a", "detect_ref": {"id": str(script_id)}}
+        ]
+    }
+    policy_b.document = {
+        "resources": [
+            {
+                "type": "script.powershell",
+                "id": "script-b",
+                "detect_ref": {"id": str(other_script_id)},
+            }
+        ]
+    }
+    db.add_all([policy_a, policy_b])
+    db.flush()
+    sync_policy_dependency_refs(
+        db,
+        tenant_id=DEFAULT_TENANT_ID,
+        policy_id=policy_a.id,
+        document=policy_a.document,
+    )
+    sync_policy_dependency_refs(
+        db,
+        tenant_id=DEFAULT_TENANT_ID,
+        policy_id=policy_b.id,
+        document=policy_b.document,
+    )
+    db.add_all(
+        [
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_a.id,
+                policy_id=policy_a.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_b.id,
+                policy_id=policy_b.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+        ]
+    )
+    db.commit()
+
+    _invalidate_policies_for_script_item(db, script_item_id=script_id, tenant_id=DEFAULT_TENANT_ID)
+    db.refresh(device_a)
+    db.refresh(device_b)
+
+    assert device_a.policy_invalidated_at is not None
+    assert device_a.policy_cache_generation == 1
+    assert device_b.policy_invalidated_at is None
+    assert device_b.policy_cache_generation == 0
+
+
+def test_software_dependency_index_invalidates_only_referenced_devices(db: Session) -> None:
+    software_id = uuid.uuid4()
+    other_software_id = uuid.uuid4()
+    device_a = _create_device(db, key="SOFTWARE-DEP-A")
+    device_b = _create_device(db, key="SOFTWARE-DEP-B")
+    policy_a = _create_policy(db, name="SOFTWARE-POLICY-A")
+    policy_b = _create_policy(db, name="SOFTWARE-POLICY-B")
+    policy_a.document = {"resources": [{"type": "software.library_item", "id": str(software_id)}]}
+    policy_b.document = {
+        "resources": [{"type": "software.library_item", "id": str(other_software_id)}]
+    }
+    db.add_all([policy_a, policy_b])
+    db.flush()
+    sync_policy_dependency_refs(
+        db,
+        tenant_id=DEFAULT_TENANT_ID,
+        policy_id=policy_a.id,
+        document=policy_a.document,
+    )
+    sync_policy_dependency_refs(
+        db,
+        tenant_id=DEFAULT_TENANT_ID,
+        policy_id=policy_b.id,
+        document=policy_b.document,
+    )
+    db.add_all(
+        [
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_a.id,
+                policy_id=policy_a.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_b.id,
+                policy_id=policy_b.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+        ]
+    )
+    db.commit()
+
+    _invalidate_policies_for_software_item(
+        db,
+        software_item_id=software_id,
+        tenant_id=DEFAULT_TENANT_ID,
+    )
+    db.refresh(device_a)
+    db.refresh(device_b)
+
+    assert device_a.policy_invalidated_at is not None
+    assert device_a.policy_cache_generation == 1
+    assert device_b.policy_invalidated_at is None
+    assert device_b.policy_cache_generation == 0
 
 
 def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session) -> None:

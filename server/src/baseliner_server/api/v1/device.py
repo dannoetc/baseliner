@@ -52,7 +52,6 @@ from baseliner_server.services.device_capabilities import canonicalize_resource_
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
-    build_policy_cache_fingerprint,
     policy_snapshot_cache,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
@@ -300,14 +299,10 @@ def get_effective_policy(
     (type,id) for resources.
     """
     policy_invalidation_pending = device.policy_invalidated_at is not None
-    fingerprint = build_policy_cache_fingerprint(db, device)
     cache_key = PolicyCacheKey(
         tenant_id=device.tenant_id,
         device_id=device.id,
-        # Use steady-state key while serving an invalidation refresh so the freshly
-        # compiled snapshot is reused on the very next request.
-        policy_invalidated_at=None if policy_invalidation_pending else device.policy_invalidated_at,
-        fingerprint=fingerprint,
+        policy_generation=int(getattr(device, "policy_cache_generation", 0) or 0),
     )
     snap = policy_snapshot_cache.get(cache_key)
     server_cache_hit = snap is not None

@@ -4,6 +4,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Security Program
 
+- [ ] Fail closed control-plane auth/session/tenant secret configuration before launch
+  - Scope:
+    - Reject `CONTROL_ADMIN_KEY=change-me-control` outside explicit local/dev/test environments.
+    - Require an explicit `CONTROL_SESSION_SECRET` for production-like control-plane deployments instead of deriving it from `CONTROL_ADMIN_KEY`.
+    - Remove `CONTROL_TENANT_ADMIN_KEY -> CONTROL_ADMIN_KEY` fallback for tenant-admin fanout paths.
+    - Add regression coverage for production startup with missing/default secrets.
+  - Acceptance:
+    - Production-like startup fails when launch-critical control-plane secrets are missing or defaulted.
+    - Session signing and tenant-admin fanout use independent secret material.
+    - Regression tests cover fail-closed behavior.
+
 - [ ] Rotate Linode object-storage access keys before production report rollout
   - Scope:
     - Rotate `REPORT_EXPORT_S3_ACCESS_KEY_ID` / `REPORT_EXPORT_S3_SECRET_ACCESS_KEY` in control-plane secret inputs.
@@ -34,6 +45,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Make control-plane release/sync automation fail closed and document operator recovery
+  - Scope:
+    - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.
+    - Add a shell-level regression or smoke harness for auth failure on the release script.
+    - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
+    - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
+  - Acceptance:
+    - Release automation exits non-zero on control-plane auth failures.
+    - Operators have a runbook for recovering scripted release/sync auth failures without falling back to guesswork.
+    - Control-plane docs match supported auth, release, sync, and provisioning behavior.
+
 - [ ] Run backup/restore drill for control-plane and one validation tenant before launch
   - Scope:
     - Define backup source, retention, and restore operator for control-plane DB and tenant DBs.
@@ -61,6 +83,26 @@ Backlog for deferred engineering follow-ups.
     - Launch-critical list/report queries have documented indexed plans.
     - Expired operational data has a clear retention/pruning path.
 
+- [x] Remove unbounded live compliance snapshot fallback from admin/report read paths
+  - Scope:
+    - Replace `build_compliance_scorecard(...)` and `build_device_posture_trend(...)` request-path fallbacks with bounded stale/pending behavior or background-only materialization.
+    - Ensure missing snapshot jobs no longer trigger `compute_compliance_snapshot(... per_page=100000)` inline on API reads.
+    - Document how the UI/operator experience should behave while reports are pending or stale.
+  - Acceptance:
+    - Compliance scorecard/trend reads stay bounded even when reporting jobs are missing.
+    - Reporting freshness is explicit in API/UI responses.
+    - Regression coverage prevents silent reintroduction of live full-snapshot fallback on read routes.
+
+- [x] Remove write-on-read incident materialization from admin incident-center routes
+  - Scope:
+    - Stop `GET /api/v1/admin/incident-center/incidents` from synthesizing incidents, upserting `IncidentRecord`, and committing transactions on every read.
+    - Move incident materialization to a worker or event-driven path and serve GETs from materialized state plus freshness metadata.
+    - Add operator-visible freshness/status semantics if materialization is asynchronous.
+  - Acceptance:
+    - Incident-center GET routes are read-only.
+    - Repeated admin refreshes do not create DB write amplification.
+    - Regression coverage proves the endpoint does not perform writes during reads.
+
 - [ ] Validate worker fairness and backlog protection under multi-tenant load
   - Scope:
     - Confirm one noisy tenant cannot starve device-command, compliance, remediation, or integration queues.
@@ -69,6 +111,16 @@ Backlog for deferred engineering follow-ups.
   - Acceptance:
     - Fairness behavior is documented and verified under concurrent workload.
     - Operators can identify backlog starvation without raw log inspection.
+
+- [x] Replace server policy invalidation scans and join-heavy freshness fingerprints with targeted change tracking
+  - Scope:
+    - Replace `_invalidate_policies_for_script_item(...)` / `_invalidate_policies_for_software_item(...)` full active-policy scans with an explicit dependency index or equivalent lookup.
+    - Replace `build_policy_cache_fingerprint(...)` join-heavy freshness checks with cheaper version/timestamp invalidation signals.
+    - Verify the revised invalidation model covers direct device assignment, group assignment, script refs, and software-library refs.
+  - Acceptance:
+    - Policy invalidation does not require scanning every active policy document.
+    - Cache-hit freshness checks avoid join-heavy DB work on every device policy fetch.
+    - Regression coverage protects dependency tracking and invalidation correctness.
 
 - [ ] Implement centralized secrets manager before production go-live
   - Scope:
@@ -174,6 +226,15 @@ Backlog for deferred engineering follow-ups.
     - production runtimes never rely on OIDC fallback for integration secret encryption
     - operators can rotate or re-save legacy secrets without DB surgery
     - connection health clearly distinguishes local secret issues from remote provider auth failures
+
+- [ ] Retire legacy server compatibility paths that no longer earn their runtime cost
+  - Scope:
+    - Audit live usage of legacy device token fallback (`devices.auth_token_hash` / `revoked_auth_token_hash`) and remediation payload compatibility (`legacy_fix_params`, `merge_legacy_payload`).
+    - Remove or gate compatibility code once migration evidence shows it is no longer required.
+    - Document any intentionally retained compatibility surface with an explicit sunset condition.
+  - Acceptance:
+    - Hot auth/remediation paths no longer carry indefinite legacy branches without justification.
+    - Any remaining compatibility behavior is documented, measurable, and time-bounded.
 
 - [ ] Replace stub sync connector behavior with full provider API ingestion flows
   - Scope:

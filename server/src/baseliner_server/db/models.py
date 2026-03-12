@@ -766,6 +766,7 @@ class Device(Base):
     policy_invalidated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    policy_cache_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Store only a hash of the device auth token
     auth_token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -803,6 +804,7 @@ class Device(Base):
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
         Index("ix_devices_policy_invalidated_at", "policy_invalidated_at"),
+        Index("ix_devices_policy_cache_generation", "policy_cache_generation"),
         Index("ix_devices_device_attributes", "device_attributes", postgresql_using="gin"),
     )
 
@@ -1963,6 +1965,43 @@ class PolicyResourceControl(Base):
             "resource_type",
             "resource_id",
         ),
+    )
+
+
+class PolicyDependencyRef(Base):
+    __tablename__ = "policy_dependency_refs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
+    )
+    dependency_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    dependency_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "policy_id",
+            "dependency_type",
+            "dependency_id",
+            name="uq_policy_dependency_refs",
+        ),
+        Index(
+            "ix_policy_dependency_refs_lookup",
+            "tenant_id",
+            "dependency_type",
+            "dependency_id",
+        ),
+        Index("ix_policy_dependency_refs_policy_id", "policy_id"),
     )
 
 

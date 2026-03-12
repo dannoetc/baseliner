@@ -37,9 +37,9 @@ from baseliner_server.schemas.compliance_reports import (
     WaiverAgingBucket,
     WaiverControlAgingItem,
 )
-from baseliner_server.services.compliance import compute_compliance_snapshot
 from baseliner_server.services.compliance_jobs import (
-    enqueue_reporting_snapshot_jobs_for_days,
+    REPORTING_SNAPSHOT_REQUESTED_BY,
+    enqueue_snapshot_job,
 )
 from baseliner_server.services.report_export_storage import get_report_export_storage
 
@@ -74,22 +74,6 @@ def _validate_policy_exists(
     )
     if policy is None:
         raise ValueError("baseline pack not found")
-
-
-def _is_default_reporting_filter_set(
-    *,
-    framework: str | None,
-    severity: str | None,
-    include_exceptions: bool,
-) -> bool:
-    return framework is None and severity is None and include_exceptions
-
-
-def _max_live_backfill_points() -> int:
-    configured = int(settings.compliance_reports_max_live_backfill_points or 0)
-    if configured > 0:
-        return configured
-    return 365 if settings.env.lower() in {"dev", "development", "test", "ci", "local"} else 3
 
 
 def _snapshot_as_of_from_payload(payload: dict[str, Any]) -> datetime | None:
@@ -206,25 +190,128 @@ def _find_completed_snapshot_jobs(
     return matched
 
 
-def _enqueue_missing_default_reporting_days(
+def _matching_snapshot_job_exists(
     db: Session,
     *,
     tenant_id: uuid.UUID,
     baseline_pack_id: uuid.UUID,
+    framework: str | None,
+    severity: str | None,
+    include_exceptions: bool,
+    reporting_snapshot_date: str,
+) -> bool:
+    jobs = db.scalars(
+        select(ComplianceJob).where(
+            ComplianceJob.tenant_id == tenant_id,
+            ComplianceJob.job_type == ComplianceJobType.snapshot,
+            ComplianceJob.status.in_(
+                [
+                    ComplianceJobStatus.pending,
+                    ComplianceJobStatus.running,
+                    ComplianceJobStatus.completed,
+                ]
+            ),
+        )
+    ).all()
+    for job in jobs:
+        payload = dict(job.request_payload or {})
+        if str(payload.get("baseline_pack_id") or "") != str(baseline_pack_id):
+            continue
+        if (payload.get("framework") or None) != framework:
+            continue
+        if (payload.get("severity") or None) != severity:
+            continue
+        if bool(payload.get("include_exceptions", True)) != include_exceptions:
+            continue
+        if str(payload.get("reporting_snapshot_date") or "").strip() != reporting_snapshot_date:
+            continue
+        return True
+    return False
+
+
+def _enqueue_filtered_snapshot_backfill(
+    db: Session,
+    *,
+    tenant_id: uuid.UUID,
+    baseline_pack_id: uuid.UUID,
+    framework: str | None,
+    severity: str | None,
+    include_exceptions: bool,
     missing_days: list[datetime],
 ) -> None:
     if not missing_days:
         return
-    try:
-        enqueue_reporting_snapshot_jobs_for_days(
+    max_enqueues = max(1, int(settings.compliance_reporting_max_enqueues_per_cycle))
+    enqueued = 0
+    for snapshot_day in missing_days:
+        if enqueued >= max_enqueues:
+            break
+        day_key = snapshot_day.date().isoformat()
+        if _matching_snapshot_job_exists(
             db,
             tenant_id=tenant_id,
             baseline_pack_id=baseline_pack_id,
-            days=missing_days,
-            max_enqueues=max(1, int(settings.compliance_reporting_max_enqueues_per_cycle)),
+            framework=framework,
+            severity=severity,
+            include_exceptions=include_exceptions,
+            reporting_snapshot_date=day_key,
+        ):
+            continue
+        as_of = datetime(
+            snapshot_day.year,
+            snapshot_day.month,
+            snapshot_day.day,
+            23,
+            59,
+            59,
+            tzinfo=UTC,
         )
-    except Exception:
-        logger.exception("Failed to enqueue compliance reporting snapshot backfill")
+        try:
+            enqueue_snapshot_job(
+                db,
+                tenant_id=tenant_id,
+                requested_by=REPORTING_SNAPSHOT_REQUESTED_BY,
+                payload={
+                    "baseline_pack_id": str(baseline_pack_id),
+                    "as_of": as_of.isoformat(),
+                    "framework": framework,
+                    "severity": severity,
+                    "include_exceptions": include_exceptions,
+                    "device_group": None,
+                    "device_ids": None,
+                    "level": "both",
+                    "page": 1,
+                    "per_page": 100000,
+                    "reporting_snapshot_date": day_key,
+                },
+            )
+            enqueued += 1
+        except Exception:
+            logger.exception("Failed to enqueue filtered compliance snapshot backfill")
+            break
+
+
+def _placeholder_scorecard(
+    *, baseline_pack_id: uuid.UUID, freshness_state: str
+) -> ComplianceScorecardResponse:
+    now = _utc_now()
+    return ComplianceScorecardResponse(
+        baseline_pack_id=str(baseline_pack_id),
+        generated_at=now,
+        data_as_of=None,
+        freshness_state=freshness_state,  # type: ignore[arg-type]
+        snapshot_source=None,
+        controls_total=0,
+        controls_compliant=0,
+        controls_noncompliant=0,
+        controls_unknown=0,
+        controls_waived=0,
+        control_pass_rate=0.0,
+        devices_total=0,
+        devices_compliant=0,
+        devices_at_risk=0,
+        devices_unknown=0,
+    )
 
 
 def _scorecard_from_snapshot_dict(
@@ -298,40 +385,6 @@ def _scorecard_from_snapshot_dict(
     )
 
 
-def _scorecard_from_live_snapshot(
-    db: Session,
-    *,
-    tenant_id: uuid.UUID,
-    baseline_pack_id: uuid.UUID,
-    framework: str | None,
-    severity: str | None,
-    include_exceptions: bool,
-) -> ComplianceScorecardResponse:
-    snapshot = compute_compliance_snapshot(
-        db,
-        tenant_id=tenant_id,
-        baseline_pack_id=baseline_pack_id,
-        as_of=None,
-        framework=framework,
-        severity=severity,
-        include_exceptions=include_exceptions,
-        level="both",
-        page=1,
-        per_page=100000,
-    )
-    state = _ReportState(
-        generated_at=_utc_now(),
-        data_as_of=_utc_now(),
-        freshness_state="fresh",
-        snapshot_source="live_fallback",
-    )
-    return _scorecard_from_snapshot_dict(
-        snapshot.model_dump(mode="json"),
-        baseline_pack_id=baseline_pack_id,
-        state=state,
-    )
-
-
 def build_compliance_scorecard(
     db: Session,
     *,
@@ -360,24 +413,18 @@ def build_compliance_scorecard(
                 state=_state_from_job(latest),
             )
 
-    if _is_default_reporting_filter_set(
-        framework=framework,
-        severity=severity,
-        include_exceptions=include_exceptions,
-    ):
-        _enqueue_missing_default_reporting_days(
-            db,
-            tenant_id=tenant_id,
-            baseline_pack_id=baseline_pack_id,
-            missing_days=[_utc_now()],
-        )
-    return _scorecard_from_live_snapshot(
+    _enqueue_filtered_snapshot_backfill(
         db,
         tenant_id=tenant_id,
         baseline_pack_id=baseline_pack_id,
         framework=framework,
         severity=severity,
         include_exceptions=include_exceptions,
+        missing_days=[_utc_now()],
+    )
+    return _placeholder_scorecard(
+        baseline_pack_id=baseline_pack_id,
+        freshness_state="building",
     )
 
 
@@ -424,55 +471,21 @@ def build_device_posture_trend(
         for idx in range(window_days)
     ]
     missing_days = [day for day in day_sequence if day.date().isoformat() not in precomputed_by_day]
-    used_live_fallback = False
-    if _is_default_reporting_filter_set(
+    _enqueue_filtered_snapshot_backfill(
+        db,
+        tenant_id=tenant_id,
+        baseline_pack_id=baseline_pack_id,
         framework=framework,
         severity=severity,
         include_exceptions=include_exceptions,
-    ):
-        _enqueue_missing_default_reporting_days(
-            db,
-            tenant_id=tenant_id,
-            baseline_pack_id=baseline_pack_id,
-            missing_days=missing_days,
-        )
-
-    live_budget = _max_live_backfill_points()
-    live_days = missing_days[-live_budget:] if live_budget > 0 else []
-    live_points: dict[str, ComplianceTrendPoint] = {}
-    for snapshot_day in live_days:
-        day_key = snapshot_day.date().isoformat()
-        as_of = datetime(
-            snapshot_day.year,
-            snapshot_day.month,
-            snapshot_day.day,
-            23,
-            59,
-            59,
-            tzinfo=UTC,
-        )
-        snapshot = compute_compliance_snapshot(
-            db,
-            tenant_id=tenant_id,
-            baseline_pack_id=baseline_pack_id,
-            as_of=as_of,
-            framework=framework,
-            severity=severity,
-            include_exceptions=include_exceptions,
-            level="both",
-            page=1,
-            per_page=100000,
-        )
-        point = _trend_point_from_snapshot(snapshot.model_dump(mode="json"), date_key=day_key)
-        if point is not None:
-            live_points[day_key] = point
-            used_live_fallback = True
+        missing_days=missing_days,
+    )
 
     latest_known: ComplianceTrendPoint | None = None
     stale = False
     for snapshot_day in day_sequence:
         day_key = snapshot_day.date().isoformat()
-        point = precomputed_by_day.get(day_key) or live_points.get(day_key)
+        point = precomputed_by_day.get(day_key)
         if point is not None:
             latest_known = point
             points.append(point)
@@ -501,11 +514,7 @@ def build_device_posture_trend(
 
     latest_completed_job = matched_jobs[0] if matched_jobs else None
     freshness_state = "stale" if stale else "fresh"
-    if stale and _is_default_reporting_filter_set(
-        framework=framework,
-        severity=severity,
-        include_exceptions=include_exceptions,
-    ):
+    if stale:
         freshness_state = "building"
 
     return ComplianceDevicePostureTrendResponse(
@@ -519,12 +528,10 @@ def build_device_posture_trend(
         data_as_of=(
             _snapshot_as_of_from_payload(dict(latest_completed_job.request_payload or {}))
             if latest_completed_job is not None
-            else (_utc_now() if used_live_fallback else None)
+            else None
         ),
         freshness_state=freshness_state,  # type: ignore[arg-type]
-        snapshot_source=(
-            "live_fallback" if used_live_fallback else ("precomputed" if matched_jobs else None)
-        ),  # type: ignore[arg-type]
+        snapshot_source=("precomputed" if matched_jobs else None),  # type: ignore[arg-type]
         window_days=window_days,
         points=points,
     )

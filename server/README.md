@@ -56,6 +56,13 @@ This starts Postgres + the API and runs migrations automatically.
    In production, prefer `RUN_EMBEDDED_WORKERS=false` in the API service and run worker roles in
    dedicated processes/containers.
 
+## Reporting and Incident-Center Read Paths
+
+- Compliance scorecard and device-posture trend reads are expected to use precomputed snapshot jobs in production-like environments.
+- When matching snapshot data is missing, those endpoints now return `freshness_state=building` / `snapshot_source=null` and enqueue snapshot work instead of recomputing an unbounded live snapshot inline.
+- Incident-center GET routes are read-only. They may synthesize transient incident views for display, but they do not persist `IncidentRecord` rows on every refresh.
+- Stateful incident actions still materialize/update incident records on write paths.
+
 ## Operational endpoints
 
 - `GET /livez` — Always returns 200 while the process is running.

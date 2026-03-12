@@ -6,12 +6,14 @@ from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
     Device,
     DeviceStatus,
+    IncidentRecord,
     RemediationPlaybook,
     Run,
     RunItem,
     RunStatus,
     StepStatus,
 )
+from sqlalchemy import func, select
 
 
 def utcnow() -> datetime:
@@ -190,6 +192,44 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     assert resolved_list.status_code == 200, resolved_list.text
     resolved_ids = {item["incident_id"] for item in resolved_list.json()["items"]}
     assert incident_id in resolved_ids
+
+
+def test_incident_center_get_routes_do_not_materialize_incident_records(client, db, admin_headers):
+    device = _mk_device(db, "READ-ONLY", seen_minutes_ago=90)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=10)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=20)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=30)
+    db.commit()
+
+    before = db.scalar(
+        select(func.count())
+        .select_from(IncidentRecord)
+        .where(IncidentRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(before or 0) == 0
+
+    listed = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers
+    )
+    assert listed.status_code == 200, listed.text
+    incident_id = listed.json()["items"][0]["incident_id"]
+
+    detail = client.get(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}", headers=admin_headers
+    )
+    assert detail.status_code == 200, detail.text
+
+    timeline = client.get(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/timeline", headers=admin_headers
+    )
+    assert timeline.status_code == 200, timeline.text
+
+    after = db.scalar(
+        select(func.count())
+        .select_from(IncidentRecord)
+        .where(IncidentRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(after or 0) == 0
 
 
 def test_remediation_catalog_bindings_and_execute(client, db, admin_headers):

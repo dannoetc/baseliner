@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
+import pytest
 from baseliner_server.api.deps import hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
@@ -130,10 +131,10 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
         headers=admin_headers,
     )
     assert scorecard.status_code == 200, scorecard.text
-    assert scorecard.json()["controls_total"] == 1
-    assert scorecard.json()["freshness_state"] == "fresh"
-    assert scorecard.json()["snapshot_source"] == "live_fallback"
-    assert scorecard.headers.get("x-baseliner-report-source") == "live_fallback"
+    assert scorecard.json()["controls_total"] == 0
+    assert scorecard.json()["freshness_state"] == "building"
+    assert scorecard.json()["snapshot_source"] is None
+    assert scorecard.headers.get("x-baseliner-report-source") == "unknown"
 
     trend = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/device-posture-trend",
@@ -143,7 +144,8 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     assert trend.status_code == 200, trend.text
     assert trend.json()["window_days"] == 7
     assert len(trend.json()["points"]) == 7
-    assert trend.json()["snapshot_source"] == "live_fallback"
+    assert trend.json()["snapshot_source"] is None
+    assert trend.json()["freshness_state"] == "building"
 
     waiver = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/waiver-aging",
@@ -667,3 +669,52 @@ def test_device_report_invalidates_materialized_ops_cache(client, db, admin_head
     )
     assert third.status_code == 200, third.text
     assert third.json()["snapshot_source"] == "live_fallback"
+
+
+def test_compliance_reports_do_not_live_recompute_on_prod_like_read_paths(
+    client, db, admin_headers, monkeypatch
+):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROD-READ")
+    _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    monkeypatch.setattr("baseliner_server.services.compliance_reports.settings.env", "production")
+
+    def _fail_live_snapshot(*args, **kwargs):
+        raise AssertionError("live compliance snapshot should not run on report reads")
+
+    monkeypatch.setattr(
+        "baseliner_server.services.compliance.compute_compliance_snapshot",
+        _fail_live_snapshot,
+    )
+
+    scorecard = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/scorecard",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert scorecard.status_code == 200, scorecard.text
+    assert scorecard.json()["freshness_state"] == "building"
+    assert scorecard.json()["snapshot_source"] is None
+    assert scorecard.headers.get("x-baseliner-report-source") == "unknown"
+
+    trend = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/device-posture-trend",
+        params={"baseline_pack_id": str(policy.id), "window_days": 7},
+        headers=admin_headers,
+    )
+    assert trend.status_code == 200, trend.text
+    assert trend.json()["freshness_state"] == "building"
+    assert trend.json()["snapshot_source"] is None
+    assert len(trend.json()["points"]) == 7
+
+    jobs = list(
+        db.scalars(
+            select(ComplianceJob).where(
+                ComplianceJob.tenant_id == DEFAULT_TENANT_ID,
+                ComplianceJob.job_type == ComplianceJobType.snapshot,
+            )
+        )
+    )
+    assert jobs

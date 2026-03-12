@@ -69,16 +69,24 @@ def _apply_filters(
     search: str,
     current_actor: str,
 ) -> list[dict[str, Any]]:
-    triage_status = _denormalize_status(status)
-    triage_assignee = "all" if assignee == "unassigned" else assignee
-    base = filter_triage_items(
-        items,
-        status=triage_status,
-        severity=severity,
-        assignee=triage_assignee,
-        current_actor=current_actor,
-    )
-    out = [_normalize_item(item) for item in base]
+    normalized_items = [_normalize_item(item) for item in items]
+    out = normalized_items
+
+    if status == "active":
+        out = [
+            item for item in out if item.get("workflow", {}).get("status") in {"open", "acknowledged"}
+        ]
+    else:
+        triage_status = _denormalize_status(status)
+        triage_assignee = "all" if assignee == "unassigned" else assignee
+        base = filter_triage_items(
+            items,
+            status=triage_status,
+            severity=severity,
+            assignee=triage_assignee,
+            current_actor=current_actor,
+        )
+        out = [_normalize_item(item) for item in base]
 
     if assignee == "unassigned":
         out = [item for item in out if not item.get("workflow", {}).get("assignee")]

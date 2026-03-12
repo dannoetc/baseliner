@@ -1,20 +1,18 @@
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.db.models import Device, DeviceGroupMembership, Policy, PolicyAssignment
+from baseliner_server.db.models import Device
 from baseliner_server.services.policy_compiler import PolicySnapshot
 
 
@@ -22,8 +20,7 @@ from baseliner_server.services.policy_compiler import PolicySnapshot
 class PolicyCacheKey:
     tenant_id: uuid.UUID
     device_id: uuid.UUID
-    policy_invalidated_at: datetime | None
-    fingerprint: str
+    policy_generation: int
 
 
 @dataclass
@@ -100,68 +97,28 @@ class PolicySnapshotCache:
             self._entries.popitem(last=False)
 
 
-def build_policy_cache_fingerprint(db: Session, device: Device) -> str:
-    group_ids = db.scalars(
-        select(DeviceGroupMembership.group_id).where(
-            DeviceGroupMembership.tenant_id == device.tenant_id,
-            DeviceGroupMembership.device_id == device.id,
-            DeviceGroupMembership.matched.is_(True),
-        )
-    ).all()
+def mark_device_policies_invalidated(
+    db: Session, *, device_ids: list[uuid.UUID], tenant_id: uuid.UUID | None = None
+) -> None:
+    if not device_ids:
+        return
+    stmt = update(Device).where(Device.id.in_(device_ids))
+    lookup = select(Device.id, Device.tenant_id).where(Device.id.in_(device_ids))
+    if tenant_id is not None:
+        stmt = stmt.where(Device.tenant_id == tenant_id)
+        lookup = lookup.where(Device.tenant_id == tenant_id)
+    devices = db.execute(lookup).all()
+    if not devices:
+        return
 
-    assignment_clause = (
-        (PolicyAssignment.device_id == device.id)
-        if not group_ids
-        else (
-            (PolicyAssignment.device_id == device.id) | (PolicyAssignment.group_id.in_(group_ids))
+    now = datetime.now(timezone.utc)
+    db.execute(
+        stmt.values(
+            policy_invalidated_at=now,
+            policy_cache_generation=func.coalesce(Device.policy_cache_generation, 0) + 1,
         )
     )
-
-    rows = db.execute(
-        select(
-            PolicyAssignment.id,
-            PolicyAssignment.policy_id,
-            PolicyAssignment.priority,
-            PolicyAssignment.mode,
-            PolicyAssignment.active,
-            PolicyAssignment.updated_at,
-            PolicyAssignment.created_at,
-            PolicyAssignment.group_id,
-            PolicyAssignment.device_id,
-            Policy.updated_at.label("policy_updated_at"),
-        )
-        .where(
-            PolicyAssignment.tenant_id == device.tenant_id,
-            PolicyAssignment.active.is_(True),
-            assignment_clause,
-        )
-        .join(Policy, Policy.id == PolicyAssignment.policy_id)
-    ).all()
-
-    serializable = [
-        {
-            "assignment_id": str(r.id),
-            "policy_id": str(r.policy_id),
-            "priority": int(r.priority),
-            "mode": str(getattr(r.mode, "value", r.mode)),
-            "updated_at": r.updated_at.isoformat() if r.updated_at else None,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-            "group_id": str(r.group_id) if r.group_id else None,
-            "device_id": str(r.device_id) if r.device_id else None,
-            "policy_updated_at": r.policy_updated_at.isoformat() if r.policy_updated_at else None,
-        }
-        for r in rows
-    ]
-    serializable.sort(
-        key=lambda r: (
-            r["priority"],
-            r["assignment_id"],
-            r["updated_at"] or "",
-            r["created_at"] or "",
-        )
-    )
-    raw = json.dumps(serializable, separators=(",", ":"), sort_keys=True)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    policy_snapshot_cache.invalidate_devices([(row.tenant_id, row.id) for row in devices])
 
 
 policy_snapshot_cache = PolicySnapshotCache(

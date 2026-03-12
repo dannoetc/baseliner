@@ -59,6 +59,8 @@ from baseliner_server.schemas.incident_center import (
 )
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.incident_center import (
+    _confidence_score,
+    _incident_class,
     append_incident_action,
     create_or_update_queue_item,
     decide_queue_item,
@@ -70,7 +72,7 @@ from baseliner_server.services.incident_center import (
     recommend_playbooks_for_incident,
     resolve_incident_workflow,
 )
-from baseliner_server.services.incidents import patch_incident_state
+from baseliner_server.services.incidents import get_incident, list_incidents, patch_incident_state
 from baseliner_server.services.proof_of_control import (
     current_device_exposures,
     list_proof_records,
@@ -100,7 +102,15 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
 
 
 def _proof_evidence_for_incident(db: TenantScopedSession, *, row: IncidentRecord) -> dict[str, Any]:
-    entity = dict(row.entity_json or {})
+    return _proof_evidence_for_entity(db, tenant_id=row.tenant_id, entity=dict(row.entity_json or {}))
+
+
+def _proof_evidence_for_entity(
+    db: TenantScopedSession,
+    *,
+    tenant_id: uuid.UUID,
+    entity: dict[str, Any],
+) -> dict[str, Any]:
     device_uuid = None
     raw_device_id = entity.get("device_id")
     if raw_device_id:
@@ -111,11 +121,11 @@ def _proof_evidence_for_incident(db: TenantScopedSession, *, row: IncidentRecord
     if device_uuid is None:
         return {}
 
-    exposures = current_device_exposures(db, tenant_id=row.tenant_id, device_id=device_uuid)
+    exposures = current_device_exposures(db, tenant_id=tenant_id, device_id=device_uuid)
     latest = exposures[0] if exposures else None
     proofs = list_proof_records(
         db,
-        tenant_id=row.tenant_id,
+        tenant_id=tenant_id,
         device_id=device_uuid,
         limit=20,
         offset=0,
@@ -133,7 +143,7 @@ def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenter
     evidence_payload = dict(row.evidence_json or {})
     evidence_payload.update(_proof_evidence_for_incident(db, row=row))
     return IncidentCenterIncident(
-        incident_id=str(row.id),
+        incident_id=row.incident_key,
         incident_key=row.incident_key,
         incident_type=row.incident_type,
         incident_class=row.incident_class,
@@ -147,6 +157,120 @@ def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenter
         evidence=IncidentCenterEvidence.model_validate(evidence_payload),
         workflow=_workflow_for_incident(db, incident=row),
     )
+
+
+def _event_ts_from_evidence(evidence: dict[str, Any]) -> datetime | None:
+    event_ts = evidence.get("event_ts")
+    if isinstance(event_ts, datetime):
+        return event_ts
+    if isinstance(event_ts, str):
+        try:
+            return datetime.fromisoformat(event_ts.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    return None
+
+
+def _incident_record_from_item(
+    *,
+    tenant_id: uuid.UUID,
+    item: dict[str, Any],
+    existing_id: str | None = None,
+) -> IncidentRecord:
+    evidence = dict(item.get("evidence") or {})
+    entity = dict(item.get("entity") or {})
+    workflow = dict(item.get("workflow") or {})
+    event_ts = _event_ts_from_evidence(evidence) or _utcnow()
+    row = IncidentRecord(
+        tenant_id=tenant_id,
+        incident_key=str(item.get("incident_key") or item.get("incident_id") or ""),
+        incident_type=str(item.get("incident_type") or "unknown"),
+        incident_class=str(item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))),
+        state=str(workflow.get("status") or item.get("state") or "open"),
+        severity=str(item.get("severity") or "Info"),
+        priority_score=int(item.get("priority_score") or 0),
+        confidence_score=int(item.get("confidence_score") or _confidence_score(item)),
+        title=str(item.get("title") or ""),
+        detail=str(item.get("detail") or ""),
+        entity_json=entity,
+        evidence_json=evidence,
+        first_seen_at=event_ts,
+        last_seen_at=event_ts,
+    )
+    if existing_id:
+        try:
+            row.id = uuid.UUID(existing_id)
+        except ValueError:
+            pass
+    return row
+
+
+def _to_incident_from_item(
+    db: TenantScopedSession,
+    *,
+    tenant_id: uuid.UUID,
+    item: dict[str, Any],
+    incident_id: str | None = None,
+) -> IncidentCenterIncident:
+    entity = dict(item.get("entity") or {})
+    evidence_payload = dict(item.get("evidence") or {})
+    evidence_payload.update(_proof_evidence_for_entity(db, tenant_id=tenant_id, entity=entity))
+    workflow = dict(item.get("workflow") or {})
+    return IncidentCenterIncident(
+        incident_id=incident_id or str(item.get("incident_key") or item.get("incident_id") or ""),
+        incident_key=str(item.get("incident_key") or item.get("incident_id") or ""),
+        incident_type=str(item.get("incident_type") or "unknown"),
+        incident_class=str(item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))),
+        state=str(item.get("state") or workflow.get("status") or "open"),
+        severity=str(item.get("severity") or "Info"),  # type: ignore[arg-type]
+        priority_score=int(item.get("priority_score") or 0),
+        confidence_score=int(item.get("confidence_score") or _confidence_score(item)),
+        title=str(item.get("title") or ""),
+        detail=str(item.get("detail") or ""),
+        entity=IncidentCenterEntity.model_validate(entity),
+        evidence=IncidentCenterEvidence.model_validate(evidence_payload),
+        workflow={
+            "status": str(workflow.get("status") or "open"),
+            "assignee": workflow.get("assignee"),
+            "silenced_until": workflow.get("silenced_until"),
+            "note": workflow.get("note"),
+            "last_action_by": workflow.get("last_action_by"),
+            "last_action_at": workflow.get("last_action_at"),
+        },
+    )
+
+
+def _load_incident_for_read(
+    db: TenantScopedSession,
+    *,
+    tenant: TenantContext,
+    admin_actor: str,
+    incident_id: str,
+    window: str,
+) -> tuple[IncidentCenterIncident, IncidentRecord, IncidentRecord | None]:
+    materialized_row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
+    live_item = get_incident(
+        db,
+        tenant_id=tenant.id,
+        incident_id=(materialized_row.incident_key if materialized_row is not None else incident_id),
+        window=window,
+        current_actor=admin_actor,
+    )
+    if live_item is not None:
+        incident = _to_incident_from_item(
+            db,
+            tenant_id=tenant.id,
+            item=live_item,
+        )
+        row = _incident_record_from_item(
+            tenant_id=tenant.id,
+            item=live_item,
+            existing_id=(str(materialized_row.id) if materialized_row is not None else None),
+        )
+        return incident, row, materialized_row
+    if materialized_row is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    return _to_incident(db, materialized_row), materialized_row, materialized_row
 
 
 def _to_catalog_item(row: RemediationPlaybook) -> RemediationCatalogItem:
@@ -248,10 +372,10 @@ def list_incident_center_incidents(
     limit: int = Query(50, ge=1, le=500),
     offset: int = Query(0, ge=0),
 ) -> IncidentCenterIncidentListResponse:
-    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
-    rows, total, summary = list_incident_records(
+    payload = list_incidents(
         db,
         tenant_id=tenant.id,
+        window=window,
         status=status,
         severity=severity,
         assignee=assignee,
@@ -262,13 +386,21 @@ def list_incident_center_incidents(
         offset=offset,
         current_actor=admin_actor,
     )
-    incidents = [_to_incident(db, row) for row in rows]
+    items = list(payload.get("items") or [])
+    incidents = [
+        _to_incident_from_item(
+            db,
+            tenant_id=tenant.id,
+            item=item,
+        )
+        for item in items
+    ]
     return IncidentCenterIncidentListResponse(
         items=incidents,
-        total=total,
+        total=int(payload.get("total") or 0),
         limit=limit,
         offset=offset,
-        summary=summary,
+        summary=dict(payload.get("summary") or {}),
     )
 
 
@@ -284,12 +416,13 @@ def get_incident_center_incident(
     admin_actor: str = Depends(require_admin_actor),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> IncidentCenterIncidentDetailResponse:
-    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
-    row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Incident not found")
-
-    incident = _to_incident(db, row)
+    incident, row, materialized_row = _load_incident_for_read(
+        db,
+        tenant=tenant,
+        admin_actor=admin_actor,
+        incident_id=incident_id,
+        window=window,
+    )
 
     evidence_packs = [
         IncidentCenterEvidencePack(
@@ -377,11 +510,13 @@ def get_incident_center_incident(
             select(IncidentAction)
             .where(
                 IncidentAction.tenant_id == tenant.id,
-                IncidentAction.incident_id == row.id,
+                IncidentAction.incident_id == materialized_row.id,
             )
             .order_by(desc(IncidentAction.created_at))
             .limit(100)
         )
+        if materialized_row is not None
+        else []
     )
     recommendations = [
         IncidentCenterRemediationRecommendation(
@@ -420,10 +555,13 @@ def get_incident_center_timeline(
     admin_actor: str = Depends(require_admin_actor),
     window: str = Query("24h", pattern="^(24h|7d)$"),
 ) -> IncidentCenterTimelineResponse:
-    _ensure_materialized(db, tenant=tenant, admin_actor=admin_actor, window=window)
-    row = get_incident_record(db, tenant_id=tenant.id, incident_id=incident_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Incident not found")
+    _incident, row, materialized_row = _load_incident_for_read(
+        db,
+        tenant=tenant,
+        admin_actor=admin_actor,
+        incident_id=incident_id,
+        window=window,
+    )
 
     events: list[IncidentCenterTimelineEvent] = []
     evidence = dict(row.evidence_json or {})
@@ -489,11 +627,13 @@ def get_incident_center_timeline(
             select(IncidentAction)
             .where(
                 IncidentAction.tenant_id == tenant.id,
-                IncidentAction.incident_id == row.id,
+                IncidentAction.incident_id == materialized_row.id,
             )
             .order_by(desc(IncidentAction.created_at))
             .limit(200)
         )
+        if materialized_row is not None
+        else []
     )
     for item in actions:
         events.append(

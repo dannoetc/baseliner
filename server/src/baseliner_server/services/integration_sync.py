@@ -39,6 +39,7 @@ from baseliner_server.services.defender_normalization import (
 )
 from baseliner_server.services.integration_providers import fetch_external_inventory
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
+from baseliner_server.services.policy_cache import mark_device_policies_invalidated
 
 
 def _utcnow() -> datetime:
@@ -1108,15 +1109,7 @@ def _next_managed_group_name(base_name: str, used_names: set[str]) -> str:
 def _invalidate_devices(db: Session, *, tenant_id: uuid.UUID, device_ids: set[uuid.UUID]) -> None:
     if not device_ids:
         return
-    now = _utcnow()
-    db.execute(
-        update(Device)
-        .where(
-            Device.tenant_id == tenant_id,
-            Device.id.in_(list(device_ids)),
-        )
-        .values(policy_invalidated_at=now)
-    )
+    mark_device_policies_invalidated(db, tenant_id=tenant_id, device_ids=list(device_ids))
 
 
 def _sync_group_memberships(

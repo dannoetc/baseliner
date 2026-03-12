@@ -136,6 +136,11 @@ def test_policy_and_assignment_mutations_invalidate_cache(user_client, admin_hea
         == "miss"
     )
     assert calls["count"] == 3
+    assert (
+        user_client.get("/api/v1/device/policy", headers=headers).headers.get("X-Baseliner-Cache")
+        == "hit"
+    )
+    assert calls["count"] == 3
 
 
 def test_cache_key_is_tenant_isolated(client, db, monkeypatch):
@@ -200,7 +205,7 @@ def test_cache_key_is_tenant_isolated(client, db, monkeypatch):
     assert calls["count"] == 2
 
 
-def test_policy_revision_change_busts_cache_without_explicit_invalidation(
+def test_policy_generation_busts_cache_after_explicit_invalidation(
     user_client, admin_headers, db, monkeypatch
 ):
     policy_snapshot_cache.clear()
@@ -231,7 +236,9 @@ def test_policy_revision_change_busts_cache_without_explicit_invalidation(
     assert r2.headers.get("X-Baseliner-Cache") == "hit"
     assert calls["count"] == 1
 
-    # Simulate a policy document update path that does not explicitly call cache invalidation.
+    # Simulate a direct policy document update plus the supported invalidation path.
+    from baseliner_server.api.v1.admin._common import _invalidate_device_policies
+
     pol = db.get(Policy, uuid.UUID(policy_id))
     assert pol is not None
     pol.document = {
@@ -248,6 +255,7 @@ def test_policy_revision_change_busts_cache_without_explicit_invalidation(
     pol.updated_at = datetime.now(timezone.utc)
     db.add(pol)
     db.commit()
+    _invalidate_device_policies(db, [uuid.UUID(device["device_id"])])
 
     r3 = user_client.get("/api/v1/device/policy", headers=headers)
     assert r3.status_code == 200
