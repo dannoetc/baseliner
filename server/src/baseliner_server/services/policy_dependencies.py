@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from typing import Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, inspect, select
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.time import utcnow
@@ -23,6 +23,13 @@ _SCRIPT_REF_KEYS = (
 def _normalize_dependency_id(value: Any) -> str | None:
     raw = str(value or "").strip().lower()
     return raw or None
+
+
+def policy_dependency_index_available(db: Session) -> bool:
+    try:
+        return inspect(db.connection()).has_table("policy_dependency_refs")
+    except Exception:
+        return False
 
 
 def extract_policy_dependency_refs(document: dict[str, Any] | None) -> list[tuple[str, str]]:
@@ -57,6 +64,8 @@ def sync_policy_dependency_refs(
     policy_id: uuid.UUID,
     document: dict[str, Any] | None,
 ) -> None:
+    if not policy_dependency_index_available(db):
+        return
     db.execute(
         delete(PolicyDependencyRef).where(
             PolicyDependencyRef.tenant_id == tenant_id,
@@ -83,7 +92,9 @@ def policy_ids_for_dependency(
     tenant_id: uuid.UUID,
     dependency_type: str,
     dependency_id: uuid.UUID | str,
-) -> list[uuid.UUID]:
+) -> list[uuid.UUID] | None:
+    if not policy_dependency_index_available(db):
+        return None
     normalized_id = _normalize_dependency_id(dependency_id)
     if not normalized_id:
         return []

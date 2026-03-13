@@ -1,4 +1,4 @@
-"""add policy dependency refs and device policy cache generation
+"""add policy dependency refs
 
 Revision ID: c2d3e4f5a6b7
 Revises: b0c1d2e3f4a5
@@ -62,22 +62,37 @@ def _extract_dependency_refs(document: Any) -> list[tuple[str, str]]:
     return sorted(refs)
 
 
+def _can_manage_dependency_index_ddl(bind) -> bool:
+    if bind.dialect.name != "postgresql":
+        return True
+    owns_devices = bind.execute(
+        sa.text(
+            """
+            SELECT COALESCE(pg_get_userbyid(c.relowner) = current_user, false)
+            FROM pg_class AS c
+            JOIN pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE c.relname = 'devices' AND n.nspname = current_schema()
+            """
+        )
+    ).scalar()
+    can_create = bind.execute(
+        sa.text("SELECT has_schema_privilege(current_schema(), 'CREATE')")
+    ).scalar()
+    return bool(owns_devices) and bool(can_create)
+
+
 def upgrade() -> None:
     bind = op.get_bind()
     dialect = bind.dialect.name
     uuid_col = sa.UUID().with_variant(sa.String(36), "sqlite")
     created_at_default = sa.text("CURRENT_TIMESTAMP") if dialect == "sqlite" else sa.text("now()")
+    inspector = sa.inspect(bind)
 
-    op.add_column(
-        "devices",
-        sa.Column("policy_cache_generation", sa.Integer(), nullable=False, server_default="0"),
-    )
-    op.create_index(
-        "ix_devices_policy_cache_generation",
-        "devices",
-        ["policy_cache_generation"],
-        unique=False,
-    )
+    if not _can_manage_dependency_index_ddl(bind):
+        return
+
+    if inspector.has_table("policy_dependency_refs"):
+        return
 
     op.create_table(
         "policy_dependency_refs",
@@ -149,8 +164,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_policy_dependency_refs_policy_id", table_name="policy_dependency_refs")
-    op.drop_index("ix_policy_dependency_refs_lookup", table_name="policy_dependency_refs")
-    op.drop_table("policy_dependency_refs")
-    op.drop_index("ix_devices_policy_cache_generation", table_name="devices")
-    op.drop_column("devices", "policy_cache_generation")
+    bind = op.get_bind()
+    if bind.dialect.name == "sqlite":
+        inspector = sa.inspect(bind)
+        if inspector.has_table("policy_dependency_refs"):
+            op.drop_index("ix_policy_dependency_refs_policy_id", table_name="policy_dependency_refs")
+            op.drop_index("ix_policy_dependency_refs_lookup", table_name="policy_dependency_refs")
+            op.drop_table("policy_dependency_refs")
+        return
+
+    op.execute(sa.text("DROP INDEX IF EXISTS ix_policy_dependency_refs_policy_id"))
+    op.execute(sa.text("DROP INDEX IF EXISTS ix_policy_dependency_refs_lookup"))
+    op.execute(sa.text("DROP TABLE IF EXISTS policy_dependency_refs"))
+    op.execute(sa.text("DROP INDEX IF EXISTS ix_devices_policy_cache_generation"))
+    op.execute(sa.text("ALTER TABLE devices DROP COLUMN IF EXISTS policy_cache_generation"))

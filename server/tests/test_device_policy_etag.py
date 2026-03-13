@@ -95,5 +95,6 @@ def test_device_policy_invalidation_forces_200_even_with_matching_etag(
         headers={"Authorization": headers["Authorization"], "If-None-Match": etag},
     )
     assert r2.status_code == 200, r2.text
+    assert r2.headers.get("ETag") != etag
     body = r2.json()
     assert "effective_policy_hash" in body

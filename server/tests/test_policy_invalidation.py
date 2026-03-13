@@ -3,6 +3,7 @@
 import uuid
 from datetime import datetime, timezone
 
+from baseliner_server.api.v1.admin import _common as admin_common
 from baseliner_server.api.v1.admin._common import (
     _invalidate_policies_for_script_item,
     _invalidate_policies_for_software_item,
@@ -313,9 +314,7 @@ def test_script_dependency_index_invalidates_only_referenced_devices(db: Session
     db.refresh(device_b)
 
     assert device_a.policy_invalidated_at is not None
-    assert device_a.policy_cache_generation == 1
     assert device_b.policy_invalidated_at is None
-    assert device_b.policy_cache_generation == 0
 
 
 def test_software_dependency_index_invalidates_only_referenced_devices(db: Session) -> None:
@@ -378,9 +377,67 @@ def test_software_dependency_index_invalidates_only_referenced_devices(db: Sessi
     db.refresh(device_b)
 
     assert device_a.policy_invalidated_at is not None
-    assert device_a.policy_cache_generation == 1
     assert device_b.policy_invalidated_at is None
-    assert device_b.policy_cache_generation == 0
+
+
+def test_script_dependency_scan_fallback_invalidates_only_referenced_devices(
+    db: Session, monkeypatch
+) -> None:
+    monkeypatch.setattr(admin_common, "policy_dependency_index_available", lambda _db: False)
+
+    script_id = uuid.uuid4()
+    other_script_id = uuid.uuid4()
+    device_a = _create_device(db, key="SCRIPT-FALLBACK-A")
+    device_b = _create_device(db, key="SCRIPT-FALLBACK-B")
+    policy_a = _create_policy(db, name="SCRIPT-FALLBACK-POLICY-A")
+    policy_b = _create_policy(db, name="SCRIPT-FALLBACK-POLICY-B")
+    policy_a.document = {
+        "resources": [
+            {"type": "script.powershell", "id": "script-a", "detect_ref": {"id": str(script_id)}}
+        ]
+    }
+    policy_b.document = {
+        "resources": [
+            {
+                "type": "script.powershell",
+                "id": "script-b",
+                "detect_ref": {"id": str(other_script_id)},
+            }
+        ]
+    }
+    db.add_all([policy_a, policy_b])
+    db.add_all(
+        [
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_a.id,
+                policy_id=policy_a.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+            PolicyAssignment(
+                tenant_id=DEFAULT_TENANT_ID,
+                device_id=device_b.id,
+                policy_id=policy_b.id,
+                priority=10,
+                mode="enforce",
+                active=True,
+                created_at=_utcnow(),
+                updated_at=_utcnow(),
+            ),
+        ]
+    )
+    db.commit()
+
+    _invalidate_policies_for_script_item(db, script_item_id=script_id, tenant_id=DEFAULT_TENANT_ID)
+    db.refresh(device_a)
+    db.refresh(device_b)
+
+    assert device_a.policy_invalidated_at is not None
+    assert device_b.policy_invalidated_at is None
 
 
 def test_device_assignment_endpoints_mark_policy_invalidated(client, db: Session) -> None:

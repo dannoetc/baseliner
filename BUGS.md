@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260312-010
 
-- Status: `blocked`
+- Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-12 20:16 UTC`
-- Last updated: `2026-03-12 20:21 UTC`
+- Last updated: `2026-03-12 23:15 UTC`
 - Reported by: `DB Check server rollout / codex`
 - Owner: `codex`
 - Area: `server tenant migrations / database ownership`
@@ -90,21 +90,29 @@ Purpose:
 - DB Check's runtime database user does not own `devices`, so startup-time Alembic cannot add the new column.
 
 #### Resolution
-- Workaround only:
-  - applied the migration manually against the DB Check tenant database using the host `CONTROL_K8S_DATABASE_ADMIN_URL`
-  - allowed the restarted `api` and `integration-worker` pods to come healthy
-- Durable fix pending:
-  - make tenant migrations privilege-safe or route them through an owner/admin migration path
-  - add rollout preflight/runbook coverage for tenant DB ownership mismatches
+- Applied a code-level fix so the optimization no longer requires tenant DDL ownership to reach `head`:
+  - removed the new `devices.policy_cache_generation` dependency from the runtime model and cache key
+  - switched policy cache freshness to the existing `devices.policy_invalidated_at` timestamp and folded that value into the device-policy ETag
+  - made `policy_dependency_refs` optional at runtime:
+    - migration `c2d3e4f5a6b7` now skips dependency-index DDL when the runtime user does not own `devices` or lacks schema `CREATE`
+    - dependency-index sync/lookups now no-op and fall back to the legacy policy-document scan when the table is absent
+- DB Check still needed the earlier admin-migration workaround for the already-attempted rollout, but future rollouts should no longer require manual DDL ownership for this optimization.
 
 #### Verification
+- Automated:
+  - `ruff check --fix` on the touched server files
+  - `python3 -m py_compile` on the touched server modules/tests
+  - `DATABASE_URL=sqlite:///<tmpdb> alembic upgrade head`
+- Result:
+  - `pass`
 - Live:
   - `deployment/baseliner-dbcheck1771548489-api` successfully rolled out after the admin migration
   - `deployment/baseliner-dbcheck1771548489-integration-worker` successfully rolled out after the admin migration
   - `https://api-dbcheck1771548489.baseliner.online/healthz` returned `{"status":"ok"}`
   - `https://api-dbcheck1771548489.baseliner.online/readyz` returned `{"status":"ok"}`
 - Result:
-  - `workaround verified`
+  - `local fix verified`
+  - `live re-roll pending`
 
 ### BUG-20260312-009
 

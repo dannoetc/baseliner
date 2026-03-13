@@ -25,6 +25,10 @@
 - Live DB Check rollout of commit `a60f769c` uncovered an additional launch blocker:
   - tenant startup-time migration for `c2d3e4f5a6b7` failed under the runtime DB user with `must be owner of table devices`
   - DB Check required a manual admin migration via `CONTROL_K8S_DATABASE_ADMIN_URL` before the new `api` and `integration-worker` pods became healthy
+- Local follow-up fix is now in place for that blocker:
+  - the runtime no longer depends on a new `devices.policy_cache_generation` column
+  - migration `c2d3e4f5a6b7` now treats the dependency-index table as optional when tenant DB ownership does not permit DDL
+  - script/software invalidation falls back to legacy document scans when the optional dependency-index table is absent
 
 ## Evidence Used
 
@@ -68,7 +72,7 @@
 ## Required Next Actions
 
 1. Add a concrete fairness plan for integration sync workers and validate it under noisy-tenant load.
-2. Make tenant schema migrations privilege-safe or explicitly route them through an owner/admin migration path before wider server rollout.
+2. Re-roll DB Check once with the migration-safe server build and confirm no manual admin migration is required.
 3. Audit and retire server legacy compatibility code that no longer has live value.
 4. Re-run the Claude server review after the quota reset and merge any net-new findings.
 
@@ -76,4 +80,4 @@
 
 - No cross-tenant fairness test evidence exists yet for integration sync workers.
 - No live production-like measurement exists yet for the new dependency-ref invalidation path under large tenant cardinality, even though regression tests and migration validation now pass.
-- DB Check verifies the code works after schema upgrade, but it also shows the current rollout path is not safe when tenant runtime DB users lack DDL ownership.
+- DB Check has only verified the manual-workaround path so far; the new migration-safe build still needs a live re-roll without the admin intervention step.

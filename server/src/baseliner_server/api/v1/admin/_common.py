@@ -27,6 +27,7 @@ from baseliner_server.services.policy_cache import (
 from baseliner_server.services.policy_dependencies import (
     SCRIPT_ITEM_DEPENDENCY,
     SOFTWARE_ITEM_DEPENDENCY,
+    policy_dependency_index_available,
     policy_ids_for_dependency,
 )
 
@@ -260,24 +261,52 @@ def _device_ids_for_policies(
 def _invalidate_policies_for_script_item(
     db: Session, *, script_item_id: uuid.UUID, tenant_id: uuid.UUID | None = None
 ) -> None:
-    normalized_script_id = str(script_item_id).strip().lower()
-    if tenant_id is None:
-        policy_ids = db.scalars(
-            select(Policy.id)
-            .join_from(Policy, PolicyDependencyRef, PolicyDependencyRef.policy_id == Policy.id)
-            .where(
-                Policy.is_active.is_(True),
-                PolicyDependencyRef.dependency_type == SCRIPT_ITEM_DEPENDENCY,
-                PolicyDependencyRef.dependency_id == normalized_script_id,
-            )
-        ).all()
+    if policy_dependency_index_available(db):
+        normalized_script_id = str(script_item_id).strip().lower()
+        if tenant_id is None:
+            policy_ids = db.scalars(
+                select(Policy.id)
+                .join_from(Policy, PolicyDependencyRef, PolicyDependencyRef.policy_id == Policy.id)
+                .where(
+                    Policy.is_active.is_(True),
+                    PolicyDependencyRef.dependency_type == SCRIPT_ITEM_DEPENDENCY,
+                    PolicyDependencyRef.dependency_id == normalized_script_id,
+                )
+            ).all()
+        else:
+            policy_ids = policy_ids_for_dependency(
+                db,
+                tenant_id=tenant_id,
+                dependency_type=SCRIPT_ITEM_DEPENDENCY,
+                dependency_id=script_item_id,
+            ) or []
     else:
-        policy_ids = policy_ids_for_dependency(
-            db,
-            tenant_id=tenant_id,
-            dependency_type=SCRIPT_ITEM_DEPENDENCY,
-            dependency_id=script_item_id,
-        )
+        script_id = str(script_item_id)
+        candidate_stmt = select(Policy).where(Policy.is_active.is_(True))
+        if tenant_id is not None:
+            candidate_stmt = candidate_stmt.where(Policy.tenant_id == tenant_id)
+        candidates = db.scalars(candidate_stmt).all()
+
+        policy_ids = []
+        for policy in candidates:
+            resources = (policy.document or {}).get("resources") or []
+            for resource in resources:
+                if not isinstance(resource, dict):
+                    continue
+                for key in (
+                    "pre_install_ref",
+                    "post_install_ref",
+                    "detect_ref",
+                    "remediate_ref",
+                    "uninstall_ref",
+                ):
+                    ref = resource.get(key)
+                    if isinstance(ref, dict) and str(ref.get("id") or "") == script_id:
+                        policy_ids.append(policy.id)
+                        break
+                else:
+                    continue
+                break
 
     _invalidate_device_policies(
         db, _device_ids_for_policies(db, tenant_id=tenant_id, policy_ids=policy_ids)
@@ -287,24 +316,43 @@ def _invalidate_policies_for_script_item(
 def _invalidate_policies_for_software_item(
     db: Session, *, software_item_id: uuid.UUID, tenant_id: uuid.UUID | None = None
 ) -> None:
-    normalized_software_id = str(software_item_id).strip().lower()
-    if tenant_id is None:
-        policy_ids = db.scalars(
-            select(Policy.id)
-            .join_from(Policy, PolicyDependencyRef, PolicyDependencyRef.policy_id == Policy.id)
-            .where(
-                Policy.is_active.is_(True),
-                PolicyDependencyRef.dependency_type == SOFTWARE_ITEM_DEPENDENCY,
-                PolicyDependencyRef.dependency_id == normalized_software_id,
-            )
-        ).all()
+    if policy_dependency_index_available(db):
+        normalized_software_id = str(software_item_id).strip().lower()
+        if tenant_id is None:
+            policy_ids = db.scalars(
+                select(Policy.id)
+                .join_from(Policy, PolicyDependencyRef, PolicyDependencyRef.policy_id == Policy.id)
+                .where(
+                    Policy.is_active.is_(True),
+                    PolicyDependencyRef.dependency_type == SOFTWARE_ITEM_DEPENDENCY,
+                    PolicyDependencyRef.dependency_id == normalized_software_id,
+                )
+            ).all()
+        else:
+            policy_ids = policy_ids_for_dependency(
+                db,
+                tenant_id=tenant_id,
+                dependency_type=SOFTWARE_ITEM_DEPENDENCY,
+                dependency_id=software_item_id,
+            ) or []
     else:
-        policy_ids = policy_ids_for_dependency(
-            db,
-            tenant_id=tenant_id,
-            dependency_type=SOFTWARE_ITEM_DEPENDENCY,
-            dependency_id=software_item_id,
-        )
+        target = str(software_item_id)
+        candidate_stmt = select(Policy).where(Policy.is_active.is_(True))
+        if tenant_id is not None:
+            candidate_stmt = candidate_stmt.where(Policy.tenant_id == tenant_id)
+        candidates = db.scalars(candidate_stmt).all()
+
+        policy_ids = []
+        for policy in candidates:
+            resources = (policy.document or {}).get("resources") or []
+            for resource in resources:
+                if not isinstance(resource, dict):
+                    continue
+                if str(resource.get("type") or "").strip().lower() != "software.library_item":
+                    continue
+                if str(resource.get("id") or "") == target:
+                    policy_ids.append(policy.id)
+                    break
 
     _invalidate_device_policies(
         db, _device_ids_for_policies(db, tenant_id=tenant_id, policy_ids=policy_ids)

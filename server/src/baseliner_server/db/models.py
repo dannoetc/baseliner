@@ -766,7 +766,6 @@ class Device(Base):
     policy_invalidated_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    policy_cache_generation: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     # Store only a hash of the device auth token
     auth_token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
@@ -804,7 +803,6 @@ class Device(Base):
         Index("ix_devices_status", "status"),
         Index("ix_devices_token_revoked_at", "token_revoked_at"),
         Index("ix_devices_policy_invalidated_at", "policy_invalidated_at"),
-        Index("ix_devices_policy_cache_generation", "policy_cache_generation"),
         Index("ix_devices_device_attributes", "device_attributes", postgresql_using="gin"),
     )
 

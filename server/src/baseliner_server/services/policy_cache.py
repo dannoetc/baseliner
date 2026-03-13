@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
@@ -20,7 +20,7 @@ from baseliner_server.services.policy_compiler import PolicySnapshot
 class PolicyCacheKey:
     tenant_id: uuid.UUID
     device_id: uuid.UUID
-    policy_generation: int
+    policy_invalidated_at: datetime | None
 
 
 @dataclass
@@ -115,7 +115,6 @@ def mark_device_policies_invalidated(
     db.execute(
         stmt.values(
             policy_invalidated_at=now,
-            policy_cache_generation=func.coalesce(Device.policy_cache_generation, 0) + 1,
         )
     )
     policy_snapshot_cache.invalidate_devices([(row.tenant_id, row.id) for row in devices])

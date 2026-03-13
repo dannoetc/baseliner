@@ -205,7 +205,7 @@ def test_cache_key_is_tenant_isolated(client, db, monkeypatch):
     assert calls["count"] == 2
 
 
-def test_policy_generation_busts_cache_after_explicit_invalidation(
+def test_policy_invalidation_timestamp_busts_cache_after_explicit_invalidation(
     user_client, admin_headers, db, monkeypatch
 ):
     policy_snapshot_cache.clear()
