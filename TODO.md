@@ -113,7 +113,7 @@ Backlog for deferred engineering follow-ups.
     - Repeated admin refreshes do not create DB write amplification.
     - Regression coverage proves the endpoint does not perform writes during reads.
 
-- [ ] Remove inline proof-of-control materialization from proof list read endpoints
+- [x] Remove inline proof-of-control materialization from proof list read endpoints
   - Scope:
     - Stop `GET /api/v1/tenants/{tenant_id}/proof-of-control/records` and `/proof-of-control/windows` from triggering `materialize_proof_of_control(...)` on normal reads.
     - Preserve explicit materialization only on bounded write/export/background paths.

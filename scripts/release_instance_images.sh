@@ -59,9 +59,21 @@ json_array_from_lines() {
   printf '%s\n' "$@" | jq -R . | jq -s .
 }
 
+k3s_image_present() {
+  local image="$1"
+  k3s ctr images ls -q | grep -Fx "${image}" >/dev/null 2>&1 \
+    || k3s ctr images ls -q | grep -Fx "docker.io/library/${image}" >/dev/null 2>&1
+}
+
+docker_image_id() {
+  local image="$1"
+  docker image inspect "${image}" --format '{{.Id}}' 2>/dev/null || true
+}
+
 ENVIRONMENT="prod"
 REASON=""
 TAG_SUFFIX=""
+TAG_SUFFIX_PROVIDED=false
 CONTROL_URL="${CONTROL_BASE_URL:-}"
 ADMIN_KEY="${CONTROL_ADMIN_KEY:-}"
 SKIP_BUILD=false
@@ -86,6 +98,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --tag-suffix)
       TAG_SUFFIX="${2:-}"
+      TAG_SUFFIX_PROVIDED=true
       shift 2
       ;;
     --control-url)
@@ -169,6 +182,14 @@ if [[ -z "${REASON}" ]]; then
   REASON="Release ${TAG_SUFFIX}: rollout api/ui images"
 fi
 
+if [[ "${SKIP_IMPORT}" == "true" && "${DRY_RUN}" == "false" ]]; then
+  need_cmd k3s
+  if [[ "${TAG_SUFFIX_PROVIDED}" != "true" ]]; then
+    echo "--tag-suffix is required when using --skip-import to avoid generating an unimported immutable rollout tag" >&2
+    exit 1
+  fi
+fi
+
 compose_project_json="$(docker compose config --format json)"
 COMPOSE_PROJECT_NAME="$(printf '%s\n' "${compose_project_json}" | jq -r '.name')"
 API_BUILD_IMAGE="$(printf '%s\n' "${compose_project_json}" | jq -r '.services.api.image // empty')"
@@ -179,6 +200,8 @@ fi
 if [[ -z "${UI_BUILD_IMAGE}" ]]; then
   UI_BUILD_IMAGE="${COMPOSE_PROJECT_NAME}-ui"
 fi
+API_BUILD_IMAGE_ID="$(docker_image_id "${API_BUILD_IMAGE}")"
+UI_BUILD_IMAGE_ID="$(docker_image_id "${UI_BUILD_IMAGE}")"
 
 instance_ids_json="$(json_array_from_lines "${INSTANCE_IDS[@]}")"
 rollout_payload="$(
@@ -223,19 +246,29 @@ fi
 if [[ "${SKIP_BUILD}" == "false" ]]; then
   echo "[1/5] Building api + ui images"
   docker compose build api ui
-  API_BUILD_IMAGE_ID="$(docker image inspect "${API_BUILD_IMAGE}" --format '{{.Id}}')"
-  UI_BUILD_IMAGE_ID="$(docker image inspect "${UI_BUILD_IMAGE}" --format '{{.Id}}')"
+  API_BUILD_IMAGE_ID="$(docker_image_id "${API_BUILD_IMAGE}")"
+  UI_BUILD_IMAGE_ID="$(docker_image_id "${UI_BUILD_IMAGE}")"
 else
   echo "[1/5] Skipping build"
 fi
 
-echo "[2/5] Tagging immutable release images"
-if [[ -n "${API_BUILD_IMAGE_ID}" && -n "${UI_BUILD_IMAGE_ID}" ]]; then
+if [[ "${SKIP_BUILD}" == "false" || "${SKIP_IMPORT}" == "false" ]]; then
+  if [[ -z "${API_BUILD_IMAGE_ID}" ]]; then
+    echo "missing compose api image ${API_BUILD_IMAGE}; rerun from the same compose project or rebuild without --skip-build" >&2
+    exit 1
+  fi
+  if [[ -z "${UI_BUILD_IMAGE_ID}" ]]; then
+    echo "missing compose ui image ${UI_BUILD_IMAGE}; rerun from the same compose project or rebuild without --skip-build" >&2
+    exit 1
+  fi
+fi
+
+if [[ "${SKIP_BUILD}" == "true" && "${SKIP_IMPORT}" == "true" ]]; then
+  echo "[2/5] Reusing existing immutable release images"
+else
+  echo "[2/5] Tagging immutable release images"
   docker tag "${API_BUILD_IMAGE_ID}" "${API_RELEASE_TAG}"
   docker tag "${UI_BUILD_IMAGE_ID}" "${UI_RELEASE_TAG}"
-else
-  docker tag baseliner-api:latest "${API_RELEASE_TAG}"
-  docker tag baseliner-ui:latest "${UI_RELEASE_TAG}"
 fi
 
 if [[ "${SKIP_IMPORT}" == "false" ]]; then
@@ -243,11 +276,19 @@ if [[ "${SKIP_IMPORT}" == "false" ]]; then
   docker save "${API_RELEASE_TAG}" | k3s ctr images import -
   docker save "${UI_RELEASE_TAG}" | k3s ctr images import -
 else
+  if ! k3s_image_present "${API_RELEASE_TAG}"; then
+    echo "k3s image not found for ${API_RELEASE_TAG}; import it or use a known-good --tag-suffix before updating rollout defaults" >&2
+    exit 1
+  fi
+  if ! k3s_image_present "${UI_RELEASE_TAG}"; then
+    echo "k3s image not found for ${UI_RELEASE_TAG}; import it or use a known-good --tag-suffix before updating rollout defaults" >&2
+    exit 1
+  fi
   echo "[3/5] Skipping k3s import"
 fi
 
 echo "[4/5] Updating rollout defaults (stable + beta)"
-rollout_resp="$(curl -sS -X PUT \
+rollout_resp="$(curl -fsS -X PUT \
   -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
   -H "Content-Type: application/json" \
   "${CONTROL_URL}/settings/rollout" \
@@ -256,7 +297,7 @@ echo "${rollout_resp}" | jq .
 
 if [[ "${SKIP_SYNC}" == "false" ]]; then
   echo "[5/5] Triggering environment sync"
-  sync_resp="$(curl -sS -X POST \
+  sync_resp="$(curl -fsS -X POST \
     -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
     -H "Content-Type: application/json" \
     "${CONTROL_URL}/instances/sync" \

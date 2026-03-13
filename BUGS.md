@@ -56,7 +56,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-13 21:00 UTC`
-- Last updated: `2026-03-13 21:14 UTC`
+- Last updated: `2026-03-13 21:55 UTC`
 - Reported by: `server triad review / claude + codex`
 - Owner: `codex`
 - Area: `proof-of-control read path materialization`
@@ -101,9 +101,16 @@ Purpose:
   - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py -k "proof_of_control_endpoints_and_run_detail or run_detail_does_not_materialize_proof_records or proof_list_endpoints_do_not_materialize_by_default"`
   - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/compliance.py server/tests/test_compliance_reports_api.py`
   - `python3 -m py_compile server/src/baseliner_server/api/v1/compliance.py server/tests/test_compliance_reports_api.py`
+- Live:
+  - DB Check rolled forward to `baseliner-api:release-f4e6c947-20260313213337`
+  - `GET /version` returned `server_version: 0.11.0`
+  - default-tenant proof endpoints returned `200` on normal reads:
+    - `GET /api/v1/tenants/00000000-0000-0000-0000-000000000001/proof-of-control/records?limit=5`
+    - `GET /api/v1/tenants/00000000-0000-0000-0000-000000000001/proof-of-control/windows?limit=5`
+  - direct DB query after those reads still showed `proof_records` count `0` for the default tenant
 - Result:
   - `local pass`
-  - `live verify pending`
+  - `live smoke pass; non-empty tenant-history verification still pending`
 
 ### BUG-20260312-010
 
@@ -1546,48 +1553,61 @@ Purpose:
 
 ### BUG-20260306-003
 
-- Status: `fixed_pending_verify`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-06 20:42 UTC`
-- Last updated: `2026-03-06 21:00 UTC`
+- Last updated: `2026-03-13 21:49 UTC`
 - Reported by: `live rollout verification`
 - Owner: `codex`
 - Area: `tenant image release automation`
-- Environment: `prod release workflow from /tmp/baseliner-launch-hardening`
+- Environment: `prod release workflow from non-default compose worktrees`, DB Check reroll on `inst-783131dc`
 
 #### Symptoms
 - `scripts/release_instance_images.sh` reports a successful build and import, but the immutable `baseliner-api:release-*` and `baseliner-ui:release-*` tags can still resolve to older images.
 - Tenant rollouts then deploy stale API/UI images even though the release output looks correct.
+- A rerun with `--skip-build` can silently retag stale global `baseliner-api:latest` / `baseliner-ui:latest` images instead of the compose-project images built in the clean release worktree.
 
 #### Reproduction
 1. Run `scripts/release_instance_images.sh --environment prod --instance-id <id>` from a non-default compose project path.
 2. Compare the built compose image ID from `docker compose images -q api` with `docker image inspect baseliner-api:release-<suffix> --format '{{.Id}}'`.
 3. Observe the immutable release tag points at a different image than the one just built.
+4. Re-run the same release with `--skip-build` after an import failure.
+5. Observe the script mint `baseliner-api:release-<suffix>` from the stale local `baseliner-api:latest` tag instead of the compose-project image (`<project>-api`).
 
 #### Evidence
 - The live `release-9b08d36e-20260306204106` tenant API tag resolved to `sha256:06b37b3b70601db153adf65e7d941e8de0639fb4b40eb2d53a533a513a7464f8`.
 - The freshly built compose API image was `sha256:837b0def2216381903758e021cd98532dac36c2f94d49e17ef507c9c278e5f4e`.
 - The stale tag crashlooped the tenant API because that image did not contain migration `e6f7a8b9c0d1`.
+- `2026-03-13`: the clean-worktree compose image existed as `baseliner-release-f4e6c947-api:latest` (`sha256:77436e7b4b0e`, created `2026-03-13 21:34:18 UTC`), but `baseliner-api:release-f4e6c947-20260313213337` resolved to stale image `sha256:7b3e91783324` from `2026-03-10`.
+- The stale `f4e6` API image did not contain Alembic revision `c2d3e4f5a6b7`; DB Check integration-worker then crashed with `Can't locate revision identified by 'c2d3e4f5a6b7'`.
 
 #### Impact
 - Release automation can silently import and deploy stale tenant API/UI images.
 - Production rollouts can appear successful while actually running the wrong code.
 
 #### Root Cause
-- The script tagged `baseliner-api:latest` and `baseliner-ui:latest` after `docker compose build`.
-- In compose projects with repo-specific image names, those `:latest` tags do not necessarily point at the just-built images.
+- The script only captured compose image IDs in the build branch.
+- On `--skip-build` reruns it fell back to global `baseliner-api:latest` / `baseliner-ui:latest`, which are unrelated to clean-worktree compose projects.
+- The `--skip-import` preflight also assumed `k3s ctr images ls -q` would return unprefixed image names, but real k3s output includes `docker.io/library/...`.
 
 #### Resolution
 - Resolve the compose project name from `docker compose config --format json`.
-- Tag the actual compose-built service images (`${project}-api` / `${project}-ui`, or explicit `services.*.image` values when set) as the immutable release images instead of relying on `:latest` or `docker compose images -q`.
+- Resolve and inspect the actual compose-built service images (`${project}-api` / `${project}-ui`, or explicit `services.*.image` values when set) even on `--skip-build`.
+- Fail closed if those compose images are missing instead of falling back to global `:latest` tags.
+- Accept both bare and `docker.io/library/...` names when verifying that a known-good tag already exists in k3s for `--skip-import`.
 
 #### Verification
 - Manual:
   - manually retagged the actual compose build outputs, imported them into k3s, and recovered the tenant rollout.
   - confirmed `docker compose config --format json` resolves the repo-specific project name (`baseliner-launch-hardening`) used to derive the correct build image names.
+- Manual:
+  - reproduced the stale-tag failure on `2026-03-13` from `/tmp/baseliner-release-f4e6c947`
+  - confirmed a clean `docker build --no-cache -f server/Dockerfile` from that worktree includes Alembic revision `c2d3e4f5a6b7`
+  - confirmed the bad release tag was only another alias for stale `baseliner-api:latest`
 - Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_release_instance_images_script.py`
   - `bash -n scripts/release_instance_images.sh`
-- Result: `pending scripted release-path verification`
+- Result: `pass`
 
 ### BUG-20260306-002
 

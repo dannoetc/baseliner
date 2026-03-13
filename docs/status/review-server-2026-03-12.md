@@ -48,6 +48,10 @@
 - Local follow-up fixes are now in place for both Claude-discovered code issues:
   - `BUG-20260313-001` proof list endpoints are passive by default unless `materialize=true` is requested explicitly
   - `BUG-20260313-002` manual claim-by-id now transitions jobs into `running` state before processing
+- Live DB Check state is now back on the intended proof-read build:
+  - DB Check API/UI/integration-worker are running `release-f4e6c947-20260313213337`
+  - `GET /version` reports `server_version: 0.11.0`
+  - passive proof list endpoint smoke now passes on the default tenant, but non-empty tenant-history verification is still pending
 
 ## Evidence Used
 
@@ -78,7 +82,7 @@
 - `S2`: incident-center GET routes performed write-on-read synthesis, UPSERTs, and commits, tracked and now resolved in `BUG-20260312-007`
 - `S2`: integration sync fairness is now locally mitigated via tenant-aware claiming, but live backlog evidence is still missing and compliance/remediation workers do not yet have equivalent tenant-aware fairness
 - `S2`: tenant startup migrations are not yet privilege-safe for production databases where the runtime app user does not own existing tables, tracked in `BUG-20260312-010`
-- `S2`: proof-of-control records/windows endpoints were still triggering inline proof materialization on the normal read path; the local fix is now in place and tracked as `fixed_pending_verify` in `BUG-20260313-001`
+- `S2`: proof-of-control records/windows endpoints were still triggering inline proof materialization on the normal read path; the local fix is deployed to DB Check, default-tenant live smoke passes, and the remaining gap is non-empty tenant-history verification tracked in `BUG-20260313-001`
 - `S3`: manual `claim_sync_job_by_id(...)` previously left jobs in `pending`; that fast-path bug is now resolved in `BUG-20260313-002`
 - `S3`: policy cache freshness and policy invalidation previously relied on expensive DB joins and JSON document scans; targeted dependency refs plus generation-based invalidation are now in place and regression-covered
 - `S3`: legacy compatibility paths remain on hot auth/remediation/integration-secret surfaces without a time-bounded removal deadline or strong operator-visible fallback signals
@@ -93,7 +97,7 @@
 
 ## Required Next Actions
 
-1. Live-verify the new passive proof-of-control read behavior and decide whether separate freshness semantics are needed before launch.
+1. Live-verify the new passive proof-of-control read behavior on a tenant with existing proof/run history and decide whether separate freshness semantics are needed before launch.
 2. Validate the new integration sync fairness controls under noisy-tenant load and decide whether compliance/remediation workers need the same treatment before launch.
 3. Verify the migration-safe path on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
 4. Audit and retire server legacy compatibility code that no longer has live value, especially integration-secret and device-auth fallbacks.
@@ -101,6 +105,6 @@
 ## Residual Verification Gaps
 
 - Local cross-tenant fairness regressions now exist for integration sync claiming, but no live production-like backlog evidence exists yet.
-- No live production-like latency evidence exists yet for proof-of-control records/windows on tenants with existing run history after the passive-read fix.
+- Default-tenant live smoke now passes for the passive proof routes, but no production-like evidence exists yet on a tenant with existing proof/run history after the passive-read fix.
 - No live production-like measurement exists yet for the new dependency-ref invalidation path under large tenant cardinality, even though regression tests and migration validation now pass.
 - DB Check has now verified the migration-safe build on an already-upgraded tenant; a pre-head tenant still needs to prove the no-DDL-owner path end to end.
