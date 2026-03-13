@@ -56,7 +56,7 @@ Purpose:
 - Status: `fixed_pending_verify`
 - Severity: `S2`
 - First seen: `2026-03-12 20:16 UTC`
-- Last updated: `2026-03-12 23:15 UTC`
+- Last updated: `2026-03-13 03:14 UTC`
 - Reported by: `DB Check server rollout / codex`
 - Owner: `codex`
 - Area: `server tenant migrations / database ownership`
@@ -110,9 +110,17 @@ Purpose:
   - `deployment/baseliner-dbcheck1771548489-integration-worker` successfully rolled out after the admin migration
   - `https://api-dbcheck1771548489.baseliner.online/healthz` returned `{"status":"ok"}`
   - `https://api-dbcheck1771548489.baseliner.online/readyz` returned `{"status":"ok"}`
+  - `2026-03-13`: re-rolled DB Check with:
+    - `baseliner-api:release-3dbce94d-20260313030915`
+    - `baseliner-ui:release-3dbce94d-20260313030915`
+  - control-plane sync for `inst-783131dc` returned `failed=0`
+  - `deployment/baseliner-dbcheck1771548489-api`, `ui`, and `integration-worker` all successfully rolled out
+  - new API pod logs showed clean startup and `GET /readyz -> 200`
+  - new integration-worker logs showed startup without the prior `InsufficientPrivilege` failure
 - Result:
   - `local fix verified`
-  - `live re-roll pending`
+  - `DB Check reroll verified`
+  - `pre-head tenant verification still pending`
 
 ### BUG-20260312-009
 

@@ -151,7 +151,7 @@ A component is not signed off until:
 ## Immediate Next Actions
 
 1. Re-run the `server` Claude pass after the 2026-03-12 22:00 UTC quota reset and merge any net-new findings into the existing synthesis.
-2. Re-roll DB Check with the migration-safe `server` build and confirm the tenant reaches healthy state without manual admin DDL.
+2. Validate the migration-safe `server` rollout on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
 3. Turn the accepted `server` fairness risk into implementation/verification work before opening the `control-ui` wave.
 4. Audit and time-bound the remaining server legacy compatibility paths.
 5. Close the remaining control-plane documentation follow-through from `docs/status/review-control-plane-2026-03-12.md`.

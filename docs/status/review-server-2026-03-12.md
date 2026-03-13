@@ -29,6 +29,10 @@
   - the runtime no longer depends on a new `devices.policy_cache_generation` column
   - migration `c2d3e4f5a6b7` now treats the dependency-index table as optional when tenant DB ownership does not permit DDL
   - script/software invalidation falls back to legacy document scans when the optional dependency-index table is absent
+- Live DB Check re-roll of commit `3dbce94d` succeeded:
+  - control-plane sync completed with `failed=0`
+  - tenant `api`, `ui`, and `integration-worker` deployments all rolled out cleanly
+  - tenant `/healthz` and `/readyz` returned `200`
 
 ## Evidence Used
 
@@ -72,7 +76,7 @@
 ## Required Next Actions
 
 1. Add a concrete fairness plan for integration sync workers and validate it under noisy-tenant load.
-2. Re-roll DB Check once with the migration-safe server build and confirm no manual admin migration is required.
+2. Verify the migration-safe path on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
 3. Audit and retire server legacy compatibility code that no longer has live value.
 4. Re-run the Claude server review after the quota reset and merge any net-new findings.
 
@@ -80,4 +84,4 @@
 
 - No cross-tenant fairness test evidence exists yet for integration sync workers.
 - No live production-like measurement exists yet for the new dependency-ref invalidation path under large tenant cardinality, even though regression tests and migration validation now pass.
-- DB Check has only verified the manual-workaround path so far; the new migration-safe build still needs a live re-roll without the admin intervention step.
+- DB Check has now verified the migration-safe build on an already-upgraded tenant; a pre-head tenant still needs to prove the no-DDL-owner path end to end.
