@@ -113,11 +113,26 @@ Backlog for deferred engineering follow-ups.
     - Repeated admin refreshes do not create DB write amplification.
     - Regression coverage proves the endpoint does not perform writes during reads.
 
+- [ ] Remove inline proof-of-control materialization from proof list read endpoints
+  - Scope:
+    - Stop `GET /api/v1/tenants/{tenant_id}/proof-of-control/records` and `/proof-of-control/windows` from triggering `materialize_proof_of_control(...)` on normal reads.
+    - Preserve explicit materialization only on bounded write/export/background paths.
+    - Add freshness semantics so operators can tell whether proof data is current, building, or stale without forcing a backfill on refresh.
+  - Acceptance:
+    - Proof list reads stay bounded and do not scan tenant run history inline.
+    - Proof export or background workflows remain able to materialize data intentionally.
+    - Regression coverage prevents silent reintroduction of proof read-path materialization.
+
 - [ ] Validate worker fairness and backlog protection under multi-tenant load
   - Scope:
     - Confirm one noisy tenant cannot starve device-command, compliance, remediation, or integration queues.
-    - Add explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
+    - Extend explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
     - Verify alert rules and dashboards cover backlog age, depth, and retry exhaustion.
+    - Integration sync queue now uses tenant-aware claim ordering:
+      - one head-of-line claim per tenant before repeating within a worker batch
+      - tenants with running sync jobs are deprioritized when other tenants are waiting
+      - least-recently-served tenants are preferred across claims to reduce starvation
+    - Compliance and remediation workers still need equivalent tenant-aware fairness treatment or an explicit accepted-risk decision.
   - Acceptance:
     - Fairness behavior is documented and verified under concurrent workload.
     - Operators can identify backlog starvation without raw log inspection.
@@ -230,6 +245,7 @@ Backlog for deferred engineering follow-ups.
   - Scope:
     - enforce `INTEGRATION_SECRET_KEY` as a startup requirement in production once all tenant runtimes have a dedicated Fernet key
     - add a bulk re-encryption/runbook flow for legacy `OIDC_SECRET_KEY`-backed integration secrets
+    - emit operator-visible log/metric signal when decryption succeeds via legacy `OIDC_SECRET_KEY` fallback
     - surface secret health and key version in the integrations UI, including rotate/re-save guidance
     - stop retrying obviously invalid auth failures once provider-specific auth classification is in place
   - Acceptance:

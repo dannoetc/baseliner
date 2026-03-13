@@ -51,6 +51,60 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260313-001
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-13 21:00 UTC`
+- Last updated: `2026-03-13 21:14 UTC`
+- Reported by: `server triad review / claude + codex`
+- Owner: `codex`
+- Area: `proof-of-control read path materialization`
+- Environment: `server proof-of-control API endpoints`
+
+#### Symptoms
+- `GET /api/v1/tenants/{tenant_id}/proof-of-control/records` and `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows` still trigger proof materialization inline on the API read path.
+- The proof-specific list endpoints can scan all tenant run history before returning page data.
+
+#### Reproduction
+1. Call either proof-of-control list endpoint for a tenant with non-trivial run history:
+   - `GET /api/v1/tenants/{tenant_id}/proof-of-control/records`
+   - `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows`
+2. Follow the route into `server/src/baseliner_server/api/v1/compliance.py`.
+3. Observe the route calls `list_proof_records(...)` / `list_exposure_windows(...)` without disabling materialization.
+4. Observe those helpers default `materialize=True` and call `materialize_proof_of_control(...)` before serving the read.
+
+#### Evidence
+- Current route code:
+  - `server/src/baseliner_server/api/v1/compliance.py`
+  - proof-of-control records route calls `list_proof_records(...)` with default arguments
+  - proof-of-control windows route calls `list_exposure_windows(...)` with default arguments
+- Current helper code:
+  - `server/src/baseliner_server/services/proof_of_control.py`
+  - `list_proof_records(..., materialize: bool = True)`
+  - `list_exposure_windows(..., materialize: bool = True)`
+- Prior bug `BUG-20260308-005` removed implicit proof materialization from run detail and Incident Center reads, but the proof-specific endpoints still materialize inline.
+
+#### Impact
+- Proof-of-control list reads remain capable of causing visible latency spikes and unnecessary database pressure on the API process.
+- Operator refreshes of proof views can still trigger tenant-wide backfill work instead of bounded read behavior.
+
+#### Root Cause
+- The original passive-read fix was scoped to run detail and Incident Center callers, but the proof-specific compliance endpoints still rely on list helpers whose default behavior is inline materialization.
+
+#### Resolution
+- Updated `server/src/baseliner_server/api/v1/compliance.py` so the proof-of-control records/windows endpoints are passive by default and pass `materialize=False` unless the caller explicitly requests `materialize=true`.
+- Kept explicit proof materialization on export paths and added regression coverage in `server/tests/test_compliance_reports_api.py` proving normal proof list reads do not create `ProofRecord` rows implicitly.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_compliance_reports_api.py -k "proof_of_control_endpoints_and_run_detail or run_detail_does_not_materialize_proof_records or proof_list_endpoints_do_not_materialize_by_default"`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/compliance.py server/tests/test_compliance_reports_api.py`
+  - `python3 -m py_compile server/src/baseliner_server/api/v1/compliance.py server/tests/test_compliance_reports_api.py`
+- Result:
+  - `local pass`
+  - `live verify pending`
+
 ### BUG-20260312-010
 
 - Status: `fixed_pending_verify`
@@ -121,55 +175,6 @@ Purpose:
   - `local fix verified`
   - `DB Check reroll verified`
   - `pre-head tenant verification still pending`
-
-### BUG-20260312-009
-
-- Status: `triaged`
-- Severity: `S3`
-- First seen: `2026-03-12 20:11 UTC`
-- Last updated: `2026-03-12 20:11 UTC`
-- Reported by: `live control-plane verification / codex`
-- Owner: `codex`
-- Area: `control-plane instance detail serialization`
-- Environment: `https://baseliner.online/api/instances/{instance_id}`
-
-#### Symptoms
-- `GET /instances/{instance_id}` returns `500 Internal Server Error` for DB Check even though `GET /instances?page=1&pageSize=200` still returns the instance row.
-
-#### Reproduction
-1. Load the live control-plane admin key from the host `.env`.
-2. Call:
-   - `GET https://baseliner.online/api/instances/inst-783131dc`
-3. Observe HTTP `500`.
-
-#### Evidence
-- Live response on `2026-03-12`:
-  - `HTTP/2 500`
-  - body: `Internal Server Error`
-- `docker logs baseliner-control-plane` shows:
-  - `ValidationError: 1 validation error for InstanceEvent`
-  - `Input should be 'sync', 'freeze', 'alert' or 'heartbeat'`
-  - `input_value='recovery'`
-- The stack trace terminates in:
-  - `control-plane/src/baseliner_control_plane/data.py`
-  - `recentEvents=[InstanceEvent.model_validate(event) for event in row.recent_events_json]`
-
-#### Impact
-- Instance detail view is not reliable on the live control-plane for rows that contain a `recovery` event type.
-- Operators currently need to fall back to list views or direct Kubernetes checks for per-instance verification.
-
-#### Root Cause
-- `InstanceEvent` validation no longer accepts the stored `recovery` event type, but existing instance event payloads still contain it.
-
-#### Resolution
-- Under investigation.
-
-#### Verification
-- Live:
-  - `GET /instances/inst-783131dc` reproduced `500`
-  - `GET /instances?page=1&pageSize=200` still returned the DB Check row with `syncStatus="synced"`
-- Result:
-  - `pending`
 
 ### BUG-20260312-008
 
@@ -2505,6 +2510,116 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260313-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-13 21:00 UTC`
+- Last updated: `2026-03-13 21:00 UTC`
+- Reported by: `server triad review / claude + codex`
+- Owner: `codex`
+- Area: `manual integration sync claim path`
+- Environment: `server admin integrations sync trigger`
+
+#### Symptoms
+- `claim_sync_job_by_id(...)` leased a pending sync job but left it in `status="pending"` with no `started_at`.
+- A manually claimed job could still look pending to later claim logic.
+
+#### Reproduction
+1. Queue a pending integration sync job.
+2. Call `claim_sync_job_by_id(...)`.
+3. Observe the previous implementation only updated:
+   - `lease_owner`
+   - `lease_expires_at`
+4. Observe the job remained `status="pending"` instead of transitioning to `running`.
+
+#### Evidence
+- Previous code in `server/src/baseliner_server/services/integration_sync.py` updated only lease fields in `claim_sync_job_by_id(...)`.
+- `server/src/baseliner_server/api/v1/admin/integrations.py` uses `claim_sync_job_by_id(...)` in the manual tenant-admin sync path immediately before `process_claimed_sync_job(...)`.
+
+#### Impact
+- Manual sync claims did not match the normal queue-claim state machine.
+- The claimed job could be double-claimed or misreported as still pending if another claimant raced the manual path.
+
+#### Root Cause
+- `claim_sync_job_by_id(...)` diverged from `claim_next_pending_sync_job(...)` and failed to mark the job as running when the lease was acquired.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/integration_sync.py` so `claim_sync_job_by_id(...)` now sets:
+  - `status="running"`
+  - `started_at=now`
+  - `finished_at=None`
+  - `error_summary=None`
+- Added regression coverage in `server/tests/test_integration_sync_fairness.py` proving the claimed job becomes `running` and cannot be claimed again as still-pending.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_integration_sync_fairness.py::test_claim_sync_job_by_id_marks_job_running_and_prevents_reclaim server/tests/test_admin_integrations_api.py::test_microsoft365_sync_reports_encrypted_secret_decryption_failure`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/services/integration_sync.py server/tests/test_integration_sync_fairness.py`
+  - `python3 -m py_compile server/src/baseliner_server/services/integration_sync.py server/tests/test_integration_sync_fairness.py`
+- Result:
+  - `pass`
+
+### BUG-20260312-009
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-12 20:11 UTC`
+- Last updated: `2026-03-13 20:35 UTC`
+- Reported by: `live control-plane verification / codex`
+- Owner: `codex`
+- Area: `control-plane instance detail serialization`
+- Environment: `https://baseliner.online/api/instances/{instance_id}`
+
+#### Symptoms
+- `GET /instances/{instance_id}` returned `500 Internal Server Error` for DB Check even though `GET /instances?page=1&pageSize=200` still returned the instance row.
+
+#### Reproduction
+1. Load the live control-plane admin key from the host `.env`.
+2. Call:
+   - `GET https://baseliner.online/api/instances/inst-783131dc`
+3. Observe HTTP `500`.
+
+#### Evidence
+- Live response on `2026-03-12`:
+  - `HTTP/2 500`
+  - body: `Internal Server Error`
+- `docker logs baseliner-control-plane` showed:
+  - `ValidationError: 1 validation error for InstanceEvent`
+  - `Input should be 'sync', 'freeze', 'alert' or 'heartbeat'`
+  - `input_value='recovery'`
+- The stack trace terminated in:
+  - `control-plane/src/baseliner_control_plane/data.py`
+  - `recentEvents=[InstanceEvent.model_validate(event) for event in row.recent_events_json]`
+
+#### Impact
+- Instance detail view was not reliable on the live control-plane for rows that contained a `recovery` event type.
+- Operators had to fall back to list views or direct Kubernetes checks for per-instance verification.
+
+#### Root Cause
+- `InstanceEvent` validation no longer accepted the stored `recovery` event type, but existing instance event payloads still contained it.
+
+#### Resolution
+- Restored backward compatibility for historical instance events:
+  - `control-plane/src/baseliner_control_plane/models.py` now accepts `recovery` alongside the active instance event types.
+  - Added a regression test that seeds a historical `recovery` entry into `CPInstance.recent_events_json` and verifies `ControlPlaneState.get_instance(...)` still returns a valid `InstanceDetail`.
+- Restarted the live `baseliner-control-plane` container so the mounted source change was loaded by the running process.
+
+#### Verification
+- Automated:
+  - `PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_app_surface_hardening.py::test_instance_detail_accepts_historical_recovery_event`
+  - `python3 -m py_compile control-plane/src/baseliner_control_plane/models.py control-plane/tests/test_app_surface_hardening.py`
+- Result:
+  - `pass`
+- Live:
+  - `docker compose restart control-plane`
+  - `GET https://baseliner.online/api/instances/inst-783131dc`
+- Result:
+  - `pass`
+  - endpoint returned `200` after restart
+  - live payload included the DB Check instance detail successfully
+  - in-container model annotation verified `typing.Literal['sync', 'freeze', 'alert', 'heartbeat', 'recovery']`
 
 ### BUG-20260312-007
 

@@ -56,12 +56,25 @@ This starts Postgres + the API and runs migrations automatically.
    In production, prefer `RUN_EMBEDDED_WORKERS=false` in the API service and run worker roles in
    dedicated processes/containers.
 
+## Integration Worker Fairness
+
+- Integration sync claims are tenant-aware rather than strict global FIFO.
+- The worker now:
+  - claims one head-of-line pending sync per tenant before taking a second job from the same tenant in the same batch
+  - prefers tenants that do not already have a running sync job when other tenants are waiting
+  - biases toward the least recently served tenant to reduce noisy-tenant starvation across polling cycles
+- This is best-effort fairness, not a hard throughput SLA. Operators should still watch backlog age, pending depth, retry growth, and tenant-specific queue skew during production-like validation.
+
 ## Reporting and Incident-Center Read Paths
 
 - Compliance scorecard and device-posture trend reads are expected to use precomputed snapshot jobs in production-like environments.
 - When matching snapshot data is missing, those endpoints now return `freshness_state=building` / `snapshot_source=null` and enqueue snapshot work instead of recomputing an unbounded live snapshot inline.
 - Incident-center GET routes are read-only. They may synthesize transient incident views for display, but they do not persist `IncidentRecord` rows on every refresh.
 - Stateful incident actions still materialize/update incident records on write paths.
+- Proof-of-control list endpoints are passive by default:
+  - `GET /api/v1/tenants/{tenant_id}/proof-of-control/records`
+  - `GET /api/v1/tenants/{tenant_id}/proof-of-control/windows`
+- Those proof list routes no longer trigger inline materialization on normal reads. Use `materialize=true` only for explicit one-off rebuilds, or rely on explicit export/materialization paths.
 
 ## Operational endpoints
 

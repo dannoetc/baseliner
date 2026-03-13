@@ -150,8 +150,8 @@ A component is not signed off until:
 
 ## Immediate Next Actions
 
-1. Re-run the `server` Claude pass after the 2026-03-12 22:00 UTC quota reset and merge any net-new findings into the existing synthesis.
+1. Live-verify the new passive proof-of-control read behavior on the `server` proof list endpoints and decide whether explicit freshness semantics are needed before launch.
 2. Validate the migration-safe `server` rollout on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
-3. Turn the accepted `server` fairness risk into implementation/verification work before opening the `control-ui` wave.
+3. Capture live backlog/latency evidence for the new `server` integration-worker fairness controls and decide whether compliance/remediation workers need the same treatment before opening the `control-ui` wave.
 4. Audit and time-bound the remaining server legacy compatibility paths.
 5. Close the remaining control-plane documentation follow-through from `docs/status/review-control-plane-2026-03-12.md`.

@@ -10,7 +10,7 @@
 ## Progress Since Review
 
 - Non-interactive Gemini review completed and produced actionable findings.
-- Non-interactive Claude review was attempted against the same packet but stopped at the CLI usage limit (`resets 10pm UTC`), so this wave currently uses Gemini plus Codex code validation instead of a full three-model reconciliation.
+- Non-interactive Claude review completed on `2026-03-13`, and the net-new findings were merged into the server synthesis.
 - Local fixes landed for the two `S2` read-path blockers:
   - `BUG-20260312-006` compliance scorecard/trend live recompute on read
   - `BUG-20260312-007` incident-center write-on-read materialization
@@ -33,6 +33,21 @@
   - control-plane sync completed with `failed=0`
   - tenant `api`, `ui`, and `integration-worker` deployments all rolled out cleanly
   - tenant `/healthz` and `/readyz` returned `200`
+- Local fairness mitigation is now in place for the integration sync queue:
+  - pending claims are tenant-aware instead of strict FIFO
+  - worker batches claim at most one head-of-line job per tenant before repeating
+  - tenants that already have a running sync job are deprioritized when others are waiting
+  - claim ordering now prefers the least recently served tenant to reduce noisy-tenant starvation
+- Focused regression coverage now exists for:
+  - cross-tenant claim preference when one tenant already has a running job
+  - least-recently-served tenant ordering
+  - round-robin batch behavior across tenants
+- Claude merge added two high-signal follow-ups:
+  - `BUG-20260313-001`: proof-of-control records/windows endpoints still materialize inline on normal reads
+  - `BUG-20260313-002`: manual integration sync claim-by-id previously left jobs in `pending`; that bug is now fixed and regression-covered
+- Local follow-up fixes are now in place for both Claude-discovered code issues:
+  - `BUG-20260313-001` proof list endpoints are passive by default unless `materialize=true` is requested explicitly
+  - `BUG-20260313-002` manual claim-by-id now transitions jobs into `running` state before processing
 
 ## Evidence Used
 
@@ -50,6 +65,7 @@
   - `server/tests/test_policy_invalidation.py`
   - `server/tests/test_compliance_reports_api.py`
   - `server/tests/test_worker_runtime.py`
+  - `server/tests/test_integration_sync_fairness.py`
 - Existing status/docs:
   - `server/README.md`
   - `docs/status/open-risks.md`
@@ -60,28 +76,31 @@
 
 - `S2`: compliance scorecard/trend reads could fall back to unbounded live snapshot computation on the request path, tracked and now resolved in `BUG-20260312-006`
 - `S2`: incident-center GET routes performed write-on-read synthesis, UPSERTs, and commits, tracked and now resolved in `BUG-20260312-007`
-- `S2`: integration sync fairness remains unproven because claim order is strict FIFO rather than tenant-aware
+- `S2`: integration sync fairness is now locally mitigated via tenant-aware claiming, but live backlog evidence is still missing and compliance/remediation workers do not yet have equivalent tenant-aware fairness
 - `S2`: tenant startup migrations are not yet privilege-safe for production databases where the runtime app user does not own existing tables, tracked in `BUG-20260312-010`
+- `S2`: proof-of-control records/windows endpoints were still triggering inline proof materialization on the normal read path; the local fix is now in place and tracked as `fixed_pending_verify` in `BUG-20260313-001`
+- `S3`: manual `claim_sync_job_by_id(...)` previously left jobs in `pending`; that fast-path bug is now resolved in `BUG-20260313-002`
 - `S3`: policy cache freshness and policy invalidation previously relied on expensive DB joins and JSON document scans; targeted dependency refs plus generation-based invalidation are now in place and regression-covered
-- `S3`: legacy compatibility paths remain on hot auth/remediation surfaces without a removal deadline
+- `S3`: legacy compatibility paths remain on hot auth/remediation/integration-secret surfaces without a time-bounded removal deadline or strong operator-visible fallback signals
 
 ## Documentation Completeness
 
 - Server operator docs are incomplete:
-  - no documented fairness guarantees or limitations for integration sync workers
-  - no explicit documentation for reporting freshness behavior when snapshot jobs are missing
-  - no time-bounded policy for legacy device-token/remediation compatibility paths
-- `docs/status/open-risks.md` already names fairness/stub concerns, but it does not yet capture the newly confirmed read-path materialization risks.
+  - proof-of-control read-path materialization behavior is not documented
+  - no worker topology guidance explains which worker roles are safe to co-locate vs isolate
+  - no time-bounded policy exists for legacy device-token/remediation compatibility paths or the integration-secret decrypt fallback
+- `docs/status/open-risks.md` now reflects the completed integration-sync fairness mitigation, but the remaining non-integration worker fairness gap still needs durable launch framing.
 
 ## Required Next Actions
 
-1. Add a concrete fairness plan for integration sync workers and validate it under noisy-tenant load.
-2. Verify the migration-safe path on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
-3. Audit and retire server legacy compatibility code that no longer has live value.
-4. Re-run the Claude server review after the quota reset and merge any net-new findings.
+1. Live-verify the new passive proof-of-control read behavior and decide whether separate freshness semantics are needed before launch.
+2. Validate the new integration sync fairness controls under noisy-tenant load and decide whether compliance/remediation workers need the same treatment before launch.
+3. Verify the migration-safe path on a tenant that has not already been manually upgraded to `c2d3e4f5a6b7`.
+4. Audit and retire server legacy compatibility code that no longer has live value, especially integration-secret and device-auth fallbacks.
 
 ## Residual Verification Gaps
 
-- No cross-tenant fairness test evidence exists yet for integration sync workers.
+- Local cross-tenant fairness regressions now exist for integration sync claiming, but no live production-like backlog evidence exists yet.
+- No live production-like latency evidence exists yet for proof-of-control records/windows on tenants with existing run history after the passive-read fix.
 - No live production-like measurement exists yet for the new dependency-ref invalidation path under large tenant cardinality, even though regression tests and migration validation now pass.
 - DB Check has now verified the migration-safe build on an already-upgraded tenant; a pre-head tenant still needs to prove the no-DDL-owner path end to end.

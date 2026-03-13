@@ -3,7 +3,6 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-import pytest
 from baseliner_server.api.deps import hash_token
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
 from baseliner_server.db.models import (
@@ -438,7 +437,7 @@ def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
 
     windows = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
-        params={"baseline_pack_id": str(policy.id)},
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
         headers=admin_headers,
     )
     assert windows.status_code == 200, windows.text
@@ -449,7 +448,7 @@ def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
 
     records = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records",
-        params={"baseline_pack_id": str(policy.id)},
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
         headers=admin_headers,
     )
     assert records.status_code == 200, records.text
@@ -518,6 +517,43 @@ def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers
     )
     assert run_detail.status_code == 200, run_detail.text
     assert run_detail.json()["proof_records"] == []
+
+    after = db.scalar(
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(after or 0) == 0
+
+
+def test_proof_list_endpoints_do_not_materialize_by_default(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF-PASSIVE")
+    _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    before = db.scalar(
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(before or 0) == 0
+
+    windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert windows.status_code == 200, windows.text
+    assert windows.json()["total"] == 0
+
+    records = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert records.status_code == 200, records.text
+    assert records.json()["total"] == 0
 
     after = db.scalar(
         select(func.count())
