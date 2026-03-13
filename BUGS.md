@@ -51,6 +51,62 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260313-003
+
+- Status: `fixed_pending_verify`
+- Severity: `S2`
+- First seen: `2026-03-13 22:21 UTC`
+- Last updated: `2026-03-13 22:38 UTC`
+- Reported by: `DB Check live M365 sync / user + codex`
+- Owner: `codex`
+- Area: `server microsoft365 integration sync`
+- Environment: `DB Check tenant inst-783131dc`, namespace `baseliner-dbcheck1771548489`
+
+#### Symptoms
+- Microsoft 365 sync retries fail after Intune device configuration fetch begins.
+- Worker logs show a repeated `400 Bad Request` against the Microsoft Graph Windows Update for Business configuration route.
+
+#### Reproduction
+1. Configure a Microsoft 365 integration for DB Check with a valid tenant id, client id, and client secret.
+2. Trigger a manual M365 sync.
+3. Observe the integration worker successfully fetches:
+   - `/users`
+   - `/groups`
+   - `/devices`
+   - `/deviceManagement/managedDevices`
+   - `/deviceManagement/deviceConfigurations`
+4. Observe the next Graph request fails:
+   - `GET /v1.0/deviceManagement/deviceConfigurations/microsoft.graph.windowsUpdateForBusinessConfiguration?$top=200`
+
+#### Evidence
+- Live integration-worker logs from `deployment/baseliner-dbcheck1771548489-integration-worker` at `2026-03-13 22:21 UTC` and `22:24 UTC` showed:
+  - `GET https://graph.microsoft.com/v1.0/deviceManagement/deviceConfigurations?%24top=200 -> 200`
+  - `GET https://graph.microsoft.com/v1.0/deviceManagement/deviceConfigurations/microsoft.graph.windowsUpdateForBusinessConfiguration?%24top=200 -> 400`
+- The same sync run succeeded for prior Graph resources in the same tenant and token context, which rules out the rotated `INTEGRATION_SECRET_KEY` as the primary failure cause.
+- `server/src/baseliner_server/services/m365_graph.py` issued the failing casted collection request after already fetching `deviceConfigurations`.
+
+#### Impact
+- Microsoft 365 integration sync for DB Check can fail repeatedly even with valid credentials.
+- Intune/Windows update posture data does not refresh, and the worker keeps retrying a deterministic bad request.
+
+#### Root Cause
+- `MicrosoftGraphClient.fetch_inventory()` attempted to list Windows Update for Business configurations through a casted collection path under `deviceManagement/deviceConfigurations/...`, which Graph rejects for this list call.
+- The client did not need that extra request to keep the sync moving; the normal `deviceConfigurations` list can be used as the source for deriving Windows Update ring entries.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/m365_graph.py` to stop calling the failing casted collection route for `windowsUpdateForBusinessConfiguration`.
+- The Microsoft 365 client now derives `intune_windows_update_rings` from the already-fetched `deviceConfigurations` payload by filtering for `@odata.type == #microsoft.graph.windowsUpdateForBusinessConfiguration`.
+- Added regression coverage in `server/tests/test_m365_graph.py` to prove `fetch_inventory()` no longer issues the invalid Graph path and still surfaces Windows Update rings from the configuration list.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_m365_graph.py server/tests/test_updates_api.py -k "m365_graph or microsoft365_sync_emits_update_insights"`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/services/m365_graph.py server/tests/test_m365_graph.py`
+  - `python3 -m py_compile server/src/baseliner_server/services/m365_graph.py server/tests/test_m365_graph.py`
+- Result:
+  - `local pass`
+  - `live redeploy + DB Check resync pending`
+
 ### BUG-20260313-001
 
 - Status: `fixed_pending_verify`
