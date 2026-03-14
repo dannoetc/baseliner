@@ -2506,16 +2506,16 @@ def debug_device_bundle(
         .limit(1)
     )
 
-    last_run_summary: RunDebugSummary | None = None
-    last_items_out: list[RunItemDetail] = []
-    if last_run:
+    def _serialize_run_detail(run: Run | None) -> tuple[RunDebugSummary | None, list[RunItemDetail]]:
+        if run is None:
+            return None, []
+
         items = list(
             db.scalars(
-                select(RunItem).where(RunItem.run_id == last_run.id).order_by(RunItem.ordinal.asc())
+                select(RunItem).where(RunItem.run_id == run.id).order_by(RunItem.ordinal.asc())
             ).all()
         )
-
-        last_items_out = [
+        items_out = [
             RunItemDetail(
                 id=str(i.id),
                 ordinal=i.ordinal,
@@ -2538,40 +2538,60 @@ def debug_device_bundle(
             for i in items
         ]
 
-        # QoL: quick counts + duration (so operators don't have to open run detail)
         def _is_failed(it: RunItemDetail) -> bool:
             err = it.error or {}
             if isinstance(err, dict) and err.get("type"):
                 return True
-            for s in (it.status_detect, it.status_remediate, it.status_validate):
-                if (s or "").lower() in ("fail", "failed"):
+            for step_status in (it.status_detect, it.status_remediate, it.status_validate):
+                if (step_status or "").lower() in ("fail", "failed"):
                     return True
             return False
 
-        items_total = len(last_items_out)
-        items_failed = sum(1 for it in last_items_out if _is_failed(it))
-        items_changed = sum(1 for it in last_items_out if bool(it.changed))
+        items_total = len(items_out)
+        items_failed = sum(1 for it in items_out if _is_failed(it))
+        items_changed = sum(1 for it in items_out if bool(it.changed))
 
         duration_ms: int | None = None
-        if last_run.started_at and last_run.ended_at:
-            duration_ms = int((last_run.ended_at - last_run.started_at).total_seconds() * 1000)
+        if run.started_at and run.ended_at:
+            duration_ms = int((run.ended_at - run.started_at).total_seconds() * 1000)
 
-        last_run_summary = RunDebugSummary(
-            id=str(last_run.id),
-            correlation_id=last_run.correlation_id,
-            started_at=last_run.started_at,
-            ended_at=last_run.ended_at,
-            status=_status(last_run.status),
-            agent_version=last_run.agent_version,
-            effective_policy_hash=last_run.effective_policy_hash,
-            summary=last_run.summary or {},
-            policy_snapshot=last_run.policy_snapshot or {},
-            detail_path=f"/api/v1/admin/runs/{last_run.id}",
-            items_total=items_total,
-            items_failed=items_failed,
-            items_changed=items_changed,
-            duration_ms=duration_ms,
+        return (
+            RunDebugSummary(
+                id=str(run.id),
+                correlation_id=run.correlation_id,
+                started_at=run.started_at,
+                ended_at=run.ended_at,
+                status=_status(run.status),
+                agent_version=run.agent_version,
+                effective_policy_hash=run.effective_policy_hash,
+                summary=run.summary or {},
+                policy_snapshot=run.policy_snapshot or {},
+                detail_path=f"/api/v1/admin/runs/{run.id}",
+                items_total=items_total,
+                items_failed=items_failed,
+                items_changed=items_changed,
+                duration_ms=duration_ms,
+            ),
+            items_out,
         )
+
+    last_run_summary, last_items_out = _serialize_run_detail(last_run)
+
+    last_policy_run = db.scalar(
+        select(Run)
+        .where(
+            Run.device_id == device.id,
+            Run.tenant_id == tenant.id,
+            Run.kind == "apply",
+        )
+        .order_by(desc(Run.started_at), desc(Run.id))
+        .limit(1)
+    )
+    if last_policy_run is not None and last_run is not None and last_policy_run.id == last_run.id:
+        last_policy_run_summary = last_run_summary
+        last_policy_items_out = last_items_out
+    else:
+        last_policy_run_summary, last_policy_items_out = _serialize_run_detail(last_policy_run)
 
     from baseliner_server.schemas.admin_list import DeviceHealth, RunSummaryLite
 
@@ -2727,6 +2747,8 @@ def debug_device_bundle(
         unsupported_resource_types=unsupported_types,
         last_run=last_run_summary,
         last_run_items=last_items_out,
+        last_policy_run=last_policy_run_summary,
+        last_policy_run_items=last_policy_items_out,
     )
 
 

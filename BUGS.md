@@ -194,6 +194,56 @@ Purpose:
   - compose deploy overlay port-publication check
   - Re-ran the same full matrix after rebasing the batch onto current `origin/main`; the rebased branch stayed green after resolving the agent update-command conflict.
 
+### BUG-20260314-005
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-14 21:42 UTC`
+- Last updated: `2026-03-14 21:46 UTC`
+- Reported by: `user live DB Check verification`
+- Owner: `codex`
+- Area: `device detail policy results`
+- Environment: `tenant UI device detail after force_full_sweep`
+
+#### Symptoms
+- Triggering a full sweep did not reliably populate the Device Detail `Policy results` table.
+- Operators could run a successful full sweep, then return to Device Detail and still see the policy-results empty state.
+
+#### Reproduction
+1. Open a device with assigned policy resources.
+2. Trigger `force_full_sweep`.
+3. Let the agent complete the apply/full sweep and then continue polling normally.
+4. Open `/devices/:id`.
+5. Observe that a newer zero-item heartbeat can become the device debug endpoint's `last_run`, leaving `last_run_items` empty and the policy-results table blank even though the latest apply run produced itemized results.
+
+#### Evidence
+- `agent/src/baseliner_agent/agent.py` intentionally reports quick follow-up `heartbeat` runs with `items: []` when policy is unchanged after a trusted full sweep.
+- `server/src/baseliner_server/api/v1/admin/devices.py` previously bound both `last_run` and `last_run_items` to the latest run of any kind.
+- `ui/src/pages/DeviceDetailPage.tsx` renders `Policy results` directly from `last_run_items`, so a later heartbeat hid the most recent itemized apply evidence.
+
+#### Impact
+- Device Detail could underreport or appear to lose per-policy results immediately after a successful manual sweep.
+- This undermined trust in the sweep workflow and made policy validation look broken in exactly the operator path meant to recover evidence.
+
+#### Root Cause
+- The endpoint conflated two different concepts:
+  - latest device activity (`last_run`, which may be a zero-item heartbeat)
+  - latest itemized policy run (the latest `apply` run with per-resource evidence)
+- The UI had no dedicated field for the second concept, so heartbeats masked valid policy evidence.
+
+#### Resolution
+- Added dedicated `last_policy_run` and `last_policy_run_items` fields to the admin device debug response.
+- Updated the device debug endpoint to keep `last_run` as the newest activity while separately materializing the latest `apply` run for policy evidence.
+- Updated `DeviceDetailPage` to prefer `last_policy_run_items` for `Policy results`, falling back to legacy `last_run_items` only when the dedicated field is absent.
+- Added regressions for:
+  - server device debug behavior when a newer heartbeat follows an itemized apply run
+  - UI source selection preferring the latest itemized policy run over a newer heartbeat
+
+#### Verification
+- Automated:
+  - `npm --prefix /tmp/baseliner-ci/ui run test -- --run src/pages/DeviceDetailPage.test.ts`
+  - `ENV=test PYTHONPATH=/tmp/baseliner-ci/server/src /opt/baseliner/.venv/bin/pytest -q /tmp/baseliner-ci/server/tests/test_admin_device_debug_bundle.py`
+
 ### BUG-20260314-001
 
 - Status: `resolved`

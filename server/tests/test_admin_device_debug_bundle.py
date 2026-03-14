@@ -132,3 +132,98 @@ def test_admin_device_debug_bundle_shape(client, db):
     assert isinstance(items, list)
     assert len(items) == 1
     assert items[0]["resource_type"] == "winget.package"
+
+
+def test_admin_device_debug_bundle_keeps_policy_results_after_newer_heartbeat(client, db):
+    d = _create_device(db, device_key="D-DEBUG-HEARTBEAT")
+
+    pol = Policy(
+        name="debug-heartbeat-policy",
+        description="",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "winget.package",
+                    "package_id": "Mozilla.Firefox",
+                    "ensure": "present",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add(pol)
+    db.flush()
+
+    db.add(
+        PolicyAssignment(
+            device_id=d.id,
+            policy_id=pol.id,
+            mode=AssignmentMode.enforce,
+            priority=100,
+            created_at=utcnow() - timedelta(minutes=2),
+        )
+    )
+    db.flush()
+
+    apply_run = Run(
+        device_id=d.id,
+        started_at=utcnow() - timedelta(minutes=2),
+        ended_at=utcnow() - timedelta(minutes=1, seconds=50),
+        kind="apply",
+        effective_policy_hash="apply-hash",
+        status=RunStatus.succeeded,
+        agent_version="0.1.0-dev",
+        policy_snapshot={"policy_name": "debug-heartbeat-policy"},
+        summary={"items_total": 1, "items_failed": 0, "items_changed": 0, "run_kind": "apply"},
+    )
+    db.add(apply_run)
+    db.flush()
+
+    db.add(
+        RunItem(
+            run_id=apply_run.id,
+            resource_type="winget.package",
+            resource_id="mozilla.firefox",
+            name="Firefox",
+            ordinal=0,
+            compliant_before=False,
+            compliant_after=True,
+            changed=True,
+            reboot_required=False,
+            status_detect=StepStatus.ok,
+            status_remediate=StepStatus.ok,
+            status_validate=StepStatus.ok,
+            evidence={"validate": {"installed": True}},
+            error={},
+        )
+    )
+
+    heartbeat_run = Run(
+        device_id=d.id,
+        started_at=utcnow() - timedelta(seconds=30),
+        ended_at=utcnow() - timedelta(seconds=20),
+        kind="heartbeat",
+        effective_policy_hash="apply-hash",
+        status=RunStatus.succeeded,
+        agent_version="0.1.0-dev",
+        policy_snapshot={"effective_policy_hash": "apply-hash"},
+        summary={"items_total": 0, "items_failed": 0, "items_changed": 0, "run_kind": "heartbeat"},
+    )
+    db.add(heartbeat_run)
+    db.commit()
+
+    r = client.get(f"/api/v1/admin/devices/{d.id}/debug")
+    assert r.status_code == 200
+    j = r.json()
+
+    assert j["last_run"]["id"] == str(heartbeat_run.id)
+    assert j["last_run"]["summary"]["run_kind"] == "heartbeat"
+    assert j["last_run_items"] == []
+
+    assert j["last_policy_run"]["id"] == str(apply_run.id)
+    assert j["last_policy_run"]["summary"]["run_kind"] == "apply"
+    assert len(j["last_policy_run_items"]) == 1
+    assert j["last_policy_run_items"][0]["resource_type"] == "winget.package"

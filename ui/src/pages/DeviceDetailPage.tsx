@@ -60,6 +60,11 @@ type DeviceLastRunItem = {
   outcome?: string
 }
 
+type PolicyResultsSource = {
+  runStatus: string | null
+  items: DeviceLastRunItem[]
+}
+
 type CommandRecord = {
   id: string
   type: string
@@ -317,6 +322,25 @@ export function buildPolicyResultsEmptyState({
   }
 }
 
+export function resolvePolicyResultsSource(data: {
+  last_policy_run?: { status?: string | null } | null
+  last_policy_run_items?: DeviceLastRunItem[] | null
+  last_run?: { status?: string | null } | null
+  last_run_items?: DeviceLastRunItem[] | null
+} | null | undefined): PolicyResultsSource {
+  const itemizedPolicyRunItems = asArray<DeviceLastRunItem>(data?.last_policy_run_items)
+  if (data?.last_policy_run || itemizedPolicyRunItems.length > 0) {
+    return {
+      runStatus: data?.last_policy_run?.status ?? null,
+      items: itemizedPolicyRunItems,
+    }
+  }
+  return {
+    runStatus: data?.last_run?.status ?? null,
+    items: asArray<DeviceLastRunItem>(data?.last_run_items),
+  }
+}
+
 function truncateHash(value?: string | null): string {
   if (!value) return '—'
   if (value.length <= 16) return value
@@ -467,7 +491,8 @@ export default function DeviceDetailPage() {
   const updateActionDisabled =
     selectedUpdateSources.length === 0 || selectedUpdateClasses.length === 0
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
-  const lastRunItems = asArray<DeviceLastRunItem>(data?.last_run_items)
+  const policyResultsSource = resolvePolicyResultsSource(data as any)
+  const lastRunItems = policyResultsSource.items
   const pendingCommandCount = commands.filter(
     (c) => c.status === 'pending' || c.status === 'leased'
   ).length
@@ -485,7 +510,7 @@ export default function DeviceDetailPage() {
 
   const effectivePolicyMode = data?.effective_policy?.mode ?? '—'
   const policyResultsEmptyState = buildPolicyResultsEmptyState({
-    lastRunStatus: data?.last_run?.status,
+    lastRunStatus: policyResultsSource.runStatus,
     effectivePolicyName,
     hasAssignments: assignments.length > 0,
   })

@@ -4,6 +4,7 @@ import {
   buildDeviceDetailQueryStateParams,
   parseCommandOutput,
   parseDeviceDetailQueryState,
+  resolvePolicyResultsSource,
 } from './DeviceDetailPage'
 
 describe('parseCommandOutput', () => {
@@ -115,6 +116,34 @@ describe('buildPolicyResultsEmptyState', () => {
       title: 'No per-policy results have been reported for this device yet.',
       detail:
         'Effective policy: Windows Baseline. Wait for the next device run or trigger a manual sweep to populate policy evidence.',
+    })
+  })
+})
+
+describe('resolvePolicyResultsSource', () => {
+  test('prefers the latest itemized policy run over a newer heartbeat run', () => {
+    expect(
+      resolvePolicyResultsSource({
+        last_run: { status: 'succeeded' },
+        last_run_items: [],
+        last_policy_run: { status: 'failed' },
+        last_policy_run_items: [{ policy_name: 'Windows Baseline', status: 'failed' }],
+      })
+    ).toEqual({
+      runStatus: 'failed',
+      items: [{ policy_name: 'Windows Baseline', status: 'failed' }],
+    })
+  })
+
+  test('falls back to the latest run when no dedicated policy run is available', () => {
+    expect(
+      resolvePolicyResultsSource({
+        last_run: { status: 'succeeded' },
+        last_run_items: [{ policy_name: 'Windows Baseline', status: 'ok' }],
+      })
+    ).toEqual({
+      runStatus: 'succeeded',
+      items: [{ policy_name: 'Windows Baseline', status: 'ok' }],
     })
   })
 })

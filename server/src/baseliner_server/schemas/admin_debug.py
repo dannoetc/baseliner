@@ -52,3 +52,5 @@ class DeviceDebugResponse(BaseModel):
 
     last_run: RunDebugSummary | None = None
     last_run_items: list[RunItemDetail] = Field(default_factory=list)
+    last_policy_run: RunDebugSummary | None = None
+    last_policy_run_items: list[RunItemDetail] = Field(default_factory=list)
