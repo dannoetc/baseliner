@@ -130,10 +130,10 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
         headers=admin_headers,
     )
     assert scorecard.status_code == 200, scorecard.text
-    assert scorecard.json()["controls_total"] == 1
-    assert scorecard.json()["freshness_state"] == "fresh"
-    assert scorecard.json()["snapshot_source"] == "live_fallback"
-    assert scorecard.headers.get("x-baseliner-report-source") == "live_fallback"
+    assert scorecard.json()["controls_total"] == 0
+    assert scorecard.json()["freshness_state"] == "building"
+    assert scorecard.json()["snapshot_source"] is None
+    assert scorecard.headers.get("x-baseliner-report-source") == "unknown"
 
     trend = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/device-posture-trend",
@@ -143,7 +143,8 @@ def test_compliance_reports_endpoints(client, db, admin_headers):
     assert trend.status_code == 200, trend.text
     assert trend.json()["window_days"] == 7
     assert len(trend.json()["points"]) == 7
-    assert trend.json()["snapshot_source"] == "live_fallback"
+    assert trend.json()["snapshot_source"] is None
+    assert trend.json()["freshness_state"] == "building"
 
     waiver = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/waiver-aging",
@@ -436,7 +437,7 @@ def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
 
     windows = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
-        params={"baseline_pack_id": str(policy.id)},
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
         headers=admin_headers,
     )
     assert windows.status_code == 200, windows.text
@@ -447,7 +448,7 @@ def test_proof_of_control_endpoints_and_run_detail(client, db, admin_headers):
 
     records = client.get(
         f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records",
-        params={"baseline_pack_id": str(policy.id)},
+        params={"baseline_pack_id": str(policy.id), "materialize": "true"},
         headers=admin_headers,
     )
     assert records.status_code == 200, records.text
@@ -516,6 +517,43 @@ def test_run_detail_does_not_materialize_proof_records(client, db, admin_headers
     )
     assert run_detail.status_code == 200, run_detail.text
     assert run_detail.json()["proof_records"] == []
+
+    after = db.scalar(
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(after or 0) == 0
+
+
+def test_proof_list_endpoints_do_not_materialize_by_default(client, db, admin_headers):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROOF-PASSIVE")
+    _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    before = db.scalar(
+        select(func.count())
+        .select_from(ProofRecord)
+        .where(ProofRecord.tenant_id == DEFAULT_TENANT_ID)
+    )
+    assert int(before or 0) == 0
+
+    windows = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/windows",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert windows.status_code == 200, windows.text
+    assert windows.json()["total"] == 0
+
+    records = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/proof-of-control/records",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert records.status_code == 200, records.text
+    assert records.json()["total"] == 0
 
     after = db.scalar(
         select(func.count())
@@ -667,3 +705,52 @@ def test_device_report_invalidates_materialized_ops_cache(client, db, admin_head
     )
     assert third.status_code == 200, third.text
     assert third.json()["snapshot_source"] == "live_fallback"
+
+
+def test_compliance_reports_do_not_live_recompute_on_prod_like_read_paths(
+    client, db, admin_headers, monkeypatch
+):
+    policy = _mk_baseline_policy(db)
+    device = _mk_device(db, "PROD-READ")
+    _mk_run(db, device=device, policy_id=policy.id, compliant_after=False)
+    db.commit()
+
+    monkeypatch.setattr("baseliner_server.services.compliance_reports.settings.env", "production")
+
+    def _fail_live_snapshot(*args, **kwargs):
+        raise AssertionError("live compliance snapshot should not run on report reads")
+
+    monkeypatch.setattr(
+        "baseliner_server.services.compliance.compute_compliance_snapshot",
+        _fail_live_snapshot,
+    )
+
+    scorecard = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/scorecard",
+        params={"baseline_pack_id": str(policy.id)},
+        headers=admin_headers,
+    )
+    assert scorecard.status_code == 200, scorecard.text
+    assert scorecard.json()["freshness_state"] == "building"
+    assert scorecard.json()["snapshot_source"] is None
+    assert scorecard.headers.get("x-baseliner-report-source") == "unknown"
+
+    trend = client.get(
+        f"/api/v1/tenants/{DEFAULT_TENANT_ID}/reports/compliance/device-posture-trend",
+        params={"baseline_pack_id": str(policy.id), "window_days": 7},
+        headers=admin_headers,
+    )
+    assert trend.status_code == 200, trend.text
+    assert trend.json()["freshness_state"] == "building"
+    assert trend.json()["snapshot_source"] is None
+    assert len(trend.json()["points"]) == 7
+
+    jobs = list(
+        db.scalars(
+            select(ComplianceJob).where(
+                ComplianceJob.tenant_id == DEFAULT_TENANT_ID,
+                ComplianceJob.job_type == ComplianceJobType.snapshot,
+            )
+        )
+    )
+    assert jobs

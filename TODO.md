@@ -4,6 +4,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Security Program
 
+- [ ] Fail closed control-plane auth/session/tenant secret configuration before launch
+  - Scope:
+    - Reject `CONTROL_ADMIN_KEY=change-me-control` outside explicit local/dev/test environments.
+    - Require an explicit `CONTROL_SESSION_SECRET` for production-like control-plane deployments instead of deriving it from `CONTROL_ADMIN_KEY`.
+    - Remove `CONTROL_TENANT_ADMIN_KEY -> CONTROL_ADMIN_KEY` fallback for tenant-admin fanout paths.
+    - Add regression coverage for production startup with missing/default secrets.
+  - Acceptance:
+    - Production-like startup fails when launch-critical control-plane secrets are missing or defaulted.
+    - Session signing and tenant-admin fanout use independent secret material.
+    - Regression tests cover fail-closed behavior.
+
 - [ ] Rotate Linode object-storage access keys before production report rollout
   - Scope:
     - Rotate `REPORT_EXPORT_S3_ACCESS_KEY_ID` / `REPORT_EXPORT_S3_SECRET_ACCESS_KEY` in control-plane secret inputs.
@@ -34,6 +45,17 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Make control-plane release/sync automation fail closed and document operator recovery
+  - Scope:
+    - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.
+    - Add a shell-level regression or smoke harness for auth failure on the release script.
+    - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
+    - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
+  - Acceptance:
+    - Release automation exits non-zero on control-plane auth failures.
+    - Operators have a runbook for recovering scripted release/sync auth failures without falling back to guesswork.
+    - Control-plane docs match supported auth, release, sync, and provisioning behavior.
+
 - [ ] Run backup/restore drill for control-plane and one validation tenant before launch
   - Scope:
     - Define backup source, retention, and restore operator for control-plane DB and tenant DBs.
@@ -61,14 +83,69 @@ Backlog for deferred engineering follow-ups.
     - Launch-critical list/report queries have documented indexed plans.
     - Expired operational data has a clear retention/pruning path.
 
+- [ ] Make tenant schema migrations privilege-safe for production databases
+  - Scope:
+    - Audit tenant DB ownership assumptions for startup-time Alembic migrations.
+    - Ensure new tenant schema changes can run through the supported rollout path when the runtime app user is not the table owner.
+    - Add a documented admin-migration fallback and rollout preflight for ownership/privilege mismatches.
+  - Acceptance:
+    - Server rollouts do not strand tenant `api` or `integration-worker` pods on `InsufficientPrivilege` migration failures.
+    - Operators can determine before rollout whether a tenant needs an owner/admin migration path.
+    - DB Check-style ownership mismatches are covered by regression or preflight verification.
+
+- [x] Remove unbounded live compliance snapshot fallback from admin/report read paths
+  - Scope:
+    - Replace `build_compliance_scorecard(...)` and `build_device_posture_trend(...)` request-path fallbacks with bounded stale/pending behavior or background-only materialization.
+    - Ensure missing snapshot jobs no longer trigger `compute_compliance_snapshot(... per_page=100000)` inline on API reads.
+    - Document how the UI/operator experience should behave while reports are pending or stale.
+  - Acceptance:
+    - Compliance scorecard/trend reads stay bounded even when reporting jobs are missing.
+    - Reporting freshness is explicit in API/UI responses.
+    - Regression coverage prevents silent reintroduction of live full-snapshot fallback on read routes.
+
+- [x] Remove write-on-read incident materialization from admin incident-center routes
+  - Scope:
+    - Stop `GET /api/v1/admin/incident-center/incidents` from synthesizing incidents, upserting `IncidentRecord`, and committing transactions on every read.
+    - Move incident materialization to a worker or event-driven path and serve GETs from materialized state plus freshness metadata.
+    - Add operator-visible freshness/status semantics if materialization is asynchronous.
+  - Acceptance:
+    - Incident-center GET routes are read-only.
+    - Repeated admin refreshes do not create DB write amplification.
+    - Regression coverage proves the endpoint does not perform writes during reads.
+
+- [x] Remove inline proof-of-control materialization from proof list read endpoints
+  - Scope:
+    - Stop `GET /api/v1/tenants/{tenant_id}/proof-of-control/records` and `/proof-of-control/windows` from triggering `materialize_proof_of_control(...)` on normal reads.
+    - Preserve explicit materialization only on bounded write/export/background paths.
+    - Add freshness semantics so operators can tell whether proof data is current, building, or stale without forcing a backfill on refresh.
+  - Acceptance:
+    - Proof list reads stay bounded and do not scan tenant run history inline.
+    - Proof export or background workflows remain able to materialize data intentionally.
+    - Regression coverage prevents silent reintroduction of proof read-path materialization.
+
 - [ ] Validate worker fairness and backlog protection under multi-tenant load
   - Scope:
     - Confirm one noisy tenant cannot starve device-command, compliance, remediation, or integration queues.
-    - Add explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
+    - Extend explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
     - Verify alert rules and dashboards cover backlog age, depth, and retry exhaustion.
+    - Integration sync queue now uses tenant-aware claim ordering:
+      - one head-of-line claim per tenant before repeating within a worker batch
+      - tenants with running sync jobs are deprioritized when other tenants are waiting
+      - least-recently-served tenants are preferred across claims to reduce starvation
+    - Compliance and remediation workers still need equivalent tenant-aware fairness treatment or an explicit accepted-risk decision.
   - Acceptance:
     - Fairness behavior is documented and verified under concurrent workload.
     - Operators can identify backlog starvation without raw log inspection.
+
+- [x] Replace server policy invalidation scans and join-heavy freshness fingerprints with targeted change tracking
+  - Scope:
+    - Replace `_invalidate_policies_for_script_item(...)` / `_invalidate_policies_for_software_item(...)` full active-policy scans with an explicit dependency index or equivalent lookup.
+    - Replace `build_policy_cache_fingerprint(...)` join-heavy freshness checks with cheaper version/timestamp invalidation signals.
+    - Verify the revised invalidation model covers direct device assignment, group assignment, script refs, and software-library refs.
+  - Acceptance:
+    - Policy invalidation does not require scanning every active policy document.
+    - Cache-hit freshness checks avoid join-heavy DB work on every device policy fetch.
+    - Regression coverage protects dependency tracking and invalidation correctness.
 
 - [ ] Implement centralized secrets manager before production go-live
   - Scope:
@@ -164,6 +241,27 @@ Backlog for deferred engineering follow-ups.
 
 ## Integrations Follow-ups
 
+- [ ] Complete phase 2 integration secret hardening after runtime key migration
+  - Scope:
+    - enforce `INTEGRATION_SECRET_KEY` as a startup requirement in production once all tenant runtimes have a dedicated Fernet key
+    - add a bulk re-encryption/runbook flow for legacy `OIDC_SECRET_KEY`-backed integration secrets
+    - emit operator-visible log/metric signal when decryption succeeds via legacy `OIDC_SECRET_KEY` fallback
+    - surface secret health and key version in the integrations UI, including rotate/re-save guidance
+    - stop retrying obviously invalid auth failures once provider-specific auth classification is in place
+  - Acceptance:
+    - production runtimes never rely on OIDC fallback for integration secret encryption
+    - operators can rotate or re-save legacy secrets without DB surgery
+    - connection health clearly distinguishes local secret issues from remote provider auth failures
+
+- [ ] Retire legacy server compatibility paths that no longer earn their runtime cost
+  - Scope:
+    - Audit live usage of legacy device token fallback (`devices.auth_token_hash` / `revoked_auth_token_hash`) and remediation payload compatibility (`legacy_fix_params`, `merge_legacy_payload`).
+    - Remove or gate compatibility code once migration evidence shows it is no longer required.
+    - Document any intentionally retained compatibility surface with an explicit sunset condition.
+  - Acceptance:
+    - Hot auth/remediation paths no longer carry indefinite legacy branches without justification.
+    - Any remaining compatibility behavior is documented, measurable, and time-bounded.
+
 - [ ] Replace stub sync connector behavior with full provider API ingestion flows
   - Scope:
     - Implement production API clients for Microsoft Defender vulnerability ingestion and Syncro asset/ticket APIs.
@@ -218,6 +316,41 @@ Backlog for deferred engineering follow-ups.
     - add step-level agent progress reporting for long-running update operations so the UI does not wait for terminal completion to show activity
     - add a unified command progress model for `one_off` and update commands with phase checkpoints instead of duplicate transport/timeline views
     - add a condensed horizontal phase timeline UI that surfaces current phase, completed phases, and recent step evidence for active commands
+
+## UX Notes Follow-ups
+
+- [x] Implement the DeviceList / DeviceDetail slight refactor from the 2026-03-13 UI review synthesis
+  - Scope:
+    - make DeviceList lifecycle/run/health signals identifiable without hover by shape, not only color
+    - normalize the Signals column header styling and tooltip affordance
+    - reduce duplicate summary layers in DeviceDetail overview before any larger layout movement
+    - rewrite the Policy results empty state so it explains missing per-policy evidence honestly
+    - add optional device/source context when Command Execution opens from DeviceDetail
+    - keep the current palette and avoid new decorative treatments
+  - Acceptance:
+    - `ops/coordination/review-results/2026-03-13-ui-device-pages-synthesis.json` is implemented without expanding into a redesign
+    - `npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts` passes after the change
+    - post-change Playwright evidence includes a `Recent activity -> Command Execution modal` capture
+
+- [x] Finish Incident Center post-refactor hardening
+  - Scope:
+    - resolve the proof-record detail contract mismatch between `ui/src/pages/IncidentCenterPage.tsx` and `ui/src/pages/IncidentCenterPage.test.tsx`
+    - add responsive behavior for the fixed stream/detail split and workflow action rows
+    - replace click-only Incident Center row/collapse affordances with explicit interactive semantics where appropriate
+    - add regression coverage for filter-collapse defaults, collapsible sections, and action-queue labeling
+  - Acceptance:
+    - `npm --prefix /opt/baseliner/ui test -- --run src/pages/IncidentCenterPage.test.tsx` passes
+    - Incident Center remains usable on narrow/mobile widths without layout traps
+    - key triage/detail interactions are keyboard-usable and regression-covered
+
+- [ ] Continue ingesting Melissa UX notes into `.interface-design/melissa-notes.md`
+  - Scope:
+    - add dated notes as they come in from Melissa
+    - mirror stable system-level rules into `.interface-design/system.md`
+    - review dashboard, incident, and modal surfaces against those notes during active UI work
+  - Acceptance:
+    - Melissa's current feedback is durable in repo context
+    - future UI changes can reference one canonical preference log
     - add install-plan confirmation so operators approve a concrete package/KB set, not just a scope
     - add reboot orchestration and post-reboot verification hooks
     - classify failures by parser, transport, Windows Update, winget, policy block, and reboot-required partial success

@@ -1,0 +1,8 @@
+{
+  "enabledMcpjsonServers": [
+    "github",
+    "kubernetes",
+    "postgres_ro",
+    "logs"
+  ]
+}

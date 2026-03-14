@@ -52,7 +52,6 @@ from baseliner_server.services.device_capabilities import canonicalize_resource_
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.policy_cache import (
     PolicyCacheKey,
-    build_policy_cache_fingerprint,
     policy_snapshot_cache,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
@@ -286,6 +285,13 @@ def _etag_matches(if_none_match: str, etag: str) -> bool:
     return False
 
 
+def _policy_etag(policy_hash: str, policy_invalidated_at) -> str:
+    token = policy_hash.strip()
+    if policy_invalidated_at is not None:
+        token = f"{token}:{policy_invalidated_at.isoformat()}"
+    return f'"{token}"'
+
+
 @router.get("/device/policy", response_model=DevicePolicyEnvelopeResponse)
 def get_effective_policy(
     request: Request,
@@ -299,15 +305,10 @@ def get_effective_policy(
     document by priority (lowest number first), with 'first-wins' semantics on
     (type,id) for resources.
     """
-    policy_invalidation_pending = device.policy_invalidated_at is not None
-    fingerprint = build_policy_cache_fingerprint(db, device)
     cache_key = PolicyCacheKey(
         tenant_id=device.tenant_id,
         device_id=device.id,
-        # Use steady-state key while serving an invalidation refresh so the freshly
-        # compiled snapshot is reused on the very next request.
-        policy_invalidated_at=None if policy_invalidation_pending else device.policy_invalidated_at,
-        fingerprint=fingerprint,
+        policy_invalidated_at=device.policy_invalidated_at,
     )
     snap = policy_snapshot_cache.get(cache_key)
     server_cache_hit = snap is not None
@@ -335,7 +336,7 @@ def get_effective_policy(
     # Use the effective policy hash as a stable ETag so devices can short-circuit
     # when nothing has changed.
     policy_hash = str(snap.meta.get("effective_hash") or "").strip()
-    etag = f'"{policy_hash}"'
+    etag = _policy_etag(policy_hash, device.policy_invalidated_at)
 
     cache_control = "private, max-age=0, must-revalidate"
     cache_state = "hit" if server_cache_hit else "miss"
@@ -346,7 +347,7 @@ def get_effective_policy(
     response.headers["X-Baseliner-Cache"] = cache_state
 
     inm = request.headers.get("if-none-match")
-    if inm and not policy_invalidation_pending and _etag_matches(inm, etag):
+    if inm and _etag_matches(inm, etag):
         return Response(
             status_code=304,
             headers={
@@ -385,12 +386,6 @@ def get_effective_policy(
         agent_settings_meta=eff.agent_settings_meta,
         policy_invalidated_at=eff.policy_invalidated_at,
     )
-
-    # Clear invalidation marker after serving a fresh policy payload.
-    if policy_invalidation_pending:
-        device.policy_invalidated_at = None
-        db.add(device)
-        db.commit()
 
     return envelope.model_dump()
 

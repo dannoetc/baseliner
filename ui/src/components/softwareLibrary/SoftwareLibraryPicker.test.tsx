@@ -94,6 +94,24 @@ const baseScript = {
 }
 
 describe('SoftwareLibraryPicker', () => {
+  test('updates compact summary badges as items are staged', async () => {
+    mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem] })
+    mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })
+    mocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+
+    renderPicker()
+
+    await userEvent.click(screen.getByRole('tab', { name: /software/i }))
+    await screen.findByText('App One')
+    expect(screen.getByText('Software 0')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByLabelText('Select App One'))
+
+    await waitFor(() => {
+      expect(screen.getByText('Software 1')).toBeInTheDocument()
+    })
+  })
+
   test('stages multiple software items and adds selected in batch', async () => {
     mocks.listTenantSoftwareLibrary.mockResolvedValue({ items: [baseItem, { ...baseItem, id: 'item-2', name: 'App Two' }] })
     mocks.listGlobalSoftwareLibrary.mockResolvedValue({ items: [] })

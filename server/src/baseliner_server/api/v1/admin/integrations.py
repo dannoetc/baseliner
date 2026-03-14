@@ -16,7 +16,19 @@ from baseliner_server.api.deps import (
 )
 from baseliner_server.api.v1.admin._common import _invalidate_device_policies
 from baseliner_server.core.config import settings
-from baseliner_server.core.integration_secrets import decrypt_secret, encrypt_secret
+from baseliner_server.core.integration_secrets import (
+    IntegrationSecretDecryptionError,
+    IntegrationSecretError,
+    IntegrationSecretKeyInvalidError,
+    IntegrationSecretKeyUnavailableError,
+    decrypt_secret,
+    decrypt_secret_with_metadata,
+    decrypt_key_required_message,
+    encrypt_secret,
+    looks_encrypted_secret,
+    primary_integration_key_metadata,
+    primary_integration_key_required_message,
+)
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
@@ -69,6 +81,8 @@ from baseliner_server.schemas.integrations_admin import (
     TenantIntegrationConnectionHealthResponse,
     TenantIntegrationConnectionsResponse,
     TenantIntegrationConnectionSummary,
+    RotateTenantIntegrationSecretsRequest,
+    RotateTenantIntegrationSecretsResponse,
     TriggerTenantIntegrationSyncRequest,
     TriggerTenantIntegrationSyncResponse,
     UpsertTenantIntegrationConnectionRequest,
@@ -334,6 +348,11 @@ def _provider_or_404(provider: str) -> IntegrationProviderSummary:
 
 
 def _summary(row: TenantIntegrationConnection) -> TenantIntegrationConnectionSummary:
+    provider = _PROVIDER_CATALOG.get(str(row.provider or "").strip().lower())
+    secret_health = "not_configured"
+    secret_health_message = "Integration not configured."
+    if provider is not None:
+        secret_health, secret_health_message = _connection_secret_health(row, provider=provider)
     return TenantIntegrationConnectionSummary(
         id=str(row.id),
         tenant_id=str(row.tenant_id),
@@ -343,6 +362,12 @@ def _summary(row: TenantIntegrationConnection) -> TenantIntegrationConnectionSum
         status=row.status,  # type: ignore[arg-type]
         config=dict(row.config or {}),
         has_secrets=bool(row.secrets_enc),
+        secret_health=secret_health,  # type: ignore[arg-type]
+        secret_health_message=secret_health_message,
+        secret_key_source=row.secret_key_source,
+        secret_key_version=row.secret_key_version,
+        last_secret_saved_at=row.last_secret_saved_at,
+        last_secret_saved_by=row.last_secret_saved_by,
         last_sync_at=row.last_sync_at,
         last_sync_status=row.last_sync_status,  # type: ignore[arg-type]
         last_sync_message=row.last_sync_message,
@@ -401,6 +426,95 @@ def _missing_required_fields(
     return missing
 
 
+def _message_looks_like_auth_failure(message: str | None) -> bool:
+    text = str(message or "").strip().lower()
+    if not text:
+        return False
+    needles = (
+        "401 unauthorized",
+        "403 forbidden",
+        "invalid_client",
+        "invalid_grant",
+        "invalid_client_secret",
+        "invalid secret",
+        "invalid credential",
+        "authentication failed",
+        "authorization failed",
+        "access denied",
+        "token",
+    )
+    return any(needle in text for needle in needles)
+
+
+def _connection_secret_health(
+    connection: TenantIntegrationConnection,
+    *,
+    provider: IntegrationProviderSummary,
+) -> tuple[str, str]:
+    secrets = dict(connection.secrets_enc or {})
+    missing_required = _missing_required_fields(provider, dict(connection.config or {}), set(secrets))
+    if missing_required:
+        required_secrets = [
+            field.key for field in provider.fields if field.required and field.secret
+        ]
+        if any(field in required_secrets for field in missing_required):
+            return (
+                "missing_secret",
+                "Connection is missing required saved secrets: " + ", ".join(sorted(missing_required)),
+            )
+
+    if not secrets:
+        return ("missing_secret", "No saved integration secrets.")
+
+    encrypted_items = {
+        key: str(value or "").strip()
+        for key, value in secrets.items()
+        if str(value or "").strip() and looks_encrypted_secret(value)
+    }
+    plaintext_items = {
+        key: str(value or "").strip()
+        for key, value in secrets.items()
+        if str(value or "").strip() and not looks_encrypted_secret(value)
+    }
+
+    if plaintext_items and not encrypted_items:
+        return (
+            "legacy_fallback",
+            "Saved integration secrets are not encrypted with INTEGRATION_SECRET_KEY. Re-save or rotate them.",
+        )
+
+    if encrypted_items:
+        used_sources: set[str] = set()
+        try:
+            for value in encrypted_items.values():
+                decrypt_result = decrypt_secret_with_metadata(value)
+                used_sources.add(decrypt_result.key_source)
+        except (IntegrationSecretKeyUnavailableError, IntegrationSecretKeyInvalidError) as exc:
+            return ("missing_key", str(exc))
+        except IntegrationSecretDecryptionError as exc:
+            return ("undecryptable_secret", str(exc))
+
+        try:
+            primary = primary_integration_key_metadata()
+        except IntegrationSecretKeyInvalidError as exc:
+            return ("missing_key", str(exc))
+        if primary is None or used_sources - {"integration_secret_key"}:
+            return (
+                "legacy_fallback",
+                "Encrypted secrets still depend on legacy fallback key material. Rotate them under INTEGRATION_SECRET_KEY.",
+            )
+
+    if connection.last_sync_status == "error" and _message_looks_like_auth_failure(
+        connection.last_sync_message
+    ):
+        return (
+            "auth_failed",
+            connection.last_sync_message or "Last integration sync reported an authentication failure.",
+        )
+
+    return ("ok", "Saved integration secrets are available.")
+
+
 def _decrypted_connection_secrets(connection: TenantIntegrationConnection) -> dict[str, str]:
     decrypted: dict[str, str] = {}
     for key, value in dict(connection.secrets_enc or {}).items():
@@ -409,9 +523,25 @@ def _decrypted_connection_secrets(connection: TenantIntegrationConnection) -> di
             continue
         try:
             decrypted[key] = decrypt_secret(secret).strip()
-        except Exception:
+        except Exception as exc:
+            if looks_encrypted_secret(secret):
+                if isinstance(exc, IntegrationSecretError):
+                    raise exc
+                raise RuntimeError(
+                    f"Integration secret '{key}' is encrypted but could not be decrypted. "
+                    "Re-save the secret or restore INTEGRATION_SECRET_KEY/OIDC_SECRET_KEY."
+                ) from exc
             decrypted[key] = secret
     return decrypted
+
+
+def _decrypted_connection_secrets_or_409(
+    connection: TenantIntegrationConnection,
+) -> dict[str, str]:
+    try:
+        return _decrypted_connection_secrets(connection)
+    except IntegrationSecretError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 def _sync_run_summary(row) -> IntegrationSyncRunSummary:
@@ -813,6 +943,17 @@ def upsert_integration_connection(
                     detail=f"Failed to store secret '{key}': {exc}",
                 ) from exc
         row.secrets_enc = encrypted
+        if encrypted:
+            key_meta = primary_integration_key_metadata()
+            row.secret_key_source = key_meta[0] if key_meta is not None else None
+            row.secret_key_version = key_meta[1] if key_meta is not None else None
+            row.last_secret_saved_at = utcnow()
+            row.last_secret_saved_by = actor
+        else:
+            row.secret_key_source = None
+            row.secret_key_version = None
+            row.last_secret_saved_at = None
+            row.last_secret_saved_by = None
 
     row.updated_by = actor
     row.updated_at = utcnow()
@@ -867,6 +1008,8 @@ def validate_integration_connection(
             ok=False,
             message="Integration not configured.",
             missing_fields=[f.key for f in catalog.fields if f.required],
+            secret_health="not_configured",
+            secret_health_message="Integration not configured.",
         )
 
     missing = _missing_required_fields(catalog, dict(row.config or {}), set(row.secrets_enc or {}))
@@ -876,13 +1019,22 @@ def validate_integration_connection(
             ok=False,
             message="Missing required configuration.",
             missing_fields=missing,
+            secret_health="missing_secret",
+            secret_health_message="Connection is missing required configuration or secrets.",
         )
 
+    secret_health, secret_health_message = _connection_secret_health(row, provider=catalog)
     return ValidateTenantIntegrationConnectionResponse(
         provider=catalog.provider,
-        ok=True,
-        message="Configuration looks complete.",
+        ok=secret_health not in {"missing_secret", "missing_key", "undecryptable_secret"},
+        message=(
+            "Configuration looks complete."
+            if secret_health in {"ok", "legacy_fallback", "auth_failed"}
+            else secret_health_message
+        ),
         missing_fields=[],
+        secret_health=secret_health,  # type: ignore[arg-type]
+        secret_health_message=secret_health_message,
     )
 
 
@@ -916,6 +1068,15 @@ def trigger_integration_sync(
             detail={
                 "message": "Missing required integration fields",
                 "missing_fields": missing,
+            },
+        )
+    secret_health, secret_health_message = _connection_secret_health(row, provider=catalog)
+    if secret_health in {"missing_key", "undecryptable_secret"}:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": secret_health_message,
+                "secret_health": secret_health,
             },
         )
 
@@ -1006,15 +1167,24 @@ def get_integration_health(
             healthy=False,
             message="No connection configured.",
             checked_at=now,
+            secret_health="not_configured",
+            secret_health_message="Integration not configured.",
         )
 
+    secret_health, secret_health_message = _connection_secret_health(row, provider=catalog)
     if row.status == "connected":
         return TenantIntegrationConnectionHealthResponse(
             provider=catalog.provider,
             status="connected",
-            healthy=True,
+            healthy=secret_health == "ok",
             message=row.last_sync_message or "Connected.",
             checked_at=now,
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=secret_health_message,
+            secret_key_source=row.secret_key_source,
+            secret_key_version=row.secret_key_version,
+            last_secret_saved_at=row.last_secret_saved_at,
+            last_secret_saved_by=row.last_secret_saved_by,
         )
 
     if row.status == "pending":
@@ -1024,14 +1194,26 @@ def get_integration_health(
             healthy=False,
             message="Missing configuration or awaiting validation.",
             checked_at=now,
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=secret_health_message,
+            secret_key_source=row.secret_key_source,
+            secret_key_version=row.secret_key_version,
+            last_secret_saved_at=row.last_secret_saved_at,
+            last_secret_saved_by=row.last_secret_saved_by,
         )
 
     return TenantIntegrationConnectionHealthResponse(
         provider=catalog.provider,
         status="error" if row.status == "error" else "disconnected",
         healthy=False,
-        message=row.last_sync_message or "Disconnected.",
+        message=secret_health_message if secret_health != "ok" else (row.last_sync_message or "Disconnected."),
         checked_at=now,
+        secret_health=secret_health,  # type: ignore[arg-type]
+        secret_health_message=secret_health_message,
+        secret_key_source=row.secret_key_source,
+        secret_key_version=row.secret_key_version,
+        last_secret_saved_at=row.last_secret_saved_at,
+        last_secret_saved_by=row.last_secret_saved_by,
     )
 
 
@@ -1056,29 +1238,32 @@ def test_integration_connection(
         raise HTTPException(status_code=404, detail="Integration not configured")
 
     missing = _missing_required_fields(catalog, dict(row.config or {}), set(row.secrets_enc or {}))
+    secret_health, secret_health_message = _connection_secret_health(row, provider=catalog)
     if missing:
         return ValidateTenantIntegrationConnectionResponse(
             provider=catalog.provider,
             ok=False,
             message="Missing required configuration.",
             missing_fields=missing,
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=secret_health_message,
         )
 
     if catalog.provider == "microsoft365":
         config = dict(row.config or {})
-        secrets = _decrypted_connection_secrets(row)
-        tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
-        client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-        client_secret = str(secrets.get("client_secret") or "").strip()
-        if not tenant_id or not client_id or not client_secret:
-            return ValidateTenantIntegrationConnectionResponse(
-                provider=catalog.provider,
-                ok=False,
-                message="Connection requires tenant_id, client_id, and client_secret.",
-                missing_fields=["tenant_id", "client_id", "client_secret"],
-            )
-        if not settings.integration_worker_stub_mode:
-            try:
+        try:
+            secrets = _decrypted_connection_secrets(row)
+            tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
+            client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
+            client_secret = str(secrets.get("client_secret") or "").strip()
+            if not tenant_id or not client_id or not client_secret:
+                return ValidateTenantIntegrationConnectionResponse(
+                    provider=catalog.provider,
+                    ok=False,
+                    message="Connection requires tenant_id, client_id, and client_secret.",
+                    missing_fields=["tenant_id", "client_id", "client_secret"],
+                )
+            if not settings.integration_worker_stub_mode:
                 client = MicrosoftGraphClient(
                     creds=M365ClientCredentials(
                         tenant_id=tenant_id,
@@ -1088,13 +1273,15 @@ def test_integration_connection(
                     timeout_seconds=settings.integration_worker_m365_timeout_seconds,
                 )
                 client.test_connection()
-            except Exception as exc:
-                return ValidateTenantIntegrationConnectionResponse(
-                    provider=catalog.provider,
-                    ok=False,
-                    message=f"Connection test failed: {exc}",
-                    missing_fields=[],
-                )
+        except Exception as exc:
+            return ValidateTenantIntegrationConnectionResponse(
+                provider=catalog.provider,
+                ok=False,
+                message=f"Connection test failed: {exc}",
+                missing_fields=[],
+                secret_health=secret_health,  # type: ignore[arg-type]
+                secret_health_message=str(exc),
+            )
         return ValidateTenantIntegrationConnectionResponse(
             provider=catalog.provider,
             ok=True,
@@ -1102,25 +1289,31 @@ def test_integration_connection(
                 "Connection test succeeded."
                 if not settings.integration_worker_stub_mode
                 else "Connection structurally valid (stub mode enabled)."
+            )
+            if secret_health == "ok"
+            else (
+                "Connection test succeeded, but saved secrets should be rotated under INTEGRATION_SECRET_KEY."
             ),
             missing_fields=[],
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=secret_health_message,
         )
 
     if catalog.provider == "defender":
         config = dict(row.config or {})
-        secrets = _decrypted_connection_secrets(row)
-        tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
-        client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
-        client_secret = str(secrets.get("client_secret") or "").strip()
-        if not tenant_id or not client_id or not client_secret:
-            return ValidateTenantIntegrationConnectionResponse(
-                provider=catalog.provider,
-                ok=False,
-                message="Connection requires tenant_id, client_id, and client_secret.",
-                missing_fields=["tenant_id", "client_id", "client_secret"],
-            )
-        if not settings.integration_worker_stub_mode:
-            try:
+        try:
+            secrets = _decrypted_connection_secrets(row)
+            tenant_id = str(config.get("tenant_id") or config.get("tenantId") or "").strip()
+            client_id = str(config.get("client_id") or config.get("clientId") or "").strip()
+            client_secret = str(secrets.get("client_secret") or "").strip()
+            if not tenant_id or not client_id or not client_secret:
+                return ValidateTenantIntegrationConnectionResponse(
+                    provider=catalog.provider,
+                    ok=False,
+                    message="Connection requires tenant_id, client_id, and client_secret.",
+                    missing_fields=["tenant_id", "client_id", "client_secret"],
+                )
+            if not settings.integration_worker_stub_mode:
                 client = DefenderClient(
                     creds=DefenderClientCredentials(
                         tenant_id=tenant_id,
@@ -1130,13 +1323,15 @@ def test_integration_connection(
                     timeout_seconds=settings.integration_worker_m365_timeout_seconds,
                 )
                 client.test_connection()
-            except Exception as exc:
-                return ValidateTenantIntegrationConnectionResponse(
-                    provider=catalog.provider,
-                    ok=False,
-                    message=f"Connection test failed: {exc}",
-                    missing_fields=[],
-                )
+        except Exception as exc:
+            return ValidateTenantIntegrationConnectionResponse(
+                provider=catalog.provider,
+                ok=False,
+                message=f"Connection test failed: {exc}",
+                missing_fields=[],
+                secret_health=secret_health,  # type: ignore[arg-type]
+                secret_health_message=str(exc),
+            )
         return ValidateTenantIntegrationConnectionResponse(
             provider=catalog.provider,
             ok=True,
@@ -1144,22 +1339,114 @@ def test_integration_connection(
                 "Connection test succeeded."
                 if not settings.integration_worker_stub_mode
                 else "Connection structurally valid (stub mode enabled)."
+            )
+            if secret_health == "ok"
+            else (
+                "Connection test succeeded, but saved secrets should be rotated under INTEGRATION_SECRET_KEY."
             ),
             missing_fields=[],
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=secret_health_message,
         )
 
-    ok, message = test_external_connection(
-        provider=catalog.provider,
-        config=dict(row.config or {}),
-        secrets=_decrypted_connection_secrets(row),
-        stub_mode=bool(settings.integration_worker_stub_mode),
-        timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
-    )
+    try:
+        ok, message = test_external_connection(
+            provider=catalog.provider,
+            config=dict(row.config or {}),
+            secrets=_decrypted_connection_secrets(row),
+            stub_mode=bool(settings.integration_worker_stub_mode),
+            timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
+        )
+    except Exception as exc:
+        return ValidateTenantIntegrationConnectionResponse(
+            provider=catalog.provider,
+            ok=False,
+            message=f"Connection test failed: {exc}",
+            missing_fields=[],
+            secret_health=secret_health,  # type: ignore[arg-type]
+            secret_health_message=str(exc),
+        )
     return ValidateTenantIntegrationConnectionResponse(
         provider=catalog.provider,
         ok=ok,
         message=message,
         missing_fields=[],
+        secret_health=secret_health,  # type: ignore[arg-type]
+        secret_health_message=secret_health_message,
+    )
+
+
+@router.post(
+    "/admin/integrations/connections/{provider}/rotate-secrets",
+    response_model=RotateTenantIntegrationSecretsResponse,
+    dependencies=[Depends(require_admin_scope(AdminScope.tenant_admin))],
+)
+def rotate_integration_secrets(
+    request: Request,
+    payload: RotateTenantIntegrationSecretsRequest,
+    provider: str = Path(...),
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    actor: str = Depends(require_admin_actor),
+    db: TenantScopedSession = Depends(get_scoped_session),
+) -> RotateTenantIntegrationSecretsResponse:
+    catalog = _provider_or_404(provider)
+    row = db.scalar(
+        select(TenantIntegrationConnection).where(
+            TenantIntegrationConnection.tenant_id == tenant.id,
+            TenantIntegrationConnection.provider == catalog.provider,
+        )
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Integration not configured")
+    if not row.secrets_enc:
+        raise HTTPException(status_code=400, detail="No saved integration secrets to rotate")
+
+    try:
+        plaintext = _decrypted_connection_secrets(row)
+    except IntegrationSecretError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    rotated: dict[str, str] = {}
+    for key, value in plaintext.items():
+        if not value:
+            continue
+        try:
+            rotated[key] = encrypt_secret(value)
+        except IntegrationSecretError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    row.secrets_enc = rotated
+    key_meta = primary_integration_key_metadata()
+    row.secret_key_source = key_meta[0] if key_meta is not None else None
+    row.secret_key_version = key_meta[1] if key_meta is not None else None
+    row.last_secret_saved_at = utcnow()
+    row.last_secret_saved_by = actor
+    row.updated_at = row.last_secret_saved_at
+    row.updated_by = actor
+    db.add(row)
+    db.flush()
+
+    emit_admin_audit(
+        db.db,
+        request,
+        tenant_id=tenant.id,
+        actor_id=actor,
+        action="tenant.integration.rotate_secrets",
+        target_type="integration_connection",
+        target_id=str(row.id),
+        data={
+            "provider": row.provider,
+            "reason": payload.reason,
+            "rotated_secret_count": len(rotated),
+            "secret_key_source": row.secret_key_source,
+            "secret_key_version": row.secret_key_version,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    return RotateTenantIntegrationSecretsResponse(
+        connection=_summary(row),
+        rotated_secret_count=len(rotated),
     )
 
 
@@ -1776,13 +2063,15 @@ def create_integration_finding_ticket(
         ticket = create_provider_ticket(
             provider=catalog.provider,
             config=dict(connection.config or {}),
-            secrets=_decrypted_connection_secrets(connection),
+            secrets=_decrypted_connection_secrets_or_409(connection),
             title=title,
             description=description,
             severity=severity,
             finding_key=finding.finding_key,
             timeout_seconds=max(5, int(settings.integration_worker_m365_timeout_seconds)),
         )
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Ticket creation failed: {exc}") from exc
 
@@ -1911,7 +2200,7 @@ def remediate_integration_finding(
             try:
                 response = push_compliance_scorecard_remediation_status(
                     config=dict(scorecard_connection.config or {}),
-                    secrets=_decrypted_connection_secrets(scorecard_connection),
+                    secrets=_decrypted_connection_secrets_or_409(scorecard_connection),
                     finding_key=finding.finding_key,
                     payload={
                         "status": "in_progress",

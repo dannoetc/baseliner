@@ -10,7 +10,11 @@ from sqlalchemy import Select, and_, asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
-from baseliner_server.core.integration_secrets import decrypt_secret
+from baseliner_server.core.integration_secrets import (
+    IntegrationSecretError,
+    decrypt_secret,
+    looks_encrypted_secret,
+)
 from baseliner_server.db.models import (
     Device,
     DeviceGroup,
@@ -35,6 +39,7 @@ from baseliner_server.services.defender_normalization import (
 )
 from baseliner_server.services.integration_providers import fetch_external_inventory
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
+from baseliner_server.services.policy_cache import mark_device_policies_invalidated
 
 
 def _utcnow() -> datetime:
@@ -57,7 +62,14 @@ def _decrypted_secrets(raw: dict[str, Any] | None) -> dict[str, str]:
             continue
         try:
             out[key] = decrypt_secret(text).strip()
-        except Exception:
+        except Exception as exc:
+            if looks_encrypted_secret(text):
+                if isinstance(exc, IntegrationSecretError):
+                    raise exc
+                raise RuntimeError(
+                    f"Integration secret '{key}' is encrypted but could not be decrypted. "
+                    "Re-save the secret or restore INTEGRATION_SECRET_KEY/OIDC_SECRET_KEY."
+                ) from exc
             out[key] = text
     return out
 
@@ -240,24 +252,16 @@ def enqueue_sync_job(
 
 
 def claim_next_pending_sync_job(
-    db: Session, *, lease_owner: str
+    db: Session,
+    *,
+    lease_owner: str,
+    excluded_tenant_ids: set[uuid.UUID] | None = None,
 ) -> TenantIntegrationSyncRun | None:
     now = _utcnow()
-    candidate_id = db.scalar(
-        select(TenantIntegrationSyncRun.id)
-        .where(
-            TenantIntegrationSyncRun.status == "pending",
-            TenantIntegrationSyncRun.available_at <= now,
-            or_(
-                TenantIntegrationSyncRun.lease_expires_at.is_(None),
-                TenantIntegrationSyncRun.lease_expires_at < now,
-            ),
-        )
-        .order_by(
-            asc(TenantIntegrationSyncRun.available_at),
-            asc(TenantIntegrationSyncRun.created_at),
-        )
-        .limit(1)
+    candidate_id = _select_pending_sync_job_candidate_id(
+        db,
+        now=now,
+        excluded_tenant_ids=excluded_tenant_ids or set(),
     )
     if candidate_id is None:
         return None
@@ -294,6 +298,143 @@ def claim_next_pending_sync_job(
     return db.get(TenantIntegrationSyncRun, candidate_id)
 
 
+def _select_pending_sync_job_candidate_id(
+    db: Session,
+    *,
+    now: datetime,
+    excluded_tenant_ids: set[uuid.UUID],
+) -> uuid.UUID | None:
+    for require_no_running_tenant in (True, False):
+        candidate_id = db.scalar(
+            _pending_sync_job_candidate_stmt(
+                now=now,
+                excluded_tenant_ids=excluded_tenant_ids,
+                require_no_running_tenant=require_no_running_tenant,
+            )
+        )
+        if candidate_id is not None:
+            return candidate_id
+    return None
+
+
+def _pending_sync_job_candidate_stmt(
+    *,
+    now: datetime,
+    excluded_tenant_ids: set[uuid.UUID],
+    require_no_running_tenant: bool,
+) -> Select[tuple[uuid.UUID]]:
+    pending_head = _pending_sync_job_heads_subquery(
+        now=now,
+        excluded_tenant_ids=excluded_tenant_ids,
+    )
+    tenant_last_served = _tenant_last_served_subquery()
+    running_tenants = _running_sync_job_tenants_subquery(now=now)
+    stmt = (
+        select(pending_head.c.id)
+        .select_from(
+            pending_head.outerjoin(
+                tenant_last_served,
+                tenant_last_served.c.tenant_id == pending_head.c.tenant_id,
+            )
+        )
+        .order_by(
+            case((tenant_last_served.c.last_served_at.is_(None), 0), else_=1),
+            asc(tenant_last_served.c.last_served_at),
+            asc(pending_head.c.available_at),
+            asc(pending_head.c.created_at),
+            asc(pending_head.c.id),
+        )
+        .limit(1)
+    )
+    if require_no_running_tenant:
+        stmt = stmt.outerjoin(
+            running_tenants,
+            running_tenants.c.tenant_id == pending_head.c.tenant_id,
+        ).where(running_tenants.c.tenant_id.is_(None))
+    return stmt
+
+
+def _pending_sync_job_heads_subquery(
+    *,
+    now: datetime,
+    excluded_tenant_ids: set[uuid.UUID],
+):
+    eligible = (
+        select(
+            TenantIntegrationSyncRun.id.label("id"),
+            TenantIntegrationSyncRun.tenant_id.label("tenant_id"),
+            TenantIntegrationSyncRun.available_at.label("available_at"),
+            TenantIntegrationSyncRun.created_at.label("created_at"),
+            func.row_number()
+            .over(
+                partition_by=TenantIntegrationSyncRun.tenant_id,
+                order_by=(
+                    asc(TenantIntegrationSyncRun.available_at),
+                    asc(TenantIntegrationSyncRun.created_at),
+                    asc(TenantIntegrationSyncRun.id),
+                ),
+            )
+            .label("tenant_rank"),
+        )
+        .where(
+            TenantIntegrationSyncRun.status == "pending",
+            TenantIntegrationSyncRun.available_at <= now,
+            or_(
+                TenantIntegrationSyncRun.lease_expires_at.is_(None),
+                TenantIntegrationSyncRun.lease_expires_at < now,
+            ),
+        )
+    )
+    if excluded_tenant_ids:
+        eligible = eligible.where(
+            TenantIntegrationSyncRun.tenant_id.notin_(sorted(excluded_tenant_ids, key=str))
+        )
+    eligible_subquery = eligible.subquery()
+    return (
+        select(
+            eligible_subquery.c.id,
+            eligible_subquery.c.tenant_id,
+            eligible_subquery.c.available_at,
+            eligible_subquery.c.created_at,
+        )
+        .where(eligible_subquery.c.tenant_rank == 1)
+        .subquery()
+    )
+
+
+def _tenant_last_served_subquery():
+    return (
+        select(
+            TenantIntegrationSyncRun.tenant_id.label("tenant_id"),
+            func.max(
+                func.coalesce(
+                    TenantIntegrationSyncRun.started_at,
+                    TenantIntegrationSyncRun.finished_at,
+                    TenantIntegrationSyncRun.created_at,
+                )
+            ).label("last_served_at"),
+        )
+        .where(TenantIntegrationSyncRun.started_at.is_not(None))
+        .group_by(TenantIntegrationSyncRun.tenant_id)
+        .subquery()
+    )
+
+
+def _running_sync_job_tenants_subquery(*, now: datetime):
+    return (
+        select(TenantIntegrationSyncRun.tenant_id.label("tenant_id"))
+        .where(
+            TenantIntegrationSyncRun.status == "running",
+            or_(
+                TenantIntegrationSyncRun.lease_expires_at.is_(None),
+                TenantIntegrationSyncRun.lease_expires_at >= now,
+            ),
+        )
+        .distinct()
+        .subquery()
+    )
+
+
 def claim_sync_job_by_id(
     db: Session, *, job_id: uuid.UUID, lease_owner: str
 ) -> TenantIntegrationSyncRun | None:
@@ -315,6 +456,10 @@ def claim_sync_job_by_id(
             ),
         )
         .values(
+            status="running",
+            started_at=now,
+            finished_at=None,
+            error_summary=None,
             lease_owner=(lease_owner or "")[:128] or "worker",
             lease_expires_at=lease_expires_at,
         )
@@ -1097,15 +1242,7 @@ def _next_managed_group_name(base_name: str, used_names: set[str]) -> str:
 def _invalidate_devices(db: Session, *, tenant_id: uuid.UUID, device_ids: set[uuid.UUID]) -> None:
     if not device_ids:
         return
-    now = _utcnow()
-    db.execute(
-        update(Device)
-        .where(
-            Device.tenant_id == tenant_id,
-            Device.id.in_(list(device_ids)),
-        )
-        .values(policy_invalidated_at=now)
-    )
+    mark_device_policies_invalidated(db, tenant_id=tenant_id, device_ids=list(device_ids))
 
 
 def _sync_group_memberships(
@@ -1687,7 +1824,8 @@ def process_claimed_sync_job(
         max_attempts = max(1, int(settings.integration_worker_max_attempts))
         retry_schedule = settings.integration_worker_retry_schedule_seconds
         attempt = max(1, int(job.attempt or 1))
-        if attempt < max_attempts and retry_schedule:
+        retry_allowed = not isinstance(exc, IntegrationSecretError)
+        if retry_allowed and attempt < max_attempts and retry_schedule:
             backoff_seconds = retry_schedule[min(attempt - 1, len(retry_schedule) - 1)]
             available_at = datetime.fromtimestamp(
                 now.timestamp() + max(1, int(backoff_seconds)),
@@ -1754,10 +1892,19 @@ def process_pending_sync_jobs(
     )
 
     processed = 0
+    claimed_tenant_ids: set[uuid.UUID] = set()
     for _ in range(max(1, int(max_jobs))):
-        job = claim_next_pending_sync_job(db, lease_owner=lease_owner)
+        job = claim_next_pending_sync_job(
+            db,
+            lease_owner=lease_owner,
+            excluded_tenant_ids=claimed_tenant_ids,
+        )
+        if job is None and claimed_tenant_ids:
+            claimed_tenant_ids.clear()
+            job = claim_next_pending_sync_job(db, lease_owner=lease_owner)
         if job is None:
             break
+        claimed_tenant_ids.add(job.tenant_id)
         process_claimed_sync_job(db, job=job)
         processed += 1
     return processed

@@ -26,7 +26,7 @@
 ### Worker fairness and queue starvation remain partially unverified
 
 - Impact: one noisy tenant could monopolize shared worker throughput during launch.
-- Current mitigation: queue metrics exist and monitoring rules now alert on backlog age/depth, but fairness controls still need explicit validation.
+- Current mitigation: integration sync claiming now prefers one head-of-line job per tenant, deprioritizes tenants that already hold a running sync job, and biases toward least-recently-served tenants; queue metrics exist, but live multi-tenant validation and alert-rule proof still need to be captured, and compliance/remediation workers still lack equivalent tenant-aware fairness.
 - Owner: backend
 
 ### Existing tenants must roll once to pick up dedicated integration-worker deployment

@@ -120,10 +120,33 @@ export CONTROL_ADMIN_KEY
 
 If `CONTROL_ADMIN_KEY` is empty after this step, refresh/sync the Bitwarden project mapping before running release commands.
 
+If scripted releases return `401`, stop and verify:
+
+- the live control-plane still accepts `CONTROL_ADMIN_KEY`
+- `CONTROL_ACTION_MODE` matches the intended release/sync path
+- `CONTROL_TENANT_ADMIN_KEY` is present when tenant-admin fanout is required
+- the release script now exits non-zero on control-plane HTTP failures, so a failed run must be treated as a no-op until verified otherwise
+
+Tenant provisioning and tenant-side feed sync also require:
+
+- `CONTROL_K8S_FEED_PUBLIC_KEY` or `CONTROL_K8S_FEED_PUBLIC_KEY_FILE`
+- `CONTROL_K8S_FEED_BASE_URL` if you are not using `https://feed.baseliner.online/feed/v1`
+
+For the compose-based control-plane on this host, `.env` should point
+`CONTROL_K8S_FEED_PUBLIC_KEY_FILE` at `/app/feed-data/keys/feed_ed25519_public.b64`.
+
+If you use `--skip-import` for a no-op verification run, you must also pass an explicit
+`--tag-suffix` that already exists in k3s. The script now refuses to mint a fresh immutable tag in
+skip-import mode, because that can roll tenants into `ImagePullBackOff`.
+
+If you rerun after a failed import with `--skip-build`, rerun from the same compose project/worktree
+that produced the images. The script now refuses to fall back to global `baseliner-api:latest` /
+`baseliner-ui:latest`, because that can silently retag stale local images.
+
 1) Load control-plane env and list instances:
 ```bash
 source .env
-curl -sS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
+curl -fsS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
   "${VITE_CONTROL_API_BASE_URL:-https://baseliner.online/api}/instances?page=1&pageSize=200" | jq .
 ```
 
@@ -138,7 +161,7 @@ curl -sS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
 3) Verify instance state after sync:
 ```bash
 source .env
-curl -sS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
+curl -fsS -H "X-Control-Admin-Key: ${CONTROL_ADMIN_KEY}" \
   "${VITE_CONTROL_API_BASE_URL:-https://baseliner.online/api}/instances/<instance-id>" | jq .
 ```
 

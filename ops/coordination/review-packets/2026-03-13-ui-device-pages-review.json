@@ -1,0 +1,269 @@
+{
+  "schema_version": 1,
+  "packet_kind": "ui_review",
+  "task_id": "review-20260313-ui-device-pages",
+  "kind": "ui_review",
+  "status": "implementation_verified",
+  "component": "ui-device-pages",
+  "review_mode": "operator-workflow refinement",
+  "task_manifest": "ops/coordination/tasks/2026-03-13-ui-device-pages-review.yaml",
+  "owners": {
+    "prepared_by": "codex",
+    "reviewers": [
+      "gemini"
+    ]
+  },
+  "dates": {
+    "created": "2026-03-13",
+    "updated": "2026-03-14"
+  },
+  "artifacts": {
+    "packet_json": "ops/coordination/review-packets/2026-03-13-ui-device-pages-review.json",
+    "status_snapshot": "docs/status/review-device-pages-ui-2026-03-13.md",
+    "reviewer_results": {
+      "gemini_round_1": "ops/coordination/review-results/2026-03-13-ui-device-pages-gemini-round1.json",
+      "codex_round_1": "ops/coordination/review-results/2026-03-13-ui-device-pages-codex-round1.json",
+      "gemini_round_2": "ops/coordination/review-results/2026-03-13-ui-device-pages-gemini-round2.json",
+      "codex_synthesis": "ops/coordination/review-results/2026-03-13-ui-device-pages-synthesis.json"
+    }
+  },
+  "summary": {
+    "purpose": "Prepare a slight UI refactor plan for DeviceList and DeviceDetail using a JSON review exchange with Gemini before implementation.",
+    "primary_users": [
+      "endpoint compliance operators",
+      "tenant admins triaging device posture"
+    ],
+    "why_now": "Current device views are hard to scan and are obscuring the most important device state during normal operator triage."
+  },
+  "scope": {
+    "in_scope": [
+      "ui/src/pages/DevicesPage.tsx",
+      "ui/src/pages/DevicesPage.module.css",
+      "ui/src/pages/DeviceDetailPage.tsx",
+      "ui/src/pages/DeviceDetailPage.module.css",
+      "ui/src/pages/logs/CommandExecutionModal.tsx",
+      "ui/src/pages/logs/CommandExecutionModal.module.css",
+      "ui/src/components/status/StatusSignal.tsx",
+      "ui/src/components/status/StatusSignal.module.css",
+      "ui/src/lib/statusSignals.ts"
+    ],
+    "out_of_scope": [
+      "color palette changes",
+      "broad IA or route changes",
+      "new backend/device-status APIs"
+    ],
+    "adjacent_components": [
+      "ui/src/pages/RunDetailDrawer.tsx",
+      "ui/e2e/devices-list.visual.spec.ts",
+      "ui/e2e/device-detail.visual.spec.ts"
+    ]
+  },
+  "key_paths": {
+    "implementation": [
+      "ui/src/pages/DevicesPage.tsx",
+      "ui/src/pages/DeviceDetailPage.tsx",
+      "ui/src/pages/logs/CommandExecutionModal.tsx",
+      "ui/src/components/status/StatusSignal.tsx",
+      "ui/src/lib/statusSignals.ts"
+    ],
+    "tests": [
+      "ui/src/pages/DevicesPage.test.ts",
+      "ui/src/pages/DeviceDetailPage.test.ts",
+      "ui/e2e/devices-list.visual.spec.ts",
+      "ui/e2e/device-detail.visual.spec.ts"
+    ],
+    "docs": [
+      "ops/coordination/ui-review-prompts.md",
+      "docs/status/review-device-pages-ui-2026-03-13.md"
+    ],
+    "ops": [
+      "npm --prefix /opt/baseliner/ui run build",
+      "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts"
+    ]
+  },
+  "inputs": {
+    "bugs": [
+      "BUG-20260313-005",
+      "BUG-20260313-006",
+      "BUG-20260313-007"
+    ],
+    "backlog": [
+      {
+        "TODO.md": "slight refactor for device pages using the UI review synthesis"
+      }
+    ],
+    "docs": [
+      ".artifacts/ui-audit/devices-list-refactor.png",
+      ".artifacts/ui-audit/device-detail-mock-overview.png",
+      ".artifacts/ui-audit/device-detail-mock-history.png"
+    ]
+  },
+  "verification": {
+    "local": [
+      "npm --prefix /opt/baseliner/ui run build",
+      "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts"
+    ],
+    "live": [
+      "DB Check UI deployment `baseliner-dbcheck1771548489-ui` rolled out successfully on `2026-03-14`",
+      "deployed image `baseliner-ui:release-bed40cd6-20260314034730`",
+      "control-plane instance `inst-783131dc` returned `syncStatus=synced` and `lastSyncAt=2026-03-14T03:49:16Z`",
+      "tenant root served `/assets/index-XyrN-rv2.js`",
+      "route chunks `/assets/DevicesPage-CTmQwEQ1.js` and `/assets/DeviceDetailPage-BcdZb9t6.js` returned `200`"
+    ],
+    "signoff_evidence": [
+      "pre-change DeviceList and DeviceDetail screenshots captured on 2026-03-13",
+      "post-change rerun of the same Playwright specs plus a modal interaction capture for Recent activity / Command Execution",
+      "updated docs/status synthesis and BUGS/TODO entries",
+      "DB Check rollout/sync evidence recorded in docs/status/review-device-pages-ui-2026-03-13.md"
+    ]
+  },
+  "review_lenses": {
+    "resource_paths": [
+      "DeviceDetail overview tab density and card count",
+      "DeviceList signal affordance and meaning without hover",
+      "Recent activity drilldown into Command Execution modal"
+    ],
+    "scale_questions": [
+      "Can an operator identify device state in under one screenful without opening multiple cards or relying on tooltips?",
+      "Do empty/partial data states read as truthful, rather than broken or silently missing?"
+    ],
+    "legacy_paths": [
+      "status icon semantics that collapse multiple healthy states into the same checkmark treatment"
+    ],
+    "stub_paths": [
+      "policy results table currently derived only from last_run_items even when effective policy and last run exist"
+    ]
+  },
+  "known_risks": [
+    "DeviceDetail currently mixes several equally weighted cards and micro-metrics, so a small refactor can still regress discoverability if the hierarchy is not explicit.",
+    "The device list right rail and row signals share status meaning in inconsistent ways.",
+    "The command modal may need content reordering even if no backend contract changes are made."
+  ],
+  "reviewer_instructions": {
+    "output_template": "ops/coordination/review-results/UI_REVIEW_EXCHANGE_TEMPLATE.json",
+    "format": "json",
+    "principles": [
+      "Ground every recommendation in the supplied screenshots, code paths, or user-reported operator pain.",
+      "Prioritize information hierarchy, discoverability, truthful empty states, interaction clarity, and consistency over cosmetic churn.",
+      "Preserve the current product color system unless the packet explicitly allows a color change.",
+      "Prefer low-risk structural refactors over large visual rewrites.",
+      "Do not rely on hover-only explanations for critical status meaning."
+    ]
+  },
+  "ui_review": {
+    "primary_user": "endpoint compliance operator",
+    "jobs_to_be_done": [
+      "recognize the device's current risk and recency quickly",
+      "understand whether missing policy results means no data or a broken state",
+      "distinguish lifecycle, health, and last-run signals without hover",
+      "drill into recent activity without losing context"
+    ],
+    "experience_goal": "Calm, operator-first, high-signal, and honest about missing data.",
+    "constraints": [
+      "Keep the existing product color system.",
+      "Do not add gradients or decorative visual treatments.",
+      "Favor re-grouping, relabeling, hierarchy, and affordance fixes over a redesign."
+    ],
+    "targets": [
+      {
+        "screen": "DeviceList",
+        "route": "/devices",
+        "screenshots": [
+          ".artifacts/ui-audit/devices-list-refactor.png"
+        ],
+        "complaints": [
+          "Signals column header looks like a different typographic voice from the rest of the table.",
+          "Healthy lifecycle/run/health states all read as nearly identical green dots/checks.",
+          "Signal meaning depends on hover, which is weak for high-frequency scanning."
+        ]
+      },
+      {
+        "screen": "DeviceDetailOverview",
+        "route": "/devices/:deviceId",
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-overview.png"
+        ],
+        "complaints": [
+          "Page is noisy and over-sectioned.",
+          "Typography hierarchy is weak, so the most important data does not lead the eye.",
+          "Policy results often read as empty or under-explained.",
+          "Recent activity preview feels disconnected from the deeper detail surface."
+        ]
+      },
+      {
+        "screen": "DeviceDetailHistory",
+        "route": "/devices/:deviceId?tab=history",
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-history.png"
+        ],
+        "complaints": [
+          "History is clearer than overview but still uses weak emphasis for important row distinctions."
+        ]
+      },
+      {
+        "screen": "CommandExecutionModal",
+        "route": "opened from Recent activity and History",
+        "screenshots": [],
+        "complaints": [
+          "Current modal is reported as confusing when opened from Recent activity.",
+          "Drilldown context is weak relative to the preview card that launched it."
+        ]
+      }
+    ],
+    "observed_issues": [
+      {
+        "id": "UI-001",
+        "severity": "S3",
+        "summary": "DeviceList signals are visually ambiguous and semantically anonymous in healthy states."
+      },
+      {
+        "id": "UI-002",
+        "severity": "S3",
+        "summary": "DeviceDetail overview lacks a strong primary-secondary hierarchy and forces equal attention across too many cards."
+      },
+      {
+        "id": "UI-003",
+        "severity": "S3",
+        "summary": "Policy results empty-state copy is truthful only at the narrow data-contract level, not at the operator level."
+      },
+      {
+        "id": "UI-004",
+        "severity": "S4",
+        "summary": "Recent activity preview and command modal do not form a clear narrative drilldown."
+      }
+    ],
+    "playwright": {
+      "pre_pass": [
+        {
+          "command": "npm --prefix /opt/baseliner/ui run build",
+          "result": "pass"
+        },
+        {
+          "command": "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts",
+          "result": "pass",
+          "screenshots": [
+            ".artifacts/ui-audit/devices-list-refactor.png",
+            ".artifacts/ui-audit/device-detail-mock-overview.png",
+            ".artifacts/ui-audit/device-detail-mock-history.png"
+          ]
+        }
+      ],
+      "post_pass": [
+        {
+          "rerun": "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts"
+        },
+        {
+          "add_or_update_capture": "Recent activity -> Command Execution modal open state"
+        }
+      ]
+    },
+    "exchange": {
+      "rounds": [
+        "gemini_proposal",
+        "codex_challenge",
+        "gemini_revision",
+        "codex_synthesis"
+      ]
+    }
+  }
+}

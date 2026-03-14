@@ -1296,7 +1296,6 @@ export default function ReportsPage() {
       <Card withBorder radius="lg" className={classes.heroCard}>
         <Group justify="space-between" align="center" wrap="wrap">
           <Stack gap={2}>
-            <Text className={classes.heroEyebrow}>Control Plane</Text>
             <Title order={2} m={0} fz={18}>Reports</Title>
             <Text size="sm" c="dimmed">
               Operational intelligence, compliance posture, and secure export delivery from a unified workspace.

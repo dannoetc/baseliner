@@ -65,6 +65,26 @@ function renderPage(initialEntry = '/incident-center?tab=insights') {
   )
 }
 
+function mockEmptyPageData() {
+  apiMocks.listIncidentCenterIncidents.mockResolvedValue({ items: [], summary: {} })
+  apiMocks.getIncidentCenterIncident.mockResolvedValue({
+    incident: null,
+    evidence_packs: [],
+    recommendations: [],
+    action_history: [],
+  })
+  apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+  apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
+  apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
+  apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
+  adminApiMocks.listAgentReleases.mockResolvedValue({ items: [] })
+  adminApiMocks.listIntegrationInsights.mockResolvedValue({ items: [], total: 0, limit: 30, offset: 0 })
+  adminApiMocks.listIntegrationInsightRecommendedPolicies.mockResolvedValue({
+    insight_id: 'n/a',
+    items: [],
+  })
+}
+
 describe('IncidentCenterPage integration insights', () => {
   test('renders external signals and allows policy remediation from insights tab', async () => {
     apiMocks.listIncidentCenterIncidents.mockResolvedValue({ items: [], summary: {} })
@@ -210,7 +230,16 @@ describe('IncidentCenterPage integration insights', () => {
       recommendations: [],
       action_history: [],
     })
-    apiMocks.getIncidentCenterTimeline.mockResolvedValue({ items: [] })
+    apiMocks.getIncidentCenterTimeline.mockResolvedValue({
+      items: [
+        {
+          type: 'detection_signal',
+          ts: '2026-03-08T12:04:00.000Z',
+          message: 'Proof evidence refreshed',
+          actor: 'system',
+        },
+      ],
+    })
     apiMocks.getIncidentCenterActionQueue.mockResolvedValue({ items: [] })
     apiMocks.listRemediationCatalog.mockResolvedValue({ items: [] })
     apiMocks.listScriptLibraryItems.mockResolvedValue({ items: [] })
@@ -221,12 +250,22 @@ describe('IncidentCenterPage integration insights', () => {
       items: [],
     })
 
-    renderPage()
+    renderPage('/incident-center?tab=triage')
 
     expect((await screen.findAllByText('BitLocker drift detected')).length).toBeGreaterThan(0)
     expect(await screen.findByText('Exposure Duration')).toBeInTheDocument()
     expect(await screen.findByText('12m')).toBeInTheDocument()
     expect(await screen.findByText(/Latest proof record: proof-1/)).toBeInTheDocument()
+    expect(await screen.findByText('Next Actions')).toBeInTheDocument()
+    expect(await screen.findByText('Operator Utilities')).toBeInTheDocument()
+
+    const timelineToggle = screen.getByRole('button', { name: /Correlated Timeline/i })
+    expect(timelineToggle).toHaveAttribute('aria-expanded', 'false')
+
+    await userEvent.click(timelineToggle)
+
+    expect(timelineToggle).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByText('Proof evidence refreshed')).toBeInTheDocument()
   })
 
   test('shows an empty incident stream without a page-level error banner', async () => {
@@ -325,5 +364,84 @@ describe('IncidentCenterPage integration insights', () => {
     await userEvent.click(screen.getByRole('tab', { name: /Remediation Catalog/i }))
 
     expect(await screen.findByText('winget.package:google.chrome')).toBeInTheDocument()
+  })
+
+  test('keeps filters collapsed by default and opens them for non-default query state', async () => {
+    mockEmptyPageData()
+
+    renderPage('/incident-center?tab=triage')
+
+    const defaultFiltersButton = await screen.findByRole('button', { name: 'Filters' })
+    expect(defaultFiltersButton).toHaveAttribute('aria-expanded', 'false')
+
+    cleanup()
+    vi.clearAllMocks()
+    mockEmptyPageData()
+
+    renderPage('/incident-center?tab=triage&status=all')
+
+    const expandedFiltersButton = await screen.findByRole('button', { name: 'Filters' })
+    expect(expandedFiltersButton).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  test('groups queue items into in-progress and dismissed states with status badges', async () => {
+    mockEmptyPageData()
+    apiMocks.getIncidentCenterActionQueue.mockResolvedValue({
+      items: [
+        {
+          item_id: 'queue-running',
+          item_type: 'approval',
+          title: 'Deploy remediation run',
+          severity: 'high',
+          status: 'running',
+          incident_id: 'incident-1',
+          remediation_run_id: 'run-1',
+          playbook_run_id: null,
+          device_id: 'device-1',
+          assignee: null,
+          created_at: '2026-03-08T12:00:00.000Z',
+          updated_at: '2026-03-08T12:10:00.000Z',
+          reason: 'Awaiting run completion',
+        },
+        {
+          item_id: 'queue-failed',
+          item_type: 'human_action',
+          title: 'Manual follow-up',
+          severity: 'medium',
+          status: 'failed',
+          incident_id: 'incident-1',
+          remediation_run_id: null,
+          playbook_run_id: null,
+          device_id: 'device-2',
+          assignee: null,
+          created_at: '2026-03-08T12:00:00.000Z',
+          updated_at: '2026-03-08T12:15:00.000Z',
+          reason: 'Operator action failed',
+        },
+        {
+          item_id: 'queue-dismissed',
+          item_type: 'critical_incident',
+          title: 'Dismissed device issue',
+          severity: 'low',
+          status: 'dismissed',
+          incident_id: 'incident-2',
+          remediation_run_id: null,
+          playbook_run_id: null,
+          device_id: 'device-3',
+          assignee: null,
+          created_at: '2026-03-08T12:00:00.000Z',
+          updated_at: '2026-03-08T12:20:00.000Z',
+          reason: 'No action required',
+        },
+      ],
+    })
+
+    renderPage('/incident-center?tab=queue')
+
+    expect(await screen.findByText('Active / Approved')).toBeInTheDocument()
+    expect(await screen.findByText('Dismissed')).toBeInTheDocument()
+    expect(await screen.findByText('RUNNING')).toBeInTheDocument()
+    expect(await screen.findByText('FAILED')).toBeInTheDocument()
+    expect(await screen.findByText('Dismissed device issue')).toBeInTheDocument()
   })
 })

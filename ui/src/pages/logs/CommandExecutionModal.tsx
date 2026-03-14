@@ -37,6 +37,8 @@ type Props = {
   onClose: () => void
   tenantId: string | null
   commandId: string | null
+  deviceLabel?: string | null
+  sourceLabel?: string | null
   actionLoading?: string | null
   onRetry: (commandId: string) => Promise<void>
   onCancel: (commandId: string) => Promise<void>
@@ -134,6 +136,8 @@ export default function CommandExecutionModal({
   onClose,
   tenantId,
   commandId,
+  deviceLabel,
+  sourceLabel,
   actionLoading,
   onRetry,
   onCancel,
@@ -323,6 +327,16 @@ export default function CommandExecutionModal({
             <Group justify="space-between" align="flex-start" wrap="nowrap">
               <Stack gap={4}>
                 <Text className={modalClasses.headerTitle}>{command.type}</Text>
+                {sourceLabel || deviceLabel ? (
+                  <Group gap={6}>
+                    {sourceLabel ? (
+                      <Badge variant="light" color="gray">
+                        {sourceLabel}
+                      </Badge>
+                    ) : null}
+                    {deviceLabel ? <Text className={modalClasses.headerMeta}>Device {deviceLabel}</Text> : null}
+                  </Group>
+                ) : null}
                 <Text className={modalClasses.headerMeta}>{command.id}</Text>
                 <Text className={modalClasses.headerMeta}>
                   Created {formatLocal(command.created_at)} • Duration:{' '}

@@ -1323,6 +1323,7 @@ def get_proof_of_control_records(
     end_date: datetime | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    materialize: bool = Query(default=False),
 ) -> ProofRecordListResponse:
     _require_tenant_match(tenant_id, tenant)
     return list_proof_records(
@@ -1336,6 +1337,7 @@ def get_proof_of_control_records(
         end_date=end_date,
         limit=limit,
         offset=offset,
+        materialize=materialize,
     )
 
 
@@ -1356,6 +1358,7 @@ def get_proof_of_control_windows(
     end_date: datetime | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    materialize: bool = Query(default=False),
 ) -> ExposureWindowListResponse:
     _require_tenant_match(tenant_id, tenant)
     return list_exposure_windows(
@@ -1369,6 +1372,7 @@ def get_proof_of_control_windows(
         end_date=end_date,
         limit=limit,
         offset=offset,
+        materialize=materialize,
     )
 
 

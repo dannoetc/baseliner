@@ -85,6 +85,7 @@ from baseliner_server.services.device_capabilities import (
     unsupported_policy_resource_types_for_device,
 )
 from baseliner_server.services.policy_compiler import compile_effective_policy
+from baseliner_server.services.policy_dependencies import sync_policy_dependency_refs
 from baseliner_server.services.remediation_actions import (
     actions_for_playbook,
     extract_legacy_fix_params,
@@ -1680,6 +1681,9 @@ def upsert_policy(
         sync_policy_resource_controls(
             db, tenant_id=tenant.id, policy_id=existing.id, document=normalized_doc
         )
+        sync_policy_dependency_refs(
+            db, tenant_id=tenant.id, policy_id=existing.id, document=normalized_doc
+        )
     else:
         created = True
         policy = Policy(
@@ -1696,6 +1700,9 @@ def upsert_policy(
         db.flush()
         policy_id = str(policy.id)
         sync_policy_resource_controls(
+            db, tenant_id=tenant.id, policy_id=policy.id, document=normalized_doc
+        )
+        sync_policy_dependency_refs(
             db, tenant_id=tenant.id, policy_id=policy.id, document=normalized_doc
         )
 

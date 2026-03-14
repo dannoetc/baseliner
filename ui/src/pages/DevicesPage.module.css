@@ -121,6 +121,23 @@
   border-radius: 4px;
 }
 
+.signalHeader {
+  align-items: center;
+  gap: 4px;
+}
+
+.signalHeaderLabel {
+  font: inherit;
+}
+
+.signalInfoButton {
+  color: var(--mantine-color-gray-6);
+}
+
+.signalInfoButton:hover {
+  color: var(--mantine-color-gray-8);
+}
+
 @media (max-width: 62em) {
   .addDeviceBundleActionRail {
     position: static;

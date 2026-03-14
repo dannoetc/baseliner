@@ -1,5 +1,7 @@
 # Baseliner Control UI Design System
 
+Primary operator UX preference log: `.interface-design/melissa-notes.md`
+
 ## Direction and Feel
 - Neutral, operational, high-signal interface for control-plane workflows.
 - Retain Baseliner identity: existing olive/gray/orange/red palette, existing nav model, existing IBM Plex typography.
@@ -73,6 +75,12 @@
   - critical/failed/offline -> red
   - frozen/unknown/secondary -> gray
 - Avoid blue/violet drift for status unless functionally required by product semantics.
+- Badge geometry should read as a pill:
+  - fully rounded corners
+  - compact horizontal padding
+  - low-chrome, high-legibility label treatment
+- Critical pills must stay visibly red, not orange-shifted.
+- Repeated route CTAs in a single card should collapse to one primary action plus quieter contextual links.
 
 ### States (Loading/Empty/Error)
 - State containers use same surface language as normal cards.

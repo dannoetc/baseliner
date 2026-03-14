@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "codex",
+  "round": 1,
+  "role": "challenge",
+  "packet": "ops/coordination/review-packets/2026-03-13-ui-device-pages-review.json",
+  "summary": "Gemini found the right problem cluster, but the implementation should stay tighter: distinct signal shapes without playful iconography, a hierarchy pass that removes duplication before moving cards around, and a truthful policy-results empty state that matches the current data contract.",
+  "intent": {
+    "primary_user": "endpoint compliance operator",
+    "primary_job": "Read device risk and next action quickly, then drill into evidence without losing context.",
+    "experience_goal": "Calm, operator-focused, and explicit about what is known versus missing.",
+    "must_preserve": [
+      "existing product color system",
+      "existing route structure",
+      "current high-level device actions in the hero"
+    ],
+    "avoid": [
+      "theme swap",
+      "gratuitous visual decoration",
+      "major card reshuffles that create a second redesign cycle"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "DeviceList",
+      "category": "discoverability",
+      "severity": "S3",
+      "problem": "The current signals column fails at no-hover scanning because shape and context both collapse in the healthy state.",
+      "evidence": {
+        "user_report": [
+          "Signals themselves when green are all green checkboxes, so no clue what they are."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/devices-list-refactor.png"
+        ],
+        "code": [
+          "ui/src/pages/DevicesPage.tsx:1797",
+          "ui/src/components/status/StatusSignal.tsx",
+          "ui/src/lib/statusSignals.ts"
+        ]
+      },
+      "impact": "Triage speed drops because the operator must remember position or hover to recover meaning.",
+      "design_principle": "Critical status meaning cannot depend on hover-only explanation."
+    },
+    {
+      "id": "F-02",
+      "screen": "DeviceDetailOverview",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "The overview problem is not just weak hierarchy; it is duplicated hierarchy. Hero metrics, Endpoint posture, and Recent activity each restate status in slightly different forms.",
+      "evidence": {
+        "user_report": [
+          "Layout of Device Detail is really really noisy.",
+          "Not a lot of typography hierarchy."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-overview.png"
+        ],
+        "code": [
+          "ui/src/pages/DeviceDetailPage.tsx:944",
+          "ui/src/pages/DeviceDetailPage.tsx:1057"
+        ]
+      },
+      "impact": "Moving Policy results upward helps, but does not solve the repeated-status problem unless the duplicate summary bands are reduced.",
+      "design_principle": "Reduce repeated summary layers before adding new emphasis."
+    },
+    {
+      "id": "F-03",
+      "screen": "PolicyResults",
+      "category": "empty_state",
+      "severity": "S3",
+      "problem": "The current empty state is technically accurate for `last_run_items`, but it is operator-ambiguous because the page still shows an effective policy and last run nearby.",
+      "evidence": {
+        "user_report": [
+          "Policy Results shows nothing, ever."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-overview.png"
+        ],
+        "code": [
+          "ui/src/pages/DeviceDetailPage.tsx:1023"
+        ]
+      },
+      "impact": "Operators cannot tell whether the device has never reported policy detail, the last run omitted per-policy items, or the UI is partially wired.",
+      "design_principle": "Empty states should describe the missing evidence, not just the missing table rows."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Accept distinct signal shapes, but use semantically neutral operator icons rather than `rocket`. Keep Lifecycle as `check`, Run as `clock/checklist-style execution`, and Health as `device/pulse` so the meaning stays utilitarian.",
+      "why": "The problem is ambiguity, not lack of novelty. The icon set should read operationally, not playfully.",
+      "constraints": [
+        "Keep existing success colors.",
+        "Do not add label text inside every row."
+      ],
+      "acceptance": [
+        "Healthy rows show three distinct signal shapes.",
+        "The same icon mapping is used consistently anywhere these signals recur."
+      ],
+      "playwright_checks": [
+        "DeviceList screenshot shows visually distinct success-state signals without adding row clutter."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Accept the header cleanup, but replace the dotted underline with a plain header label plus a small adjacent info trigger; do not leave the tooltip affordance embedded in the word itself.",
+      "why": "That resolves the typography mismatch without drawing extra attention to the column header.",
+      "constraints": [
+        "Header should match neighboring table headers."
+      ],
+      "acceptance": [
+        "Signals header uses the same typographic treatment as Device, Compliance, and Last seen."
+      ],
+      "playwright_checks": [
+        "Header styling reads consistently in the Devices table screenshot."
+      ]
+    },
+    {
+      "id": "P-03",
+      "screen": "DeviceDetailOverview",
+      "priority": "now",
+      "change": "Revise the hierarchy pass to remove duplication first: keep the hero as the top summary band, simplify the 'Endpoint posture' card into a compact current-state card, place 'Policy results' immediately after it, and turn 'Recent activity' into a tighter evidence preview without the extra command-chip strip.",
+      "why": "This is a lower-risk refactor than promoting Policy results to the dominant hero. The page already has a hero; the real problem is that the overview repeats status three times at similar weight.",
+      "constraints": [
+        "Do not introduce new routes or tabs.",
+        "Keep the right rail for supporting telemetry only."
+      ],
+      "acceptance": [
+        "The first screenful makes current state, policy outcome, and recent evidence legible in that order.",
+        "Duplicate status summaries are materially reduced."
+      ],
+      "playwright_checks": [
+        "DeviceDetail overview screenshot shows a clearer top-to-bottom reading order with fewer repeated status bands."
+      ]
+    },
+    {
+      "id": "P-04",
+      "screen": "PolicyResults",
+      "priority": "now",
+      "change": "Revise the empty-state copy so it explains the missing evidence source, for example: 'No per-policy results were reported by the latest run.' Add a short secondary line that references the adjacent state, such as the effective policy or last-run status, instead of always telling the operator to rerun.",
+      "why": "A blanket 'run a validation sweep' CTA is not always truthful if a recent run already happened but did not emit itemized policy data.",
+      "constraints": [
+        "Do not imply backend guarantees the page does not currently have."
+      ],
+      "acceptance": [
+        "Empty state tells the operator what data is missing and avoids implying the UI is broken."
+      ],
+      "playwright_checks": [
+        "If an empty-state fixture is added, the policy-results panel remains readable and specific."
+      ]
+    },
+    {
+      "id": "P-05",
+      "screen": "CommandExecutionModal",
+      "priority": "next",
+      "change": "Keep the modal scope tight: add optional launch context in the title area only if the calling surface can pass a device label and source section cheaply. Do not block the main pass on a broader modal redesign.",
+      "why": "The confusion is real, but the bigger win is clarifying the preview card and launch context. A deeper modal re-layout can wait if it expands the call-site surface too much.",
+      "constraints": [
+        "Any added context prop should be optional and not break other command-modal entry points."
+      ],
+      "acceptance": [
+        "When launched from DeviceDetail, the modal can show the device label or source context without changing backend contracts."
+      ],
+      "playwright_checks": [
+        "Post-change capture should include Recent activity -> Command Execution modal open state."
+      ]
+    }
+  ],
+  "challenges_to_prior": [
+    {
+      "prior_id": "P-01",
+      "stance": "revise",
+      "reason": "Distinct shapes are correct; `rocket` is too playful for a compliance operator surface."
+    },
+    {
+      "prior_id": "P-03",
+      "stance": "revise",
+      "reason": "Promoting Policy results alone does not fix repeated status layers; simplify duplication first."
+    },
+    {
+      "prior_id": "P-04",
+      "stance": "revise",
+      "reason": "The empty state should describe missing per-policy evidence, not assume rerun is always the correct operator action."
+    },
+    {
+      "prior_id": "P-05",
+      "stance": "revise",
+      "reason": "Modal context is useful, but the implementation should stay optional and avoid broad call-site churn."
+    }
+  ],
+  "open_questions": [
+    "Should DeviceList keep three separate signal glyphs, or should it compress them into a tiny labeled strip when space is tight?",
+    "Do we need a dedicated empty-state Playwright fixture for Policy results so the copy does not regress later?"
+  ],
+  "next_round_focus": [
+    "Pressure-test whether the overview can feel quieter without a major layout rewrite.",
+    "Confirm a pragmatic icon set for success-state differentiation across DeviceList and DeviceDetail."
+  ]
+}

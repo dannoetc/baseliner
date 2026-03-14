@@ -14,8 +14,8 @@ export default function SettingsPage() {
 
       <Stack gap={8}>
         <Text fz={13} c="gray.7">
-          Configuration is currently stored locally in your browser (admin key + API base URL). We'll migrate this to proper auth and
-          user management.
+          Connection details for this session. User management, integrations, and notification settings will appear here as features
+          roll out.
         </Text>
 
         {s ? (

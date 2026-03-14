@@ -40,6 +40,7 @@
   - recent update command history
 - Added device-detail update controls so operators can queue scan/install from a single endpoint context.
 - Refined Device Detail so update controls live in a dedicated `Updates` tab while overview surfaces only compact patch posture/status.
+- Tightened Device Detail overview so patch posture matches the surrounding surface treatment and queue posture is folded into the recent-activity card instead of living in a separate queue-summary card.
 - Added maintenance schedule form support for `update_scan` / `update_install` payloads without raw JSON editing.
 
 ## Validation
@@ -89,6 +90,35 @@
     - `Open Updates`
     - `Refresh inventory context`
   - rollout completed with pod `baseliner-dbcheck1771548489-ui-569db6db89-k5fcw` in `Running`
+
+## DB Check Command Ordering Rollout
+
+- Date: `2026-03-10 00:59 UTC`
+- Tenant: `inst-783131dc` (`baseliner-dbcheck1771548489`)
+- API image:
+  - `baseliner-api:release-38ded453-20260310005520`
+- Deployments:
+  - `baseliner-dbcheck1771548489-integration-worker`
+  - `baseliner-dbcheck1771548489-api`
+- Scope:
+  - agent-side duplicate `lease` progress post removed
+  - server-side command event ordering stabilized with command-row locking and deterministic event-feed ordering
+- Live verification:
+  - `/version` returned `server_version: 0.8.0`
+  - fresh `update_scan` queued for device `DESKTOP-FTVVO4A` (`8a587fe2-0f87-46f5-a6cd-1fdd3bddbca4`)
+  - command `ab3a0a8e-ff36-4d13-85ec-57bb583d10ff` emitted exactly one `lease` event
+  - event feed ordering was stable end-to-end:
+    - `lease`
+    - `prepare`
+    - `prepare`
+    - `execute`
+    - `collect`
+    - `execute`
+    - `collect`
+    - `collect`
+    - `upload`
+    - `complete`
+  - command completed `succeeded` and reported `4` available updates
 
 ## Current Constraints
 

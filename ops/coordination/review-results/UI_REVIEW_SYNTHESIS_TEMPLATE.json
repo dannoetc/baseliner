@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_synthesis",
+  "packet": "ops/coordination/review-packets/YYYY-MM-DD-component-ui-review.json",
+  "sources": {
+    "proposal": "ops/coordination/review-results/YYYY-MM-DD-component-gemini-round1.json",
+    "challenge": "ops/coordination/review-results/YYYY-MM-DD-component-codex-round1.json",
+    "revision": "ops/coordination/review-results/YYYY-MM-DD-component-gemini-round2.json"
+  },
+  "signoff_state": "ready_for_implementation",
+  "summary": "Short synthesis of the final direction.",
+  "final_direction": {
+    "intent": "State the approved design intent.",
+    "must_keep": [
+      "existing color system"
+    ],
+    "must_change": [
+      "State the mandatory changes."
+    ],
+    "deferred": [
+      "List deliberately deferred ideas."
+    ]
+  },
+  "accepted_findings": [
+    {
+      "id": "A-01",
+      "source": "proposal",
+      "summary": "Finding accepted into the final plan."
+    }
+  ],
+  "implementation_plan": [
+    {
+      "id": "IP-01",
+      "screen": "DeviceDetail",
+      "priority": "now",
+      "change": "Concrete implementation batch.",
+      "acceptance": [
+        "What must be true after the change."
+      ],
+      "playwright_checks": [
+        "Which screenshots or interactions must be re-run."
+      ]
+    }
+  ],
+  "verification": {
+    "pre_pass": [
+      "Current Playwright audit artifacts."
+    ],
+    "post_pass_required": [
+      "Required post-change screenshots and interaction checks."
+    ]
+  },
+  "open_questions": []
+}

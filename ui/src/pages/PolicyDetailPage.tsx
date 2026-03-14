@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import {
   Box,
   Button,
@@ -78,6 +78,26 @@ function lineColumnFromPosition(source: string, position: number): { line?: numb
 function shortId(value?: string | null): string {
   if (!value) return ''
   return value.length > 10 ? `${value.slice(0, 10)}…` : value
+}
+
+export function resolveSelectedResourceId(
+  resourceIds: string[],
+  currentSelectedResourceId: string | null,
+  requestedResourceId: string | null,
+  queryChanged = true,
+): string | null {
+  if (resourceIds.length === 0) return null
+  if (
+    requestedResourceId &&
+    resourceIds.includes(requestedResourceId) &&
+    (queryChanged || !currentSelectedResourceId || !resourceIds.includes(currentSelectedResourceId))
+  ) {
+    return requestedResourceId
+  }
+  if (currentSelectedResourceId && resourceIds.includes(currentSelectedResourceId)) {
+    return currentSelectedResourceId
+  }
+  return resourceIds[0] || null
 }
 
 function formatOpsDuration(startedAt?: string | null, endedAt?: string | null): string {
@@ -461,6 +481,7 @@ const targetTokens = (target: PolicyTarget): string[] => {
 export default function PolicyDetailPage() {
   const { policyId } = useParams()
   const nav = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const qc = useQueryClient()
   const isNew = policyId === 'new'
   const session = loadSession()
@@ -1016,6 +1037,8 @@ export default function PolicyDetailPage() {
   }, [documentValue, jsonError])
 
   const resources = useMemo(() => documentValue.resources ?? [], [documentValue.resources])
+  const requestedResourceId = (searchParams.get('resourceId') || '').trim() || null
+  const lastAppliedRequestedResourceId = useRef<string | null>(requestedResourceId)
 
   const currentSnapshot = useMemo(
     () =>
@@ -1032,14 +1055,38 @@ export default function PolicyDetailPage() {
   const hasUnsavedChanges = currentSnapshot !== lastSavedSnapshot
 
   useEffect(() => {
-    if (resources.length === 0) {
-      setSelectedResourceId(null)
-      return
+    const queryChanged = requestedResourceId !== lastAppliedRequestedResourceId.current
+    lastAppliedRequestedResourceId.current = requestedResourceId
+    const nextSelectedResourceId = resolveSelectedResourceId(
+      resources
+        .map((resource) => String(resource.resource_id || '').trim())
+        .filter((resourceId): resourceId is string => Boolean(resourceId)),
+      selectedResourceId,
+      requestedResourceId,
+      queryChanged,
+    )
+    if (nextSelectedResourceId !== selectedResourceId) {
+      setSelectedResourceId(nextSelectedResourceId)
     }
-    if (!selectedResourceId || !resources.some((r) => r.resource_id === selectedResourceId)) {
-      setSelectedResourceId(resources[0]?.resource_id || null)
+  }, [resources, requestedResourceId, selectedResourceId])
+
+  useEffect(() => {
+    const currentQueryResourceId = (searchParams.get('resourceId') || '').trim() || null
+    if (currentQueryResourceId === selectedResourceId) return
+    const next = new URLSearchParams(searchParams)
+    if (selectedResourceId) next.set('resourceId', selectedResourceId)
+    else next.delete('resourceId')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, selectedResourceId, setSearchParams])
+
+  useEffect(() => {
+    if (!selectedResourceId) return
+    const selector = `[data-policy-resource-id="${selectedResourceId.replace(/"/g, '\\"')}"]`
+    const node = document.querySelector<HTMLElement>(selector)
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest' })
     }
-  }, [resources, selectedResourceId])
+  }, [selectedResourceId])
 
   const combinedLibrary: LibraryItem[] = useMemo(() => {
     const tenantItems = (tenantLibrary.data?.items || []).map((item) => ({ ...item, source: 'tenant' as const }))
@@ -3014,6 +3061,7 @@ export default function PolicyDetailPage() {
                                 withBorder
                                 p="sm"
                                 radius="md"
+                                data-policy-resource-id={resource.resource_id || undefined}
                                 onClick={() => {
                                   if (!resourceId) return
                                   setSelectedResourceId(resourceId)

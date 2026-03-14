@@ -364,6 +364,12 @@ class TenantIntegrationConnection(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="disconnected")
     config: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
     secrets_enc: Mapped[dict] = mapped_column(JSON_COL, nullable=False, default=dict)
+    secret_key_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    secret_key_version: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    last_secret_saved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_secret_saved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_sync_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_sync_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
     last_sync_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1957,6 +1963,43 @@ class PolicyResourceControl(Base):
             "resource_type",
             "resource_id",
         ),
+    )
+
+
+class PolicyDependencyRef(Base):
+    __tablename__ = "policy_dependency_refs"
+
+    id: Mapped[uuid.UUID] = mapped_column(GUID(), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(),
+        ForeignKey("tenants.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(
+        GUID(), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False
+    )
+    dependency_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    dependency_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "policy_id",
+            "dependency_type",
+            "dependency_id",
+            name="uq_policy_dependency_refs",
+        ),
+        Index(
+            "ix_policy_dependency_refs_lookup",
+            "tenant_id",
+            "dependency_type",
+            "dependency_id",
+        ),
+        Index("ix_policy_dependency_refs_policy_id", "policy_id"),
     )
 
 

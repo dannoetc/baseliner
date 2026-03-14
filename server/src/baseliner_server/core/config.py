@@ -85,8 +85,10 @@ class Settings(BaseSettings):
     # Key for encrypting tenant OIDC client secrets (Fernet urlsafe base64, 32-byte key).
     oidc_secret_key: str | None = Field(default=None, alias="OIDC_SECRET_KEY")
     # Key for encrypting integration provider secrets (Fernet urlsafe base64, 32-byte key).
-    # Falls back to OIDC_SECRET_KEY when unset for backward compatibility.
     integration_secret_key: str | None = Field(default=None, alias="INTEGRATION_SECRET_KEY")
+    integration_secret_key_version: str = Field(
+        default="v1", alias="INTEGRATION_SECRET_KEY_VERSION"
+    )
     # Key for signing Baseliner user sessions (HMAC secret).
     session_secret_key: str = Field(
         default="insecure-test-session-secret", alias="BASELINER_SESSION_SECRET"
@@ -178,7 +180,7 @@ class Settings(BaseSettings):
     )
     integration_worker_m365_page_limit: int = 200
     integration_worker_m365_timeout_seconds: int = 20
-    integration_worker_stub_mode: bool = True
+    integration_worker_stub_mode: bool = False
     remediation_worker_enabled: bool = True
     remediation_worker_poll_interval_seconds: int = 20
     remediation_worker_batch_size: int = 8
@@ -313,6 +315,20 @@ def _validate_settings(s: Settings) -> None:
             raise RuntimeError(
                 "BASELINER_SESSION_SECRET is unset or insecure. Set a strong random value."
             )
+    if s.integration_secret_key is not None:
+        value = s.integration_secret_key.strip()
+        if not value:
+            raise RuntimeError("INTEGRATION_SECRET_KEY must not be empty when set.")
+        try:
+            from cryptography.fernet import Fernet
+
+            Fernet(value.encode("utf-8"))
+        except Exception as exc:
+            raise RuntimeError(
+                "INTEGRATION_SECRET_KEY must be a valid Fernet key."
+            ) from exc
+    if not (s.integration_secret_key_version or "").strip():
+        raise RuntimeError("INTEGRATION_SECRET_KEY_VERSION must be non-empty.")
 
 
 settings = Settings()

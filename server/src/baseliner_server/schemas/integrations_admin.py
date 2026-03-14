@@ -16,6 +16,15 @@ IntegrationProvider = Literal[
 ]
 IntegrationStatus = Literal["disconnected", "connected", "error", "pending"]
 IntegrationSyncStatus = Literal["ok", "error", "pending"]
+IntegrationSecretHealth = Literal[
+    "ok",
+    "legacy_fallback",
+    "missing_secret",
+    "missing_key",
+    "undecryptable_secret",
+    "auth_failed",
+    "not_configured",
+]
 
 
 class IntegrationProviderField(BaseModel):
@@ -49,6 +58,12 @@ class TenantIntegrationConnectionSummary(BaseModel):
     status: IntegrationStatus
     config: dict = Field(default_factory=dict)
     has_secrets: bool = False
+    secret_health: IntegrationSecretHealth = "not_configured"
+    secret_health_message: str | None = None
+    secret_key_source: str | None = None
+    secret_key_version: str | None = None
+    last_secret_saved_at: datetime | None = None
+    last_secret_saved_by: str | None = None
     last_sync_at: datetime | None = None
     last_sync_status: IntegrationSyncStatus | None = None
     last_sync_message: str | None = None
@@ -81,11 +96,22 @@ class TriggerTenantIntegrationSyncResponse(BaseModel):
     job_id: str | None = None
 
 
+class RotateTenantIntegrationSecretsRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=256)
+
+
+class RotateTenantIntegrationSecretsResponse(BaseModel):
+    connection: TenantIntegrationConnectionSummary
+    rotated_secret_count: int = 0
+
+
 class ValidateTenantIntegrationConnectionResponse(BaseModel):
     provider: IntegrationProvider
     ok: bool
     message: str
     missing_fields: list[str] = Field(default_factory=list)
+    secret_health: IntegrationSecretHealth = "not_configured"
+    secret_health_message: str | None = None
 
 
 class TenantIntegrationConnectionHealthResponse(BaseModel):
@@ -94,6 +120,12 @@ class TenantIntegrationConnectionHealthResponse(BaseModel):
     healthy: bool
     message: str
     checked_at: datetime
+    secret_health: IntegrationSecretHealth = "not_configured"
+    secret_health_message: str | None = None
+    secret_key_source: str | None = None
+    secret_key_version: str | None = None
+    last_secret_saved_at: datetime | None = None
+    last_secret_saved_by: str | None = None
 
 
 class IntegrationSyncRunSummary(BaseModel):

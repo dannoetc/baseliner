@@ -50,6 +50,53 @@ url = "https://mcp-postgres-ro.baseliner.internal/mcp"
 url = "https://mcp-logs.baseliner.internal/mcp"
 ```
 
+## Claude Code Project Config
+
+Use project-scoped config so the repo carries the same MCP inventory for every Claude Code user.
+
+Root `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "github": {
+      "type": "http",
+      "url": "${BASELINER_MCP_GITHUB_URL:-https://mcp-github.baseliner.internal/mcp}"
+    },
+    "kubernetes": {
+      "type": "http",
+      "url": "${BASELINER_MCP_KUBERNETES_URL:-https://mcp-k8s.baseliner.internal/mcp}"
+    },
+    "postgres_ro": {
+      "type": "http",
+      "url": "${BASELINER_MCP_POSTGRES_RO_URL:-https://mcp-postgres-ro.baseliner.internal/mcp}"
+    },
+    "logs": {
+      "type": "http",
+      "url": "${BASELINER_MCP_LOGS_URL:-https://mcp-logs.baseliner.internal/mcp}"
+    }
+  }
+}
+```
+
+Shared `.claude/settings.json`:
+
+```json
+{
+  "enabledMcpjsonServers": [
+    "github",
+    "kubernetes",
+    "postgres_ro",
+    "logs"
+  ]
+}
+```
+
+Notes:
+- This keeps the shared server names aligned with `AGENTS.md` and `docs/ops/environment-map.yaml`.
+- The `${VAR:-default}` pattern lets operators override endpoints locally without forking repo config.
+- If authentication headers are needed later, add them in `.mcp.json` or a local Claude config override rather than renaming servers.
+
 ## Baseliner Naming Guidance
 
 Use stable names across all clients and docs:

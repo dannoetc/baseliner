@@ -280,6 +280,43 @@ function runSummaryBoolean(
   return null
 }
 
+export function buildPolicyResultsEmptyState({
+  lastRunStatus,
+  effectivePolicyName,
+  hasAssignments,
+}: {
+  lastRunStatus?: string | null
+  effectivePolicyName?: string | null
+  hasAssignments?: boolean
+}): { title: string; detail: string } {
+  const normalizedPolicy =
+    effectivePolicyName && effectivePolicyName !== '(unknown)' ? effectivePolicyName : null
+
+  if (lastRunStatus) {
+    const runLabel = runSignalMeta(lastRunStatus).label.toLowerCase()
+    return {
+      title: 'No per-policy results were reported by the latest run.',
+      detail: normalizedPolicy
+        ? `Effective policy: ${normalizedPolicy}. Latest run is ${runLabel}. Run a manual sweep if itemized policy evidence is expected.`
+        : `Latest run is ${runLabel}. Run a manual sweep if itemized policy evidence is expected.`,
+    }
+  }
+
+  if (normalizedPolicy || hasAssignments) {
+    return {
+      title: 'No per-policy results have been reported for this device yet.',
+      detail: normalizedPolicy
+        ? `Effective policy: ${normalizedPolicy}. Wait for the next device run or trigger a manual sweep to populate policy evidence.`
+        : 'Wait for the next device run or trigger a manual sweep to populate policy evidence.',
+    }
+  }
+
+  return {
+    title: 'No policy evidence has been reported for this device yet.',
+    detail: 'This device has not produced itemized policy results. Run a manual sweep after assignment if policy evidence is expected.',
+  }
+}
+
 function truncateHash(value?: string | null): string {
   if (!value) return '—'
   if (value.length <= 16) return value
@@ -305,6 +342,7 @@ export default function DeviceDetailPage() {
   const [selectedCommandId, setSelectedCommandId] = useState<string | null>(
     initialQueryState.commandId
   )
+  const [selectedCommandSource, setSelectedCommandSource] = useState<string | null>(null)
   const [runScriptOpen, setRunScriptOpen] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [updateUseWinget, setUpdateUseWinget] = useState(true)
@@ -320,12 +358,26 @@ export default function DeviceDetailPage() {
   const commandModalOpen = !!selectedCommandId
   const runDrawerOpen = !!selectedRunId
 
+  const openCommandModal = (commandId: string, sourceLabel: string) => {
+    setSelectedCommandId(commandId)
+    setSelectedCommandSource(sourceLabel)
+  }
+
+  const closeCommandModal = () => {
+    setSelectedCommandId(null)
+    setSelectedCommandSource(null)
+  }
+
   useEffect(() => {
     const parsed = parseDeviceDetailQueryState(new URLSearchParams(location.search))
     setActiveTab((prev) => (prev !== parsed.tab ? parsed.tab : prev))
     setHistoryFilter((prev) => (prev !== parsed.historyFilter ? parsed.historyFilter : prev))
     setSelectedRunId((prev) => (prev !== parsed.runId ? parsed.runId : prev))
-    setSelectedCommandId((prev) => (prev !== parsed.commandId ? parsed.commandId : prev))
+    setSelectedCommandId((prev) => {
+      const next = prev !== parsed.commandId ? parsed.commandId : prev
+      if (!next) setSelectedCommandSource(null)
+      return next
+    })
   }, [location.search])
 
   useEffect(() => {
@@ -432,6 +484,11 @@ export default function DeviceDetailPage() {
     '(unknown)'
 
   const effectivePolicyMode = data?.effective_policy?.mode ?? '—'
+  const policyResultsEmptyState = buildPolicyResultsEmptyState({
+    lastRunStatus: data?.last_run?.status,
+    effectivePolicyName,
+    hasAssignments: assignments.length > 0,
+  })
 
   const policyRows = useMemo(() => {
     const map = new Map<string, DeviceLastRunItem[]>()
@@ -496,6 +553,7 @@ export default function DeviceDetailPage() {
     if (historyFilter === 'commands') return merged.filter((e) => e.source === 'command')
     return merged
   }, [runs, commands, historyFilter])
+  const activityPreview = timeline.slice(0, 4)
 
   const inventorySummary = useMemo(() => {
     const network = (preflightData.network ?? {}) as Record<string, any>
@@ -771,9 +829,11 @@ export default function DeviceDetailPage() {
 
       <CommandExecutionModal
         opened={commandModalOpen}
-        onClose={() => setSelectedCommandId(null)}
+        onClose={closeCommandModal}
         tenantId={tenantId}
         commandId={selectedCommandId}
+        deviceLabel={title}
+        sourceLabel={selectedCommandSource ?? (selectedCommandId ? 'Device detail' : null)}
         actionLoading={actionLoading}
         onRetry={handleRetryCommand}
         onCancel={handleCancelCommand}
@@ -966,37 +1026,54 @@ export default function DeviceDetailPage() {
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.signalCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" align="flex-start">
                   <Box>
-                    <Text className={classes.sectionTitle}>Endpoint posture</Text>
+                    <Text className={classes.sectionTitle}>Current state</Text>
                     <Text size="xs" c="dimmed">
-                      Real-time endpoint identity and health envelope.
+                      Policy context and sweep posture without repeating the hero summary.
                     </Text>
                   </Box>
-                  <StatusSignal meta={lastRunSignal} mode="compact" />
+                  <Group gap="sm" wrap="wrap">
+                    <StatusSignal meta={lastRunSignal} mode="compact" withTooltip={false} />
+                    <StatusSignal meta={healthSignal} mode="compact" withTooltip={false} />
+                  </Group>
                 </Group>
 
-                <Divider my="sm" />
-
-                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm" mt="sm">
                   <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
-                    <Text className={classes.metricLabel}>OS</Text>
-                    <Text className={classes.metricValue}>
-                      {device?.os ?? '-'} {device?.os_version ?? '-'}
+                    <Text className={classes.metricLabel}>Current policy</Text>
+                    <Text className={classes.metricValue}>{effectivePolicyName}</Text>
+                    <Text className={classes.metricSubtle}>Mode {effectivePolicyMode}</Text>
+                  </Box>
+
+                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
+                    <Text className={classes.metricLabel}>Validation mode</Text>
+                    <Text className={classes.metricValue}>{latestValidationMode}</Text>
+                    <Text className={classes.metricSubtle}>
+                      {latestObservedStateHash
+                        ? `State hash ${truncateHash(latestObservedStateHash)}`
+                        : 'State hash not reported'}
                     </Text>
                   </Box>
 
                   <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
-                    <Text className={classes.metricLabel}>Agent version</Text>
-                    <Text className={classes.metricValue}>{device?.agent_version ?? '-'}</Text>
+                    <Text className={classes.metricLabel}>Last full sweep</Text>
+                    <Text className={classes.metricValue}>
+                      {latestFullSweepAt ? relativeTimeLabel(latestFullSweepAt) : '—'}
+                    </Text>
+                    <Text className={classes.metricSubtle}>
+                      {latestFullSweepAt ? new Date(latestFullSweepAt).toLocaleString() : 'Not reported'}
+                    </Text>
                   </Box>
 
                   <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
-                    <Text className={classes.metricLabel}>Last seen</Text>
-                    <Text className={classes.metricValue}>{lastSeenAbsolute}</Text>
-                  </Box>
-
-                  <Box className={`${classes.metricCell} ${workspaceClasses.metricCard}`}>
-                    <Text className={classes.metricLabel}>Run status</Text>
-                    <Text className={classes.metricValue}>{lastRunSignal.label}</Text>
+                    <Text className={classes.metricLabel}>Drift suspected</Text>
+                    <Text className={classes.metricValue}>
+                      {latestDriftSuspected == null ? 'Unknown' : latestDriftSuspected ? 'Yes' : 'No'}
+                    </Text>
+                    <Text className={classes.metricSubtle}>
+                      {pendingCommandCount > 0
+                        ? `${pendingCommandCount} command${pendingCommandCount === 1 ? '' : 's'} still pending`
+                        : 'No queued command pressure'}
+                    </Text>
                   </Box>
                 </SimpleGrid>
               </Card>
@@ -1023,9 +1100,12 @@ export default function DeviceDetailPage() {
                     {policyRows.length === 0 ? (
                       <Table.Tr>
                         <Table.Td colSpan={3}>
-                          <Text c="dimmed" fz={13}>
-                            No policy result items yet.
-                          </Text>
+                          <Stack gap={4} className={classes.policyEmptyState}>
+                            <Text fw={700}>{policyResultsEmptyState.title}</Text>
+                            <Text c="dimmed" fz={13}>
+                              {policyResultsEmptyState.detail}
+                            </Text>
+                          </Stack>
                         </Table.Td>
                       </Table.Tr>
                     ) : (
@@ -1052,30 +1132,69 @@ export default function DeviceDetailPage() {
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
-                <Group justify="space-between" mb="sm">
-                  <Text className={classes.sectionTitle}>Recent activity</Text>
+                <Group justify="space-between" mb="sm" align="flex-start">
+                  <Stack gap={2}>
+                    <Text className={classes.sectionTitle}>Recent activity</Text>
+                    <Text size="xs" c="dimmed">
+                      Recent evidence for this device, with a straight path into full history.
+                    </Text>
+                  </Stack>
                   <Button size="compact-xs" variant="subtle" onClick={() => setActiveTab('history')}>
                     Open full history
                   </Button>
                 </Group>
+                <Group gap="sm" wrap="wrap" className={classes.activitySummaryStrip} mb="sm">
+                  <div className={classes.activitySummaryItem}>
+                    <Text className={classes.activitySummaryLabel}>Pending commands</Text>
+                    <Text className={classes.activitySummaryValue}>{pendingCommandCount}</Text>
+                  </div>
+                  <div className={classes.activitySummaryItem}>
+                    <Text className={classes.activitySummaryLabel}>Recent evidence</Text>
+                    <Text className={classes.activitySummaryValue}>{activityPreview.length}</Text>
+                  </div>
+                  <div className={classes.activitySummaryItem}>
+                    <Text className={classes.activitySummaryLabel}>Inventory refresh</Text>
+                    <Text className={classes.activitySummaryValue}>
+                      {latestPreflightCommand?.created_at
+                        ? relativeTimeLabel(latestPreflightCommand.created_at)
+                        : 'Never'}
+                    </Text>
+                  </div>
+                </Group>
                 <Stack gap="xs">
-                  {timeline.slice(0, 4).map((event) => (
-                    <Group key={`${event.source}-peek-${event.id}`} justify="space-between" className={classes.activityRow}>
-                      <Stack gap={0}>
-                        <Text size="sm" fw={700}>
-                          {event.summary || event.kind}
-                        </Text>
-                        <Text size="xs" c="dimmed">
-                          {new Date(event.at).toLocaleString()} • {event.durationLabel}
-                        </Text>
-                      </Stack>
-                      <Group gap={8}>
-                        <Text className={classes.activityMeta}>{event.source.toUpperCase()}</Text>
-                        <StatusSignal meta={runSignalMeta(event.status)} mode="compact" withTooltip={false} />
+                  {activityPreview.map((event) => (
+                    <button
+                      key={`${event.source}-peek-${event.id}`}
+                      type="button"
+                      className={classes.activityListRow}
+                      onClick={() => {
+                        if (event.source === 'run') {
+                          setSelectedRunId(event.id)
+                          return
+                        }
+                        openCommandModal(event.id, 'Recent activity')
+                      }}
+                    >
+                      <Group justify="space-between" align="flex-start" wrap="nowrap">
+                        <Stack gap={2}>
+                          <Group gap={6} wrap="wrap">
+                            <Text className={classes.activityMeta}>{event.source.toUpperCase()}</Text>
+                            <Text size="sm" fw={700}>
+                              {event.summary || event.kind}
+                            </Text>
+                          </Group>
+                          <Text className={classes.activityTimestamp}>
+                            {new Date(event.at).toLocaleString()} • {event.durationLabel}
+                          </Text>
+                        </Stack>
+                        <Group gap={8} align="center">
+                          <Text className={classes.activityKind}>{event.kind.replace(/_/g, ' ')}</Text>
+                          <StatusSignal meta={runSignalMeta(event.status)} mode="compact" withTooltip={false} />
+                        </Group>
                       </Group>
-                    </Group>
+                    </button>
                   ))}
-                  {timeline.length === 0 ? (
+                  {activityPreview.length === 0 ? (
                     <Text size="sm" c="dimmed">
                       No history events yet.
                     </Text>
@@ -1183,14 +1302,28 @@ export default function DeviceDetailPage() {
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
                 <Text className={classes.sectionTitle} mb="sm">
-                  Endpoint profile
+                  Device profile
                 </Text>
-                <Text fz={13}>
-                  <b>Current policy:</b> {effectivePolicyName}
-                </Text>
-                <Text fz={13}>
-                  <b>Mode:</b> {effectivePolicyMode}
-                </Text>
+                <SimpleGrid cols={2} spacing="sm" className={classes.profileGrid}>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Device key</Text>
+                    <Text className={classes.metricValue}>{device?.device_key ?? '—'}</Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Platform</Text>
+                    <Text className={classes.metricValue}>
+                      {device?.os ?? '—'} {device?.os_version ?? ''}
+                    </Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Architecture</Text>
+                    <Text className={classes.metricValue}>{device?.arch ?? '—'}</Text>
+                  </Box>
+                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
+                    <Text className={classes.metricLabel}>Agent version</Text>
+                    <Text className={classes.metricValue}>{device?.agent_version ?? '—'}</Text>
+                  </Box>
+                </SimpleGrid>
                 <Divider my="sm" />
                 <Text className={classes.metricLabel}>Tags</Text>
                 <Group gap="xs" mt={6}>
@@ -1206,76 +1339,8 @@ export default function DeviceDetailPage() {
                     ))
                   )}
                 </Group>
-                <Divider my="sm" />
-                <Text className={classes.metricLabel}>Sweep posture</Text>
-                <SimpleGrid cols={2} spacing="sm" mt={6}>
-                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
-                    <Text className={classes.metricLabel}>Validation mode</Text>
-                    <Text className={classes.metricValue}>{latestValidationMode}</Text>
-                  </Box>
-                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
-                    <Text className={classes.metricLabel}>Drift suspected</Text>
-                    <Text className={classes.metricValue}>
-                      {latestDriftSuspected == null ? '—' : latestDriftSuspected ? 'Yes' : 'No'}
-                    </Text>
-                  </Box>
-                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
-                    <Text className={classes.metricLabel}>Last full sweep</Text>
-                    <Text className={classes.metricValue}>
-                      {latestFullSweepAt ? relativeTimeLabel(latestFullSweepAt) : '—'}
-                    </Text>
-                    <Text className={classes.pulseHint}>
-                      {latestFullSweepAt ? new Date(latestFullSweepAt).toLocaleString() : 'Not reported'}
-                    </Text>
-                  </Box>
-                  <Box className={`${classes.metricCell} ${classes.sweepMetricCell}`}>
-                    <Text className={classes.metricLabel}>State hash</Text>
-                    <Text className={classes.metricValue}>{truncateHash(latestObservedStateHash)}</Text>
-                    <Text className={classes.pulseHint}>
-                      {latestObservedStateHash ? 'Used for quick-run drift comparisons.' : 'Not reported'}
-                    </Text>
-                  </Box>
-                </SimpleGrid>
               </Card>
 
-              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.actionCard} ${classes.motionReveal}`}>
-                <Text className={classes.sectionTitle} mb="sm">
-                  Queue summary
-                </Text>
-                <Text fz={13}>
-                  <b>Pending commands:</b> {pendingCommandCount}
-                </Text>
-                <Text fz={13}>
-                  <b>Last inventory refresh:</b>{' '}
-                  {latestPreflightCommand?.created_at
-                    ? new Date(latestPreflightCommand.created_at).toLocaleString()
-                    : 'Never'}
-                </Text>
-                <Divider my="sm" />
-                <Text className={classes.metricLabel}>Recent commands</Text>
-                <Stack gap={4} mt={6}>
-                  {commands.slice(0, 4).map((cmd) => (
-                    <Group key={cmd.id} justify="space-between" wrap="nowrap">
-                      <Button
-                        variant="subtle"
-                        size="compact-xs"
-                        className={classes.commandLink}
-                        onClick={() => {
-                          setSelectedCommandId(cmd.id)
-                        }}
-                      >
-                        {cmd.type}
-                      </Button>
-                      <StatusSignal meta={runSignalMeta(cmd.status)} mode="compact" withTooltip={false} />
-                    </Group>
-                  ))}
-                  {commands.length === 0 ? (
-                    <Text size="xs" c="dimmed">
-                      No command history.
-                    </Text>
-                  ) : null}
-                </Stack>
-              </Card>
             </Stack>
           </div>
         </Tabs.Panel>
@@ -1497,7 +1562,7 @@ export default function DeviceDetailPage() {
                         key={cmd.id}
                         type="button"
                         className={classes.patchEventRow}
-                        onClick={() => setSelectedCommandId(cmd.id)}
+                        onClick={() => openCommandModal(cmd.id, 'Recent patch activity')}
                       >
                         <Group justify="space-between" align="flex-start" wrap="nowrap">
                           <Stack gap={2}>
@@ -1716,7 +1781,7 @@ export default function DeviceDetailPage() {
                           if (event.source === 'run') {
                             setSelectedRunId(event.id)
                           } else {
-                            setSelectedCommandId(event.id)
+                            openCommandModal(event.id, 'History')
                           }
                         }}
                         onKeyDown={(eventKey) => {
@@ -1725,7 +1790,7 @@ export default function DeviceDetailPage() {
                             if (event.source === 'run') {
                               setSelectedRunId(event.id)
                             } else {
-                              setSelectedCommandId(event.id)
+                              openCommandModal(event.id, 'History')
                             }
                           }
                         }}
@@ -1751,7 +1816,7 @@ export default function DeviceDetailPage() {
                               if (event.source === 'run') {
                                 setSelectedRunId(event.id)
                               } else {
-                                setSelectedCommandId(event.id)
+                                openCommandModal(event.id, 'History')
                               }
                             }}
                           >

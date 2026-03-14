@@ -183,16 +183,15 @@ class MicrosoftGraphClient:
             "deviceManagement/deviceConfigurations?$select=id,displayName,lastModifiedDateTime",
             top=page_limit,
         )
-        windows_update_rings = self._get_paginated(
-            (
-                "deviceManagement/deviceConfigurations/"
-                "microsoft.graph.windowsUpdateForBusinessConfiguration"
-                "?$select=id,displayName,lastModifiedDateTime,"
-                "qualityUpdatesDeferralPeriodInDays,featureUpdatesDeferralPeriodInDays,"
-                "automaticUpdateMode,deliveryOptimizationMode"
-            ),
-            top=page_limit,
-        )
+        windows_update_rings = [
+            item
+            for item in device_configurations
+            if isinstance(item, dict)
+            and str(item.get("@odata.type") or item.get("odata.type") or "")
+            .strip()
+            .lower()
+            .endswith("windowsupdateforbusinessconfiguration")
+        ]
         compliance_policies = self._get_paginated(
             "deviceManagement/deviceCompliancePolicies?$select=id,displayName,lastModifiedDateTime",
             top=page_limit,

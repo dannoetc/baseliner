@@ -33,6 +33,7 @@ import {
   IconAlertTriangle,
   IconDotsVertical,
   IconDeviceDesktop,
+  IconInfoCircle,
   IconKey,
   IconPlus,
   IconRocket,
@@ -1786,7 +1787,29 @@ export default function DevicesPage() {
                       <Table.Th>Device</Table.Th>
                       <Table.Th>Compliance</Table.Th>
                       <Table.Th>Last seen</Table.Th>
-                      <Table.Th>Signals</Table.Th>
+                      <Table.Th>
+                        <Group gap={4} wrap="nowrap" className={classes.signalHeader}>
+                          <Text component="span" inherit className={classes.signalHeaderLabel}>
+                            Signals
+                          </Text>
+                          <Tooltip
+                            label="Three status signals per device — Lifecycle (enrolled/deleted), Run (last run result), Health (endpoint health). Hover each icon for details."
+                            withArrow
+                            multiline
+                            w={280}
+                          >
+                            <ActionIcon
+                              variant="subtle"
+                              color="gray"
+                              size="xs"
+                              aria-label="Explain device signals"
+                              className={classes.signalInfoButton}
+                            >
+                              <IconInfoCircle size={12} />
+                            </ActionIcon>
+                          </Tooltip>
+                        </Group>
+                      </Table.Th>
                       <Table.Th style={{ width: 56, textAlign: "right" }} />
                     </Table.Tr>
                   </Table.Thead>

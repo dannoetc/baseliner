@@ -1,6 +1,14 @@
 export type StatusSignalTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
 export type StatusSignalKind = 'lifecycle' | 'run' | 'health' | 'compliance'
-export type StatusSignalIcon = 'check' | 'warning' | 'error' | 'clock' | 'offline' | 'unknown'
+export type StatusSignalIcon =
+  | 'check'
+  | 'checklist'
+  | 'heartbeat'
+  | 'warning'
+  | 'error'
+  | 'clock'
+  | 'offline'
+  | 'unknown'
 
 export type StatusSignalMeta = {
   kind: StatusSignalKind
@@ -29,7 +37,7 @@ export function healthSignalMeta(value: any): StatusSignalMeta {
       kind: 'health',
       label: 'Healthy',
       tone: 'success',
-      icon: 'check',
+      icon: 'heartbeat',
       detail: 'Endpoint health checks are passing.',
     }
   }
@@ -67,7 +75,7 @@ export function runSignalMeta(status?: string | null): StatusSignalMeta {
       kind: 'run',
       label: 'Run passed',
       tone: 'success',
-      icon: 'check',
+      icon: 'checklist',
       detail: 'Latest policy run completed successfully.',
     }
   }

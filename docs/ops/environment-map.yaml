@@ -1,5 +1,5 @@
 version: 1
-last_updated_utc: "2026-03-06T19:45:00Z"
+last_updated_utc: "2026-03-10T07:06:00Z"
 owner: "engineering"
 purpose: "Machine-readable source of truth for environments, tenants, and verification paths."
 
@@ -61,6 +61,8 @@ instances:
     notes:
       - "Primary DB Check instance used for end-to-end validation."
       - "Use tenant-scoped requests when reproducing tenant data issues."
+      - "Integration connection health now depends on INTEGRATION_SECRET_KEY for new secret writes; OIDC_SECRET_KEY is legacy decrypt-only fallback."
+      - "Microsoft 365 sync should fail fast on local secret-health faults instead of queueing retries."
 
 known_tenants:
   default:
