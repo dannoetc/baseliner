@@ -85,4 +85,27 @@
     - compliance worker repeatedly processed batches of `4 job(s)` until the last batch of `3`
     - remediation worker processed `playbook_runs=4` and then `playbook_runs=3` as the queue drained
 - Remaining limitation:
-  - DB Check currently has one real tenant (`Test Tenant`), so this environment proves backlog drain and backlog-age recovery, but not cross-tenant fairness / tenant-skew behavior under concurrent noisy-vs-quiet tenant load
+- DB Check currently has one real tenant (`Test Tenant`), so this environment proves backlog drain and backlog-age recovery, but not cross-tenant fairness / tenant-skew behavior under concurrent noisy-vs-quiet tenant load
+
+## Live DB Check Refresh (`baee6d55`)
+
+- Rolled DB Check on `2026-03-14 21:37 UTC` using `scripts/release_instance_images.sh` from clean worktree commit `baee6d55`.
+- Control-plane sync result:
+  - environment: `prod`
+  - targeted: `1`
+  - updated: `1`
+  - failed: `0`
+  - instance: `inst-783131dc`
+- Control-plane instance status after sync:
+  - `syncStatus: synced`
+  - `lastSyncAt: 2026-03-14T21:37:55Z`
+  - recent event: `Manual sync requested (Release baee6d55 to DB Check)`
+- Live deployment state after rollout:
+  - `baseliner-dbcheck1771548489-api` -> `baseliner-api:release-baee6d55-20260314213441`
+  - `baseliner-dbcheck1771548489-ui` -> `baseliner-ui:release-baee6d55-20260314213441`
+  - `baseliner-dbcheck1771548489-integration-worker` -> `baseliner-api:release-baee6d55-20260314213441`
+  - `baseliner-dbcheck1771548489-compliance-worker` -> `baseliner-api:release-baee6d55-20260314213441`
+  - `baseliner-dbcheck1771548489-remediation-worker` -> `baseliner-api:release-baee6d55-20260314213441`
+- Operational note:
+  - the standard immutable-image release + sync path updated `api`, `ui`, and `integration-worker`
+  - `compliance-worker` and `remediation-worker` had been created earlier by manual live refresh, so they still pointed at the previous `bed40cd6` image after sync and were patched manually with `kubectl set image` to bring DB Check to a uniform server build
