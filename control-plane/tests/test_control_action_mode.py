@@ -5,7 +5,9 @@ from baseliner_control_plane.data import ControlPlaneState
 from baseliner_control_plane.provisioning import ProvisionResult
 
 
-def test_force_sync_tenant_api_mode_requires_admin_key(cp_state: ControlPlaneState) -> None:
+def test_force_sync_tenant_api_mode_records_warning_when_admin_key_missing(
+    cp_state: ControlPlaneState,
+) -> None:
     items, _ = cp_state.get_instances(
         search=None,
         health=None,
@@ -19,15 +21,26 @@ def test_force_sync_tenant_api_mode_requires_admin_key(cp_state: ControlPlaneSta
     cp_state.control_action_mode = "tenant_api"
     cp_state.control_tenant_admin_key = ""
 
-    with pytest.raises(RuntimeError, match="CONTROL_TENANT_ADMIN_KEY"):
-        cp_state.trigger_sync(
-            instance_id=target.id,
-            reason="test tenant sync",
-            force=True,
-        )
+    cp_state.trigger_sync(
+        instance_id=target.id,
+        reason="test tenant sync",
+        force=True,
+    )
+
+    detail = cp_state.get_instance(target.id)
+    assert detail.syncStatus == "synced"
+    assert (
+        detail.feedStatus.lastError
+        == "feed sync failed: missing CONTROL_TENANT_ADMIN_KEY"
+    )
+    assert any(
+        "Sync completed with warnings (test tenant sync): feed sync failed: missing CONTROL_TENANT_ADMIN_KEY"
+        in event.message
+        for event in detail.recentEvents
+    )
 
 
-def test_environment_sync_reports_failed_count_for_tenant_action_errors(
+def test_environment_sync_keeps_rollout_synced_when_tenant_feed_refresh_warns(
     cp_state: ControlPlaneState,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -45,10 +58,27 @@ def test_environment_sync_reports_failed_count_for_tenant_action_errors(
         force=True,
     )
 
-    assert result.failed >= 1
-    assert result.updated == 0
-    assert len(result.failedInstanceIds) == result.failed
-    assert all(result.failureReasons.get(instance_id) for instance_id in result.failedInstanceIds)
+    assert result.failed == 0
+    assert result.updated >= 1
+
+    items, _ = cp_state.get_instances(
+        search=None,
+        health=None,
+        sync_status=None,
+        channel=None,
+        region=None,
+        page=1,
+        page_size=100,
+    )
+    target = next(item for item in items if item.environment == "prod")
+    detail = cp_state.get_instance(target.id)
+    assert detail.syncStatus == "synced"
+    assert "feed sync failed: tenant sync failed" in (detail.feedStatus.lastError or "")
+    assert any(
+        "Sync completed with warnings (tenant action test): feed sync failed: tenant sync failed"
+        in event.message
+        for event in detail.recentEvents
+    )
 
 
 def test_force_environment_sync_runs_image_refresh(

@@ -2292,6 +2292,7 @@ class ControlPlaneState:
         if force:
             applied_revision = self._latest_published_revision_for_channel(session, row.channel)
 
+        warning_errors: list[str] = []
         action_errors: list[str] = []
         if force and self.control_action_mode == "tenant_api":
             try:
@@ -2299,7 +2300,7 @@ class ControlPlaneState:
                 if tenant_revision:
                     applied_revision = tenant_revision
             except RuntimeError as exc:
-                action_errors.append(f"feed sync failed: {exc}")
+                warning_errors.append(f"feed sync failed: {exc}")
 
         if force:
             try:
@@ -2307,7 +2308,9 @@ class ControlPlaneState:
             except RuntimeError as exc:
                 action_errors.append(f"image rollout failed: {exc}")
 
+        warning_error = "; ".join(warning_errors) if warning_errors else None
         action_error = "; ".join(action_errors) if action_errors else None
+        sync_note = "; ".join([*warning_errors, *action_errors]) or None
 
         row.sync_status = "failed" if action_error else ("pending" if not force else "synced")
         if force and applied_revision and not action_error:
@@ -2317,8 +2320,8 @@ class ControlPlaneState:
         feed_status["lastCheckedAt"] = _now()
         if force and applied_revision and not action_error:
             feed_status["lastAppliedRevision"] = applied_revision
-        if action_error:
-            feed_status["lastError"] = action_error
+        if sync_note:
+            feed_status["lastError"] = sync_note
         else:
             feed_status["lastError"] = None
         row.feed_status_json = feed_status
@@ -2326,7 +2329,9 @@ class ControlPlaneState:
         events = list(row.recent_events_json)
         sync_message = f"Manual sync requested ({reason})"
         if action_error:
-            sync_message = f"Sync failed ({reason}): {action_error}"
+            sync_message = f"Sync failed ({reason}): {sync_note}"
+        elif warning_error:
+            sync_message = f"Sync completed with warnings ({reason}): {warning_error}"
         events.insert(
             0,
             {
@@ -2352,7 +2357,8 @@ class ControlPlaneState:
                     "scope": scope,
                     "applied_revision": applied_revision or "",
                     "mode": self.control_action_mode,
-                    "error": action_error or "",
+                    "error": sync_note or "",
+                    "warning": warning_error or "",
                     "idempotency_key": (idempotency_key or "").strip(),
                 },
             )
@@ -2369,7 +2375,7 @@ class ControlPlaneState:
             )
         )
         if action_error:
-            raise RuntimeError(action_error)
+            raise RuntimeError(sync_note or action_error)
 
     def _refresh_instance_images(self, session, row: CPInstance) -> None:
         api_image_override, ui_image_override = self._effective_images_for_channel(

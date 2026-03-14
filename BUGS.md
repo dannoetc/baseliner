@@ -53,10 +53,10 @@ Purpose:
 
 ### BUG-20260314-006
 
-- Status: `open`
+- Status: `resolved`
 - Severity: `S3`
 - First seen: `2026-03-14 21:52 UTC`
-- Last updated: `2026-03-14 21:54 UTC`
+- Last updated: `2026-03-14 22:24 UTC`
 - Reported by: `live DB Check rollout verification`
 - Owner: `codex`
 - Area: `control-plane tenant sync / dedicated workers`
@@ -84,6 +84,12 @@ Purpose:
 - Manual live fix was required:
   - `kubectl set image deployment/baseliner-dbcheck1771548489-compliance-worker ...=baseliner-api:release-e072c167-20260314214947`
   - `kubectl set image deployment/baseliner-dbcheck1771548489-remediation-worker ...=baseliner-api:release-e072c167-20260314214947`
+- `2026-03-14 22:19 UTC` plain DB Check sync after the live control-plane rollout reconciled all five deployments to `release-51782296-20260314221833` without any manual `kubectl set image` repair:
+  - `api` -> `baseliner-api:release-51782296-20260314221833`
+  - `ui` -> `baseliner-ui:release-51782296-20260314221833`
+  - `integration-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `compliance-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `remediation-worker` -> `baseliner-api:release-51782296-20260314221833`
 
 #### Impact
 - Validation tenants can look partially updated after a successful sync.
@@ -93,9 +99,120 @@ Purpose:
 - The repo contains the provisioning fix for dedicated `compliance-worker` and `remediation-worker`, but the live control-plane release path is still behaving like the older topology-aware code has not been deployed to the control plane that performs tenant syncs.
 - As a result, image rollout defaults are reconciled only for the original sync-managed deployments.
 
+#### Resolution
+- Rolled the live control-plane stack from the updated repo state so tenant sync uses the dedicated-worker-aware provisioning refresh.
+- Re-ran a plain DB Check release through `scripts/release_instance_images.sh` and verified the sync now updates `compliance-worker` and `remediation-worker` alongside `api`, `ui`, and `integration-worker`.
+
+#### Verification
+- Local regression coverage for the provisioning path already passed in `control-plane/tests/test_kubernetes_provisioning.py`.
+- Live DB Check verification on `2026-03-14 22:19 UTC` showed all five deployments moved to `release-51782296-20260314221833` from a normal tenant sync with no manual Kubernetes image patch.
+
+### BUG-20260314-007
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-14 22:19 UTC`
+- Last updated: `2026-03-14 22:29 UTC`
+- Reported by: `live DB Check release verification`
+- Owner: `codex`
+- Area: `control-plane sync / tenant feed refresh`
+- Environment: `scripts/release_instance_images.sh --instance-id inst-783131dc`
+
+#### Symptoms
+- A plain image release can successfully roll all five DB Check deployments but still be reported as a failed instance sync.
+- The reported failure reason is `feed sync failed` even though the image rollout completed and the tenant is already on the requested release tag.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh --environment prod --instance-id inst-783131dc ...` after the control-plane rollout.
+2. Let the helper update rollout defaults and trigger environment sync.
+3. Observe the helper return `failed: 1` with `failureReasons.inst-783131dc = "feed sync failed: ... http 500"`.
+4. Inspect DB Check Kubernetes deployments.
+5. Observe that `api`, `ui`, `integration-worker`, `compliance-worker`, and `remediation-worker` all advanced to the requested release tag anyway.
+
+#### Evidence
+- `2026-03-14 22:19 UTC` release helper output:
+  - `updated: 0`
+  - `failed: 1`
+  - `failureReasons.inst-783131dc: "feed sync failed: tenant admin request failed (POST /api/v1/admin/feed/sync-now, http 500): Internal Server Error"`
+- Live DB Check deployment state after that sync:
+  - `api` -> `baseliner-api:release-51782296-20260314221833`
+  - `ui` -> `baseliner-ui:release-51782296-20260314221833`
+  - `integration-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `compliance-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `remediation-worker` -> `baseliner-api:release-51782296-20260314221833`
+- Live tenant API logs show the feed refresh failure:
+  - `POST /api/v1/admin/feed/sync-now` -> `500`
+  - exception: `httpx.HTTPStatusError: Client error '404 Not Found' for url 'https://feed.baseliner.online/feed/v1/stable/latest.json'`
+- Direct probe of the feed URL on `2026-03-14 22:20 UTC` returned `404`.
+- After the control-plane patch was rolled live, the same release path on `2026-03-14 22:27 UTC` returned:
+  - `updated: 1`
+  - `failed: 0`
+  - `updatedInstanceIds: ["inst-783131dc"]`
+- DB Check deployments after that rerun all advanced to `release-51782296-20260314222647`.
+
+#### Impact
+- Release automation can report a false-negative failure after a successful deployment rollout.
+- Operators cannot trust `updated/failed` counts from `release_instance_images.sh` to mean rollout success versus feed-content refresh health.
+
+#### Root Cause
+- `_apply_sync_request(...)` treated tenant feed refresh failures as fatal sync errors even when the image rollout step succeeded.
+- The live tenant feed endpoint currently points at a published bundle URL that returns `404`, so that warning path is easy to trigger during every forced sync.
+
+#### Resolution
+- Patched control-plane sync semantics so tenant feed refresh failures are recorded as warnings in `feed_status_json.lastError` and recent events, but only image rollout failures mark the overall sync as failed.
+- Added regression coverage in `control-plane/tests/test_control_action_mode.py` for both the warning-only path and the still-fatal image-rollout failure path.
+- Rolled the patched control-plane live and re-ran the normal DB Check release helper to confirm the sync now reports success when deployment reconciliation succeeds.
+
+#### Verification
+- `ENV=test PYTHONPATH=/tmp/baseliner-ci/control-plane/src /opt/baseliner/.venv/bin/pytest -q /tmp/baseliner-ci/control-plane/tests/test_control_action_mode.py`
+- `/opt/baseliner/.venv/bin/ruff check /tmp/baseliner-ci/control-plane/src/baseliner_control_plane/data.py /tmp/baseliner-ci/control-plane/tests/test_control_action_mode.py`
+- `python3 -m py_compile /tmp/baseliner-ci/control-plane/src/baseliner_control_plane/data.py /tmp/baseliner-ci/control-plane/tests/test_control_action_mode.py`
+- Live DB Check rerun on `2026-03-14 22:27 UTC` reported `updated: 1`, `failed: 0`, and all five deployments advanced to `release-51782296-20260314222647`.
+
+### BUG-20260314-008
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-14 22:19 UTC`
+- Last updated: `2026-03-14 22:29 UTC`
+- Reported by: `live DB Check release verification`
+- Owner: `codex`
+- Area: `tenant feed refresh / published feed routing`
+- Environment: `POST /api/v1/admin/feed/sync-now`
+
+#### Symptoms
+- Tenant feed refresh returns `500 Internal Server Error`.
+- The underlying fetch for `https://feed.baseliner.online/feed/v1/stable/latest.json` returns `404 Not Found`.
+
+#### Reproduction
+1. Trigger `POST /api/v1/admin/feed/sync-now` on DB Check.
+2. Observe the tenant API return `500`.
+3. Probe `https://feed.baseliner.online/feed/v1/stable/latest.json`.
+4. Observe the published bundle URL itself returns `404`.
+
+#### Evidence
+- Live DB Check tenant API logs at `2026-03-14 22:19 UTC` and `2026-03-14 22:27 UTC` show:
+  - `POST /api/v1/admin/feed/sync-now` -> `500`
+  - exception: `httpx.HTTPStatusError: Client error '404 Not Found' for url 'https://feed.baseliner.online/feed/v1/stable/latest.json'`
+- Direct probe of `https://feed.baseliner.online/feed/v1/stable/latest.json` at `2026-03-14 22:20 UTC` returned `404`.
+- Host feed directory inspection showed `/opt/baseliner/feed-data` contains only `agent/latest` and `keys/`; there is no `stable/latest.json`, `stable/latest.meta`, or `beta/` content on disk.
+- Control-plane API still lists published feed revisions, including `draft-20260227-230803` on channel `stable`.
+- Code inspection showed `control-plane/src/baseliner_control_plane/data.py:publish_revision(...)` only marks `CPFeedRevision` rows as `published`; it does not emit signed bundle files into `feed-data`.
+- The only code that writes `latest.json` / `latest.meta` is `server/src/baseliner_server/feed/build_bundle.py`, which is not wired into the control-plane publish path.
+
+#### Impact
+- Feed content does not refresh successfully on validation tenants.
+- Operators can complete image rollouts, but the library/feed state remains stale until the published feed route is restored.
+
+#### Root Cause
+- The tenant feed sync path expects the published bundle URL to exist at `https://feed.baseliner.online/feed/v1/stable/latest.json`.
+- The public feed host is serving `/opt/baseliner/feed-data`, but that directory does not contain the published bundle files for `stable` or `beta`.
+- Control-plane publish state and public feed artifact export have drifted apart: revisions can be marked `published` in the control-plane database without any step that writes the signed bundle to disk for nginx to serve.
+
 #### Next Step
-- Roll the control-plane service to a build that includes the dedicated-worker provisioning refresh logic.
-- Re-run a DB Check release and verify that a plain tenant sync updates all five deployments without manual Kubernetes intervention.
+- Wire the feed publish/release path to export signed bundle artifacts into `/opt/baseliner/feed-data/{channel}/`.
+- Add regression coverage that a published revision produces `latest.json` and `latest.meta`, not just a database status flip.
+- Decide whether `POST /api/v1/admin/feed/sync-now` should translate upstream bundle-not-found into a clearer operator-facing `4xx/5xx` response instead of a raw traceback-backed `500`.
 
 ### BUG-20260314-003
 

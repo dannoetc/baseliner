@@ -135,3 +135,45 @@
   - all five DB Check deployments now run `release-e072c167-20260314214947`
 - Readiness note:
   - the repo has the local provisioning fix for dedicated workers, but the live control-plane sync path still does not reconcile those worker deployments during a normal tenant release; this is tracked as `BUG-20260314-006`
+
+## Live DB Check Refresh (`51782296`)
+
+- Rolled the live control-plane stack from the updated repo state, then ran a plain DB Check release on `2026-03-14 22:19 UTC` using `scripts/release_instance_images.sh`.
+- Release helper output:
+  - targeted: `1`
+  - updated: `0`
+  - failed: `1`
+  - failure reason: `feed sync failed: tenant admin request failed (POST /api/v1/admin/feed/sync-now, http 500): Internal Server Error`
+- Live deployment state after that sync:
+  - `api` -> `baseliner-api:release-51782296-20260314221833`
+  - `ui` -> `baseliner-ui:release-51782296-20260314221833`
+  - `integration-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `compliance-worker` -> `baseliner-api:release-51782296-20260314221833`
+  - `remediation-worker` -> `baseliner-api:release-51782296-20260314221833`
+- Result:
+  - `BUG-20260314-006` is resolved. A normal tenant sync now reconciles all five dedicated deployments without manual Kubernetes image patches.
+- Release-path blocker found during that first rerun:
+  - DB Check tenant API logged `POST /api/v1/admin/feed/sync-now -> 500`
+  - stack trace root cause: `httpx.HTTPStatusError: 404 Not Found for https://feed.baseliner.online/feed/v1/stable/latest.json`
+  - direct probe of that URL at `2026-03-14 22:20 UTC` also returned `404`
+  - this exposed `BUG-20260314-007` and the underlying feed-path issue `BUG-20260314-008`
+- Control-plane fix and live retest:
+  - patched control-plane sync semantics so tenant feed refresh failures stay visible as warnings instead of failing the whole rollout
+  - rolled the patched control-plane live
+  - reran `scripts/release_instance_images.sh` on `2026-03-14 22:27 UTC`
+  - helper output:
+    - targeted: `1`
+    - updated: `1`
+    - failed: `0`
+  - live deployment state after rerun:
+    - `api` -> `baseliner-api:release-51782296-20260314222647`
+    - `ui` -> `baseliner-ui:release-51782296-20260314222647`
+    - `integration-worker` -> `baseliner-api:release-51782296-20260314222647`
+    - `compliance-worker` -> `baseliner-api:release-51782296-20260314222647`
+    - `remediation-worker` -> `baseliner-api:release-51782296-20260314222647`
+  - `BUG-20260314-007` is resolved
+- Readiness note:
+  - deployment reconciliation is now correct, and release automation no longer false-fails when tenant feed refresh warns
+  - the remaining open issue is `BUG-20260314-008`: the public feed host is serving `/opt/baseliner/feed-data`, but that directory currently contains only `agent/latest` and `keys/`; there is no `stable/latest.json` or `beta/latest.json`
+  - control-plane still lists published feed revisions, so the current publish path is updating database state without exporting the signed bundle artifacts that nginx serves
+  - tenant feed refresh remains stale until the publish/export path writes `latest.json` and `latest.meta` into `feed-data`
