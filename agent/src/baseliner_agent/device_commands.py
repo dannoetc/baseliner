@@ -1346,14 +1346,25 @@ def process_device_commands_once(
                 {"op": str(op or "")},
             )
             if op == "collect_diagnostics":
-                report_progress("collect", "info", "Collecting diagnostics snapshot.", {"op": "collect_diagnostics"})
+                report_progress(
+                    "collect",
+                    "info",
+                    "Collecting diagnostics snapshot.",
+                    {"op": "collect_diagnostics"},
+                )
                 diag = _collect_diagnostics(state)
-                report_progress("collect", "info", "Diagnostics snapshot ready.", {"op": "collect_diagnostics"})
+                report_progress(
+                    "collect", "info", "Diagnostics snapshot ready.", {"op": "collect_diagnostics"}
+                )
                 output = json.dumps(diag, sort_keys=True)
             elif op == "preflight_summary":
-                report_progress("collect", "info", "Collecting preflight summary.", {"op": "preflight_summary"})
+                report_progress(
+                    "collect", "info", "Collecting preflight summary.", {"op": "preflight_summary"}
+                )
                 preflight = _collect_preflight_summary(state)
-                report_progress("collect", "info", "Preflight summary ready.", {"op": "preflight_summary"})
+                report_progress(
+                    "collect", "info", "Preflight summary ready.", {"op": "preflight_summary"}
+                )
                 output = _dump_json_under_limit(preflight)
             elif op == "update_scan":
                 result = _execute_update_action(payload, install=False, progress=report_progress)

@@ -78,11 +78,12 @@ def decrypt_key_required_message() -> str:
 
 
 def encrypt_secret(plaintext: str) -> str:
-    if not settings.integration_secret_key:
+    key = settings.integration_secret_key or settings.oidc_secret_key
+    if not key:
         raise IntegrationSecretKeyUnavailableError(primary_integration_key_required_message())
     fernet = _validated_fernet(
-        source="INTEGRATION_SECRET_KEY",
-        key=settings.integration_secret_key,
+        source=("INTEGRATION_SECRET_KEY" if settings.integration_secret_key else "OIDC_SECRET_KEY"),
+        key=key,
     )
     return fernet.encrypt(plaintext.encode("utf-8")).decode("utf-8")
 
@@ -96,7 +97,9 @@ def decrypt_secret_with_metadata(enc: str) -> IntegrationSecretDecryptResult:
     invalid_messages: list[str] = []
     for source, key, version in keys:
         try:
-            valid_fernets.append((source, _validated_fernet(source=source.upper(), key=key), version))
+            valid_fernets.append(
+                (source, _validated_fernet(source=source.upper(), key=key), version)
+            )
         except IntegrationSecretKeyInvalidError as exc:
             invalid_messages.append(str(exc))
 
@@ -116,8 +119,7 @@ def decrypt_secret_with_metadata(enc: str) -> IntegrationSecretDecryptResult:
             last_exc = exc
             continue
     raise IntegrationSecretDecryptionError(
-        "Integration secret decryption failed. "
-        + decrypt_key_required_message()
+        "Integration secret decryption failed. " + decrypt_key_required_message()
     ) from last_exc
 
 

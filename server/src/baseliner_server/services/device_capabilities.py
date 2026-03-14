@@ -134,9 +134,7 @@ def device_supports_update_command(device: Device, op: str) -> bool:
     reported = attrs.get("supported_device_commands")
     if isinstance(reported, list):
         normalized = {
-            str(value or "").strip().lower()
-            for value in reported
-            if str(value or "").strip()
+            str(value or "").strip().lower() for value in reported if str(value or "").strip()
         }
         if normalized:
             return normalized_op in normalized

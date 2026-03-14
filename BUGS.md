@@ -51,12 +51,398 @@ Purpose:
 
 ## Open Bugs
 
-### BUG-20260313-003
+### BUG-20260314-003
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-14 05:39 UTC`
+- Last updated: `2026-03-14 20:02 UTC`
+- Reported by: `Gemini delta review`
+- Owner: `codex`
+- Area: `integration insight remediation targeting`
+- Environment: `POST /api/v1/admin/integrations/insights/{id}/remediate`
+
+#### Symptoms
+- Insight remediation can target every active device in a tenant even when the UI says leaving the target list empty will only target the insight’s affected matched devices.
+- The blast radius appears when the insight has no usable `matched_device_ids` evidence and the operator does not manually select target devices.
+
+#### Reproduction
+1. Create an integration insight with `recommended_action_type=assign_policy`.
+2. Leave `evidence.matched_device_ids` empty or missing.
+3. Open the remediation modal and leave `Target devices` empty.
+4. Submit remediation for a valid policy.
+5. Observe the backend helper widens to the unfiltered active-device query instead of returning zero targets or an error.
+
+#### Evidence
+- `ui/src/components/admin/TenantIntegrationsPanel.tsx` tells operators: `Leave empty to target the affected matched devices from this insight.`
+- `server/src/baseliner_server/api/v1/admin/integrations.py` uses:
+  - `requested_target_device_ids or (default_target_device_ids or [])`
+  - then only narrows the device query when `requested_device_ids` is non-empty
+- For insight remediation, `default_target_device_ids` is sourced from `evidence.matched_device_ids`, so an empty list falls through to all active devices.
+
+#### Impact
+- An operator can unintentionally assign a policy tenant-wide while believing the action is scoped to the insight’s affected devices.
+- This is a launch-blocking trust and blast-radius issue for remediation actions.
+
+#### Root Cause
+- `_apply_policy_remediation(...)` treats “no target IDs available” as “apply to all active devices,” which is acceptable for finding remediation but unsafe for insight remediation.
+- The insight UI text and backend fallback semantics diverged.
+
+#### Resolution
+- Changed `_apply_policy_remediation(...)` so callers explicitly choose whether empty target scope may widen to all active devices.
+- `remediate_integration_insight(...)` now fails closed with `400 Insight has no matched devices; select target devices explicitly.` when there are no explicit target devices and no evidence-backed `matched_device_ids`.
+- `remediate_integration_finding(...)` still allows the documented “empty means all active devices” behavior.
+- Added regression `test_defender_insight_remediation_requires_matched_or_explicit_target_devices`.
+- The helper now also avoids widening to all active devices when a non-empty target list is supplied but every ID is invalid.
+
+#### Verification
+- Automated:
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/admin/integrations.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py`
+  - `python3 -m py_compile server/src/baseliner_server/api/v1/admin/integrations.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py`
+  - `git diff --check -- server/src/baseliner_server/api/v1/admin/integrations.py server/tests/test_admin_integrations_api.py BUGS.md TODO.md docs/status/remediation-recommendation-relevance-2026-03-14.md ops/coordination/review-results/2026-03-14-remediation-recommendation-relevance-gemini.md ops/coordination/review-results/2026-03-14-remediation-recommendation-relevance-synthesis.md`
+  - full CI-equivalent clean-worktree rerun on `2026-03-14`:
+    - Python 3.12 container:
+      - `ruff format --check .`
+      - `ruff check .`
+      - `python -m mypy --config-file pyproject.toml server agent control-plane`
+      - `pytest -q` in `server` (`366 passed`)
+      - `pytest -q` in `agent` (`157 passed`)
+      - `pytest -q` in `control-plane` (`95 passed`)
+      - `pip wheel --no-deps ./control-plane -w /tmp/wheels`
+      - Alembic SQLite upgrade to head + single-head sanity
+    - Node 22.12.0:
+      - `npm ci && npm run build && bundle-size check` in `ui`
+      - `npm ci && npm run build && bundle-size check` in `control-ui`
+    - compose deploy overlay port-publication check
+
+### BUG-20260314-004
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-14 19:44 UTC`
+- Last updated: `2026-03-14 20:02 UTC`
+- Reported by: `clean-worktree CI run`
+- Owner: `codex`
+- Area: `repo-wide CI baseline`
+- Environment: `full CI-equivalent run in clean worktree`
+
+#### Symptoms
+- A full CI-equivalent run on a clean worktree could not go green even before commit/push.
+- Failures appeared across multiple quality gates:
+  - `ruff format --check .` failed on pristine `HEAD`
+  - `ruff check .` failed on an unused import in the incident-center admin API
+  - `mypy` failed in the agent update-install progress reporting path
+  - server pytest failed on a legacy integration-secret fallback path and on a test fixture that no longer created schema-valid devices
+
+#### Reproduction
+1. Create a clean worktree from `HEAD`.
+2. Run the repo CI sequence with Python `3.12` and Node `22.12.0`.
+3. Observe:
+   - formatter drift on untouched Python files
+   - `F401` on `server/src/baseliner_server/api/v1/admin/incident_center.py`
+   - mypy `union-attr` failures in `agent/src/baseliner_agent/device_commands.py`
+   - server test failures in:
+     - `tests/test_admin_integrations_api.py::test_defender_insight_remediation_requires_matched_or_explicit_target_devices`
+     - `tests/test_integration_secrets.py::test_integration_secret_fallbacks_to_oidc_key`
+
+#### Evidence
+- Pristine-`HEAD` formatter check failed on untouched files such as:
+  - `agent/src/baseliner_agent/device_commands.py`
+  - `control-plane/tests/test_release_instance_images_script.py`
+  - `scripts/ops/review_task.py`
+- Clean-worktree lint failure:
+  - unused `list_incident_records` import in `server/src/baseliner_server/api/v1/admin/incident_center.py`
+- Clean-worktree mypy failure:
+  - nullable `counts` access in `agent/src/baseliner_agent/device_commands.py`
+- Clean-worktree pytest failures:
+  - missing `auth_token_hash` in the new remediation-targeting regression fixture
+  - `encrypt_secret()` no longer honoring the legacy `OIDC_SECRET_KEY` fallback expected by `tests/test_integration_secrets.py`
+
+#### Impact
+- CI stayed red after the feature batch was isolated, which blocked a truthful commit/push.
+- The failures also exposed two real regressions:
+  - broken legacy integration-secret encryption fallback
+  - an invalid device fixture in the new remediation-targeting regression
+
+#### Root Cause
+- Repo baseline drift had accumulated across formatter/lint/typecheck gates.
+- Two additional correctness issues existed under the CI surface:
+  - `encrypt_secret()` had become stricter than the documented/tested legacy fallback behavior
+  - the new integration-remediation regression test used `Device` rows that no longer satisfied the current schema
+
+#### Resolution
+- Ran a repo-wide `ruff format .` sweep in the clean worktree.
+- Removed the unused `list_incident_records` import from `server/src/baseliner_server/api/v1/admin/incident_center.py`.
+- Made `counts` explicitly typed in `agent/src/baseliner_agent/device_commands.py` before `.get(...)` access.
+- Restored `encrypt_secret()` fallback to `OIDC_SECRET_KEY` when `INTEGRATION_SECRET_KEY` is absent in `server/src/baseliner_server/core/integration_secrets.py`.
+- Updated `test_defender_insight_remediation_requires_matched_or_explicit_target_devices` to create schema-valid devices with `auth_token_hash`.
+
+#### Verification
+- Full CI-equivalent clean-worktree rerun on `2026-03-14` passed:
+  - Python 3.12 container:
+    - `ruff format --check .`
+    - `ruff check .`
+    - `python -m mypy --config-file pyproject.toml server agent control-plane`
+    - `pytest -q` in `server` (`366 passed, 319 warnings`)
+    - `pytest -q` in `agent` (`157 passed`)
+    - `pytest -q` in `control-plane` (`95 passed, 2 warnings`)
+    - `pip wheel --no-deps ./control-plane -w /tmp/wheels`
+    - Alembic SQLite upgrade to head + single-head sanity (`c2d3e4f5a6b7`)
+  - Node 22.12.0:
+    - `npm ci && npm run build && bundle-size check` in `ui`
+    - `npm ci && npm run build && bundle-size check` in `control-ui`
+  - compose deploy overlay port-publication check
+
+### BUG-20260314-001
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-14 04:18 UTC`
+- Last updated: `2026-03-14 04:18 UTC`
+- Reported by: `user insight/remediation relevance review`
+- Owner: `codex`
+- Area: `incident + integration remediation recommendation relevance`
+- Environment: `incident center recommendations + integration insight remediation suggestions`
+
+#### Symptoms
+- Operator-facing remediation suggestions could point to an unrelated policy or playbook.
+- Concrete observed class:
+  - a package-specific failure such as `Cisco.Webex` uninstall could surface an unrelated suggestion such as `Mozilla.Firefox`
+- The integrations remediation modal amplified the mismatch by auto-selecting the first suggested policy.
+
+#### Reproduction
+1. Create a signal with software-specific context that does not have a direct policy or playbook match.
+2. Ensure the tenant has unrelated recent active policies/playbooks, such as a Firefox update ring or remediation playbook.
+3. Open:
+   - integration insight recommended policies
+   - or incident-center remediation recommendations for a failed run
+4. Observe the previous behavior returned unrelated recent items instead of an honest empty state.
+
+#### Evidence
+- `server/src/baseliner_server/api/v1/admin/integrations.py` previously fell back to `Fallback recent active policy`.
+- `server/src/baseliner_server/services/incident_center.py` previously fell back to recent enabled remediation playbooks ordered by `updated_at`.
+- `ui/src/components/admin/TenantIntegrationsPanel.tsx` auto-selected the first recommended policy in the remediation modal.
+
+#### Impact
+- Recommendation surfaces lost operator trust because they presented guesses as if they were signal-specific remediations.
+- An operator could apply an unrelated policy/playbook more easily than intended because the UI preselected the first suggestion.
+
+#### Root Cause
+- Recommendation synthesis used low-confidence “recent item” fallbacks rather than failing closed when no direct match existed.
+- The integrations modal assumed the first returned suggestion was safe enough to preselect.
+
+#### Resolution
+- Removed unrelated recent-policy fallback from integration insight recommended-policy selection.
+- Kept only direct recommendation paths for integrations:
+  - package match
+  - explicit control match where the finding is not already software-specific
+- Removed unrelated recent-playbook fallback from Incident Center remediation recommendations.
+- Kept `remediationPolicyId` null in `TenantIntegrationsPanel` until the operator explicitly selects a policy.
+- Kept the remediation action gated by `disabled={!remediationPolicyId}` instead of preselecting the first returned suggestion.
+- Added an explicit "No direct policy match found" callout in the remediation modal before the manual policy picker.
+- Added regression coverage for both the integration and incident recommendation paths.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py`
+  - `npm --prefix /opt/baseliner/ui run test -- --run src/components/admin/TenantIntegrationsPanel.test.tsx`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/incident_center.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py`
+  - `python3 -m py_compile server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/incident_center.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py`
+  - `npm --prefix /opt/baseliner/ui run build`
+- Result:
+  - `local pass`
+  - `24 passed, 1 warning`
+
+### BUG-20260314-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-14 04:37 UTC`
+- Last updated: `2026-03-14 05:14 UTC`
+- Reported by: `backlog validation on DB Check`
+- Owner: `codex`
+- Area: `tenant worker topology / live backlog validation`
+- Environment: `DB Check tenant inst-783131dc`
+
+#### Symptoms
+- DB Check cannot provide meaningful live compliance or remediation backlog validation.
+- Compliance jobs and remediation playbook runs accumulate for days without new completions.
+- The instance is configured with `RUN_EMBEDDED_WORKERS=false`, but only the `integration-worker` role is actually deployed.
+
+#### Reproduction
+1. Inspect the DB Check namespace `baseliner-dbcheck1771548489`.
+2. Observe deployments:
+   - `baseliner-dbcheck1771548489-api`
+   - `baseliner-dbcheck1771548489-ui`
+   - `baseliner-dbcheck1771548489-integration-worker`
+3. Inspect the API pod environment and confirm `RUN_EMBEDDED_WORKERS=false`.
+4. Inspect queue state:
+   - `compliance_jobs`: `28 pending`, newest completion `2026-03-06`
+   - `remediation_playbook_runs`: `4 queued`, newest update `2026-03-08`
+5. Inspect logs and observe only the integration worker role starts; no compliance or remediation worker activity appears.
+
+#### Evidence
+- `mcp__kubernetes__list_deployments` for `baseliner-dbcheck1771548489` returned only `api`, `ui`, and `integration-worker`.
+- `kubectl exec` against the API pod returned `RUN_EMBEDDED_WORKERS=false`.
+- Live queue inspection from the API pod showed:
+  - remediation queued runs:
+    - `windows.user_rights_assignment:nist-rights-deny-rdp-guests` queued since `2026-03-06`
+    - `winget.package:winget.package-shininglight.openssl.dev` queued since `2026-03-07`
+    - `winget.package:mozilla.firefox` queued since `2026-03-08`
+  - compliance jobs:
+    - tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` has `28 pending`
+- Integration-worker logs show `Started worker role 'integration'` and recent sync processing; no equivalent compliance/remediation worker logs exist.
+- `control-plane/src/baseliner_control_plane/provisioning.py` currently provisions only a dedicated `integration-worker` deployment when embedded workers are disabled.
+
+#### Impact
+- DB Check cannot validate the fairness/backlog protections for compliance or remediation because those queues are not being serviced there.
+- Compliance snapshots and remediation automation on the validation tenant can remain stale, which can mislead operators during review.
+- Launch-readiness evidence for the server fairness batch is blocked on topology, not just code correctness.
+
+#### Root Cause
+- The current tenant provisioning/release topology materializes a dedicated `integration-worker` deployment but not dedicated `compliance` or `remediation` worker roles.
+- With `RUN_EMBEDDED_WORKERS=false`, the API pod does not compensate by running those workers inline.
+
+#### Resolution
+- Updated `control-plane/src/baseliner_control_plane/provisioning.py` so Kubernetes tenant provision/refresh paths now manage dedicated worker deployments for:
+  - `integration-worker`
+  - `compliance-worker`
+  - `remediation-worker`
+- Refresh and rollout verification now apply, set image on, and wait for all three worker deployments instead of only `integration-worker`.
+- Added regression coverage in `control-plane/tests/test_kubernetes_provisioning.py` for:
+  - initial provision manifest contents
+  - rollout verification commands
+  - release refresh behavior across all dedicated worker deployments
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/control-plane/src /opt/baseliner/.venv/bin/pytest -q control-plane/tests/test_kubernetes_provisioning.py`
+  - `/opt/baseliner/.venv/bin/ruff check control-plane/src/baseliner_control_plane/provisioning.py control-plane/tests/test_kubernetes_provisioning.py`
+  - `python3 -m py_compile control-plane/src/baseliner_control_plane/provisioning.py control-plane/tests/test_kubernetes_provisioning.py`
+- Live:
+  - local `ProvisioningExecutor.refresh_instance_release(...)` applied the dedicated worker manifests to slug `dbcheck1771548489` using the current DB Check image tags:
+    - `baseliner-api:release-bed40cd6-20260314034730`
+    - `baseliner-ui:release-bed40cd6-20260314034730`
+  - DB Check deployments now include:
+    - `baseliner-dbcheck1771548489-compliance-worker`
+    - `baseliner-dbcheck1771548489-remediation-worker`
+  - live worker logs show:
+    - `Started worker role 'compliance'`
+    - `Compliance worker processed 4 job(s)`
+    - `Started worker role 'remediation'`
+    - `Remediation automation processed schedules=0 playbook_runs=4`
+- Result:
+  - `local pass`
+  - `13 passed, 4 warnings`
+  - `live DB Check topology fixed`
+
+### BUG-20260313-004
 
 - Status: `fixed_pending_verify`
 - Severity: `S2`
+- First seen: `2026-03-13 22:47 UTC`
+- Last updated: `2026-03-14 18:02 UTC`
+- Reported by: `server fairness delta review / claude + gemini + codex`
+- Owner: `codex`
+- Area: `server remediation worker fairness and claim safety`
+- Environment: `server remediation automation worker`
+
+#### Symptoms
+- Remediation playbook-run advancement is not concurrency-safe if more than one remediation worker instance is active.
+- A long-running remediation run can stay artificially “old” across worker cycles because the fairness ordering uses `last_transition_at`, but in-flight command polling often returns without updating that timestamp.
+- A paused remediation run can sit at the tenant head and block newer runnable playbook runs for that same tenant, especially when the paused run is being rechecked under an active maintenance window.
+- Under those conditions, the worker can either double-process the same run or keep revisiting the same tenant head while other active remediation work waits longer than intended.
+
+#### Reproduction
+1. Inspect `process_pending_playbook_runs(...)` in `server/src/baseliner_server/services/remediation_automation.py`.
+2. Observe the old worker behavior:
+   - selected a candidate id via `_select_active_playbook_run_candidate_id(...)`
+   - then loaded the row with `db.get(...)`
+   - and later enqueued commands from `_process_step(...)`
+3. Observe there was no atomic compare-and-swap update between candidate selection and row processing.
+4. Inspect the old active-run ordering and the in-flight polling branches in `_process_step(...)`.
+5. Observe the candidate ordering preferred the oldest `coalesce(last_transition_at, started_at, updated_at, created_at)`, but several “command still pending/leased” branches returned early without updating the timestamp that dominated fairness ordering.
+
+#### Evidence
+- Prior remediation code:
+  - selected candidates by `coalesce(last_transition_at, started_at, updated_at, created_at)`
+  - followed candidate selection with a bare `db.get(...)`
+  - returned from in-flight command polling without refreshing the timestamp that controlled ordering
+- Claude delta review flagged the missing CAS guard and ordering mismatch.
+- Gemini delta review added the starvation angle for long-running active runs and validated that the docs/tests do not currently cover it.
+- A second Claude delta pass then identified two no-progress edges in the revised worker loop:
+  - missing `updated_at` candidates could burn a batch without progress
+  - CAS claim loss could retry the same tenant head instead of rotating away
+- Local follow-up regression work identified a third fairness edge:
+  - a paused tenant-head run could keep winning the per-tenant head selection and starve later queued/running work for the same tenant
+- Follow-up reconciliation against the Claude/Gemini delta packet identified a fourth fairness edge:
+  - strict per-tenant oldest-created head selection could keep multiple workers dogpiled on the same run instead of rotating to a less recently advanced runnable sibling after each claim
+- Local backlog-drain validation then identified a fifth fairness edge:
+  - across separate polling cycles, a tenant with several older queued siblings could keep beating quieter tenants because remediation ordering treated those untouched siblings as "never served" even after another run from that tenant had just advanced
+
+#### Impact
+- If remediation worker topology ever becomes multi-instance, the same playbook run can be processed concurrently and enqueue duplicate device commands.
+- Even under single-worker topology, remediation fairness can degrade under sustained active-run backlog because “least recently transitioned” does not necessarily mean “least recently advanced.”
+- The current worker docs overstate the symmetry between compliance and remediation fairness behavior.
+
+#### Root Cause
+- Remediation fairness was implemented as a selection-ordering layer without a claim primitive equivalent to compliance/integration.
+- The ordering key tracks state transitions, not actual worker advancement, so long-lived in-flight runs can remain artificially old.
+
+#### Resolution
+- Updated `server/src/baseliner_server/services/remediation_automation.py` so remediation candidate selection now:
+  - prioritizes never-served tenant heads before previously transitioned tenants
+  - orders active work by the most recent worker-advance timestamp (`updated_at`) instead of letting stale `last_transition_at` dominate forever
+- Added `_claim_active_playbook_run(...)`, which performs an atomic compare-and-swap claim on `updated_at` before a worker advances a playbook run, preventing duplicate advancement by concurrent remediation workers.
+- Committed remediation progress per claimed run so the CAS touch is durable across worker cycles and batch progress is not lost until an outer caller commits.
+- Narrowed the follow-up worker loop so it now:
+  - rotates away from a tenant when a CAS claim loses instead of retrying that tenant head for the rest of the batch
+  - tolerates anomalous `updated_at = NULL` candidates by routing them through the same CAS path instead of skipping the claim loop entirely
+  - de-prioritizes `paused` runs within each tenant head selection so maintenance-window-suppressed work does not block newer runnable runs for the same tenant
+- Changed the per-tenant remediation head selection from strict oldest-created ordering to least-recently-advanced runnable ordering, so a claimed run yields the tenant head to a staler runnable sibling instead of being re-selected immediately.
+- Changed the cross-cycle remediation tenant ordering to use tenant-level service history, so advancing one run for a tenant also de-prioritizes that tenant's remaining older queued siblings until quieter tenants receive service.
+- Added regression coverage in `server/tests/test_remediation_automation.py` for:
+  - never-served tenant priority
+  - long-running active-run rotation across worker cycles
+  - stale-candidate claim rejection
+  - second-pass batch fallback after all tenants are served once
+  - rotation away from a tenant after claim contention
+  - forward progress when a candidate mapping has no timestamp
+  - paused tenant heads not blocking later runnable work
+  - per-tenant head rotation after a claim touches `updated_at`
+  - repeated single-run polling cycles not starving quieter tenants behind one noisy tenant backlog
+- Added a matching compliance fallback regression in `server/tests/test_compliance_jobs_and_policy_validation.py`.
+- Updated `server/README.md` to document the remediation fairness/claim behavior and remaining compatibility note for legacy remediation params.
+- Softened the README fairness wording so it matches the real first-pass-per-tenant then fallback behavior, and explicitly calls out that the queue fairness mechanisms are not identical.
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_remediation_automation.py server/tests/test_compliance_jobs_and_policy_validation.py server/tests/test_integration_sync_fairness.py`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/services/remediation_automation.py server/src/baseliner_server/services/compliance_jobs.py server/tests/test_remediation_automation.py server/tests/test_compliance_jobs_and_policy_validation.py`
+  - `python3 -m py_compile server/src/baseliner_server/services/remediation_automation.py server/src/baseliner_server/services/compliance_jobs.py server/tests/test_remediation_automation.py server/tests/test_compliance_jobs_and_policy_validation.py`
+- Live DB Check:
+  - worker topology fixed and active:
+    - `baseliner-dbcheck1771548489-compliance-worker`
+    - `baseliner-dbcheck1771548489-remediation-worker`
+  - compliance backlog after rollout:
+    - `0` rows in `pending` / `running`
+    - `139` jobs completed between `2026-03-14 05:13:11 UTC` and `2026-03-14 05:17:33 UTC`
+  - remediation backlog after rollout:
+    - `0` rows in `queued` / `running` / `paused`
+    - `4` playbook runs succeeded by `2026-03-14 05:16:50 UTC`
+  - worker logs show continuous drain until queues reached zero
+- Result:
+  - `local pass`
+  - `28 passed, 1 warning`
+  - `live backlog drain validated`
+  - `cross-tenant fairness still not live-validated because DB Check currently has one real tenant`
+
+### BUG-20260313-003
+
+- Status: `resolved`
+- Severity: `S2`
 - First seen: `2026-03-13 22:21 UTC`
-- Last updated: `2026-03-13 22:38 UTC`
+- Last updated: `2026-03-13 22:39 UTC`
 - Reported by: `DB Check live M365 sync / user + codex`
 - Owner: `codex`
 - Area: `server microsoft365 integration sync`
@@ -103,9 +489,19 @@ Purpose:
   - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_m365_graph.py server/tests/test_updates_api.py -k "m365_graph or microsoft365_sync_emits_update_insights"`
   - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/services/m365_graph.py server/tests/test_m365_graph.py`
   - `python3 -m py_compile server/src/baseliner_server/services/m365_graph.py server/tests/test_m365_graph.py`
+- Live:
+  - committed local hotfix `eb0a55b1` (`Fix M365 update ring sync path`)
+  - built and released DB Check images:
+    - `baseliner-api:release-eb0a55b1-20260313223300`
+    - `baseliner-ui:release-eb0a55b1-20260313223300`
+  - control-plane sync for `inst-783131dc` returned `failed=0`
+  - `deployment/baseliner-dbcheck1771548489-api`, `ui`, and `integration-worker` all successfully rolled out
+  - post-rollout API logs showed:
+    - `POST /api/v1/admin/integrations/connections/microsoft365/sync -> 200 OK`
+  - user confirmed the manual M365 sync works after the rollout
 - Result:
   - `local pass`
-  - `live redeploy + DB Check resync pending`
+  - `live pass`
 
 ### BUG-20260313-001
 

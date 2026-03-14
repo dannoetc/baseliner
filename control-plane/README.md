@@ -160,6 +160,15 @@ Placement and node-health controls:
 - `CONTROL_PLACEMENT_HEADROOM_SLOTS=0` keeps N free instance slots per node.
 - `CONTROL_NODE_STALE_HEARTBEAT_SECONDS=300` marks `active`/`draining` nodes `offline` when heartbeat is stale.
 
+Kubernetes tenant topology:
+
+- `RUN_EMBEDDED_WORKERS=false` means the control-plane provisions dedicated worker deployments for:
+  - `integration-worker`
+  - `compliance-worker`
+  - `remediation-worker`
+- Those deployments run `python -m baseliner_server.worker_runner --workers <role>` against the tenant API image.
+- Existing tenants need one refresh/provisioning rollout to pick up newly added worker deployments.
+
 `POST /nodes/{node_id}/heartbeat` can include capacity snapshot fields:
 
 - `cpuAllocatableMillicores`, `cpuUsedMillicores`

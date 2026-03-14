@@ -324,9 +324,7 @@ def _validate_settings(s: Settings) -> None:
 
             Fernet(value.encode("utf-8"))
         except Exception as exc:
-            raise RuntimeError(
-                "INTEGRATION_SECRET_KEY must be a valid Fernet key."
-            ) from exc
+            raise RuntimeError("INTEGRATION_SECRET_KEY must be a valid Fernet key.") from exc
     if not (s.integration_secret_key_version or "").strip():
         raise RuntimeError("INTEGRATION_SECRET_KEY_VERSION must be non-empty.")
 

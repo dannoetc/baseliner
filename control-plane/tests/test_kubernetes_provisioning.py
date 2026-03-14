@@ -52,8 +52,12 @@ def test_kubernetes_backend_applies_manifests(monkeypatch, tmp_path: Path) -> No
     assert '"name": "tenant-acme"' in rendered
     assert '"name": "baseliner-acme-ui"' in rendered
     assert '"name": "baseliner-acme-integration-worker"' in rendered
+    assert '"name": "baseliner-acme-compliance-worker"' in rendered
+    assert '"name": "baseliner-acme-remediation-worker"' in rendered
     assert '"RUN_EMBEDDED_WORKERS": "false"' in rendered
     assert "worker_runner --workers integration" in rendered
+    assert "worker_runner --workers compliance" in rendered
+    assert "worker_runner --workers remediation" in rendered
 
     docs = [json.loads(doc) for doc in rendered.strip().split("\n---\n")]
     ingress = next(doc for doc in docs if doc.get("kind") == "Ingress")
@@ -225,9 +229,11 @@ def test_kubernetes_backend_verifies_rollout(monkeypatch, tmp_path: Path) -> Non
     assert "rollout status deployment/baseliner-verify-acme-api" in args
     assert "rollout status deployment/baseliner-verify-acme-ui" in args
     assert "rollout status deployment/baseliner-verify-acme-integration-worker" in args
+    assert "rollout status deployment/baseliner-verify-acme-compliance-worker" in args
+    assert "rollout status deployment/baseliner-verify-acme-remediation-worker" in args
 
 
-def test_kubernetes_refresh_release_applies_and_rolls_integration_worker(
+def test_kubernetes_refresh_release_applies_and_rolls_worker_deployments(
     monkeypatch, tmp_path: Path
 ) -> None:
     kubectl_args = tmp_path / "kubectl.args"
@@ -271,13 +277,30 @@ def test_kubernetes_refresh_release_applies_and_rolls_integration_worker(
     args = kubectl_args.read_text()
     assert "apply -f -" in args
     assert "set image deployment/baseliner-refresh-acme-integration-worker" in args
+    assert "set image deployment/baseliner-refresh-acme-compliance-worker" in args
+    assert "set image deployment/baseliner-refresh-acme-remediation-worker" in args
     assert "rollout status deployment/baseliner-refresh-acme-integration-worker" in args
+    assert "rollout status deployment/baseliner-refresh-acme-compliance-worker" in args
+    assert "rollout status deployment/baseliner-refresh-acme-remediation-worker" in args
 
-    worker_manifest = json.loads(kubectl_capture.read_text())
-    assert worker_manifest["metadata"]["name"] == "baseliner-refresh-acme-integration-worker"
-    assert (
-        worker_manifest["spec"]["template"]["spec"]["containers"][0]["name"] == "integration-worker"
-    )
+    worker_manifests = [
+        json.loads(doc) for doc in kubectl_capture.read_text().strip().split("\n---\n")
+    ]
+    worker_names = {manifest["metadata"]["name"] for manifest in worker_manifests}
+    assert worker_names == {
+        "baseliner-refresh-acme-integration-worker",
+        "baseliner-refresh-acme-compliance-worker",
+        "baseliner-refresh-acme-remediation-worker",
+    }
+    worker_commands = {
+        manifest["spec"]["template"]["spec"]["containers"][0]["name"]: manifest["spec"]["template"][
+            "spec"
+        ]["containers"][0]["command"][-1]
+        for manifest in worker_manifests
+    }
+    assert worker_commands["integration-worker"].endswith("--workers integration")
+    assert worker_commands["compliance-worker"].endswith("--workers compliance")
+    assert worker_commands["remediation-worker"].endswith("--workers remediation")
 
 
 def test_kubernetes_backend_fails_when_rollout_fails(monkeypatch, tmp_path: Path) -> None:

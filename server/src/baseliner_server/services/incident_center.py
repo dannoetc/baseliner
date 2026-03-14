@@ -632,18 +632,7 @@ def recommend_playbooks_for_incident(
     )
     if direct:
         return [(row, "resource_match", 86) for row in direct]
-    fallback = list(
-        db.scalars(
-            select(RemediationPlaybook)
-            .where(
-                RemediationPlaybook.tenant_id == tenant_id,
-                RemediationPlaybook.enabled.is_(True),
-            )
-            .order_by(desc(RemediationPlaybook.updated_at))
-            .limit(20)
-        )
-    )
-    return [(row, "fallback", 58) for row in fallback]
+    return []
 
 
 def queue_playbook_run(

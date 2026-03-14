@@ -253,8 +253,11 @@ def test_claim_sync_job_by_id_marks_job_running_and_prevents_reclaim(db) -> None
     assert claimed.started_at is not None
     assert claimed.lease_owner == "manual-trigger"
     assert claimed.lease_expires_at is not None
-    assert integration_sync.claim_sync_job_by_id(
-        db,
-        job_id=pending.id,
-        lease_owner="second-worker",
-    ) is None
+    assert (
+        integration_sync.claim_sync_job_by_id(
+            db,
+            job_id=pending.id,
+            lease_owner="second-worker",
+        )
+        is None
+    )

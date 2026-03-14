@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import asc, case, desc, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
@@ -1187,18 +1187,178 @@ def _process_step(
         return
 
 
+def _active_playbook_run_heads_subquery(
+    *,
+    excluded_tenant_ids: set[uuid.UUID],
+):
+    tenant_ids = tuple(excluded_tenant_ids)
+    active_rows = select(
+        RemediationPlaybookRun.id.label("id"),
+        RemediationPlaybookRun.tenant_id.label("tenant_id"),
+        RemediationPlaybookRun.status.label("status"),
+        RemediationPlaybookRun.created_at.label("created_at"),
+        RemediationPlaybookRun.started_at.label("started_at"),
+        RemediationPlaybookRun.last_transition_at.label("last_transition_at"),
+        RemediationPlaybookRun.updated_at.label("updated_at"),
+        func.row_number()
+        .over(
+            partition_by=RemediationPlaybookRun.tenant_id,
+            order_by=(
+                case((RemediationPlaybookRun.status == "paused", 1), else_=0),
+                case((RemediationPlaybookRun.last_transition_at.is_(None), 0), else_=1),
+                asc(
+                    func.coalesce(
+                        RemediationPlaybookRun.updated_at,
+                        RemediationPlaybookRun.started_at,
+                        RemediationPlaybookRun.created_at,
+                    )
+                ),
+                RemediationPlaybookRun.created_at.asc(),
+                RemediationPlaybookRun.id.asc(),
+            ),
+        )
+        .label("tenant_rank"),
+    ).where(RemediationPlaybookRun.status.in_(list(_ACTIVE_PLAYBOOK_STATUSES)))
+    if tenant_ids:
+        active_rows = active_rows.where(RemediationPlaybookRun.tenant_id.not_in(tenant_ids))
+    active_rows = active_rows.subquery()
+    return (
+        select(
+            active_rows.c.id,
+            active_rows.c.tenant_id,
+            active_rows.c.status,
+            active_rows.c.created_at,
+            active_rows.c.started_at,
+            active_rows.c.last_transition_at,
+            active_rows.c.updated_at,
+        )
+        .where(active_rows.c.tenant_rank == 1)
+        .subquery()
+    )
+
+
+def _tenant_last_served_subquery():
+    served_at = func.coalesce(
+        RemediationPlaybookRun.updated_at,
+        RemediationPlaybookRun.last_transition_at,
+        RemediationPlaybookRun.started_at,
+        RemediationPlaybookRun.created_at,
+    )
+    return (
+        select(
+            RemediationPlaybookRun.tenant_id.label("tenant_id"),
+            func.max(served_at).label("last_served_at"),
+        )
+        .where(
+            (RemediationPlaybookRun.started_at.is_not(None))
+            | (RemediationPlaybookRun.last_transition_at.is_not(None))
+        )
+        .group_by(RemediationPlaybookRun.tenant_id)
+        .subquery()
+    )
+
+
+def _select_active_playbook_run_candidate(
+    db: Session,
+    *,
+    excluded_tenant_ids: set[uuid.UUID],
+) -> dict[str, Any] | None:
+    active_head = _active_playbook_run_heads_subquery(excluded_tenant_ids=excluded_tenant_ids)
+    tenant_last_served = _tenant_last_served_subquery()
+    row = (
+        db.execute(
+            select(active_head.c.id)
+            .add_columns(
+                active_head.c.tenant_id,
+                active_head.c.status,
+                active_head.c.created_at,
+                active_head.c.started_at,
+                active_head.c.last_transition_at,
+                active_head.c.updated_at,
+            )
+            .select_from(
+                active_head.outerjoin(
+                    tenant_last_served,
+                    tenant_last_served.c.tenant_id == active_head.c.tenant_id,
+                )
+            )
+            .order_by(
+                case((tenant_last_served.c.last_served_at.is_(None), 0), else_=1),
+                asc(tenant_last_served.c.last_served_at),
+                asc(
+                    func.coalesce(
+                        active_head.c.updated_at,
+                        active_head.c.started_at,
+                        active_head.c.created_at,
+                    )
+                ),
+                asc(active_head.c.created_at),
+                asc(active_head.c.id),
+            )
+            .limit(1)
+        )
+        .mappings()
+        .first()
+    )
+    return dict(row) if row is not None else None
+
+
+def _claim_active_playbook_run(
+    db: Session,
+    *,
+    candidate_id: uuid.UUID,
+    expected_updated_at: datetime | None,
+) -> RemediationPlaybookRun | None:
+    now = _utcnow_naive()
+    if expected_updated_at is None:
+        updated_at_match = RemediationPlaybookRun.updated_at.is_(None)
+    else:
+        updated_at_match = RemediationPlaybookRun.updated_at == expected_updated_at
+    claimed = db.execute(
+        update(RemediationPlaybookRun)
+        .execution_options(synchronize_session=False)
+        .where(
+            RemediationPlaybookRun.id == candidate_id,
+            RemediationPlaybookRun.status.in_(list(_ACTIVE_PLAYBOOK_STATUSES)),
+            updated_at_match,
+        )
+        .values(updated_at=now)
+    )
+    if int(claimed.rowcount or 0) == 0:
+        db.rollback()
+        return None
+    db.commit()
+    return db.get(RemediationPlaybookRun, candidate_id)
+
+
 def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -> int:
     now = _utcnow_naive()
-    rows = list(
-        db.scalars(
-            select(RemediationPlaybookRun)
-            .where(RemediationPlaybookRun.status.in_(list(_ACTIVE_PLAYBOOK_STATUSES)))
-            .order_by(RemediationPlaybookRun.created_at.asc())
-            .limit(max_runs or int(settings.remediation_worker_batch_size))
-        )
-    )
     processed = 0
-    for run in rows:
+    claimed_tenant_ids: set[uuid.UUID] = set()
+    max_batch = max_runs or int(settings.remediation_worker_batch_size)
+    for _ in range(max_batch):
+        candidate = _select_active_playbook_run_candidate(
+            db,
+            excluded_tenant_ids=claimed_tenant_ids,
+        )
+        if candidate is None and claimed_tenant_ids:
+            claimed_tenant_ids.clear()
+            candidate = _select_active_playbook_run_candidate(
+                db,
+                excluded_tenant_ids=claimed_tenant_ids,
+            )
+        if candidate is None:
+            break
+        candidate_updated_at = _as_naive_utc(candidate.get("updated_at"))
+        run = _claim_active_playbook_run(
+            db,
+            candidate_id=candidate["id"],
+            expected_updated_at=candidate_updated_at,
+        )
+        if run is None:
+            claimed_tenant_ids.add(candidate["tenant_id"])
+            continue
+        claimed_tenant_ids.add(run.tenant_id)
         suppressed, meta = _has_active_window(db, tenant_id=run.tenant_id, device_id=run.device_id)
         if suppressed:
             if run.status != "paused":
@@ -1211,6 +1371,7 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
                     human_action_hint=None,
                 )
                 db.add(run)
+            db.commit()
             continue
         if run.status == "paused":
             _set_run_status(run, status="queued")
@@ -1255,6 +1416,7 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
                 # Keep remediation worker resilient if incident-center persistence is unavailable.
                 pass
             processed += 1
+            db.commit()
             continue
         _process_step(db, playbook_run=run, step=next_step)
         _finalize_run_terminal_state(run)
@@ -1268,6 +1430,7 @@ def process_pending_playbook_runs(db: Session, *, max_runs: int | None = None) -
         except Exception:
             pass
         processed += 1
+        db.commit()
     return processed
 
 

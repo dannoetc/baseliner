@@ -44,8 +44,8 @@ def test_release_script_fails_on_control_plane_http_error(tmp_path: Path) -> Non
     _write_executable(
         bin_dir / "docker",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"compose\" ]; then\n"
-        "  printf '{\"name\":\"baseliner\",\"services\":{\"api\":{\"image\":\"baseliner-api\"},\"ui\":{\"image\":\"baseliner-ui\"}}}\\n'\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  printf \'{"name":"baseliner","services":{"api":{"image":"baseliner-api"},"ui":{"image":"baseliner-ui"}}}\\n\'\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -60,7 +60,7 @@ def test_release_script_fails_on_control_plane_http_error(tmp_path: Path) -> Non
     _write_executable(
         bin_dir / "k3s",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"ctr\" ] && [ \"$2\" = \"images\" ] && [ \"$3\" = \"ls\" ] && [ \"$4\" = \"-q\" ]; then\n"
+        'if [ "$1" = "ctr" ] && [ "$2" = "images" ] && [ "$3" = "ls" ] && [ "$4" = "-q" ]; then\n'
         "  printf 'baseliner-api:release-known-good\\n'\n"
         "  printf 'baseliner-ui:release-known-good\\n'\n"
         "  exit 0\n"
@@ -101,8 +101,8 @@ def test_release_script_requires_explicit_tag_suffix_when_skipping_import(tmp_pa
     _write_executable(
         bin_dir / "docker",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"compose\" ]; then\n"
-        "  printf '{\"name\":\"baseliner\",\"services\":{\"api\":{\"image\":\"baseliner-api\"},\"ui\":{\"image\":\"baseliner-ui\"}}}\\n'\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  printf \'{"name":"baseliner","services":{"api":{"image":"baseliner-api"},"ui":{"image":"baseliner-ui"}}}\\n\'\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -142,8 +142,8 @@ def test_release_script_requires_existing_k3s_images_when_skipping_import(tmp_pa
     _write_executable(
         bin_dir / "docker",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"compose\" ]; then\n"
-        "  printf '{\"name\":\"baseliner\",\"services\":{\"api\":{\"image\":\"baseliner-api\"},\"ui\":{\"image\":\"baseliner-ui\"}}}\\n'\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  printf \'{"name":"baseliner","services":{"api":{"image":"baseliner-api"},"ui":{"image":"baseliner-ui"}}}\\n\'\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -153,7 +153,7 @@ def test_release_script_requires_existing_k3s_images_when_skipping_import(tmp_pa
     _write_executable(
         bin_dir / "k3s",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"ctr\" ] && [ \"$2\" = \"images\" ] && [ \"$3\" = \"ls\" ] && [ \"$4\" = \"-q\" ]; then\n"
+        'if [ "$1" = "ctr" ] && [ "$2" = "images" ] && [ "$3" = "ls" ] && [ "$4" = "-q" ]; then\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -195,23 +195,23 @@ def test_release_script_skip_build_reuses_compose_project_images(tmp_path: Path)
         "#!/usr/bin/env bash\n"
         "set -euo pipefail\n"
         f"tag_log={tag_log!s}\n"
-        "if [ \"$1\" = \"compose\" ]; then\n"
-        "  printf '{\"name\":\"review-run\",\"services\":{\"api\":{},\"ui\":{}}}\\n'\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  printf \'{"name":"review-run","services":{"api":{},"ui":{}}}\\n\'\n'
         "  exit 0\n"
         "fi\n"
-        "if [ \"$1\" = \"image\" ] && [ \"$2\" = \"inspect\" ]; then\n"
-        "  case \"$3\" in\n"
+        'if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then\n'
+        '  case "$3" in\n'
         "    review-run-api) printf 'sha256:new-api\\n' ;;\n"
         "    review-run-ui) printf 'sha256:new-ui\\n' ;;\n"
         "    *) exit 1 ;;\n"
         "  esac\n"
         "  exit 0\n"
         "fi\n"
-        "if [ \"$1\" = \"tag\" ]; then\n"
-        "  printf '%s -> %s\\n' \"$2\" \"$3\" >> \"$tag_log\"\n"
+        'if [ "$1" = "tag" ]; then\n'
+        '  printf \'%s -> %s\\n\' "$2" "$3" >> "$tag_log"\n'
         "  exit 0\n"
         "fi\n"
-        "if [ \"$1\" = \"save\" ]; then\n"
+        'if [ "$1" = "save" ]; then\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -219,8 +219,7 @@ def test_release_script_skip_build_reuses_compose_project_images(tmp_path: Path)
     _write_fake_jq(bin_dir / "jq")
     _write_executable(
         bin_dir / "curl",
-        "#!/usr/bin/env bash\n"
-        "printf '{}\\n'\n",
+        "#!/usr/bin/env bash\nprintf '{}\\n'\n",
     )
     _write_executable(bin_dir / "k3s", "#!/usr/bin/env bash\nexit 0\n")
 
@@ -262,8 +261,8 @@ def test_release_script_accepts_prefixed_k3s_image_names_when_skipping_import(
     _write_executable(
         bin_dir / "docker",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"compose\" ]; then\n"
-        "  printf '{\"name\":\"baseliner\",\"services\":{\"api\":{\"image\":\"baseliner-api\"},\"ui\":{\"image\":\"baseliner-ui\"}}}\\n'\n"
+        'if [ "$1" = "compose" ]; then\n'
+        '  printf \'{"name":"baseliner","services":{"api":{"image":"baseliner-api"},"ui":{"image":"baseliner-ui"}}}\\n\'\n'
         "  exit 0\n"
         "fi\n"
         "exit 0\n",
@@ -271,13 +270,12 @@ def test_release_script_accepts_prefixed_k3s_image_names_when_skipping_import(
     _write_fake_jq(bin_dir / "jq")
     _write_executable(
         bin_dir / "curl",
-        "#!/usr/bin/env bash\n"
-        "printf '{}\\n'\n",
+        "#!/usr/bin/env bash\nprintf '{}\\n'\n",
     )
     _write_executable(
         bin_dir / "k3s",
         "#!/usr/bin/env bash\n"
-        "if [ \"$1\" = \"ctr\" ] && [ \"$2\" = \"images\" ] && [ \"$3\" = \"ls\" ] && [ \"$4\" = \"-q\" ]; then\n"
+        'if [ "$1" = "ctr" ] && [ "$2" = "images" ] && [ "$3" = "ls" ] && [ "$4" = "-q" ]; then\n'
         "  printf 'docker.io/library/baseliner-api:release-known-good\\n'\n"
         "  printf 'docker.io/library/baseliner-ui:release-known-good\\n'\n"
         "  exit 0\n"

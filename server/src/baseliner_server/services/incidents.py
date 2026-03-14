@@ -74,7 +74,9 @@ def _apply_filters(
 
     if status == "active":
         out = [
-            item for item in out if item.get("workflow", {}).get("status") in {"open", "acknowledged"}
+            item
+            for item in out
+            if item.get("workflow", {}).get("status") in {"open", "acknowledged"}
         ]
     else:
         triage_status = _denormalize_status(status)

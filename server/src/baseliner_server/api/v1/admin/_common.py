@@ -274,12 +274,15 @@ def _invalidate_policies_for_script_item(
                 )
             ).all()
         else:
-            policy_ids = policy_ids_for_dependency(
-                db,
-                tenant_id=tenant_id,
-                dependency_type=SCRIPT_ITEM_DEPENDENCY,
-                dependency_id=script_item_id,
-            ) or []
+            policy_ids = (
+                policy_ids_for_dependency(
+                    db,
+                    tenant_id=tenant_id,
+                    dependency_type=SCRIPT_ITEM_DEPENDENCY,
+                    dependency_id=script_item_id,
+                )
+                or []
+            )
     else:
         script_id = str(script_item_id)
         candidate_stmt = select(Policy).where(Policy.is_active.is_(True))
@@ -329,12 +332,15 @@ def _invalidate_policies_for_software_item(
                 )
             ).all()
         else:
-            policy_ids = policy_ids_for_dependency(
-                db,
-                tenant_id=tenant_id,
-                dependency_type=SOFTWARE_ITEM_DEPENDENCY,
-                dependency_id=software_item_id,
-            ) or []
+            policy_ids = (
+                policy_ids_for_dependency(
+                    db,
+                    tenant_id=tenant_id,
+                    dependency_type=SOFTWARE_ITEM_DEPENDENCY,
+                    dependency_id=software_item_id,
+                )
+                or []
+            )
     else:
         target = str(software_item_id)
         candidate_stmt = select(Policy).where(Policy.is_active.is_(True))

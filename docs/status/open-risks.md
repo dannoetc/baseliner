@@ -26,13 +26,13 @@
 ### Worker fairness and queue starvation remain partially unverified
 
 - Impact: one noisy tenant could monopolize shared worker throughput during launch.
-- Current mitigation: integration sync claiming now prefers one head-of-line job per tenant, deprioritizes tenants that already hold a running sync job, and biases toward least-recently-served tenants; queue metrics exist, but live multi-tenant validation and alert-rule proof still need to be captured, and compliance/remediation workers still lack equivalent tenant-aware fairness.
+- Current mitigation: integration sync claiming now prefers one head-of-line job per tenant, deprioritizes tenants that already hold a running sync job, and biases toward least-recently-served tenants; compliance job claiming now uses tenant-head selection plus least-recently-served ordering; remediation processing now advances at most one active playbook run per tenant per batch and prefers the least recently transitioned tenant head. Queue metrics exist, but live multi-tenant validation and alert-rule proof still need to be captured.
 - Owner: backend
 
-### Existing tenants must roll once to pick up dedicated integration-worker deployment
+### Existing tenants must roll once to pick up dedicated worker deployments
 
-- Impact: tenants provisioned before the control-plane manifest update will keep relying on manual sync fallback until their next rollout applies the new worker deployment.
-- Current mitigation: manual sync self-executes inline, and control-plane refresh/provision paths now create and roll `integration-worker`.
+- Impact: tenants provisioned before the control-plane manifest update will keep missing dedicated `integration`, `compliance`, and `remediation` worker deployments until their next rollout applies the new manifests.
+- Current mitigation: control-plane refresh/provision paths now create and roll `integration-worker`, `compliance-worker`, and `remediation-worker`; existing tenants still need that rollout to pick them up.
 - Owner: backend + platform
 
 ### Stub or synthetic capability surfaces can still overstate production readiness

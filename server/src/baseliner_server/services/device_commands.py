@@ -25,9 +25,7 @@ def _lock_command_event_sequence_source(db: Session, *, command_id) -> None:
     if dialect == "sqlite":
         return
     db.execute(
-        select(DeviceCommand.id)
-        .where(DeviceCommand.id == command_id)
-        .with_for_update()
+        select(DeviceCommand.id).where(DeviceCommand.id == command_id).with_for_update()
     ).scalar_one_or_none()
 
 

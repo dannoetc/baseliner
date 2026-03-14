@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import uuid
 
-from cryptography.fernet import Fernet
-
 from baseliner_server.core.config import settings
 from baseliner_server.core.integration_secrets import decrypt_secret_with_metadata
 from baseliner_server.core.time import utcnow
@@ -13,6 +11,7 @@ from baseliner_server.db.models import (
     DeviceGroupMembership,
     DeviceGroupMembershipMode,
     Policy,
+    PolicyAssignment,
     PolicyGroupAssignment,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
@@ -20,6 +19,8 @@ from baseliner_server.db.models import (
 )
 from baseliner_server.services.integration_providers import TicketCreateResult
 from baseliner_server.services.integration_sync import enqueue_sync_job, process_pending_sync_jobs
+from cryptography.fernet import Fernet
+from sqlalchemy import select
 
 
 def _create_tenant_and_key(client) -> tuple[str, str]:
@@ -789,6 +790,9 @@ def test_defender_insight_recommended_policies_and_remediation(client, db):
         first_seen_at=utcnow(),
         last_seen_at=utcnow(),
     )
+    db.add_all([device_one, device_two, policy, connection])
+    db.flush()
+
     insight = TenantIntegrationInsight(
         tenant_id=tenant_uuid,
         connection_id=connection.id,
@@ -904,6 +908,247 @@ def test_defender_insight_accept_and_dismiss(client, db):
     )
     assert dismiss_resp.status_code == 200, dismiss_resp.text
     assert dismiss_resp.json()["status"] == "dismissed"
+
+
+def test_defender_insight_recommended_policies_do_not_fallback_to_recent_active_policy(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    unrelated_policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Firefox Stable Update Ring",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "winget.package",
+                    "id": "mozilla.firefox",
+                    "package_id": "Mozilla.Firefox",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add_all([connection, unrelated_policy])
+    db.flush()
+
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:cisco:webex:44",
+        category="software_update",
+        title="Cisco Webex requires update on 1 device",
+        summary="Webex is behind the recommended version.",
+        severity="high",
+        priority_score=88,
+        status="open",
+        affected_asset_count=1,
+        affected_finding_count=1,
+        software_vendor="Cisco",
+        software_name="Cisco Webex",
+        software_version="44.1.0",
+        recommended_version="44.2.0",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={
+            "resource_type": "winget.package",
+            "package_id": "Cisco.Webex",
+        },
+        evidence={"finding_ids": []},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(insight)
+    db.commit()
+
+    recommended = client.get(
+        f"/api/v1/admin/integrations/insights/{insight.id}/recommended-policies",
+        headers=headers,
+    )
+    assert recommended.status_code == 200, recommended.text
+    assert recommended.json()["items"] == []
+
+
+def test_defender_insight_remediation_requires_matched_or_explicit_target_devices(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    first_device = Device(
+        tenant_id=tenant_uuid,
+        hostname="host-one",
+        device_key="host-one",
+        auth_token_hash="hash-one",
+        status="active",
+    )
+    second_device = Device(
+        tenant_id=tenant_uuid,
+        hostname="host-two",
+        device_key="host-two",
+        auth_token_hash="hash-two",
+        status="active",
+    )
+    policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Webex Update Ring",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "winget.package",
+                    "id": "cisco.webex",
+                    "package_id": "Cisco.Webex",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    db.add_all([first_device, second_device, policy, connection])
+    db.flush()
+
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:cisco:webex:empty-targets",
+        category="software_update",
+        title="Cisco Webex requires update on 0 matched devices",
+        summary="Matched device evidence is missing.",
+        severity="high",
+        priority_score=88,
+        status="open",
+        affected_asset_count=2,
+        affected_finding_count=0,
+        software_vendor="Cisco",
+        software_name="Cisco Webex",
+        software_version="44.1.0",
+        recommended_version="44.2.0",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={
+            "resource_type": "winget.package",
+            "package_id": "Cisco.Webex",
+        },
+        evidence={"finding_ids": [], "matched_device_ids": []},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(insight)
+    db.commit()
+
+    remediation = client.post(
+        f"/api/v1/admin/integrations/insights/{insight.id}/remediate",
+        headers=headers,
+        json={"policy_id": str(policy.id), "mode": "enforce", "priority": 80},
+    )
+    assert remediation.status_code == 400, remediation.text
+    assert (
+        remediation.json()["detail"]
+        == "Insight has no matched devices; select target devices explicitly."
+    )
+
+    assignments = db.scalars(
+        select(PolicyAssignment).where(
+            PolicyAssignment.tenant_id == tenant_uuid,
+            PolicyAssignment.policy_id == policy.id,
+        )
+    ).all()
+    assert assignments == []
+
+
+def test_non_policy_integration_insights_do_not_emit_policy_recommendations(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="microsoft365",
+        display_name="Microsoft 365",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    unrelated_policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Firefox Stable Update Ring",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "winget.package",
+                    "id": "mozilla.firefox",
+                    "package_id": "Mozilla.Firefox",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    db.add_all([connection, unrelated_policy])
+    db.flush()
+
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="microsoft365",
+        insight_key="microsoft365:intune-update-rings:missing",
+        category="software_update",
+        title="No Intune Windows Update for Business configuration observed",
+        summary="The Microsoft 365 sync did not observe any Windows Update for Business configurations in Intune.",
+        severity="medium",
+        priority_score=40,
+        status="open",
+        affected_asset_count=0,
+        affected_finding_count=0,
+        recommended_action_type="review_intune_update_rings",
+        recommended_action_payload={"provider": "microsoft365"},
+        evidence={"windows_update_ring_count": 0},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add(insight)
+    db.commit()
+
+    recommended = client.get(
+        f"/api/v1/admin/integrations/insights/{insight.id}/recommended-policies",
+        headers=headers,
+    )
+    assert recommended.status_code == 200, recommended.text
+    assert recommended.json()["items"] == []
 
 
 def test_defender_insights_include_affected_assets(client, db):

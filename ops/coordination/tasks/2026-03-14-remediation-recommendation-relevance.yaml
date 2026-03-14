@@ -1,0 +1,60 @@
+schema_version: 1
+task_id: review-20260314-remediation-recommendation-relevance
+kind: implementation_delta
+status: implementation_updated_pending_rereview
+component: server
+review_mode: operator-relevance
+
+owners:
+  prepared_by: codex
+  reviewers:
+    - claude
+    - gemini
+
+dates:
+  created: 2026-03-14
+  updated: 2026-03-14
+
+artifacts:
+  packet: ops/coordination/review-packets/2026-03-14-remediation-recommendation-relevance.md
+  status_snapshot: docs/status/remediation-recommendation-relevance-2026-03-14.md
+
+summary:
+  purpose: Review the recommendation relevance fix so operator-facing insight and incident remediation suggestions do not degrade into unrelated fallbacks.
+  primary_users:
+    - tenant operators
+    - incident responders
+  why_now: A concrete operator report showed a package-specific failure surfacing an unrelated remediation suggestion, which breaks trust in the recommendation surfaces.
+
+scope:
+  in_scope:
+    - integration insight recommended-policy selection
+    - incident-center remediation recommendation selection
+    - integrations remediation modal default-selection behavior
+  out_of_scope:
+    - broad remediation-catalog redesign
+    - live backlog fairness validation
+
+key_paths:
+  implementation:
+    - server/src/baseliner_server/api/v1/admin/integrations.py
+    - server/src/baseliner_server/services/incident_center.py
+    - ui/src/components/admin/TenantIntegrationsPanel.tsx
+  tests:
+    - server/tests/test_admin_integrations_api.py
+    - server/tests/test_incident_center_api.py
+  docs:
+    - BUGS.md
+    - docs/status/remediation-recommendation-relevance-2026-03-14.md
+
+verification:
+  local:
+    - ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py
+    - /opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/incident_center.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py
+    - python3 -m py_compile server/src/baseliner_server/api/v1/admin/integrations.py server/src/baseliner_server/services/incident_center.py server/tests/test_admin_integrations_api.py server/tests/test_incident_center_api.py
+    - npm --prefix /opt/baseliner/ui run build
+  live: []
+  signoff_evidence:
+    - direct-match recommendation paths preserved
+    - unrelated recent-policy/recent-playbook fallback removed
+    - integrations remediation modal no longer auto-selects the first suggestion

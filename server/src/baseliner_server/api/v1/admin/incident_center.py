@@ -65,7 +65,6 @@ from baseliner_server.services.incident_center import (
     create_or_update_queue_item,
     decide_queue_item,
     get_incident_record,
-    list_incident_records,
     list_queue_items,
     materialize_incident_records,
     queue_playbook_run,
@@ -102,7 +101,9 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
 
 
 def _proof_evidence_for_incident(db: TenantScopedSession, *, row: IncidentRecord) -> dict[str, Any]:
-    return _proof_evidence_for_entity(db, tenant_id=row.tenant_id, entity=dict(row.entity_json or {}))
+    return _proof_evidence_for_entity(
+        db, tenant_id=row.tenant_id, entity=dict(row.entity_json or {})
+    )
 
 
 def _proof_evidence_for_entity(
@@ -185,7 +186,9 @@ def _incident_record_from_item(
         tenant_id=tenant_id,
         incident_key=str(item.get("incident_key") or item.get("incident_id") or ""),
         incident_type=str(item.get("incident_type") or "unknown"),
-        incident_class=str(item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))),
+        incident_class=str(
+            item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))
+        ),
         state=str(workflow.get("status") or item.get("state") or "open"),
         severity=str(item.get("severity") or "Info"),
         priority_score=int(item.get("priority_score") or 0),
@@ -220,7 +223,9 @@ def _to_incident_from_item(
         incident_id=incident_id or str(item.get("incident_key") or item.get("incident_id") or ""),
         incident_key=str(item.get("incident_key") or item.get("incident_id") or ""),
         incident_type=str(item.get("incident_type") or "unknown"),
-        incident_class=str(item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))),
+        incident_class=str(
+            item.get("incident_class") or _incident_class(str(item.get("incident_type") or ""))
+        ),
         state=str(item.get("state") or workflow.get("status") or "open"),
         severity=str(item.get("severity") or "Info"),  # type: ignore[arg-type]
         priority_score=int(item.get("priority_score") or 0),
@@ -252,7 +257,9 @@ def _load_incident_for_read(
     live_item = get_incident(
         db,
         tenant_id=tenant.id,
-        incident_id=(materialized_row.incident_key if materialized_row is not None else incident_id),
+        incident_id=(
+            materialized_row.incident_key if materialized_row is not None else incident_id
+        ),
         window=window,
         current_actor=admin_actor,
     )

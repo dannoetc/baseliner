@@ -118,9 +118,7 @@ def test_manual_update_queue_deduplicates_active_command(client, db, admin_heade
     assert scan.status_code == 200, scan.text
     assert scan.json()["queued_count"] == 0
 
-    rows = list(
-        db.scalars(select(DeviceCommand).where(DeviceCommand.device_id == device.id)).all()
-    )
+    rows = list(db.scalars(select(DeviceCommand).where(DeviceCommand.device_id == device.id)).all())
     assert len(rows) == 1
     assert rows[0].id == existing.id
 

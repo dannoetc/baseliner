@@ -23,11 +23,9 @@ from baseliner_server.core.integration_secrets import (
     IntegrationSecretKeyUnavailableError,
     decrypt_secret,
     decrypt_secret_with_metadata,
-    decrypt_key_required_message,
     encrypt_secret,
     looks_encrypted_secret,
     primary_integration_key_metadata,
-    primary_integration_key_required_message,
 )
 from baseliner_server.core.tenancy import TenantContext, TenantScopedSession
 from baseliner_server.core.time import utcnow
@@ -78,11 +76,11 @@ from baseliner_server.schemas.integrations_admin import (
     RemediateIntegrationFindingResponse,
     RemediateIntegrationInsightRequest,
     RemediateIntegrationInsightResponse,
+    RotateTenantIntegrationSecretsRequest,
+    RotateTenantIntegrationSecretsResponse,
     TenantIntegrationConnectionHealthResponse,
     TenantIntegrationConnectionsResponse,
     TenantIntegrationConnectionSummary,
-    RotateTenantIntegrationSecretsRequest,
-    RotateTenantIntegrationSecretsResponse,
     TriggerTenantIntegrationSyncRequest,
     TriggerTenantIntegrationSyncResponse,
     UpsertTenantIntegrationConnectionRequest,
@@ -452,7 +450,9 @@ def _connection_secret_health(
     provider: IntegrationProviderSummary,
 ) -> tuple[str, str]:
     secrets = dict(connection.secrets_enc or {})
-    missing_required = _missing_required_fields(provider, dict(connection.config or {}), set(secrets))
+    missing_required = _missing_required_fields(
+        provider, dict(connection.config or {}), set(secrets)
+    )
     if missing_required:
         required_secrets = [
             field.key for field in provider.fields if field.required and field.secret
@@ -460,7 +460,8 @@ def _connection_secret_health(
         if any(field in required_secrets for field in missing_required):
             return (
                 "missing_secret",
-                "Connection is missing required saved secrets: " + ", ".join(sorted(missing_required)),
+                "Connection is missing required saved secrets: "
+                + ", ".join(sorted(missing_required)),
             )
 
     if not secrets:
@@ -509,7 +510,8 @@ def _connection_secret_health(
     ):
         return (
             "auth_failed",
-            connection.last_sync_message or "Last integration sync reported an authentication failure.",
+            connection.last_sync_message
+            or "Last integration sync reported an authentication failure.",
         )
 
     return ("ok", "Saved integration secrets are available.")
@@ -778,10 +780,14 @@ def _recommended_policies_for_finding(
 ) -> list[IntegrationRemediationPolicySummary]:
     evidence = dict(finding.evidence or {})
     package_id = str(evidence.get("recommended_package_id") or "").strip()
+    product_name = str(evidence.get("product_name") or "").strip()
     if package_id:
         matches = _recommended_policies_for_package(db, tenant_id=tenant_id, package_id=package_id)
         if matches:
             return matches
+    # Software-specific findings should not degrade into generic policy guesses.
+    if package_id or product_name:
+        return []
     control_id = str(finding.control_id or "").strip()
     if not control_id:
         return []
@@ -811,29 +817,20 @@ def _recommended_policies_for_finding(
             )
             for policy_id, policy_name, match_count in mapped_rows
         ]
-
-    fallback = db.execute(
-        select(Policy.id, Policy.name)
-        .where(Policy.tenant_id == tenant_id, Policy.is_active.is_(True))
-        .order_by(Policy.updated_at.desc(), Policy.created_at.desc())
-        .limit(20)
-    ).all()
-    return [
-        IntegrationRemediationPolicySummary(
-            policy_id=str(policy_id),
-            policy_name=str(policy_name),
-            score=1,
-            rationale="Fallback recent active policy",
-        )
-        for policy_id, policy_name in fallback
-    ]
+    return []
 
 
 def _recommended_policies_for_insight(
     db: TenantScopedSession, *, tenant_id: uuid.UUID, insight: TenantIntegrationInsight
 ) -> list[IntegrationRemediationPolicySummary]:
+    action_type = str(insight.recommended_action_type or "").strip().lower()
+    if action_type and action_type != "assign_policy":
+        return []
+
     payload = dict(insight.recommended_action_payload or {})
     package_id = str(payload.get("package_id") or "").strip()
+    category = str(insight.category or "").strip().lower()
+    software_name = str(insight.software_name or "").strip()
     if package_id:
         matches = _recommended_policies_for_package(db, tenant_id=tenant_id, package_id=package_id)
         if matches:
@@ -851,24 +848,13 @@ def _recommended_policies_for_insight(
             if finding is None or finding.tenant_id != tenant_id:
                 continue
             matches = _recommended_policies_for_finding(db, tenant_id=tenant_id, finding=finding)
+            # Insight recommendations stop at the first direct finding match instead of blending matches.
             if matches:
                 return matches
-
-    fallback = db.execute(
-        select(Policy.id, Policy.name)
-        .where(Policy.tenant_id == tenant_id, Policy.is_active.is_(True))
-        .order_by(Policy.updated_at.desc(), Policy.created_at.desc())
-        .limit(20)
-    ).all()
-    return [
-        IntegrationRemediationPolicySummary(
-            policy_id=str(policy_id),
-            policy_name=str(policy_name),
-            score=1,
-            rationale="Fallback recent active policy",
-        )
-        for policy_id, policy_name in fallback
-    ]
+    # Software-targeted insights must fail closed when no package-backed match exists.
+    if package_id or software_name or category == "software_update":
+        return []
+    return []
 
 
 @router.get(
@@ -1206,7 +1192,9 @@ def get_integration_health(
         provider=catalog.provider,
         status="error" if row.status == "error" else "disconnected",
         healthy=False,
-        message=secret_health_message if secret_health != "ok" else (row.last_sync_message or "Disconnected."),
+        message=secret_health_message
+        if secret_health != "ok"
+        else (row.last_sync_message or "Disconnected."),
         checked_at=now,
         secret_health=secret_health,  # type: ignore[arg-type]
         secret_health_message=secret_health_message,
@@ -1466,6 +1454,8 @@ def _apply_policy_remediation(
     default_target_device_ids: list[str] | None,
     mode_value: str,
     priority: int,
+    allow_all_devices_if_empty: bool,
+    empty_target_detail: str,
 ) -> dict[str, Any]:
     requested_device_ids: list[uuid.UUID] = []
     skipped_not_found: list[str] = []
@@ -1477,13 +1467,30 @@ def _apply_policy_remediation(
         except Exception:
             skipped_not_found.append(str(raw))
 
-    devices_q = select(Device).where(
-        Device.tenant_id == tenant.id,
-        Device.status == DeviceStatus.active,
-    )
     if requested_device_ids:
-        devices_q = devices_q.where(Device.id.in_(requested_device_ids))
-    devices = list(db.scalars(devices_q).all())
+        devices = list(
+            db.scalars(
+                select(Device).where(
+                    Device.tenant_id == tenant.id,
+                    Device.status == DeviceStatus.active,
+                    Device.id.in_(requested_device_ids),
+                )
+            ).all()
+        )
+    elif raw_target_device_ids:
+        devices = []
+    elif allow_all_devices_if_empty:
+        devices = list(
+            db.scalars(
+                select(Device).where(
+                    Device.tenant_id == tenant.id,
+                    Device.status == DeviceStatus.active,
+                )
+            ).all()
+        )
+    else:
+        raise HTTPException(status_code=400, detail=empty_target_detail)
+
     found_device_ids = {d.id for d in devices}
     for req_id in requested_device_ids:
         if req_id not in found_device_ids:
@@ -2172,6 +2179,8 @@ def remediate_integration_finding(
         default_target_device_ids=None,
         mode_value=payload.mode,
         priority=int(payload.priority),
+        allow_all_devices_if_empty=True,
+        empty_target_detail="No target devices available",
     )
 
     remediation_started_at = utcnow()
@@ -2344,6 +2353,8 @@ def remediate_integration_insight(
         default_target_device_ids=matched_device_ids,
         mode_value=payload.mode,
         priority=int(payload.priority),
+        allow_all_devices_if_empty=False,
+        empty_target_detail="Insight has no matched devices; select target devices explicitly.",
     )
 
     remediation_started_at = utcnow()

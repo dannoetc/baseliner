@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from baseliner_server.api.deps import hash_token
 from baseliner_server.core.config import settings
@@ -22,8 +22,13 @@ from baseliner_server.db.models import (
     ScriptLibraryVersion,
     ScriptVersionStatus,
     StepStatus,
+    Tenant,
 )
-from baseliner_server.services.remediation_automation import process_pending_playbook_runs
+from baseliner_server.services.remediation_automation import (
+    _claim_active_playbook_run,
+    _select_active_playbook_run_candidate,
+    process_pending_playbook_runs,
+)
 from baseliner_server.services.script_library import script_sha256
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -43,6 +48,33 @@ def _create_device(db, token: str = "token") -> Device:
     db.add(device)
     db.commit()
     db.refresh(device)
+    return device
+
+
+def _create_tenant(db, *, name: str) -> Tenant:
+    tenant = Tenant(
+        name=name,
+        is_active=True,
+        created_at=datetime.now(timezone.utc),
+    )
+    db.add(tenant)
+    db.flush()
+    return tenant
+
+
+def _create_device_for_tenant(db, *, tenant_id, device_key: str) -> Device:
+    device = Device(
+        tenant_id=tenant_id,
+        device_key=device_key,
+        hostname=device_key,
+        os="linux",
+        os_version="1.0",
+        arch="x64",
+        agent_version="1.2.3",
+        auth_token_hash=hash_token(f"{device_key}-token"),
+    )
+    db.add(device)
+    db.flush()
     return device
 
 
@@ -441,3 +473,815 @@ def test_execute_command_action_agent_update_enqueues_device_command(db, monkeyp
     assert cmd.payload["version"] == "1.2.3"
     assert cmd.payload["sha256"] == "a" * 64
     assert cmd.payload["source"] == "auto_playbook"
+
+
+def test_process_pending_playbook_runs_round_robins_tenants_within_batch(db, monkeypatch):
+    tenant_a = _create_tenant(db, name="remediation-batch-a")
+    tenant_b = _create_tenant(db, name="remediation-batch-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-batch-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-batch-b")
+    base = datetime.now(timezone.utc)
+
+    run_a1 = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a1",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base,
+    )
+    run_a2 = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a2",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=2),
+    )
+    db.add_all([run_a1, run_a2, run_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a1.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_a2.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_tenant_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_tenant_ids.append(playbook_run.tenant_id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=2)
+
+    assert processed == 2
+    assert processed_tenant_ids == [tenant_a.id, tenant_b.id]
+
+
+def test_process_pending_playbook_runs_repeated_cycles_do_not_starve_quiet_tenants(db, monkeypatch):
+    noisy_tenant = _create_tenant(db, name="remediation-noisy")
+    tenant_b = _create_tenant(db, name="remediation-quiet-b")
+    tenant_c = _create_tenant(db, name="remediation-quiet-c")
+    noisy_device = _create_device_for_tenant(db, tenant_id=noisy_tenant.id, device_key="rem-noisy")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-quiet-b")
+    device_c = _create_device_for_tenant(db, tenant_id=tenant_c.id, device_key="rem-quiet-c")
+    base = datetime.now(timezone.utc)
+
+    noisy_runs = [
+        RemediationPlaybookRun(
+            tenant_id=noisy_tenant.id,
+            device_id=noisy_device.id,
+            resource_type="winget.package",
+            resource_id=f"vendor.app.noisy.{index}",
+            trigger_reason="manual_retry",
+            status="queued",
+            created_at=base + timedelta(seconds=index),
+            updated_at=(base + timedelta(seconds=index)).replace(tzinfo=None),
+        )
+        for index in range(4)
+    ]
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=10),
+        updated_at=(base + timedelta(seconds=10)).replace(tzinfo=None),
+    )
+    run_c = RemediationPlaybookRun(
+        tenant_id=tenant_c.id,
+        device_id=device_c.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.c",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=11),
+        updated_at=(base + timedelta(seconds=11)).replace(tzinfo=None),
+    )
+    db.add_all([*noisy_runs, run_b, run_c])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            )
+            for run in [*noisy_runs, run_b, run_c]
+        ]
+    )
+    db.commit()
+
+    processed_tenant_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_tenant_ids.append(playbook_run.tenant_id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    for _ in range(4):
+        processed = process_pending_playbook_runs(db, max_runs=1)
+        assert processed == 1
+
+    assert processed_tenant_ids == [
+        noisy_tenant.id,
+        tenant_b.id,
+        tenant_c.id,
+        noisy_tenant.id,
+    ]
+
+
+def test_process_pending_playbook_runs_falls_back_after_first_pass(db, monkeypatch):
+    tenant_a = _create_tenant(db, name="remediation-fallback-a")
+    tenant_b = _create_tenant(db, name="remediation-fallback-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-fallback-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-fallback-b")
+    base = datetime.now(timezone.utc)
+
+    run_a1 = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a1",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base,
+    )
+    run_a2 = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a2",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=2),
+    )
+    db.add_all([run_a1, run_a2, run_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a1.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_a2.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_tenant_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_tenant_ids.append(playbook_run.tenant_id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=3)
+
+    assert processed == 3
+    assert processed_tenant_ids == [tenant_a.id, tenant_b.id, tenant_a.id]
+
+
+def test_process_pending_playbook_runs_prioritizes_never_served_tenant(db, monkeypatch):
+    tenant_a = _create_tenant(db, name="remediation-never-served-a")
+    tenant_b = _create_tenant(db, name="remediation-never-served-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-never-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-never-b")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    run_a = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base,
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+        updated_at=base + timedelta(seconds=1),
+    )
+    db.add_all([run_a, run_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_run_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_run_ids.append(playbook_run.id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+
+    assert processed == 1
+    assert processed_run_ids == [run_b.id]
+
+
+def test_process_pending_playbook_runs_rotates_long_running_active_runs(db, monkeypatch):
+    tenant_a = _create_tenant(db, name="remediation-rotate-a")
+    tenant_b = _create_tenant(db, name="remediation-rotate-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-rotate-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-rotate-b")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    run_a = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base,
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base + timedelta(seconds=1),
+        started_at=base + timedelta(seconds=1),
+        last_transition_at=base + timedelta(seconds=1),
+        updated_at=base + timedelta(seconds=1),
+    )
+    db.add_all([run_a, run_b])
+    db.flush()
+
+    command_a = DeviceCommand(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        type=DeviceCommandType.run_library_script,
+        payload={"source": "auto_playbook"},
+        status=DeviceCommandStatus.pending,
+        created_at=base,
+    )
+    command_b = DeviceCommand(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        type=DeviceCommandType.run_library_script,
+        payload={"source": "auto_playbook"},
+        status=DeviceCommandStatus.pending,
+        created_at=base + timedelta(seconds=1),
+    )
+    db.add_all([command_a, command_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="running",
+                command_id=command_a.id,
+                started_at=base,
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="running",
+                command_id=command_b.id,
+                started_at=base + timedelta(seconds=1),
+            ),
+        ]
+    )
+    db.commit()
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    processed_first = process_pending_playbook_runs(db, max_runs=1)
+    db.refresh(run_a)
+    db.refresh(run_b)
+    after_first_a = run_a.updated_at
+    after_first_b = run_b.updated_at
+
+    processed_second = process_pending_playbook_runs(db, max_runs=1)
+    db.refresh(run_a)
+    db.refresh(run_b)
+
+    assert processed_first == 1
+    assert processed_second == 1
+    assert after_first_a > base
+    assert after_first_b == base + timedelta(seconds=1)
+    assert run_b.updated_at > after_first_a
+
+
+def test_claim_active_playbook_run_rejects_stale_candidate(db):
+    device = _create_device(db, token="remediation-claim-token")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+    run = RemediationPlaybookRun(
+        tenant_id=DEFAULT_TENANT_ID,
+        device_id=device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base,
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    db.add(run)
+    db.commit()
+
+    candidate = _select_active_playbook_run_candidate(db, excluded_tenant_ids=set())
+    assert candidate is not None
+
+    run.updated_at = base + timedelta(seconds=30)
+    db.add(run)
+    db.commit()
+
+    claimed = _claim_active_playbook_run(
+        db,
+        candidate_id=candidate["id"],
+        expected_updated_at=candidate["updated_at"],
+    )
+
+    assert claimed is None
+
+
+def test_process_pending_playbook_runs_rotates_after_claim_conflict(db, monkeypatch):
+    tenant_a = _create_tenant(db, name="remediation-claim-conflict-a")
+    tenant_b = _create_tenant(db, name="remediation-claim-conflict-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-claim-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-claim-b")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    run_a = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base,
+        updated_at=base,
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+        updated_at=base + timedelta(seconds=1),
+    )
+    db.add_all([run_a, run_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_tenant_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_tenant_ids.append(playbook_run.tenant_id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    original_claim = _claim_active_playbook_run
+    failed_candidate_ids: set = set()
+
+    def _claim_once_then_rotate(db_session, *, candidate_id, expected_updated_at):
+        if candidate_id == run_a.id and candidate_id not in failed_candidate_ids:
+            failed_candidate_ids.add(candidate_id)
+            return None
+        return original_claim(
+            db_session,
+            candidate_id=candidate_id,
+            expected_updated_at=expected_updated_at,
+        )
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._claim_active_playbook_run",
+        _claim_once_then_rotate,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=2)
+
+    assert processed == 1
+    assert processed_tenant_ids == [tenant_b.id]
+
+
+def test_process_pending_playbook_runs_makes_progress_when_candidate_timestamp_is_missing(
+    db, monkeypatch
+):
+    tenant_a = _create_tenant(db, name="remediation-null-updated-a")
+    tenant_b = _create_tenant(db, name="remediation-null-updated-b")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant_a.id, device_key="rem-null-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant_b.id, device_key="rem-null-b")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    run_a = RemediationPlaybookRun(
+        tenant_id=tenant_a.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base,
+        updated_at=base,
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant_b.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+        updated_at=base + timedelta(seconds=1),
+    )
+    db.add_all([run_a, run_b])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=run_a.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=run_b.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_tenant_ids: list = []
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        lambda *args, **kwargs: (False, {}),
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+
+    original_select = _select_active_playbook_run_candidate
+
+    def _select_candidate_with_missing_timestamp(db_session, *, excluded_tenant_ids):
+        if tenant_a.id not in excluded_tenant_ids:
+            return {
+                "id": run_a.id,
+                "tenant_id": tenant_a.id,
+                "status": run_a.status,
+                "created_at": run_a.created_at,
+                "started_at": run_a.started_at,
+                "last_transition_at": run_a.last_transition_at,
+                "updated_at": None,
+            }
+        return original_select(db_session, excluded_tenant_ids=excluded_tenant_ids)
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_tenant_ids.append(playbook_run.tenant_id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._select_active_playbook_run_candidate",
+        _select_candidate_with_missing_timestamp,
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=2)
+
+    assert processed == 1
+    assert processed_tenant_ids == [tenant_b.id]
+
+
+def test_process_pending_playbook_runs_does_not_let_paused_head_block_runnable_work(
+    db, monkeypatch
+):
+    tenant = _create_tenant(db, name="remediation-paused-head")
+    paused_device = _create_device_for_tenant(db, tenant_id=tenant.id, device_key="rem-paused")
+    queued_device = _create_device_for_tenant(db, tenant_id=tenant.id, device_key="rem-queued")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    paused_run = RemediationPlaybookRun(
+        tenant_id=tenant.id,
+        device_id=paused_device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.paused",
+        trigger_reason="manual_retry",
+        status="paused",
+        created_at=base,
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    queued_run = RemediationPlaybookRun(
+        tenant_id=tenant.id,
+        device_id=queued_device.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.queued",
+        trigger_reason="manual_retry",
+        status="queued",
+        created_at=base + timedelta(seconds=1),
+        updated_at=base + timedelta(seconds=1),
+    )
+    db.add_all([paused_run, queued_run])
+    db.flush()
+    db.add_all(
+        [
+            RemediationPlaybookStep(
+                playbook_run_id=paused_run.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+            RemediationPlaybookStep(
+                playbook_run_id=queued_run.id,
+                step_ordinal=1,
+                step_type="run_fix_script",
+                status="pending",
+            ),
+        ]
+    )
+    db.commit()
+
+    processed_run_ids: list = []
+
+    def _has_active_window(db_session, *, tenant_id, device_id=None):
+        if device_id == paused_device.id:
+            return True, {"scope_type": "device"}
+        return False, {}
+
+    def _process_step(db_session, *, playbook_run, step):
+        processed_run_ids.append(playbook_run.id)
+        step.status = "succeeded"
+        playbook_run.status = "succeeded"
+        playbook_run.ended_at = datetime.now(timezone.utc).replace(tzinfo=None)
+        db_session.add(step)
+        db_session.add(playbook_run)
+
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._has_active_window",
+        _has_active_window,
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._ensure_playbook_steps",
+        lambda *args, **kwargs: None,
+    )
+    monkeypatch.setattr(
+        "baseliner_server.services.remediation_automation._process_step",
+        _process_step,
+    )
+
+    processed = process_pending_playbook_runs(db, max_runs=1)
+
+    assert processed == 1
+    assert processed_run_ids == [queued_run.id]
+
+
+def test_select_active_playbook_run_candidate_rotates_within_tenant_after_claim(db):
+    tenant = _create_tenant(db, name="remediation-head-rotation")
+    device_a = _create_device_for_tenant(db, tenant_id=tenant.id, device_key="rem-head-a")
+    device_b = _create_device_for_tenant(db, tenant_id=tenant.id, device_key="rem-head-b")
+    base = datetime.now(timezone.utc).replace(tzinfo=None)
+
+    run_a = RemediationPlaybookRun(
+        tenant_id=tenant.id,
+        device_id=device_a.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.a",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base,
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    run_b = RemediationPlaybookRun(
+        tenant_id=tenant.id,
+        device_id=device_b.id,
+        resource_type="winget.package",
+        resource_id="vendor.app.b",
+        trigger_reason="manual_retry",
+        status="running",
+        created_at=base + timedelta(seconds=1),
+        started_at=base,
+        last_transition_at=base,
+        updated_at=base,
+    )
+    db.add_all([run_a, run_b])
+    db.commit()
+
+    first_candidate = _select_active_playbook_run_candidate(db, excluded_tenant_ids=set())
+    assert first_candidate is not None
+    assert first_candidate["id"] == run_a.id
+
+    claimed = _claim_active_playbook_run(
+        db,
+        candidate_id=first_candidate["id"],
+        expected_updated_at=first_candidate["updated_at"],
+    )
+
+    assert claimed is not None
+
+    second_candidate = _select_active_playbook_run_candidate(db, excluded_tenant_ids=set())
+    assert second_candidate is not None
+    assert second_candidate["id"] == run_b.id

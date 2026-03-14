@@ -344,6 +344,13 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
     enabled: !!tenantId,
     staleTime: 20_000,
   });
+  const remediationRecommendations = remediationInsight
+    ? insightRemediationPoliciesQ.data?.items ?? []
+    : remediationPoliciesQ.data?.items ?? [];
+  const remediationRecommendationsLoading = remediationInsight
+    ? insightRemediationPoliciesQ.isLoading
+    : remediationPoliciesQ.isLoading;
+  const remediationMatchSubject = remediationInsight ? "insight" : "finding";
   const remediateM = useMutation({
     mutationFn: async () => {
       if (!tenantId || !remediationPolicyId) {
@@ -424,22 +431,6 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
       setTicketSeverity("medium");
     },
   });
-
-  useEffect(() => {
-    if (!remediationFinding && !remediationInsight) return;
-    if (remediationPolicyId) return;
-    const suggested =
-      remediationInsight
-        ? insightRemediationPoliciesQ.data?.items?.[0]?.policy_id
-        : remediationPoliciesQ.data?.items?.[0]?.policy_id;
-    if (suggested) setRemediationPolicyId(suggested);
-  }, [
-    remediationFinding,
-    remediationInsight,
-    remediationPolicyId,
-    remediationPoliciesQ.data,
-    insightRemediationPoliciesQ.data,
-  ]);
 
   if (!tenantId) {
     return (
@@ -1338,21 +1329,25 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
               {remediationInsight.summary}
             </Alert>
           ) : null}
+          {!remediationRecommendationsLoading &&
+          (remediationFinding || remediationInsight) &&
+          remediationRecommendations.length === 0 ? (
+            <Alert color="blue" title="No direct policy match found">
+              No direct policy match was found for this {remediationMatchSubject}. Select a policy manually if
+              remediation is still appropriate.
+            </Alert>
+          ) : null}
           <Select
             label="Policy"
             placeholder="Select policy"
             data={[
-              ...((remediationInsight
-                ? insightRemediationPoliciesQ.data?.items
-                : remediationPoliciesQ.data?.items) ?? []).map((item) => ({
+              ...remediationRecommendations.map((item) => ({
                 value: item.policy_id,
                 label: `${item.policy_name} (${item.rationale})`,
               })),
               ...((tenantPoliciesQ.data?.items ?? []) as Array<{ id: string; name?: string | null }>)
                 .filter((item) =>
-                  !((remediationInsight
-                    ? insightRemediationPoliciesQ.data?.items
-                    : remediationPoliciesQ.data?.items) ?? []).some((x) => x.policy_id === item.id)
+                  !remediationRecommendations.some((x) => x.policy_id === item.id)
                 )
                 .map((item) => ({ value: item.id, label: item.name || item.id })),
             ]}

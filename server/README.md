@@ -56,14 +56,34 @@ This starts Postgres + the API and runs migrations automatically.
    In production, prefer `RUN_EMBEDDED_WORKERS=false` in the API service and run worker roles in
    dedicated processes/containers.
 
-## Integration Worker Fairness
+## Worker Fairness
 
-- Integration sync claims are tenant-aware rather than strict global FIFO.
-- The worker now:
+- Shared worker queues are no longer strict global FIFO across tenants.
+- Integration sync:
   - claims one head-of-line pending sync per tenant before taking a second job from the same tenant in the same batch
   - prefers tenants that do not already have a running sync job when other tenants are waiting
   - biases toward the least recently served tenant to reduce noisy-tenant starvation across polling cycles
+- Compliance jobs:
+  - claim one tenant head at a time instead of draining the oldest tenant's pending jobs back-to-back
+  - prefer the least recently served tenant head across polling cycles
+- Remediation playbook runs:
+  - use a compare-and-swap claim on `updated_at` so concurrent remediation workers do not double-advance the same playbook run
+  - prioritize tenants with no prior remediation service history before tenants that have already been advanced
+  - prefer one active run per tenant in the first pass of a batch, then fall back to any available tenant instead of idling
+  - prefer the least recently served tenant head across polling cycles, using tenant-level service history so an older queued sibling does not immediately reclaim priority after the same tenant was just advanced
+  - de-prioritize `paused` heads so maintenance-window-suppressed work does not block newer runnable runs for the same tenant
+- Fairness semantics are queue-specific, not identical:
+  - integration sync and compliance both bias away from tenants that already have running work
+  - remediation uses an `updated_at` claim on active runs and does not enforce a single running run per tenant
+- Topology note:
+  - integration sync and compliance use claim semantics intended to prevent duplicate processing of the same pending item across workers
+  - remediation claim safety now prevents stale workers from double-advancing the same run, but noisy-tenant fairness under real multi-worker backlog still needs live validation before it should be treated as production-proven
 - This is best-effort fairness, not a hard throughput SLA. Operators should still watch backlog age, pending depth, retry growth, and tenant-specific queue skew during production-like validation.
+
+## Remediation Compatibility
+
+- Legacy remediation `fix_params_json` / legacy fix-param payload paths are still supported for existing playbooks.
+- Treat those paths as compatibility behavior, not the preferred long-term contract for new remediation actions.
 
 ## Reporting and Incident-Center Read Paths
 

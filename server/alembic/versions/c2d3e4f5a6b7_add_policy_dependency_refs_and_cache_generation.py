@@ -168,7 +168,9 @@ def downgrade() -> None:
     if bind.dialect.name == "sqlite":
         inspector = sa.inspect(bind)
         if inspector.has_table("policy_dependency_refs"):
-            op.drop_index("ix_policy_dependency_refs_policy_id", table_name="policy_dependency_refs")
+            op.drop_index(
+                "ix_policy_dependency_refs_policy_id", table_name="policy_dependency_refs"
+            )
             op.drop_index("ix_policy_dependency_refs_lookup", table_name="policy_dependency_refs")
             op.drop_table("policy_dependency_refs")
         return

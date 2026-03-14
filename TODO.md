@@ -126,13 +126,27 @@ Backlog for deferred engineering follow-ups.
 - [ ] Validate worker fairness and backlog protection under multi-tenant load
   - Scope:
     - Confirm one noisy tenant cannot starve device-command, compliance, remediation, or integration queues.
-    - Extend explicit per-tenant or per-queue fairness controls where current runtime only exposes metrics.
     - Verify alert rules and dashboards cover backlog age, depth, and retry exhaustion.
     - Integration sync queue now uses tenant-aware claim ordering:
       - one head-of-line claim per tenant before repeating within a worker batch
       - tenants with running sync jobs are deprioritized when other tenants are waiting
       - least-recently-served tenants are preferred across claims to reduce starvation
-    - Compliance and remediation workers still need equivalent tenant-aware fairness treatment or an explicit accepted-risk decision.
+    - Compliance job claiming now uses tenant-head selection plus least-recently-served ordering within a batch.
+    - Remediation playbook-run processing now:
+      - uses an `updated_at` compare-and-swap claim before a worker advances a run
+      - prioritizes tenants with no prior remediation service history first
+      - rotates tenant heads by least-recently-advanced runnable work so a claimed run yields to a staler runnable sibling instead of re-winning by age alone
+      - uses tenant-level service history across polling cycles so older queued siblings from the same tenant do not repeatedly outrank quieter tenants
+      - de-prioritizes paused tenant heads so maintenance-window-suppressed runs do not block later runnable work for the same tenant
+      - includes regression coverage for the second-pass fallback path, CAS-loss rotation, missing-timestamp progress handling, paused-head starvation, and per-tenant head rotation after claim
+    - Remediation still needs live backlog validation to prove the revised claim/ordering behavior under noisy-tenant load.
+    - DB Check dedicated worker topology is now fixed live, and post-rollout drain is verified:
+      - compliance drained `139` jobs between `2026-03-14 05:13:11 UTC` and `2026-03-14 05:17:33 UTC`
+      - remediation drained `4` queued playbook runs to `succeeded` by `2026-03-14 05:16:50 UTC`
+      - active backlog is now `0` for both queues
+      - limitation: DB Check has one real tenant, so tenant-skew fairness still needs a multi-tenant live window
+    - Remediation maintenance-window suppression is still rechecked every worker cycle; add a lower-noise wakeup/recheck strategy before large suppressed backlogs are expected.
+    - Compliance fairness still needs a lighter-weight tenant-last-served signal before large job history makes the current full-table aggregate too expensive.
   - Acceptance:
     - Fairness behavior is documented and verified under concurrent workload.
     - Operators can identify backlog starvation without raw log inspection.
@@ -308,6 +322,16 @@ Backlog for deferred engineering follow-ups.
 
 ## Update Management Follow-ups
 
+- [x] Guard insight remediation against empty matched-device evidence
+  - Scope:
+    - prevent `POST /api/v1/admin/integrations/insights/{id}/remediate` from widening to all active tenant devices when `matched_device_ids` evidence is empty and the operator did not select explicit targets
+    - add a regression proving empty-evidence insights return zero targets or a validation error instead of tenant-wide assignment
+    - keep finding remediation behavior explicit: empty target selection there still means all active devices
+  - Acceptance:
+    - Insight remediation never broadens beyond explicit or evidence-backed device targets.
+    - The UI description and backend behavior match for empty target selection.
+    - Regression coverage fails if tenant-wide fallback is reintroduced for insights.
+
 - [ ] Harden update orchestration beyond basic queueing
   - Scope:
     - add agent capability reporting/gating for update commands instead of blind queueing
@@ -318,6 +342,17 @@ Backlog for deferred engineering follow-ups.
     - add a condensed horizontal phase timeline UI that surfaces current phase, completed phases, and recent step evidence for active commands
 
 ## UX Notes Follow-ups
+
+- [ ] Track remediation recommendation scale/telemetry follow-ups after the 2026-03-14 delta review
+  - Scope:
+    - move package recommendation matching off the full active-policy Python scan
+    - add bounded telemetry for empty recommendation results so missing inventory mappings are visible
+    - optimize incident resource inference so it does not load every run item on the detail read path
+    - decide whether aggregate multi-finding insights should return merged recommendations or stay explicitly single-match
+  - Acceptance:
+    - recommendation and incident suggestion paths have clear scale limits or indexed query plans
+    - operators can distinguish “no direct match exists” from broken/incomplete mapping data
+    - product behavior for aggregate insight recommendations is documented
 
 - [x] Implement the DeviceList / DeviceDetail slight refactor from the 2026-03-13 UI review synthesis
   - Scope:

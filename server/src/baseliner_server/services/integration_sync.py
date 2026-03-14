@@ -359,31 +359,28 @@ def _pending_sync_job_heads_subquery(
     now: datetime,
     excluded_tenant_ids: set[uuid.UUID],
 ):
-    eligible = (
-        select(
-            TenantIntegrationSyncRun.id.label("id"),
-            TenantIntegrationSyncRun.tenant_id.label("tenant_id"),
-            TenantIntegrationSyncRun.available_at.label("available_at"),
-            TenantIntegrationSyncRun.created_at.label("created_at"),
-            func.row_number()
-            .over(
-                partition_by=TenantIntegrationSyncRun.tenant_id,
-                order_by=(
-                    asc(TenantIntegrationSyncRun.available_at),
-                    asc(TenantIntegrationSyncRun.created_at),
-                    asc(TenantIntegrationSyncRun.id),
-                ),
-            )
-            .label("tenant_rank"),
-        )
-        .where(
-            TenantIntegrationSyncRun.status == "pending",
-            TenantIntegrationSyncRun.available_at <= now,
-            or_(
-                TenantIntegrationSyncRun.lease_expires_at.is_(None),
-                TenantIntegrationSyncRun.lease_expires_at < now,
+    eligible = select(
+        TenantIntegrationSyncRun.id.label("id"),
+        TenantIntegrationSyncRun.tenant_id.label("tenant_id"),
+        TenantIntegrationSyncRun.available_at.label("available_at"),
+        TenantIntegrationSyncRun.created_at.label("created_at"),
+        func.row_number()
+        .over(
+            partition_by=TenantIntegrationSyncRun.tenant_id,
+            order_by=(
+                asc(TenantIntegrationSyncRun.available_at),
+                asc(TenantIntegrationSyncRun.created_at),
+                asc(TenantIntegrationSyncRun.id),
             ),
         )
+        .label("tenant_rank"),
+    ).where(
+        TenantIntegrationSyncRun.status == "pending",
+        TenantIntegrationSyncRun.available_at <= now,
+        or_(
+            TenantIntegrationSyncRun.lease_expires_at.is_(None),
+            TenantIntegrationSyncRun.lease_expires_at < now,
+        ),
     )
     if excluded_tenant_ids:
         eligible = eligible.where(

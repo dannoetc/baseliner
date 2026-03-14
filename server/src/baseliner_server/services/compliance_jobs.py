@@ -4,7 +4,7 @@ import uuid
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import Select, desc, select, update
+from sqlalchemy import Select, asc, case, desc, func, select, update
 from sqlalchemy.orm import Session
 
 from baseliner_server.core.config import settings
@@ -105,12 +105,120 @@ def enqueue_retry_job(db: Session, *, source_job: ComplianceJob) -> ComplianceJo
     return retry
 
 
-def claim_next_pending_job(db: Session) -> ComplianceJob | None:
-    candidate_id = db.scalar(
-        select(ComplianceJob.id)
-        .where(ComplianceJob.status == ComplianceJobStatus.pending)
-        .order_by(ComplianceJob.created_at.asc())
+def _pending_job_heads_subquery(
+    *,
+    excluded_tenant_ids: set[uuid.UUID],
+):
+    tenant_ids = tuple(excluded_tenant_ids)
+    pending_rows = select(
+        ComplianceJob.id.label("id"),
+        ComplianceJob.tenant_id.label("tenant_id"),
+        ComplianceJob.created_at.label("created_at"),
+        func.row_number()
+        .over(
+            partition_by=ComplianceJob.tenant_id,
+            order_by=(ComplianceJob.created_at.asc(), ComplianceJob.id.asc()),
+        )
+        .label("tenant_rank"),
+    ).where(ComplianceJob.status == ComplianceJobStatus.pending)
+    if tenant_ids:
+        pending_rows = pending_rows.where(ComplianceJob.tenant_id.not_in(tenant_ids))
+    pending_rows = pending_rows.subquery()
+    return (
+        select(
+            pending_rows.c.id,
+            pending_rows.c.tenant_id,
+            pending_rows.c.created_at,
+        )
+        .where(pending_rows.c.tenant_rank == 1)
+        .subquery()
+    )
+
+
+def _tenant_last_served_subquery():
+    return (
+        select(
+            ComplianceJob.tenant_id.label("tenant_id"),
+            func.max(
+                func.coalesce(
+                    ComplianceJob.completed_at,
+                    ComplianceJob.started_at,
+                    ComplianceJob.created_at,
+                )
+            ).label("last_served_at"),
+        )
+        .where(ComplianceJob.status != ComplianceJobStatus.pending)
+        .group_by(ComplianceJob.tenant_id)
+        .subquery()
+    )
+
+
+def _running_job_tenants_subquery():
+    return (
+        select(ComplianceJob.tenant_id.label("tenant_id"))
+        .where(ComplianceJob.status == ComplianceJobStatus.running)
+        .distinct()
+        .subquery()
+    )
+
+
+def _pending_job_candidate_stmt(
+    *,
+    excluded_tenant_ids: set[uuid.UUID],
+    require_no_running_tenant: bool,
+) -> Select[tuple[uuid.UUID]]:
+    pending_head = _pending_job_heads_subquery(excluded_tenant_ids=excluded_tenant_ids)
+    tenant_last_served = _tenant_last_served_subquery()
+    stmt = (
+        select(pending_head.c.id)
+        .select_from(
+            pending_head.outerjoin(
+                tenant_last_served,
+                tenant_last_served.c.tenant_id == pending_head.c.tenant_id,
+            )
+        )
+        .order_by(
+            case((tenant_last_served.c.last_served_at.is_(None), 0), else_=1),
+            asc(tenant_last_served.c.last_served_at),
+            asc(pending_head.c.created_at),
+            asc(pending_head.c.id),
+        )
         .limit(1)
+    )
+    if require_no_running_tenant:
+        running_tenants = _running_job_tenants_subquery()
+        stmt = stmt.outerjoin(
+            running_tenants,
+            running_tenants.c.tenant_id == pending_head.c.tenant_id,
+        ).where(running_tenants.c.tenant_id.is_(None))
+    return stmt
+
+
+def _select_pending_job_candidate_id(
+    db: Session,
+    *,
+    excluded_tenant_ids: set[uuid.UUID],
+) -> uuid.UUID | None:
+    for require_no_running_tenant in (True, False):
+        candidate_id = db.scalar(
+            _pending_job_candidate_stmt(
+                excluded_tenant_ids=excluded_tenant_ids,
+                require_no_running_tenant=require_no_running_tenant,
+            )
+        )
+        if candidate_id is not None:
+            return candidate_id
+    return None
+
+
+def claim_next_pending_job(
+    db: Session,
+    *,
+    excluded_tenant_ids: set[uuid.UUID] | None = None,
+) -> ComplianceJob | None:
+    candidate_id = _select_pending_job_candidate_id(
+        db,
+        excluded_tenant_ids=excluded_tenant_ids or set(),
     )
     if candidate_id is None:
         return None
@@ -254,10 +362,15 @@ def process_claimed_job(db: Session, job: ComplianceJob) -> ComplianceJob:
 
 def process_pending_jobs(db: Session, *, max_jobs: int = 1) -> int:
     processed = 0
+    claimed_tenant_ids: set[uuid.UUID] = set()
     for _ in range(max(1, int(max_jobs))):
-        job = claim_next_pending_job(db)
+        job = claim_next_pending_job(db, excluded_tenant_ids=claimed_tenant_ids)
+        if job is None and claimed_tenant_ids:
+            claimed_tenant_ids.clear()
+            job = claim_next_pending_job(db)
         if job is None:
             break
+        claimed_tenant_ids.add(job.tenant_id)
         process_claimed_job(db, job)
         processed += 1
     return processed

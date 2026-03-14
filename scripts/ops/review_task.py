@@ -124,7 +124,9 @@ def render_packet(task: dict[str, Any], task_path: Path) -> str:
             "Legacy / Deprecated / Compatibility-Only Code To Challenge",
             lenses.get("legacy_paths", []),
         ),
-        *render_section("Stub / Synthetic / Non-GA Behavior To Verify Or Gate", lenses.get("stub_paths", [])),
+        *render_section(
+            "Stub / Synthetic / Non-GA Behavior To Verify Or Gate", lenses.get("stub_paths", [])
+        ),
         "## Known Risks / Questions",
         "",
         *bullet_lines(task.get("known_risks", [])),

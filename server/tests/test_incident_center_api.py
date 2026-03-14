@@ -41,7 +41,14 @@ def _mk_device(db, key: str, seen_minutes_ago: int) -> Device:
     return row
 
 
-def _mk_failed_run(db, *, device_id, minutes_ago: int) -> Run:
+def _mk_failed_run(
+    db,
+    *,
+    device_id,
+    minutes_ago: int,
+    resource_type: str = "script.powershell",
+    resource_id: str = "repair-network",
+) -> Run:
     now = utcnow()
     started = now - timedelta(minutes=minutes_ago)
     row = Run(
@@ -60,8 +67,8 @@ def _mk_failed_run(db, *, device_id, minutes_ago: int) -> Run:
         RunItem(
             tenant_id=DEFAULT_TENANT_ID,
             run_id=row.id,
-            resource_type="script.powershell",
-            resource_id="repair-network",
+            resource_type=resource_type,
+            resource_id=resource_id,
             ordinal=1,
             changed=False,
             reboot_required=False,
@@ -192,6 +199,40 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     assert resolved_list.status_code == 200, resolved_list.text
     resolved_ids = {item["incident_id"] for item in resolved_list.json()["items"]}
     assert incident_id in resolved_ids
+
+
+def test_incident_center_does_not_recommend_unrelated_recent_playbooks(client, db, admin_headers):
+    device = _mk_device(db, "WEBEX-1", seen_minutes_ago=30)
+    _mk_failed_run(
+        db,
+        device_id=device.id,
+        minutes_ago=10,
+        resource_type="winget.package",
+        resource_id="Cisco.Webex",
+    )
+    unrelated = RemediationPlaybook(
+        tenant_id=DEFAULT_TENANT_ID,
+        resource_type="winget.package",
+        resource_id="Mozilla.Firefox",
+        fix_script_id=None,
+        fix_params_json={"mode": "stable"},
+        enabled=True,
+        created_by="test",
+    )
+    db.add(unrelated)
+    db.commit()
+
+    listed = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers
+    )
+    assert listed.status_code == 200, listed.text
+    incident_id = listed.json()["items"][0]["incident_id"]
+
+    detail = client.get(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}", headers=admin_headers
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["recommendations"] == []
 
 
 def test_incident_center_get_routes_do_not_materialize_incident_records(client, db, admin_headers):

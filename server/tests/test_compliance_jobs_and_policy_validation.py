@@ -4,9 +4,52 @@ import uuid
 from datetime import datetime, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import Device, Policy, Run, RunItem, RunKind, RunStatus, StepStatus
+from baseliner_server.core.time import utcnow
+from baseliner_server.db.models import (
+    ComplianceJob,
+    ComplianceJobStatus,
+    ComplianceJobType,
+    Device,
+    Policy,
+    Run,
+    RunItem,
+    RunKind,
+    RunStatus,
+    StepStatus,
+    Tenant,
+)
+from baseliner_server.services import compliance_jobs
 from baseliner_server.services.compliance_controls import sync_policy_resource_controls
-from baseliner_server.services.compliance_jobs import process_pending_jobs
+from baseliner_server.services.compliance_jobs import claim_next_pending_job, process_pending_jobs
+
+
+def _mk_tenant(db, *, name: str) -> Tenant:
+    tenant = Tenant(name=name, is_active=True, created_at=utcnow())
+    db.add(tenant)
+    db.flush()
+    return tenant
+
+
+def _mk_compliance_job(
+    db,
+    *,
+    tenant_id: uuid.UUID,
+    status: ComplianceJobStatus,
+    created_at: datetime,
+    started_at: datetime | None = None,
+) -> ComplianceJob:
+    job = ComplianceJob(
+        tenant_id=tenant_id,
+        job_type=ComplianceJobType.snapshot,
+        status=status,
+        requested_by="test",
+        request_payload={"baseline_pack_id": str(uuid.uuid4())},
+        created_at=created_at,
+        started_at=started_at,
+    )
+    db.add(job)
+    db.flush()
+    return job
 
 
 def _mk_device(db, suffix: str) -> Device:
@@ -233,3 +276,177 @@ def test_compliance_monthly_export_job_endpoint(client, db, admin_headers):
 
     download = client.get(f"/api/v1/exports/{export_id}/download", headers=admin_headers)
     assert download.status_code == 200, download.text
+
+
+def test_claim_next_pending_job_prefers_tenant_without_running_job(db) -> None:
+    base = datetime(2026, 3, 13, 12, 0, tzinfo=timezone.utc)
+    tenant_a = _mk_tenant(db, name="compliance-fairness-a")
+    tenant_b = _mk_tenant(db, name="compliance-fairness-b")
+
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.running,
+        created_at=base,
+        started_at=base,
+    )
+    pending_a = _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=1),
+    )
+    pending_b = _mk_compliance_job(
+        db,
+        tenant_id=tenant_b.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=2),
+    )
+    db.commit()
+
+    claimed = claim_next_pending_job(db)
+
+    assert claimed is not None
+    assert claimed.id == pending_b.id
+    db.refresh(pending_a)
+    assert pending_a.status == ComplianceJobStatus.pending
+
+
+def test_process_pending_jobs_round_robins_tenants_within_batch(db, monkeypatch) -> None:
+    base = datetime(2026, 3, 13, 12, 0, tzinfo=timezone.utc)
+    tenant_a = _mk_tenant(db, name="compliance-batch-a")
+    tenant_b = _mk_tenant(db, name="compliance-batch-b")
+
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base,
+    )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=1),
+    )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_b.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=2),
+    )
+    db.commit()
+
+    processed_tenant_ids: list[uuid.UUID] = []
+
+    def _complete_job(db_session, job):
+        processed_tenant_ids.append(job.tenant_id)
+        job.status = ComplianceJobStatus.completed
+        job.completed_at = utcnow()
+        db_session.add(job)
+        db_session.commit()
+        db_session.refresh(job)
+        return job
+
+    monkeypatch.setattr(compliance_jobs, "process_claimed_job", _complete_job)
+
+    processed = process_pending_jobs(db, max_jobs=2)
+
+    assert processed == 2
+    assert processed_tenant_ids == [tenant_a.id, tenant_b.id]
+
+
+def test_process_pending_jobs_repeated_cycles_do_not_starve_quiet_tenants(db, monkeypatch) -> None:
+    base = datetime(2026, 3, 13, 12, 0, tzinfo=timezone.utc)
+    noisy_tenant = _mk_tenant(db, name="compliance-noisy")
+    tenant_b = _mk_tenant(db, name="compliance-quiet-b")
+    tenant_c = _mk_tenant(db, name="compliance-quiet-c")
+
+    for minute in range(4):
+        _mk_compliance_job(
+            db,
+            tenant_id=noisy_tenant.id,
+            status=ComplianceJobStatus.pending,
+            created_at=base.replace(minute=minute),
+        )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_b.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=4),
+    )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_c.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=5),
+    )
+    db.commit()
+
+    processed_tenant_ids: list[uuid.UUID] = []
+
+    def _complete_job(db_session, job):
+        processed_tenant_ids.append(job.tenant_id)
+        job.status = ComplianceJobStatus.completed
+        job.completed_at = utcnow()
+        db_session.add(job)
+        db_session.commit()
+        db_session.refresh(job)
+        return job
+
+    monkeypatch.setattr(compliance_jobs, "process_claimed_job", _complete_job)
+
+    for _ in range(4):
+        processed = process_pending_jobs(db, max_jobs=1)
+        assert processed == 1
+
+    assert processed_tenant_ids == [
+        noisy_tenant.id,
+        tenant_b.id,
+        tenant_c.id,
+        noisy_tenant.id,
+    ]
+
+
+def test_process_pending_jobs_falls_back_after_first_pass(db, monkeypatch) -> None:
+    base = datetime(2026, 3, 13, 12, 0, tzinfo=timezone.utc)
+    tenant_a = _mk_tenant(db, name="compliance-fallback-a")
+    tenant_b = _mk_tenant(db, name="compliance-fallback-b")
+
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base,
+    )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_a.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=1),
+    )
+    _mk_compliance_job(
+        db,
+        tenant_id=tenant_b.id,
+        status=ComplianceJobStatus.pending,
+        created_at=base.replace(minute=2),
+    )
+    db.commit()
+
+    processed_tenant_ids: list[uuid.UUID] = []
+
+    def _complete_job(db_session, job):
+        processed_tenant_ids.append(job.tenant_id)
+        job.status = ComplianceJobStatus.completed
+        job.completed_at = utcnow()
+        db_session.add(job)
+        db_session.commit()
+        db_session.refresh(job)
+        return job
+
+    monkeypatch.setattr(compliance_jobs, "process_claimed_job", _complete_job)
+
+    processed = process_pending_jobs(db, max_jobs=3)
+
+    assert processed == 3
+    assert processed_tenant_ids == [tenant_a.id, tenant_b.id, tenant_a.id]

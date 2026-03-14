@@ -1,0 +1,88 @@
+# Server Backlog Validation - 2026-03-14
+
+- Component: `server worker fairness/backlog validation`
+- Scope:
+  - `server/tests/test_compliance_jobs_and_policy_validation.py`
+  - `server/tests/test_remediation_automation.py`
+  - live DB Check queue state for compliance and remediation
+
+## Local Validation Direction
+
+- Added repeated single-job-cycle fairness regressions for:
+  - compliance jobs
+  - remediation playbook runs
+- The new coverage validates the backlog-drain shape we actually care about:
+  - one noisy tenant holds multiple queued items
+  - quieter tenants each hold one queued item
+  - repeated `max_jobs=1` worker cycles still serve every quiet tenant before the noisy tenant is allowed to dominate again
+- The first remediation backlog-drain run exposed one more real fairness defect:
+  - across separate polling cycles, a tenant with several older queued siblings could still outrank quieter tenants even after another run from that tenant had just advanced
+- Local fix:
+  - remediation candidate ordering now uses tenant-level service history across polling cycles, not just per-run queued age
+
+## Live DB Check Findings
+
+- Namespace: `baseliner-dbcheck1771548489`
+- Deployments present:
+  - `baseliner-dbcheck1771548489-api`
+  - `baseliner-dbcheck1771548489-ui`
+  - `baseliner-dbcheck1771548489-integration-worker`
+- API pod env:
+  - `RUN_EMBEDDED_WORKERS=false`
+- Compliance backlog:
+  - tenant `b1002faf-9dae-4f94-a233-e9d51224d0aa` has `28 pending`
+  - last observed completion: `2026-03-06 00:00:06 UTC`
+- Remediation backlog:
+  - `4 queued`
+  - oldest queued run: `2026-03-06 07:04:49 UTC`
+  - newest queued run update: `2026-03-08 22:38:14 UTC`
+- Recent logs show the integration worker role starting and processing jobs, but no compliance/remediation worker role activity.
+
+## Live DB Check Refresh
+
+- Applied the updated local control-plane provisioning refresh directly to slug `dbcheck1771548489` using the currently deployed DB Check images:
+  - `baseliner-api:release-bed40cd6-20260314034730`
+  - `baseliner-ui:release-bed40cd6-20260314034730`
+- Result:
+  - `baseliner-dbcheck1771548489-compliance-worker` created and rolled out
+  - `baseliner-dbcheck1771548489-remediation-worker` created and rolled out
+  - compliance worker log:
+    - `Started worker role 'compliance'`
+    - `Compliance worker processed 4 job(s)` twice immediately after rollout
+  - remediation worker log:
+    - `Started worker role 'remediation'`
+    - `Remediation automation processed schedules=0 playbook_runs=4`
+- Queue snapshot immediately after rollout:
+  - remediation:
+    - `4 running`
+    - `0 queued`
+  - compliance:
+    - worker activity is live; explicit backlog-age/tenant-skew validation still needs a follow-up capture window
+
+## Result
+
+- Live DB Check is no longer blocked on missing worker topology.
+- `BUG-20260314-002` is resolved after the live refresh created and started the missing worker deployments.
+- Local backlog-drain regressions are now green after the cross-cycle remediation selector fix:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_remediation_automation.py server/tests/test_compliance_jobs_and_policy_validation.py server/tests/test_integration_sync_fairness.py`
+  - result: `28 passed, 1 warning`
+- Post-rollout DB Check capture:
+  - deployments healthy:
+    - `baseliner-dbcheck1771548489-api`
+    - `baseliner-dbcheck1771548489-compliance-worker`
+    - `baseliner-dbcheck1771548489-integration-worker`
+    - `baseliner-dbcheck1771548489-remediation-worker`
+    - `baseliner-dbcheck1771548489-ui`
+  - active backlog now:
+    - compliance: `0` rows in `pending` / `running`
+    - remediation: `0` rows in `queued` / `running` / `paused`
+  - compliance completion window after worker rollout:
+    - `139` jobs completed between `2026-03-14 05:13:11 UTC` and `2026-03-14 05:17:33 UTC`
+  - remediation completion window after worker rollout:
+    - `4` playbook runs reached `succeeded`
+    - latest success update: `2026-03-14 05:16:50 UTC`
+  - worker logs confirm active drain:
+    - compliance worker repeatedly processed batches of `4 job(s)` until the last batch of `3`
+    - remediation worker processed `playbook_runs=4` and then `playbook_runs=3` as the queue drained
+- Remaining limitation:
+  - DB Check currently has one real tenant (`Test Tenant`), so this environment proves backlog drain and backlog-age recovery, but not cross-tenant fairness / tenant-skew behavior under concurrent noisy-vs-quiet tenant load
