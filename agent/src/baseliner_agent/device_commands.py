@@ -33,6 +33,7 @@ _RUN_LIBRARY_SCRIPT_DEFAULT_TIMEOUT_SECONDS = 300
 _RUN_LIBRARY_SCRIPT_MAX_TIMEOUT_SECONDS = 1800
 _AGENT_UPDATE_MAX_TIMEOUT_SECONDS = 7200
 _COMMAND_COMPLETION_RETRY_LIMIT = 20
+_UPDATE_ERROR_TAIL_CHARS = 600
 ProgressFn = Callable[[str, str, str, dict[str, Any] | None], None]
 
 
@@ -627,6 +628,43 @@ def _collect_windows_update_status(*, winget_path: str | None) -> dict[str, Any]
     }
 
 
+def _update_source_label(source: str) -> str:
+    normalized = str(source or "").strip().lower()
+    if normalized == "windows_update":
+        return "Windows Update"
+    if normalized == "winget":
+        return "Winget"
+    return normalized or "Update"
+
+
+def _tail_text(text: str, *, max_chars: int = _UPDATE_ERROR_TAIL_CHARS) -> str:
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    if len(raw) <= max_chars:
+        return raw
+    return f"...{raw[-max_chars:]}"
+
+
+def _format_update_action_failure(*, op: str, source: str, res: Any) -> str:
+    primary = str(res.stderr or res.stdout or "").strip()
+    stderr_tail = _tail_text(str(res.stderr or ""))
+    stdout_tail = _tail_text(str(res.stdout or ""))
+
+    message = f"{op} source={source} exit_code={int(res.exit_code or 0)}"
+    if primary:
+        message = f"{message}: {primary}"
+
+    details: list[str] = []
+    if stderr_tail and stderr_tail != primary:
+        details.append(f"stderr_tail={stderr_tail}")
+    if stdout_tail and stdout_tail != primary:
+        details.append(f"stdout_tail={stdout_tail}")
+    if details:
+        message = f"{message} | {' | '.join(details)}"
+    return message
+
+
 def _execute_update_action(
     payload: dict[str, Any], *, install: bool, progress: ProgressFn | None = None
 ) -> dict[str, Any]:
@@ -764,61 +802,118 @@ def _execute_update_action(
             scan_output["engine"] = engine
         return scan_output
 
-    script = (
-        _update_install_script(
-            winget_path=winget_path,
-            sources=sources,
-            windows_classes=windows_classes,
-            reboot_policy=reboot_policy,
+    aggregate_counts = {"available": 0, "installed": 0, "failed": 0, "remaining": 0}
+    aggregate_output: dict[str, Any] = {
+        "counts": aggregate_counts,
+        "reboot_required": False,
+        "reboot_policy": reboot_policy,
+        "offers_by_source": {"winget": [], "windows_update": []},
+    }
+    stdout_parts: list[str] = []
+    stderr_parts: list[str] = []
+    engine: str | None = None
+
+    for source in sources:
+        label = _update_source_label(source)
+        _report_progress(
+            progress,
+            phase="execute",
+            message=f"Installing updates from {label}.",
+            data={"source": source, "windows_classifications": windows_classes},
         )
-        if install
-        else _update_scan_script(
-            winget_path=winget_path,
-            sources=sources,
-            windows_classes=windows_classes,
+        res = run_ps(
+            _update_install_script(
+                winget_path=winget_path,
+                sources=[source],
+                windows_classes=windows_classes,
+                reboot_policy=reboot_policy,
+            ),
+            timeout_s=1800,
         )
-    )
-    _report_progress(
-        progress,
-        phase="execute",
-        message="Executing update install plan.",
-        data={"sources": sources, "windows_classifications": windows_classes},
-    )
-    res = run_ps(script, timeout_s=1800 if install else 300)
-    output = _parse_json_result(res.stdout)
-    if res.exit_code != 0 and not output:
-        raise RuntimeError(
-            f"{'update_install' if install else 'update_scan'} exit_code={res.exit_code}: {res.stderr.strip() or res.stdout.strip()}"
-        )
-    output.setdefault("engine", res.engine)
-    output.setdefault("exit_code", int(res.exit_code or 0))
-    output.setdefault("stderr", _truncate_utf8(res.stderr))
-    output.setdefault("stdout", _truncate_utf8(res.stdout))
-    if install and reboot_policy == "defer":
-        output["reboot_deferred"] = bool(
-            output.get("reboot_required")
-            or (
-                isinstance(output.get("scan_result"), dict)
-                and output["scan_result"].get("reboot_required")
+        source_output = _parse_json_result(res.stdout)
+        if res.exit_code != 0 and not source_output:
+            raise RuntimeError(
+                _format_update_action_failure(
+                    op="update_install",
+                    source=source,
+                    res=res,
+                )
             )
+        if source_output.get("engine") is None and res.engine:
+            source_output["engine"] = res.engine
+        source_output.setdefault("exit_code", int(res.exit_code or 0))
+        source_output.setdefault("stderr", _truncate_utf8(res.stderr))
+        source_output.setdefault("stdout", _truncate_utf8(res.stdout))
+        if res.stdout:
+            stdout_parts.append(f"[{source}]\n{res.stdout}")
+        if res.stderr:
+            stderr_parts.append(f"[{source}]\n{res.stderr}")
+        if engine is None and res.engine:
+            engine = res.engine
+
+        source_counts = (
+            source_output.get("counts") if isinstance(source_output.get("counts"), dict) else {}
         )
-    counts = output.get("counts") if isinstance(output.get("counts"), dict) else {}
+        aggregate_counts["installed"] += int(source_counts.get("installed") or 0)
+        aggregate_counts["failed"] += int(source_counts.get("failed") or 0)
+        aggregate_output["reboot_required"] = bool(
+            aggregate_output.get("reboot_required") or source_output.get("reboot_required")
+        )
+
+        offers_by_source = (
+            source_output.get("offers_by_source")
+            if isinstance(source_output.get("offers_by_source"), dict)
+            else {}
+        )
+        aggregate_output["offers_by_source"][source] = offers_by_source.get(source) or []
+        remaining = len(aggregate_output["offers_by_source"][source])
+        _report_progress(
+            progress,
+            phase="collect",
+            message=(
+                f"{label} install phase complete: "
+                f"{int(source_counts.get('installed') or 0)} installed, "
+                f"{int(source_counts.get('failed') or 0)} failed, "
+                f"{remaining} remaining."
+            ),
+            data={
+                "source": source,
+                "counts": {
+                    "installed": int(source_counts.get("installed") or 0),
+                    "failed": int(source_counts.get("failed") or 0),
+                    "remaining": remaining,
+                },
+                "reboot_required": bool(source_output.get("reboot_required")),
+            },
+        )
+
+    aggregate_counts["remaining"] = sum(
+        len(items) for items in aggregate_output["offers_by_source"].values() if isinstance(items, list)
+    )
+    aggregate_counts["available"] = aggregate_counts["remaining"]
+    if engine:
+        aggregate_output["engine"] = engine
+    aggregate_output["stdout"] = _truncate_utf8("\n".join(part for part in stdout_parts if part))
+    aggregate_output["stderr"] = _truncate_utf8("\n".join(part for part in stderr_parts if part))
+    aggregate_output["exit_code"] = 0 if int(aggregate_counts["failed"] or 0) == 0 else 1
+    if install and reboot_policy == "defer":
+        aggregate_output["reboot_deferred"] = bool(aggregate_output.get("reboot_required"))
     _report_progress(
         progress,
         phase="collect",
         message=(
             "Install results collected: "
-            f"{int(counts.get('installed') or 0)} installed, "
-            f"{int(counts.get('failed') or 0)} failed, "
-            f"{int(counts.get('remaining') or 0)} remaining."
+            f"{int(aggregate_counts.get('installed') or 0)} installed, "
+            f"{int(aggregate_counts.get('failed') or 0)} failed, "
+            f"{int(aggregate_counts.get('remaining') or 0)} remaining."
         ),
         data={
-            "counts": counts,
-            "reboot_required": bool(output.get("reboot_required")),
-            "reboot_deferred": bool(output.get("reboot_deferred")),
+            "counts": aggregate_counts,
+            "reboot_required": bool(aggregate_output.get("reboot_required")),
+            "reboot_deferred": bool(aggregate_output.get("reboot_deferred")),
         },
     )
-    return output
+    return aggregate_output
 
 
 def _collect_preflight_summary(state: AgentState) -> dict[str, Any]:

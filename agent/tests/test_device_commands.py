@@ -4,15 +4,19 @@ import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from baseliner_agent.device_commands import (
+    _execute_update_action,
     _update_install_script,
     _update_scan_script,
     flush_pending_command_completions,
     process_device_commands_once,
 )
 from baseliner_agent.http_client import ApiResponse
+from baseliner_agent.powershell import PowerShellResult
 from baseliner_agent.state import AgentState
 from baseliner_agent.winget import parse_upgrade_output
 
@@ -1032,6 +1036,119 @@ def test_process_device_commands_one_off_update_scan(monkeypatch, tmp_path):
     assert progress_calls[2]["message"] == "Scanning winget upgrades."
     assert progress_calls[3]["message"] == "Winget scan complete: 1 offer(s) found."
     assert progress_calls[4]["message"] == "Update scan summarized: 1 available update(s)."
+
+
+def test_execute_update_action_install_reports_source_progress(monkeypatch):
+    progress_calls: list[tuple[str, str, dict[str, Any] | None]] = []
+
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.resolve_winget_with_diagnostics",
+        lambda: SimpleNamespace(resolved_path=r"C:\Windows\System32\winget.exe"),
+    )
+
+    def _fake_run_ps(script: str, timeout_s: int = 300) -> PowerShellResult:
+        assert timeout_s == 1800
+        if '\'["winget"]\' | ConvertFrom-Json' in script:
+            return PowerShellResult(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "counts": {"available": 2, "installed": 1, "failed": 0, "remaining": 2},
+                        "reboot_required": False,
+                        "reboot_policy": "defer",
+                        "offers_by_source": {
+                            "winget": [
+                                {"update_key": "Vendor.App1"},
+                                {"update_key": "Vendor.App2"},
+                            ]
+                        },
+                    }
+                ),
+                stderr="",
+                engine="powershell",
+            )
+        if '\'["windows_update"]\' | ConvertFrom-Json' in script:
+            return PowerShellResult(
+                exit_code=0,
+                stdout=json.dumps(
+                    {
+                        "counts": {"available": 1, "installed": 3, "failed": 0, "remaining": 1},
+                        "reboot_required": True,
+                        "reboot_policy": "defer",
+                        "offers_by_source": {
+                            "windows_update": [
+                                {"update_key": "KB5030219"},
+                            ]
+                        },
+                    }
+                ),
+                stderr="",
+                engine="powershell",
+            )
+        raise AssertionError(f"unexpected script: {script}")
+
+    monkeypatch.setattr("baseliner_agent.device_commands.run_ps", _fake_run_ps)
+
+    result = _execute_update_action(
+        {
+            "sources": ["winget", "windows_update"],
+            "windows_classifications": ["security", "quality"],
+            "reboot_policy": "defer",
+        },
+        install=True,
+        progress=lambda phase, level, message, data=None: progress_calls.append(
+            (phase, message, data)
+        ),
+    )
+
+    assert result["counts"] == {"available": 3, "installed": 4, "failed": 0, "remaining": 3}
+    assert result["reboot_required"] is True
+    assert result["reboot_deferred"] is True
+    assert result["offers_by_source"]["winget"][0]["update_key"] == "Vendor.App1"
+    assert result["offers_by_source"]["windows_update"][0]["update_key"] == "KB5030219"
+    assert [item[1] for item in progress_calls] == [
+        "Resolving update sources and policy.",
+        "Installing updates from Winget.",
+        "Winget install phase complete: 1 installed, 0 failed, 2 remaining.",
+        "Installing updates from Windows Update.",
+        "Windows Update install phase complete: 3 installed, 0 failed, 1 remaining.",
+        "Install results collected: 4 installed, 0 failed, 3 remaining.",
+    ]
+
+
+def test_execute_update_action_install_timeout_includes_source_and_output_tails(monkeypatch):
+    monkeypatch.setattr(
+        "baseliner_agent.device_commands.resolve_winget_with_diagnostics",
+        lambda: SimpleNamespace(resolved_path=r"C:\Windows\System32\winget.exe"),
+    )
+
+    def _fake_run_ps(script: str, timeout_s: int = 300) -> PowerShellResult:
+        assert '\'["winget"]\' | ConvertFrom-Json' in script
+        assert timeout_s == 1800
+        return PowerShellResult(
+            exit_code=124,
+            stdout="winget stdout line 1\nwinget stdout line 2",
+            stderr=("x" * 700) + "\ntimeout after 1800s; killed process tree pid=13536",
+            engine="powershell",
+        )
+
+    monkeypatch.setattr("baseliner_agent.device_commands.run_ps", _fake_run_ps)
+
+    with pytest.raises(RuntimeError) as excinfo:
+        _execute_update_action(
+            {
+                "sources": ["winget", "windows_update"],
+                "windows_classifications": ["security", "quality"],
+                "reboot_policy": "defer",
+            },
+            install=True,
+        )
+
+    msg = str(excinfo.value)
+    assert "update_install source=winget exit_code=124" in msg
+    assert "timeout after 1800s; killed process tree pid=13536" in msg
+    assert "stderr_tail=" in msg
+    assert "stdout_tail=winget stdout line 1" in msg
 
 
 def test_process_device_commands_agent_update_success(monkeypatch, tmp_path):
