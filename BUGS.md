@@ -56,7 +56,7 @@ Purpose:
 - Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-14 05:39 UTC`
-- Last updated: `2026-03-14 20:02 UTC`
+- Last updated: `2026-03-14 20:35 UTC`
 - Reported by: `Gemini delta review`
 - Owner: `codex`
 - Area: `integration insight remediation targeting`
@@ -106,7 +106,7 @@ Purpose:
       - `ruff check .`
       - `python -m mypy --config-file pyproject.toml server agent control-plane`
       - `pytest -q` in `server` (`366 passed`)
-      - `pytest -q` in `agent` (`157 passed`)
+      - `pytest -q` in `agent` (`159 passed`)
       - `pytest -q` in `control-plane` (`95 passed`)
       - `pip wheel --no-deps ./control-plane -w /tmp/wheels`
       - Alembic SQLite upgrade to head + single-head sanity
@@ -120,7 +120,7 @@ Purpose:
 - Status: `resolved`
 - Severity: `S3`
 - First seen: `2026-03-14 19:44 UTC`
-- Last updated: `2026-03-14 20:02 UTC`
+- Last updated: `2026-03-14 20:35 UTC`
 - Reported by: `clean-worktree CI run`
 - Owner: `codex`
 - Area: `repo-wide CI baseline`
@@ -184,7 +184,7 @@ Purpose:
     - `ruff check .`
     - `python -m mypy --config-file pyproject.toml server agent control-plane`
     - `pytest -q` in `server` (`366 passed, 319 warnings`)
-    - `pytest -q` in `agent` (`157 passed`)
+    - `pytest -q` in `agent` (`159 passed`)
     - `pytest -q` in `control-plane` (`95 passed, 2 warnings`)
     - `pip wheel --no-deps ./control-plane -w /tmp/wheels`
     - Alembic SQLite upgrade to head + single-head sanity (`c2d3e4f5a6b7`)
@@ -192,6 +192,7 @@ Purpose:
     - `npm ci && npm run build && bundle-size check` in `ui`
     - `npm ci && npm run build && bundle-size check` in `control-ui`
   - compose deploy overlay port-publication check
+  - Re-ran the same full matrix after rebasing the batch onto current `origin/main`; the rebased branch stayed green after resolving the agent update-command conflict.
 
 ### BUG-20260314-001
 

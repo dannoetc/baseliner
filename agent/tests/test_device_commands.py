@@ -1048,7 +1048,7 @@ def test_execute_update_action_install_reports_source_progress(monkeypatch):
 
     def _fake_run_ps(script: str, timeout_s: int = 300) -> PowerShellResult:
         assert timeout_s == 1800
-        if '\'["winget"]\' | ConvertFrom-Json' in script:
+        if "'[\"winget\"]' | ConvertFrom-Json" in script:
             return PowerShellResult(
                 exit_code=0,
                 stdout=json.dumps(
@@ -1067,7 +1067,7 @@ def test_execute_update_action_install_reports_source_progress(monkeypatch):
                 stderr="",
                 engine="powershell",
             )
-        if '\'["windows_update"]\' | ConvertFrom-Json' in script:
+        if "'[\"windows_update\"]' | ConvertFrom-Json" in script:
             return PowerShellResult(
                 exit_code=0,
                 stdout=json.dumps(
@@ -1123,7 +1123,7 @@ def test_execute_update_action_install_timeout_includes_source_and_output_tails(
     )
 
     def _fake_run_ps(script: str, timeout_s: int = 300) -> PowerShellResult:
-        assert '\'["winget"]\' | ConvertFrom-Json' in script
+        assert "'[\"winget\"]' | ConvertFrom-Json" in script
         assert timeout_s == 1800
         return PowerShellResult(
             exit_code=124,

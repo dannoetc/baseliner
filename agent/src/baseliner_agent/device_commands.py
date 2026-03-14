@@ -809,9 +809,9 @@ def _execute_update_action(
         "reboot_policy": reboot_policy,
         "offers_by_source": {"winget": [], "windows_update": []},
     }
-    stdout_parts: list[str] = []
-    stderr_parts: list[str] = []
-    engine: str | None = None
+    install_stdout_parts: list[str] = []
+    install_stderr_parts: list[str] = []
+    install_engine: str | None = None
 
     for source in sources:
         label = _update_source_label(source)
@@ -845,14 +845,15 @@ def _execute_update_action(
         source_output.setdefault("stderr", _truncate_utf8(res.stderr))
         source_output.setdefault("stdout", _truncate_utf8(res.stdout))
         if res.stdout:
-            stdout_parts.append(f"[{source}]\n{res.stdout}")
+            install_stdout_parts.append(f"[{source}]\n{res.stdout}")
         if res.stderr:
-            stderr_parts.append(f"[{source}]\n{res.stderr}")
-        if engine is None and res.engine:
-            engine = res.engine
+            install_stderr_parts.append(f"[{source}]\n{res.stderr}")
+        if install_engine is None and res.engine:
+            install_engine = res.engine
 
-        source_counts = (
-            source_output.get("counts") if isinstance(source_output.get("counts"), dict) else {}
+        source_counts_raw = source_output.get("counts")
+        source_counts: dict[str, Any] = (
+            source_counts_raw if isinstance(source_counts_raw, dict) else {}
         )
         aggregate_counts["installed"] += int(source_counts.get("installed") or 0)
         aggregate_counts["failed"] += int(source_counts.get("failed") or 0)
@@ -860,12 +861,14 @@ def _execute_update_action(
             aggregate_output.get("reboot_required") or source_output.get("reboot_required")
         )
 
-        offers_by_source = (
-            source_output.get("offers_by_source")
-            if isinstance(source_output.get("offers_by_source"), dict)
-            else {}
+        source_offers_by_source_raw = source_output.get("offers_by_source")
+        source_offers_by_source: dict[str, Any] = (
+            source_offers_by_source_raw if isinstance(source_offers_by_source_raw, dict) else {}
         )
-        aggregate_output["offers_by_source"][source] = offers_by_source.get(source) or []
+        source_offers = source_offers_by_source.get(source)
+        aggregate_output["offers_by_source"][source] = (
+            source_offers if isinstance(source_offers, list) else []
+        )
         remaining = len(aggregate_output["offers_by_source"][source])
         _report_progress(
             progress,
@@ -888,13 +891,19 @@ def _execute_update_action(
         )
 
     aggregate_counts["remaining"] = sum(
-        len(items) for items in aggregate_output["offers_by_source"].values() if isinstance(items, list)
+        len(items)
+        for items in aggregate_output["offers_by_source"].values()
+        if isinstance(items, list)
     )
     aggregate_counts["available"] = aggregate_counts["remaining"]
-    if engine:
-        aggregate_output["engine"] = engine
-    aggregate_output["stdout"] = _truncate_utf8("\n".join(part for part in stdout_parts if part))
-    aggregate_output["stderr"] = _truncate_utf8("\n".join(part for part in stderr_parts if part))
+    if install_engine:
+        aggregate_output["engine"] = install_engine
+    aggregate_output["stdout"] = _truncate_utf8(
+        "\n".join(part for part in install_stdout_parts if part)
+    )
+    aggregate_output["stderr"] = _truncate_utf8(
+        "\n".join(part for part in install_stderr_parts if part)
+    )
     aggregate_output["exit_code"] = 0 if int(aggregate_counts["failed"] or 0) == 0 else 1
     if install and reboot_policy == "defer":
         aggregate_output["reboot_deferred"] = bool(aggregate_output.get("reboot_required"))
