@@ -51,6 +51,52 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260314-006
+
+- Status: `open`
+- Severity: `S3`
+- First seen: `2026-03-14 21:52 UTC`
+- Last updated: `2026-03-14 21:54 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `control-plane tenant sync / dedicated workers`
+- Environment: `release_instance_images.sh -> DB Check sync`
+
+#### Symptoms
+- A normal tenant image release updates `api`, `ui`, and `integration-worker`, but leaves `compliance-worker` and `remediation-worker` on the previous server image.
+- DB Check only becomes uniform after manual `kubectl set image` on those two worker deployments.
+
+#### Reproduction
+1. Ensure a tenant has dedicated `compliance-worker` and `remediation-worker` deployments.
+2. Run `scripts/release_instance_images.sh --instance-id inst-783131dc ...`.
+3. Wait for control-plane sync to complete successfully.
+4. Inspect all five deployments in `baseliner-dbcheck1771548489`.
+5. Observe that `api`, `ui`, and `integration-worker` advance to the new release tag while `compliance-worker` and `remediation-worker` remain on the prior tag until patched manually.
+
+#### Evidence
+- `2026-03-14 21:52 UTC` DB Check sync completed with `failed: 0` for reason `Fix Device Detail policy results after heartbeat`.
+- Post-sync deployment state showed:
+  - `api` -> `baseliner-api:release-e072c167-20260314214947`
+  - `ui` -> `baseliner-ui:release-e072c167-20260314214947`
+  - `integration-worker` -> `baseliner-api:release-e072c167-20260314214947`
+  - `compliance-worker` -> `baseliner-api:release-baee6d55-20260314213441`
+  - `remediation-worker` -> `baseliner-api:release-baee6d55-20260314213441`
+- Manual live fix was required:
+  - `kubectl set image deployment/baseliner-dbcheck1771548489-compliance-worker ...=baseliner-api:release-e072c167-20260314214947`
+  - `kubectl set image deployment/baseliner-dbcheck1771548489-remediation-worker ...=baseliner-api:release-e072c167-20260314214947`
+
+#### Impact
+- Validation tenants can look partially updated after a successful sync.
+- Server-readiness verification is less trustworthy because manual post-sync repair is still required for dedicated worker topology.
+
+#### Root Cause
+- The repo contains the provisioning fix for dedicated `compliance-worker` and `remediation-worker`, but the live control-plane release path is still behaving like the older topology-aware code has not been deployed to the control plane that performs tenant syncs.
+- As a result, image rollout defaults are reconciled only for the original sync-managed deployments.
+
+#### Next Step
+- Roll the control-plane service to a build that includes the dedicated-worker provisioning refresh logic.
+- Re-run a DB Check release and verify that a plain tenant sync updates all five deployments without manual Kubernetes intervention.
+
 ### BUG-20260314-003
 
 - Status: `resolved`

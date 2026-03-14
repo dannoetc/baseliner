@@ -51,6 +51,7 @@ Backlog for deferred engineering follow-ups.
     - Add a shell-level regression or smoke harness for auth failure on the release script.
     - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
     - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
+    - Roll the live control plane to the dedicated-worker provisioning refresh and prove a plain tenant sync updates `api`, `ui`, `integration-worker`, `compliance-worker`, and `remediation-worker` without manual Kubernetes image patches.
   - Acceptance:
     - Release automation exits non-zero on control-plane auth failures.
     - Operators have a runbook for recovering scripted release/sync auth failures without falling back to guesswork.

@@ -109,3 +109,29 @@
 - Operational note:
   - the standard immutable-image release + sync path updated `api`, `ui`, and `integration-worker`
   - `compliance-worker` and `remediation-worker` had been created earlier by manual live refresh, so they still pointed at the previous `bed40cd6` image after sync and were patched manually with `kubectl set image` to bring DB Check to a uniform server build
+
+## Live DB Check Refresh (`e072c167`)
+
+- Rolled DB Check on `2026-03-14 21:52 UTC` for the Device Detail policy-results fix.
+- Control-plane sync result:
+  - targeted: `1`
+  - updated: `1`
+  - failed: `0`
+  - instance: `inst-783131dc`
+- Control-plane status after sync:
+  - `syncStatus: synced`
+  - `lastSyncAt: 2026-03-14T21:52:13Z`
+  - recent event: `Manual sync requested (Fix Device Detail policy results after heartbeat)`
+- Live deployment state immediately after sync:
+  - `api` -> `baseliner-api:release-e072c167-20260314214947`
+  - `ui` -> `baseliner-ui:release-e072c167-20260314214947`
+  - `integration-worker` -> `baseliner-api:release-e072c167-20260314214947`
+  - `compliance-worker` -> still `baseliner-api:release-baee6d55-20260314213441`
+  - `remediation-worker` -> still `baseliner-api:release-baee6d55-20260314213441`
+- Manual live repair was required again:
+  - `kubectl set image deployment/baseliner-dbcheck1771548489-compliance-worker ...=baseliner-api:release-e072c167-20260314214947`
+  - `kubectl set image deployment/baseliner-dbcheck1771548489-remediation-worker ...=baseliner-api:release-e072c167-20260314214947`
+- Post-repair live deployment state:
+  - all five DB Check deployments now run `release-e072c167-20260314214947`
+- Readiness note:
+  - the repo has the local provisioning fix for dedicated workers, but the live control-plane sync path still does not reconcile those worker deployments during a normal tenant release; this is tracked as `BUG-20260314-006`
