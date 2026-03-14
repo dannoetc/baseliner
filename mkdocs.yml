@@ -53,6 +53,16 @@ nav:
       - Software Library Operations: workflows/software-library-operations.md
       - Script Library Operations: workflows/script-library-operations.md
       - Settings and Access Basics: workflows/settings-and-access-basics.md
+  - Screen Reference:
+      - Dashboard and Incident Center: reference/dashboard-and-incident-center.md
+      - Devices and Enrollment: reference/devices-and-enrollment.md
+      - Policy Center and Remediation: reference/policy-center-and-remediation.md
+      - Library and Content Management: reference/library-and-content-management.md
+      - Observability and Reporting: reference/observability-and-reporting.md
+      - Ops Access and Tenant Management: reference/ops-access-and-tenant-management.md
+      - Integrations and Automation: reference/integrations-and-automation.md
+      - Control Plane Reference: reference/control-plane-reference.md
+      - Modal Catalog: reference/modal-catalog.md
   - MSP Admin Workflows:
       - Control Plane Overview: msp/control-plane-overview.md
       - Fleet Lifecycle Operations: msp/fleet-lifecycle-operations.md

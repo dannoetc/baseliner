@@ -138,6 +138,7 @@ ui/.next/
 ui/out/
 ui/dist/
 ui/build/
+site/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*

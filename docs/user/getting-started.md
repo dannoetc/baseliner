@@ -1,6 +1,6 @@
 # Quickstart
 
-This workflow takes a new operator from login to first controlled rollout.
+This workflow takes a new operator from sign-in to first controlled rollout, then points to the reference pages for deeper product coverage.
 
 ## 1) Validate tenant and telemetry
 
@@ -38,3 +38,16 @@ This workflow takes a new operator from login to first controlled rollout.
 - Promote to enforce only after stable audit outcomes.
 
 ![Compliance control posture](../assets/screenshots/workflow-compliance-control-posture.png)
+
+## 6) Confirm administrative controls before production use
+
+- Open `Ops > Access` and verify member access, admin keys, service keys, and tenant OIDC posture.
+- Open `Ops > Enrollment` and create or validate at least one enrollment token workflow.
+- Open `Ops > Integrations` if your rollout depends on Entra, ticketing, or security provider ingest.
+
+## Read Next
+
+- [Day-1 Setup Checklist](day-1-setup.md)
+- [Devices and Enrollment Reference](../reference/devices-and-enrollment.md)
+- [Policy Center and Remediation Reference](../reference/policy-center-and-remediation.md)
+- [Observability and Reporting Reference](../reference/observability-and-reporting.md)
