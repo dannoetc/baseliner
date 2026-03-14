@@ -3,6 +3,7 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ComponentProps } from 'react'
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import CommandExecutionModal from '../CommandExecutionModal'
@@ -105,7 +106,7 @@ beforeAll(() => {
   vi.stubGlobal('ResizeObserver', ResizeObserverMock)
 })
 
-function renderModal() {
+function renderModal(props: Partial<ComponentProps<typeof CommandExecutionModal>> = {}) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
@@ -122,8 +123,11 @@ function renderModal() {
           onClose={vi.fn()}
           tenantId="tenant-1"
           commandId="cmd-1"
+          deviceLabel={null}
+          sourceLabel={null}
           onRetry={vi.fn().mockResolvedValue(undefined)}
           onCancel={vi.fn().mockResolvedValue(undefined)}
+          {...props}
         />
       </MantineProvider>
     </QueryClientProvider>,
@@ -180,5 +184,22 @@ describe('CommandExecutionModal', () => {
     expect(await screen.findByRole('button', { name: 'Cancel' })).toBeTruthy()
     expect(screen.getByText('Auto-follow live events')).toBeTruthy()
     expect(vi.mocked(listDeviceCommandEvents)).toHaveBeenCalled()
+  })
+
+  test('renders optional device launch context', async () => {
+    vi.mocked(getDeviceCommand).mockResolvedValue(commandBase)
+    vi.mocked(listDeviceCommandEvents).mockResolvedValue({
+      items: timelineEvents,
+      limit: 500,
+      total: timelineEvents.length,
+    })
+
+    renderModal({
+      deviceLabel: 'HQ-LAPTOP-22',
+      sourceLabel: 'Recent activity',
+    })
+
+    expect(await screen.findByText('Device HQ-LAPTOP-22')).toBeTruthy()
+    expect(screen.getByText('Recent activity')).toBeTruthy()
   })
 })

@@ -2587,6 +2587,189 @@ Use this template for each new bug:
 
 Move completed entries here without deleting context.
 
+### BUG-20260313-007
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-13 23:36 UTC`
+- Last updated: `2026-03-14 03:51 UTC`
+- Reported by: `user device-page UI pass + codex/gemini ui review`
+- Owner: `codex`
+- Area: `ui device detail activity drilldown`
+- Environment: `local UI preview + Playwright mock device detail`
+
+#### Symptoms
+- The Device Detail overview and Recent activity preview did not form a clean drilldown into the command-detail surface.
+- Opening command details from Device Detail was confusing because the modal did not clearly carry forward the device/page context.
+
+#### Reproduction
+1. Run `npm --prefix /opt/baseliner/ui run build`.
+2. Run `npm --prefix /opt/baseliner/ui exec playwright test e2e/device-detail.visual.spec.ts`.
+3. Open the Device Detail overview screenshot and inspect the Recent activity preview.
+4. Open the command modal from Recent activity.
+5. Verify the modal now carries device/source context and the preview-to-detail transition reads clearly.
+
+#### Evidence
+- User report: "The 'Recent activity' modal is... confusing."
+- Post-change artifacts:
+  - `.artifacts/ui-audit/device-detail-mock-overview.png`
+  - `.artifacts/ui-audit/device-detail-mock-command-modal.png`
+- Relevant code:
+  - `ui/src/pages/DeviceDetailPage.tsx`
+  - `ui/src/pages/logs/CommandExecutionModal.tsx`
+
+#### Impact
+- Device-detail drilldown is now clearer during triage and preserves operator orientation.
+
+#### Root Cause
+- Device Detail preview and modal shells were designed as adjacent surfaces rather than a single narrative drilldown.
+- The command modal was generic across entry points and did not receive device-specific launch context.
+
+#### Resolution
+- Simplified the Recent activity preview into a cleaner evidence list.
+- Added optional `deviceLabel` / `sourceLabel` props to `CommandExecutionModal`.
+- Passed device/source context from Device Detail entry points so the modal restates where the operator came from.
+- Added a Playwright modal capture and a unit test covering optional modal launch context.
+
+#### Verification
+- Automated:
+  - `npm --prefix /opt/baseliner/ui run test -- --run src/pages/logs/__tests__/CommandExecutionModal.test.tsx`
+  - `npm --prefix /opt/baseliner/ui run build`
+  - `npm --prefix /opt/baseliner/ui exec playwright test e2e/device-detail.visual.spec.ts`
+- Live smoke:
+  - rolled DB Check to `baseliner-ui:release-bed40cd6-20260314034730`
+  - `deployment/baseliner-dbcheck1771548489-ui` successfully rolled out in namespace `baseliner-dbcheck1771548489`
+  - control-plane instance `inst-783131dc` returned `syncStatus: synced` with `lastSyncAt: 2026-03-14T03:49:16Z`
+  - device-detail bundle `/assets/DeviceDetailPage-BcdZb9t6.js` returned `200`
+  - interactive modal context behavior is deployed live for operator review on DB Check
+- Result:
+  - `local pass`
+  - `live deployment smoke pass`
+
+### BUG-20260313-006
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-13 23:36 UTC`
+- Last updated: `2026-03-14 03:51 UTC`
+- Reported by: `user device-page UI pass + codex/gemini ui review`
+- Owner: `codex`
+- Area: `ui devices list signals affordance`
+- Environment: `local UI preview + Playwright mock devices list`
+
+#### Symptoms
+- The DeviceList Signals column header read differently from adjacent headers because the explanatory affordance was embedded in the label styling.
+- Healthy Lifecycle, Run, and Health states collapsed into visually near-identical green icons/checks, making it unclear what each signal represented.
+
+#### Reproduction
+1. Run `npm --prefix /opt/baseliner/ui run build`.
+2. Run `npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts`.
+3. Open `.artifacts/ui-audit/devices-list-refactor.png`.
+4. Compare the Signals header with adjacent headers.
+5. Inspect a healthy device row and confirm the three success-state glyphs now have distinct shapes.
+
+#### Evidence
+- User report:
+  - "In DeviceList, 'Signals' is in a totally different font."
+  - "The signals themselves when green are all green checkboxes, so no clue what they are."
+- Post-change artifact:
+  - `.artifacts/ui-audit/devices-list-refactor.png`
+- Relevant code:
+  - `ui/src/pages/DevicesPage.tsx`
+  - `ui/src/components/status/StatusSignal.tsx`
+  - `ui/src/lib/statusSignals.ts`
+
+#### Impact
+- High-frequency inventory triage no longer depends on hover or memorized icon positions for healthy-state meaning.
+
+#### Root Cause
+- Signal semantics were encoded primarily by color and tooltip copy rather than by durable shape and labeling.
+- The column help affordance was implemented inside the header label instead of as a separate control.
+
+#### Resolution
+- Updated the shared status-signal icon mapping so Lifecycle, Run, and Health use distinct utilitarian success-state shapes.
+- Normalized the Signals header styling and moved the explanation affordance to a separate info trigger.
+- Added regression coverage in `ui/src/lib/statusSignals.test.ts` for the differentiated icons.
+
+#### Verification
+- Automated:
+  - `npm --prefix /opt/baseliner/ui run test -- --run src/lib/statusSignals.test.ts`
+  - `npm --prefix /opt/baseliner/ui run build`
+  - `npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts`
+- Live smoke:
+  - rolled DB Check to `baseliner-ui:release-bed40cd6-20260314034730`
+  - `deployment/baseliner-dbcheck1771548489-ui` successfully rolled out in namespace `baseliner-dbcheck1771548489`
+  - control-plane instance `inst-783131dc` returned `syncStatus: synced` with `lastSyncAt: 2026-03-14T03:49:16Z`
+  - root served `/assets/index-XyrN-rv2.js`
+  - devices bundle `/assets/DevicesPage-CTmQwEQ1.js` returned `200`
+  - live bundle contains `Explain device signals`
+- Result:
+  - `local pass`
+  - `live deployment smoke pass`
+
+### BUG-20260313-005
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-13 23:36 UTC`
+- Last updated: `2026-03-14 03:51 UTC`
+- Reported by: `user device-page UI pass + codex/gemini ui review`
+- Owner: `codex`
+- Area: `ui device detail hierarchy and policy-results truthfulness`
+- Environment: `local UI preview + Playwright mock device detail`
+
+#### Symptoms
+- Device Detail overview was noisy and visually flat, with too many same-weight summary surfaces competing for attention.
+- The Policy results panel could read as broken or perpetually empty because the surrounding page showed effective policy and last-run context without explaining why per-policy results were missing.
+
+#### Reproduction
+1. Run `npm --prefix /opt/baseliner/ui run build`.
+2. Run `npm --prefix /opt/baseliner/ui exec playwright test e2e/device-detail.visual.spec.ts`.
+3. Open `.artifacts/ui-audit/device-detail-mock-overview.png`.
+4. Inspect the first screenful.
+5. Verify the page now reads as current state, policy evidence, then recent activity, with more explicit empty-state guidance.
+
+#### Evidence
+- User report:
+  - "The Policy Results shows nothing, ever."
+  - "The layout of Device Detail is really really noisy."
+  - "Not a lot of typography heirarchy, nothing to draw the eye to most important data first."
+- Post-change artifacts:
+  - `.artifacts/ui-audit/device-detail-mock-overview.png`
+  - `.artifacts/ui-audit/device-detail-mock-history.png`
+- Relevant code:
+  - `ui/src/pages/DeviceDetailPage.tsx`
+  - `ui/src/pages/DeviceDetailPage.module.css`
+
+#### Impact
+- Operators can answer the basic triage questions with less scanning, and the policy-results surface is more honest about missing evidence.
+
+#### Root Cause
+- The overview accumulated multiple summary layers without a clear primary-secondary hierarchy.
+- Policy results were driven by `last_run_items`, but the empty-state copy did not explain that evidence dependency in operator terms.
+
+#### Resolution
+- Reworked the overview sequence so the first screenful reads as current state, policy evidence, then recent activity.
+- Reduced duplicate hero/posture/activity summary layers instead of adding more visual emphasis.
+- Added `buildPolicyResultsEmptyState(...)` so the policy-results message explains missing per-policy evidence in the context of the latest run/effective policy.
+- Added focused regression coverage in `ui/src/pages/DeviceDetailPage.test.ts`.
+
+#### Verification
+- Automated:
+  - `npm --prefix /opt/baseliner/ui run test -- --run src/pages/DeviceDetailPage.test.ts`
+  - `npm --prefix /opt/baseliner/ui run build`
+  - `npm --prefix /opt/baseliner/ui exec playwright test e2e/device-detail.visual.spec.ts`
+- Live smoke:
+  - rolled DB Check to `baseliner-ui:release-bed40cd6-20260314034730`
+  - `deployment/baseliner-dbcheck1771548489-ui` successfully rolled out in namespace `baseliner-dbcheck1771548489`
+  - control-plane instance `inst-783131dc` returned `syncStatus: synced` with `lastSyncAt: 2026-03-14T03:49:16Z`
+  - device-detail bundle `/assets/DeviceDetailPage-BcdZb9t6.js` returned `200`
+  - live bundle contains `Current state`
+  - live bundle contains `No per-policy results were reported by the latest run`
+- Result:
+  - `local pass`
+  - `live deployment smoke pass`
+
 ### BUG-20260313-002
 
 - Status: `resolved`

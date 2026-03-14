@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "gemini",
+  "round": 2,
+  "role": "revision",
+  "packet": "ops/coordination/review-packets/2026-03-13-ui-device-pages-review.json",
+  "summary": "This revised plan focuses on 'de-duplication' of status layers in DeviceDetail and utilitarian icon diversification in DeviceList. It prioritizes information hierarchy and truthful evidence reporting over visual novelty.",
+  "intent": {
+    "primary_user": "endpoint compliance operator",
+    "primary_job": "Read device risk and evidence without scanning redundant status bands or relying on hover for signal semantics.",
+    "experience_goal": "Calm, utilitarian, and explicit about evidence versus summary.",
+    "must_preserve": [
+      "existing product color system",
+      "Mantine-based component layout",
+      "existing route structure"
+    ],
+    "avoid": [
+      "playful or non-standard iconography (no rockets)",
+      "major layout shifts that require new backend data",
+      "repetitive status summaries"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "DeviceList",
+      "category": "discoverability",
+      "severity": "S3",
+      "problem": "The 'sea of green' checkmarks creates icon blindness where three distinct status dimensions (Lifecycle, Run, Health) are visually indistinguishable in the healthy state.",
+      "evidence": {
+        "user_report": [
+          "Signals themselves when green are all green checkboxes, so no clue what they are."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/devices-list-refactor.png"
+        ],
+        "code": [
+          "ui/src/lib/statusSignals.ts"
+        ]
+      },
+      "impact": "Operators must hover to verify signal meaning, slowing down high-frequency triage.",
+      "design_principle": "Distinct shapes for distinct semantics; recognition over recall."
+    },
+    {
+      "id": "F-02",
+      "screen": "DeviceDetailOverview",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "Status duplication: the hero metrics, Endpoint posture card, and Recent activity list often restate the same outcome, creating visual noise and burying the actual Policy Results evidence.",
+      "evidence": {
+        "user_report": [
+          "Layout of Device Detail is really really noisy.",
+          "Not a lot of typography hierarchy."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-overview.png"
+        ]
+      },
+      "impact": "Increased cognitive load as operators scan past redundant summaries to find the 'Policy results' table.",
+      "design_principle": "Reduce summary redundancy before increasing visual emphasis."
+    },
+    {
+      "id": "F-03",
+      "screen": "PolicyResults",
+      "category": "empty_state",
+      "severity": "S3",
+      "problem": "The current empty state is technically accurate but operationally confusing when a 'Last run' is clearly visible nearby.",
+      "evidence": {
+        "user_report": [
+          "Policy Results shows nothing, ever."
+        ],
+        "code": [
+          "ui/src/pages/DeviceDetailPage.tsx"
+        ]
+      },
+      "impact": "Operators cannot distinguish between a broken UI and a run that simply didn't emit per-policy items.",
+      "design_principle": "Empty states must describe the missing evidence, not just the missing data rows."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Diversify signal icons in statusSignals.ts using utilitarian shapes: Lifecycle keeps 'IconCheck', Run uses 'IconPlayerPlay' (or 'IconClock' for recency focus), and Health uses 'IconActivity'.",
+      "why": "Solves signal ambiguity without introducing playful/unprofessional iconography like rockets.",
+      "constraints": [
+        "Use standard Tabler/Mantine icons.",
+        "Maintain current 'olive' green for success states."
+      ],
+      "acceptance": [
+        "A healthy device row displays three distinct glyph shapes in the signals column."
+      ],
+      "playwright_checks": [
+        "DeviceList visual regression shows distinct shapes for Lifecycle, Run, and Health."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Clean up 'Signals' header: remove dotted underline, use standard table header typography, and add a small 'IconInfoCircle' tooltip trigger next to the text.",
+      "why": "Aligns the typographic voice with the rest of the table shell while preserving the explanation affordance.",
+      "constraints": [],
+      "acceptance": [
+        "Signals header matches 'Compliance' and 'Last seen' styling exactly."
+      ],
+      "playwright_checks": []
+    },
+    {
+      "id": "P-03",
+      "screen": "DeviceDetailOverview",
+      "priority": "now",
+      "change": "De-duplicate and re-order: 1) Thin out the 'Endpoint posture' card by removing redundant hero metrics (OS/Version/Model), 2) Move 'Policy results' up to be the primary content immediately following the hero/posture, 3) Simplify 'Recent activity' into a tighter list.",
+      "why": "Creates a cleaner vertical flow from Summary (Hero/Posture) to Evidence (Policy Results) to History (Recent Activity).",
+      "constraints": [
+        "No new data fetches; use existing props.",
+        "Keep the telemetry sidebar for static profile data."
+      ],
+      "acceptance": [
+        "Top of page is quieter; Policy results are visible without scrolling."
+      ],
+      "playwright_checks": [
+        "DeviceDetail overview screenshot shows reduced summary redundancy."
+      ]
+    },
+    {
+      "id": "P-04",
+      "screen": "PolicyResults",
+      "priority": "now",
+      "change": "Update empty state copy: 'No per-policy results were reported by the latest run.' Add a secondary line: 'Check the effective policy or run a manual sweep if this is unexpected.'",
+      "why": "Explains *why* the table is empty (missing evidence from run) rather than assuming a rerun is the only solution.",
+      "constraints": [],
+      "acceptance": [
+        "Empty state copy acknowledges the 'last run' context."
+      ],
+      "playwright_checks": []
+    },
+    {
+      "id": "P-05",
+      "screen": "CommandExecutionModal",
+      "priority": "next",
+      "change": "Add an optional 'deviceLabel' prop to CommandExecutionModal to show 'Device: [Hostname]' in the modal sub-header when launched from a device-specific context.",
+      "why": "Provides grounding context during drilldown without requiring a full modal redesign.",
+      "constraints": [
+        "Prop must be optional to support global log views."
+      ],
+      "acceptance": [
+        "Modal title area shows the hostname when opened from DeviceDetail activity."
+      ],
+      "playwright_checks": [
+        "Playwright capture of open modal includes the device hostname."
+      ]
+    }
+  ],
+  "challenges_to_prior": [
+    {
+      "prior_id": "P-01",
+      "stance": "drop",
+      "reason": "Dropped 'IconRocket' in favor of utilitarian 'IconPlayerPlay'/'IconActivity' per Codex challenge."
+    },
+    {
+      "prior_id": "P-03",
+      "stance": "revise",
+      "reason": "Shifted from 'moving cards' to 'de-duplication and vertical flow' to address the root cause of noise."
+    },
+    {
+      "prior_id": "P-04",
+      "stance": "revise",
+      "reason": "Refined empty state copy to be descriptive of missing evidence rather than just a generic CTA."
+    }
+  ],
+  "open_questions": [
+    "Should 'IconClock' or 'IconPlayerPlay' be used for Run success? 'Clock' emphasizes recency/cadence; 'Play' emphasizes the execution event."
+  ],
+  "next_round_focus": [
+    "Finalize icon mapping for signals to ensure they feel like a cohesive operator set.",
+    "Verify the 'Endpoint posture' reduction doesn't hide data that isn't mirrored in the right-rail telemetry."
+  ]
+}

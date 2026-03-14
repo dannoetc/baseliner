@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "gemini",
+  "round": 1,
+  "role": "proposal",
+  "packet": "ops/coordination/review-packets/2026-03-13-ui-device-pages-review.json",
+  "summary": "The proposed refactor focuses on breaking the 'sea of green' in the device list through icon diversification and strengthening the DeviceDetail hierarchy by promoting compliance posture and consolidating secondary telemetry into a structured right rail.",
+  "intent": {
+    "primary_user": "endpoint compliance operator",
+    "primary_job": "Identify the device state quickly and choose the next action without scanning the whole page.",
+    "experience_goal": "Calm, readable, operator-focused, and structurally honest.",
+    "must_preserve": [
+      "existing product color system",
+      "existing route structure"
+    ],
+    "avoid": [
+      "theme swap",
+      "gratuitous visual decoration"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "DeviceList",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "Signals are visually anonymous when healthy, leading to 'icon blindness' where three identical green checks convey 'all good' but obscure what specifically is being measured (Lifecycle vs Run vs Health).",
+      "evidence": {
+        "user_report": [
+          "Healthy lifecycle/run/health states all read as nearly identical green dots/checks."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/devices-list-refactor.png"
+        ],
+        "code": [
+          "ui/src/pages/DevicesPage.tsx",
+          "ui/src/lib/statusSignals.ts"
+        ]
+      },
+      "impact": "Operators must hover or pause to verify the semantics of the 'green light', slowing down triage of large device inventories.",
+      "design_principle": "Recognition over recall; distinct affordance through unique iconography."
+    },
+    {
+      "id": "F-02",
+      "screen": "DeviceDetailOverview",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "Page layout gives equal visual weight to 'Endpoint posture', 'Policy results', and 'Recent activity', making it difficult for the eye to find the 'Compliance' anchor amidst noisy telemetry cards.",
+      "evidence": {
+        "user_report": [
+          "Page is noisy and over-sectioned.",
+          "Typography hierarchy is weak."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/device-detail-mock-overview.png"
+        ],
+        "code": [
+          "ui/src/pages/DeviceDetailPage.tsx"
+        ]
+      },
+      "impact": "Increased cognitive load during critical triage; operators spend more time scanning for the primary outcome (policy success) among secondary metrics.",
+      "design_principle": "Information hierarchy via proximity, scale, and functional grouping."
+    },
+    {
+      "id": "F-03",
+      "screen": "CommandExecutionModal",
+      "category": "interaction",
+      "severity": "S4",
+      "problem": "Weak drilldown context when launching from Recent Activity; the modal feels disconnected from the specific device it describes.",
+      "evidence": {
+        "user_report": [
+          "Drilldown context is weak relative to the preview card that launched it."
+        ],
+        "code": [
+          "ui/src/pages/logs/CommandExecutionModal.tsx"
+        ]
+      },
+      "impact": "Loss of context during deep-dive investigations, forcing operators to close the modal to verify which device they are looking at.",
+      "design_principle": "Persistent context throughout drilldown workflows."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Diversify success icons in statusSignals.ts: Lifecycle keeps 'check', Run uses 'rocket', and Health uses 'activity' (or similar pulse icon). Update StatusSignal.tsx to support these new icons.",
+      "why": "Distinct shapes allow for sub-attentive scanning where the operator recognizes the health 'dimension' by shape alone, even when all are healthy green.",
+      "constraints": [
+        "Keep existing Mantine 'olive' color for all success states."
+      ],
+      "acceptance": [
+        "A healthy device row shows three distinct icon shapes in the signals column."
+      ],
+      "playwright_checks": [
+        "devices list screenshot confirms distinct iconography for all three signals."
+      ]
+    },
+    {
+      "id": "P-02",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Remove dotted underline from 'Signals' header; replace with a standard table header style and an IconInfo tooltip trigger for consistency.",
+      "why": "Removes the 'typicographic voice' inconsistency and aligns with the rest of the table shell.",
+      "constraints": [],
+      "acceptance": [
+        "Signals header matches Device and Compliance headers in style."
+      ],
+      "playwright_checks": []
+    },
+    {
+      "id": "P-03",
+      "screen": "DeviceDetailOverview",
+      "priority": "now",
+      "change": "Re-group the overview layout: promote 'Policy results' to the primary top-left stage; consolidate 'Inventory snapshot', 'Patch posture', and 'Endpoint profile' into a unified right-rail 'Telemetry' column.",
+      "why": "Creates a clear primary/secondary hierarchy where compliance outcomes lead the page and diagnostic metadata is relegated to the supporting rail.",
+      "constraints": [
+        "Maintain Mantine SimpleGrid structure for responsiveness."
+      ],
+      "acceptance": [
+        "Policy results occupy the largest card in the primary content area."
+      ],
+      "playwright_checks": [
+        "DeviceDetail visual diff confirms cleaner hierarchy."
+      ]
+    },
+    {
+      "id": "P-04",
+      "screen": "DeviceDetailOverview",
+      "priority": "now",
+      "change": "Update 'Policy results' empty state copy to be action-oriented: 'No policy results reported yet. Run a validation sweep to populate compliance telemetry.'",
+      "why": "Reduces ambiguity by explaining *why* data is missing and how to fix it, rather than just stating the lack of data.",
+      "constraints": [],
+      "acceptance": [
+        "Empty state provides a clear 'Next Action' instruction."
+      ],
+      "playwright_checks": []
+    },
+    {
+      "id": "P-05",
+      "screen": "CommandExecutionModal",
+      "priority": "now",
+      "change": "Add a breadcrumb/context line to the modal header: 'Device: [Hostname] › Command [ID]'.",
+      "why": "Grounds the modal in the device context, preventing loss of bearings during rapid triage from the activity list.",
+      "constraints": [],
+      "acceptance": [
+        "Device hostname is visible within the modal shell."
+      ],
+      "playwright_checks": []
+    }
+  ],
+  "challenges_to_prior": [],
+  "open_questions": [
+    "Should the Compliance signal in DeviceList also use a distinct icon (e.g., IconShield) to separate it further from Lifecycle checks?",
+    "Is 'IconRocket' for 'Run Success' too playful for the compliance context, or does it correctly emphasize the 'action/execution' nature of the signal?"
+  ],
+  "next_round_focus": [
+    "Verify if the consolidated right-rail in DeviceDetail becomes too long on smaller viewports.",
+    "Evaluate if the icon diversification in DeviceList requires a legend or if the shapes are intuitive enough alone."
+  ]
+}

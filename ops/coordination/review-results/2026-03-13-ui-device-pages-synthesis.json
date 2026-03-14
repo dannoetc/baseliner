@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_synthesis",
+  "packet": "ops/coordination/review-packets/2026-03-13-ui-device-pages-review.json",
+  "sources": {
+    "proposal": "ops/coordination/review-results/2026-03-13-ui-device-pages-gemini-round1.json",
+    "challenge": "ops/coordination/review-results/2026-03-13-ui-device-pages-codex-round1.json",
+    "revision": "ops/coordination/review-results/2026-03-13-ui-device-pages-gemini-round2.json"
+  },
+  "signoff_state": "implementation_verified",
+  "summary": "Implemented and verified the slight refactor: DeviceList signals now differentiate by shape, DeviceDetail reads in a clearer evidence order, policy-results messaging is more truthful, and the command modal carries device launch context.",
+  "final_direction": {
+    "intent": "Make device triage read in a clear sequence: current state, policy evidence, then recent activity, with supporting telemetry relegated to the rail.",
+    "must_keep": [
+      "existing product color system",
+      "existing route structure and primary actions",
+      "current Mantine-based component foundation"
+    ],
+    "must_change": [
+      "distinct signal shapes for Lifecycle, Run, and Health in healthy states",
+      "plain, typographically consistent Signals column header with separate info affordance",
+      "DeviceDetail overview de-duplication before any larger card promotion",
+      "policy-results empty state that explains missing per-policy evidence",
+      "optional command-modal launch context when opened from a device page"
+    ],
+    "deferred": [
+      "broad command modal redesign",
+      "palette changes or decorative treatment changes",
+      "backend contract changes for policy-results completeness"
+    ]
+  },
+  "accepted_findings": [
+    {
+      "id": "A-01",
+      "source": "proposal",
+      "summary": "DeviceList healthy-state signals need distinct shapes so meaning survives without hover."
+    },
+    {
+      "id": "A-02",
+      "source": "challenge",
+      "summary": "DeviceDetail should reduce repeated status summaries before moving major cards around."
+    },
+    {
+      "id": "A-03",
+      "source": "revision",
+      "summary": "Policy-results empty state should explain missing per-policy evidence in the context of the latest run."
+    }
+  ],
+  "implementation_plan": [
+    {
+      "id": "IP-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Update status-signal icon mapping and rendering so Lifecycle, Run, and Health each have a distinct utilitarian shape while preserving current success colors.",
+      "acceptance": [
+        "Healthy rows show three different signal glyphs.",
+        "The mapping is reused consistently across DeviceList and DeviceDetail."
+      ],
+      "playwright_checks": [
+        "Re-run devices-list.visual.spec.ts and confirm distinct success-state signals in the screenshot."
+      ]
+    },
+    {
+      "id": "IP-02",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Normalize the Signals header styling and move the explanatory affordance into a separate info trigger.",
+      "acceptance": [
+        "Signals header matches adjacent table header typography."
+      ],
+      "playwright_checks": [
+        "Devices list screenshot shows consistent header typography."
+      ]
+    },
+    {
+      "id": "IP-03",
+      "screen": "DeviceDetailOverview",
+      "priority": "now",
+      "change": "Reduce duplicate status layers across hero, Endpoint posture, and Recent activity; keep hero actions, tighten the posture card, place Policy results directly after current-state summary, and simplify Recent activity into a cleaner evidence preview.",
+      "acceptance": [
+        "First screenful reads as current state -> policy evidence -> recent evidence.",
+        "Repeated summary chips/bands are materially reduced."
+      ],
+      "playwright_checks": [
+        "Re-run device-detail.visual.spec.ts and confirm the overview screenshot reads more clearly top-to-bottom."
+      ]
+    },
+    {
+      "id": "IP-04",
+      "screen": "PolicyResults",
+      "priority": "now",
+      "change": "Replace the current empty-state copy with language that explains missing per-policy results from the latest run and points the operator to the adjacent evidence without implying the UI is broken.",
+      "acceptance": [
+        "Empty state explains the missing evidence source.",
+        "Copy does not assume rerun is always the next action."
+      ],
+      "playwright_checks": [
+        "Add or update a fixture that captures the policy-results empty state if feasible."
+      ]
+    },
+    {
+      "id": "IP-05",
+      "screen": "CommandExecutionModal",
+      "priority": "next",
+      "change": "Add optional device/source context in the modal header when launched from DeviceDetail Recent activity or History.",
+      "acceptance": [
+        "DeviceDetail-launched command modal can display the device label without affecting global log entry points."
+      ],
+      "playwright_checks": [
+        "Capture Recent activity -> Command Execution modal open state in the post-pass."
+      ]
+    }
+  ],
+  "verification": {
+    "pre_pass": [
+      "npm --prefix /opt/baseliner/ui run build",
+      "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts"
+    ],
+    "post_pass_required": [
+      "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts",
+      "Playwright capture for Recent activity -> Command Execution modal open state",
+      "Regression coverage updates for any new state/prop helpers introduced during the refactor"
+    ]
+  },
+  "verification_result": {
+    "focused_tests": [
+      "npm --prefix /opt/baseliner/ui run test -- --run src/lib/statusSignals.test.ts src/pages/DeviceDetailPage.test.ts src/pages/logs/__tests__/CommandExecutionModal.test.tsx"
+    ],
+    "build": [
+      "npm --prefix /opt/baseliner/ui run build"
+    ],
+    "playwright": [
+      "npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts"
+    ],
+    "result": "pass"
+  },
+  "open_questions": [
+    "Prefer `IconClock` or `IconPlayerPlay` for successful run signal after implementation review of the actual visual balance.",
+    "Add a dedicated empty-state UI fixture if the policy-results copy becomes more conditional."
+  ]
+}

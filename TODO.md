@@ -319,6 +319,19 @@ Backlog for deferred engineering follow-ups.
 
 ## UX Notes Follow-ups
 
+- [x] Implement the DeviceList / DeviceDetail slight refactor from the 2026-03-13 UI review synthesis
+  - Scope:
+    - make DeviceList lifecycle/run/health signals identifiable without hover by shape, not only color
+    - normalize the Signals column header styling and tooltip affordance
+    - reduce duplicate summary layers in DeviceDetail overview before any larger layout movement
+    - rewrite the Policy results empty state so it explains missing per-policy evidence honestly
+    - add optional device/source context when Command Execution opens from DeviceDetail
+    - keep the current palette and avoid new decorative treatments
+  - Acceptance:
+    - `ops/coordination/review-results/2026-03-13-ui-device-pages-synthesis.json` is implemented without expanding into a redesign
+    - `npm --prefix /opt/baseliner/ui exec playwright test e2e/devices-list.visual.spec.ts e2e/device-detail.visual.spec.ts` passes after the change
+    - post-change Playwright evidence includes a `Recent activity -> Command Execution modal` capture
+
 - [x] Finish Incident Center post-refactor hardening
   - Scope:
     - resolve the proof-record detail contract mismatch between `ui/src/pages/IncidentCenterPage.tsx` and `ui/src/pages/IncidentCenterPage.test.tsx`

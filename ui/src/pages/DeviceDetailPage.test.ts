@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import {
+  buildPolicyResultsEmptyState,
   buildDeviceDetailQueryStateParams,
   parseCommandOutput,
   parseDeviceDetailQueryState,
@@ -86,5 +87,34 @@ describe('DeviceDetailPage URL state', () => {
     expect(serialized).toContain('tab=updates')
     expect(serialized).toContain('historyFilter=runs')
     expect(serialized).toContain('runId=run-2')
+  })
+})
+
+describe('buildPolicyResultsEmptyState', () => {
+  test('describes missing per-policy evidence when a run exists', () => {
+    expect(
+      buildPolicyResultsEmptyState({
+        lastRunStatus: 'failed',
+        effectivePolicyName: 'Windows Baseline',
+        hasAssignments: true,
+      })
+    ).toEqual({
+      title: 'No per-policy results were reported by the latest run.',
+      detail:
+        'Effective policy: Windows Baseline. Latest run is run failed. Run a manual sweep if itemized policy evidence is expected.',
+    })
+  })
+
+  test('falls back to assignment-aware guidance when no run exists', () => {
+    expect(
+      buildPolicyResultsEmptyState({
+        effectivePolicyName: 'Windows Baseline',
+        hasAssignments: true,
+      })
+    ).toEqual({
+      title: 'No per-policy results have been reported for this device yet.',
+      detail:
+        'Effective policy: Windows Baseline. Wait for the next device run or trigger a manual sweep to populate policy evidence.',
+    })
   })
 })

@@ -268,11 +268,44 @@
   color: #353A36;
 }
 
+.metricSubtle {
+  margin-top: 4px;
+  font-size: 12px;
+  color: #7E8380;
+}
+
 .activityRow {
   border: 1px solid rgba(81, 87, 81, 0.08);
   border-radius: 10px;
   background: rgba(248, 247, 247, 0.82);
   padding: 8px 10px;
+}
+
+.activitySummaryStrip {
+  row-gap: 8px;
+}
+
+.activitySummaryItem {
+  min-width: 120px;
+  border: 1px solid rgba(81, 87, 81, 0.08);
+  border-radius: 999px;
+  background: rgba(248, 247, 247, 0.88);
+  padding: 7px 12px;
+}
+
+.activitySummaryLabel {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #7E8380;
+}
+
+.activitySummaryValue {
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #353A36;
 }
 
 .activityMetricCell {
@@ -281,12 +314,48 @@
   background: linear-gradient(180deg, rgba(248, 247, 247, 0.94), rgba(243, 241, 236, 0.88));
 }
 
+.activityListRow {
+  appearance: none;
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 1px solid rgba(81, 87, 81, 0.08);
+  border-radius: 12px;
+  background: rgba(248, 247, 247, 0.82);
+  padding: 10px 12px;
+  font: inherit;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 140ms ease;
+}
+
+.activityListRow:hover {
+  background: rgba(243, 239, 228, 0.88);
+  border-color: rgba(125, 117, 86, 0.26);
+  transform: translateY(-1px);
+}
+
+.activityListRow:focus-visible {
+  outline: 2px solid rgba(116, 129, 92, 0.42);
+  outline-offset: 1px;
+}
+
 .activityMeta {
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--mantine-color-gray-7);
+}
+
+.activityKind {
+  font-size: 0.77rem;
+  font-weight: 700;
+  color: #515751;
+  text-transform: capitalize;
+}
+
+.activityTimestamp {
+  font-size: 12px;
+  color: #7E8380;
 }
 
 .commandChip {
@@ -399,10 +468,18 @@
   flex: 0 0 auto;
 }
 
+.policyEmptyState {
+  padding: 2px 0;
+}
+
 .tagChip {
   border-color: transparent;
   background: rgba(241, 239, 240, 0.92);
   color: var(--mantine-color-gray-8);
+}
+
+.profileGrid {
+  margin-bottom: 4px;
 }
 
 .motionReveal {

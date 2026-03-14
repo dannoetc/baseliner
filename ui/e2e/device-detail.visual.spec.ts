@@ -128,6 +128,68 @@ test('device detail visual audit snapshots', async ({ page }) => {
     })
   })
 
+  await page.route('**/api/v1/admin/tenants/tenant-1/device-commands/cmd-script', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        id: 'cmd-script',
+        type: 'run_library_script',
+        status: 'failed',
+        created_at: '2026-03-05T17:45:03Z',
+        leased_at: '2026-03-05T17:45:04Z',
+        completed_at: '2026-03-05T17:45:08Z',
+        started_at: '2026-03-05T17:45:04Z',
+        finished_at: '2026-03-05T17:45:08Z',
+        payload: { script_id: 'repair-network' },
+        progress_state: 'stalled',
+        last_progress_message: 'PowerShell parser error.',
+        output: JSON.stringify({
+          exit_code: 1,
+          engine: 'pwsh',
+          stderr: 'ParserError: unexpected token',
+        }),
+      }),
+    })
+  })
+
+  await page.route('**/api/v1/admin/tenants/tenant-1/device-commands/cmd-script/events**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            id: 'evt-1',
+            tenant_id: 'tenant-1',
+            command_id: 'cmd-script',
+            device_id: 'dev-1',
+            sequence: 1,
+            phase: 'lease',
+            level: 'info',
+            message: 'Command leased by endpoint.',
+            data: { lease_seconds: 900 },
+            created_at: '2026-03-05T17:45:04Z',
+          },
+          {
+            id: 'evt-2',
+            tenant_id: 'tenant-1',
+            command_id: 'cmd-script',
+            device_id: 'dev-1',
+            sequence: 2,
+            phase: 'execute',
+            level: 'error',
+            message: 'PowerShell parser error.',
+            data: { line: 6 },
+            created_at: '2026-03-05T17:45:08Z',
+          },
+        ],
+        limit: 500,
+        total: 2,
+      }),
+    })
+  })
+
   await page.goto('/devices/dev-1')
   await page.getByText('HQ-LAPTOP-22').first().waitFor({ state: 'visible' })
   await page.waitForTimeout(500)
@@ -135,6 +197,16 @@ test('device detail visual audit snapshots', async ({ page }) => {
     path: '../.artifacts/ui-audit/device-detail-mock-overview.png',
     fullPage: true,
   })
+
+  await page.getByRole('button', { name: /repair-network/i }).click()
+  await page.getByRole('dialog', { name: 'Command Execution' }).waitFor({ state: 'visible' })
+  await page.waitForTimeout(350)
+  await page.screenshot({
+    path: '../.artifacts/ui-audit/device-detail-mock-command-modal.png',
+    fullPage: true,
+  })
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: 'Command Execution' }).waitFor({ state: 'hidden' })
 
   await page.getByRole('tab', { name: 'History' }).click()
   await page.waitForTimeout(350)

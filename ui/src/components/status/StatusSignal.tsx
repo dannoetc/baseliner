@@ -2,9 +2,11 @@ import { Group, Stack, Text, ThemeIcon, Tooltip } from '@mantine/core'
 import {
   IconAlertTriangle,
   IconCircleCheck,
+  IconChecklist,
   IconClock,
   IconDeviceDesktop,
   IconHelpCircle,
+  IconHeartbeat,
   IconX,
 } from '@tabler/icons-react'
 import classes from './StatusSignal.module.css'
@@ -19,6 +21,8 @@ type Props = {
 
 function iconFor(meta: StatusSignalMeta) {
   if (meta.icon === 'check') return <IconCircleCheck size={12} stroke={2.4} />
+  if (meta.icon === 'checklist') return <IconChecklist size={12} stroke={2.2} />
+  if (meta.icon === 'heartbeat') return <IconHeartbeat size={12} stroke={2.2} />
   if (meta.icon === 'warning') return <IconAlertTriangle size={12} stroke={2.2} />
   if (meta.icon === 'error') return <IconX size={12} stroke={2.6} />
   if (meta.icon === 'clock') return <IconClock size={12} stroke={2.2} />

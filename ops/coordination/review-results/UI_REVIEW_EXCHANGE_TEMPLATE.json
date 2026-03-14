@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "type": "ui_review_exchange",
+  "reviewer": "gemini",
+  "round": 1,
+  "role": "proposal",
+  "packet": "ops/coordination/review-packets/YYYY-MM-DD-component-ui-review.json",
+  "summary": "One paragraph summary of the UI stance.",
+  "intent": {
+    "primary_user": "endpoint compliance operator",
+    "primary_job": "Identify the device state quickly and choose the next action without scanning the whole page.",
+    "experience_goal": "Calm, readable, operator-focused, and structurally honest.",
+    "must_preserve": [
+      "existing product color system",
+      "existing route structure"
+    ],
+    "avoid": [
+      "theme swap",
+      "gratuitous visual decoration"
+    ]
+  },
+  "findings": [
+    {
+      "id": "F-01",
+      "screen": "DeviceList",
+      "category": "hierarchy",
+      "severity": "S3",
+      "problem": "Describe the operator-facing problem.",
+      "evidence": {
+        "user_report": [
+          "Signals are anonymous when healthy."
+        ],
+        "screenshots": [
+          ".artifacts/ui-audit/devices-list-refactor.png"
+        ],
+        "code": [
+          "ui/src/pages/DevicesPage.tsx"
+        ]
+      },
+      "impact": "Explain why this slows or misleads the operator.",
+      "design_principle": "State the rule this issue violates."
+    }
+  ],
+  "plan": [
+    {
+      "id": "P-01",
+      "screen": "DeviceList",
+      "priority": "now",
+      "change": "Describe one concrete UI change.",
+      "why": "Explain why this is the right tradeoff.",
+      "constraints": [
+        "Do not add new colors."
+      ],
+      "acceptance": [
+        "Signals are identifiable without hover."
+      ],
+      "playwright_checks": [
+        "devices list screenshot still reads clearly at 1440x900."
+      ]
+    }
+  ],
+  "challenges_to_prior": [
+    {
+      "prior_id": "P-00",
+      "stance": "revise",
+      "reason": "Use this when responding to a prior round."
+    }
+  ],
+  "open_questions": [
+    "List any remaining ambiguity."
+  ],
+  "next_round_focus": [
+    "What the next reviewer should pressure-test."
+  ]
+}
