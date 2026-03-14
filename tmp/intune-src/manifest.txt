@@ -934,11 +934,12 @@ _internal/_tk_data/xmfbox.tcl
 _internal/_tkinter.pyd
 _internal/_uuid.pyd
 _internal/_wmi.pyd
+_internal/81d243bd2c585b0f4821__mypyc.cp312-win_amd64.pyd
 _internal/base_library.zip
 _internal/baseliner_assets/tray_logo.png
 _internal/certifi/cacert.pem
 _internal/certifi/py.typed
-_internal/charset_normalizer/md__mypyc.cp312-win_amd64.pyd
+_internal/charset_normalizer/cd.cp312-win_amd64.pyd
 _internal/charset_normalizer/md.cp312-win_amd64.pyd
 _internal/libcrypto-3.dll
 _internal/libffi-8.dll
