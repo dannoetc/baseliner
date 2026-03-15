@@ -361,28 +361,46 @@ class _TrayApp:
         threading.Thread(target=self._create_support_bundle_worker, daemon=True).start()
 
     def _create_support_bundle_worker(self) -> None:
-        cmd = self._self_command(
-            [
-                "--config",
-                str(self.config_path),
-                "--state-dir",
-                str(self.state_dir),
-                "support-bundle",
-            ]
-        )
         try:
-            cp = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                shell=False,
-                timeout=180,
-            )
-            if cp.returncode != 0:
-                raise RuntimeError((cp.stderr or cp.stdout or "support-bundle failed").strip())
+            path = None
+            try:
+                from .ui_broker_client import request_ui_broker
 
-            out = (cp.stdout or "").strip().splitlines()
-            path = Path(out[-1].strip()) if out else None
+                response = request_ui_broker(
+                    method="CreateSupportBundle",
+                    params={"since_hours": 24, "max_run_logs": 50, "include_queue": True},
+                    pipe_name=self.pipe_name,
+                    timeout_ms=5000,
+                )
+                result = response.get("result") or {}
+                path_raw = str(result.get("path") or "").strip()
+                path = Path(path_raw) if path_raw else None
+            except Exception:
+                path = None
+
+            if path is None:
+                cmd = self._self_command(
+                    [
+                        "--config",
+                        str(self.config_path),
+                        "--state-dir",
+                        str(self.state_dir),
+                        "support-bundle",
+                    ]
+                )
+                cp = subprocess.run(
+                    cmd,
+                    capture_output=True,
+                    text=True,
+                    shell=False,
+                    timeout=180,
+                )
+                if cp.returncode != 0:
+                    raise RuntimeError((cp.stderr or cp.stdout or "support-bundle failed").strip())
+
+                out = (cp.stdout or "").strip().splitlines()
+                path = Path(out[-1].strip()) if out else None
+
             if not path or not path.exists():
                 raise RuntimeError("support bundle path not found in command output")
 

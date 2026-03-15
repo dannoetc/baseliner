@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'vitest'
-import { buildDevicesQueryStateParams, parseDevicesQueryState } from './DevicesPage'
+import {
+  AGENT_UPGRADE_TABS,
+  buildDevicesQueryStateParams,
+  parseDevicesQueryState,
+} from './DevicesPage'
 
 describe('DevicesPage URL state', () => {
   test('parses recognized query params', () => {
@@ -54,5 +58,14 @@ describe('DevicesPage URL state', () => {
     expect(custom.toString()).toContain('q=router')
     expect(custom.toString()).toContain('group=grp-3')
     expect(custom.toString()).toContain('offset=100')
+  })
+})
+
+describe('agent upgrade modal structure', () => {
+  test('keeps quick add release separate from the release picker flow', () => {
+    expect(AGENT_UPGRADE_TABS).toEqual([
+      { value: 'existing', label: 'Use existing release' },
+      { value: 'quick-release', label: 'Quick add release' },
+    ])
   })
 })

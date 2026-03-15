@@ -3,13 +3,52 @@ param(
     [string]$ServerUrl = "",
     [string]$PayloadBaseUrl = "",
     [string]$ManifestUrl = "",
+    [string]$HashManifestUrl = "",
     [string]$FeedBaseUrl = "",
+    [string]$LocalPayloadDir = "",
     [string]$Repository = "dannoetc/baseliner",
-    [string]$CommitRef = "main"
+    [string]$CommitRef = "main",
+    [string]$TranscriptPath = ""
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$script:UpdateTranscriptStarted = $false
+
+function Start-UpdateTranscriptIfPossible {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        Start-Transcript -Path $Path -Force | Out-Null
+        $script:UpdateTranscriptStarted = $true
+        Write-Host "[INFO] Update transcript: $Path"
+    }
+    catch {
+        Write-Host "[WARN] Failed to start update transcript: $_"
+    }
+}
+
+function Stop-UpdateTranscriptIfStarted {
+    if (-not $script:UpdateTranscriptStarted) {
+        return
+    }
+    try {
+        Stop-Transcript | Out-Null
+    }
+    catch {
+    }
+    finally {
+        $script:UpdateTranscriptStarted = $false
+    }
+}
+
+trap {
+    Stop-UpdateTranscriptIfStarted
+    throw
+}
 
 function Get-ServerUrlFromConfig {
     $cfg = "C:\ProgramData\Baseliner\agent.toml"
@@ -34,6 +73,91 @@ function Download-File {
     Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
 }
 
+function Resolve-HashManifestUrl {
+    if ($HashManifestUrl) {
+        return $HashManifestUrl
+    }
+    if ($ManifestUrl) {
+        if ($ManifestUrl.EndsWith("manifest.txt")) {
+            return ($ManifestUrl.Substring(0, $ManifestUrl.Length - "manifest.txt".Length) + "manifest.sha256")
+        }
+        return ($ManifestUrl.TrimEnd("/") + "/manifest.sha256")
+    }
+    return ""
+}
+
+function Parse-HashManifest {
+    param([Parameter(Mandatory)][string]$Path)
+
+    $map = @{}
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return $map
+    }
+
+    foreach ($line in Get-Content -LiteralPath $Path) {
+        $trimmed = ($line ?? "").Trim()
+        if (-not $trimmed) { continue }
+        $parts = $trimmed -split '\s+', 2
+        if ($parts.Count -lt 2) { continue }
+        $hash = ($parts[0] ?? "").Trim().ToLowerInvariant()
+        $rel = ($parts[1] ?? "").Trim().TrimStart('*')
+        if (-not $hash -or -not $rel) { continue }
+        $map[$rel] = $hash
+    }
+
+    return $map
+}
+
+function Get-FileSha256Hex {
+    param([Parameter(Mandatory)][string]$Path)
+    return (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+}
+
+function Assert-ManifestHashes {
+    param(
+        [Parameter(Mandatory)][string]$RootDir,
+        [Parameter(Mandatory)][string]$HashManifestPath
+    )
+
+    $hashes = Parse-HashManifest -Path $HashManifestPath
+    if ($hashes.Count -eq 0) {
+        Write-Host "[WARN] Hash manifest missing or empty; skipping payload hash verification."
+        return
+    }
+
+    foreach ($entry in $hashes.GetEnumerator()) {
+        $target = Join-Path $RootDir $entry.Key
+        if (-not (Test-Path -LiteralPath $target)) {
+            throw "Hash verification target missing: $($entry.Key)"
+        }
+        $actual = Get-FileSha256Hex -Path $target
+        if ($actual -ne $entry.Value) {
+            throw "Hash verification failed for $($entry.Key): expected=$($entry.Value) actual=$actual"
+        }
+    }
+
+    Write-Host "[OK] Payload hash verification passed"
+}
+
+function Copy-LocalPayload {
+    param(
+        [Parameter(Mandatory)][string]$SourceDir,
+        [Parameter(Mandatory)][string]$DestinationDir
+    )
+
+    if (-not (Test-Path -LiteralPath $SourceDir)) {
+        throw "Local payload directory not found: $SourceDir"
+    }
+    Copy-Item -Recurse -Force -Path (Join-Path $SourceDir "*") -Destination $DestinationDir
+}
+
+if (-not $TranscriptPath) {
+    $programData = [Environment]::GetFolderPath("CommonApplicationData")
+    if (-not $programData) { $programData = "C:\ProgramData" }
+    $TranscriptPath = Join-Path $programData ("Baseliner\logs\update-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+}
+Start-UpdateTranscriptIfPossible -Path $TranscriptPath
+
 if (-not $ServerUrl) {
     $ServerUrl = Get-ServerUrlFromConfig
 }
@@ -41,7 +165,7 @@ if (-not $ServerUrl) {
     throw "ServerUrl is required (pass -ServerUrl or ensure C:\ProgramData\Baseliner\agent.toml contains server_url)."
 }
 
-if (-not $PayloadBaseUrl) {
+if (-not $LocalPayloadDir -and -not $PayloadBaseUrl) {
     $feed = ($FeedBaseUrl ?? "").Trim().TrimEnd("/")
     if (-not $feed) {
         try {
@@ -67,8 +191,14 @@ if (-not $PayloadBaseUrl) {
 }
 
 if (-not $ManifestUrl) {
-    $ManifestUrl = "$PayloadBaseUrl/manifest.txt"
+    if ($LocalPayloadDir) {
+        $ManifestUrl = Join-Path $LocalPayloadDir "manifest.txt"
+    }
+    else {
+        $ManifestUrl = "$PayloadBaseUrl/manifest.txt"
+    }
 }
+$HashManifestUrl = Resolve-HashManifestUrl
 
 $stamp = Get-Date -Format "yyyyMMddHHmmss"
 $workDir = Join-Path $env:TEMP "baseliner-agent-update-$stamp"
@@ -77,9 +207,28 @@ if (Test-Path -LiteralPath $workDir) {
 }
 New-Item -ItemType Directory -Force -Path $workDir | Out-Null
 
-Write-Host "[INFO] Downloading payload manifest: $ManifestUrl"
 $manifestPath = Join-Path $workDir "manifest.txt"
-Download-File -Url $ManifestUrl -Destination $manifestPath
+$hashManifestPath = Join-Path $workDir "manifest.sha256"
+if ($LocalPayloadDir) {
+    Write-Host "[INFO] Copying local payload from: $LocalPayloadDir"
+    Copy-LocalPayload -SourceDir $LocalPayloadDir -DestinationDir $workDir
+    if (-not (Test-Path -LiteralPath $manifestPath)) {
+        throw "Local payload missing manifest.txt: $LocalPayloadDir"
+    }
+}
+else {
+    Write-Host "[INFO] Downloading payload manifest: $ManifestUrl"
+    Download-File -Url $ManifestUrl -Destination $manifestPath
+    if ($HashManifestUrl) {
+        try {
+            Write-Host "[INFO] Downloading payload hash manifest: $HashManifestUrl"
+            Download-File -Url $HashManifestUrl -Destination $hashManifestPath
+        }
+        catch {
+            Write-Host "[WARN] Could not download hash manifest: $_"
+        }
+    }
+}
 
 $entries = Get-Content -LiteralPath $manifestPath | ForEach-Object { $_.Trim() } | Where-Object {
     $_ -and -not $_.StartsWith("#")
@@ -88,12 +237,16 @@ if (-not $entries -or $entries.Count -lt 2) {
     throw "Payload manifest is empty or invalid: $ManifestUrl"
 }
 
-foreach ($rel in $entries) {
-    $url = "$PayloadBaseUrl/$rel"
-    $dest = Join-Path $workDir $rel
-    Write-Host "[INFO] Downloading $rel"
-    Download-File -Url $url -Destination $dest
+if (-not $LocalPayloadDir) {
+    foreach ($rel in $entries) {
+        $url = "$PayloadBaseUrl/$rel"
+        $dest = Join-Path $workDir $rel
+        Write-Host "[INFO] Downloading $rel"
+        Download-File -Url $url -Destination $dest
+    }
 }
+
+Assert-ManifestHashes -RootDir $workDir -HashManifestPath $hashManifestPath
 
 $installer = Join-Path $workDir "Install-BaselinerAgent.ps1"
 if (-not (Test-Path -LiteralPath $installer)) {
@@ -107,3 +260,4 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "[OK] Agent update completed"
+Stop-UpdateTranscriptIfStarted

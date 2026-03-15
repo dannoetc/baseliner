@@ -233,7 +233,36 @@ function relativeTimeLabel(value?: string | null): string {
   return `${years}y ago`
 }
 
-function summarizeCommand(command: CommandRecord): string {
+function titleCaseTokens(value: string): string {
+  return value
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase())
+}
+
+export function commandKindLabel(command: CommandRecord): string {
+  if (command.type === 'force_full_sweep') return 'Force full sweep'
+  if (command.type === 'run_library_script') return 'Run script'
+  if (command.type === 'agent_update') return 'Agent upgrade'
+  if (command.type === 'one_off') {
+    const op = typeof command.payload?.op === 'string' ? command.payload.op.trim() : ''
+    if (!op) return 'One-off action'
+    if (op === 'preflight_summary') return 'Refresh inventory'
+    if (op === 'collect_diagnostics') return 'Collect diagnostics'
+    if (op === 'update_scan') return 'Update scan'
+    if (op === 'update_install') return 'Update install'
+    return titleCaseTokens(op)
+  }
+  return titleCaseTokens(String(command.type ?? 'command'))
+}
+
+export function isUpdateHistoryCommand(command: CommandRecord): boolean {
+  if (command.type === 'agent_update') return true
+  if (command.type !== 'one_off') return false
+  const op = typeof command.payload?.op === 'string' ? command.payload.op.trim() : ''
+  return op === 'update_scan' || op === 'update_install'
+}
+
+export function summarizeCommand(command: CommandRecord): string {
   const active = ['pending', 'leased', 'running', 'in_progress'].includes(
     String(command.status ?? '').toLowerCase(),
   )
@@ -246,13 +275,17 @@ function summarizeCommand(command: CommandRecord): string {
   }
   if (command.type === 'one_off') {
     const op = typeof command.payload?.op === 'string' ? command.payload.op : ''
-    return op || 'One-off action'
+    return commandKindLabel(command) || op || 'One-off action'
   }
   if (command.type === 'run_library_script') {
     const scriptId = typeof command.payload?.script_id === 'string' ? command.payload.script_id : ''
     return scriptId ? `script:${scriptId}` : 'Run library script'
   }
-  return command.type
+  if (command.type === 'agent_update') {
+    const version = typeof command.payload?.version === 'string' ? command.payload.version.trim() : ''
+    return version ? `Upgrade agent to ${version}` : 'Upgrade agent'
+  }
+  return commandKindLabel(command)
 }
 
 function runSummaryString(
@@ -566,7 +599,7 @@ export default function DeviceDetailPage() {
         at: String(c.completed_at ?? c.leased_at ?? c.created_at ?? ''),
         source: 'command',
         status: String(c.status ?? 'unknown'),
-        kind: String(c.type ?? 'command'),
+        kind: commandKindLabel(c),
         summary: summarizeCommand(c),
         durationLabel: durationLabel(c.leased_at, c.completed_at, null),
         raw: c,
@@ -626,12 +659,7 @@ export default function DeviceDetailPage() {
   const inventoryFreshness = relativeTimeLabel(inventorySummary.collectedAt)
   const allUpdateOffers = updateOffersQuery.data ?? []
   const updateOffers = allUpdateOffers.slice(0, 8)
-  const recentUpdateCommands = commands
-    .filter((cmd) => {
-      const op = String((cmd.payload as any)?.op ?? '')
-      return cmd.type === 'one_off' && (op === 'update_scan' || op === 'update_install')
-    })
-    .slice(0, 5)
+  const recentUpdateCommands = commands.filter(isUpdateHistoryCommand).slice(0, 5)
   const latestUpdateCommand = recentUpdateCommands[0] ?? null
   const updateOfferBreakdown = useMemo(() => {
     return allUpdateOffers.reduce(
@@ -1316,8 +1344,8 @@ export default function DeviceDetailPage() {
                 <Group justify="space-between" align="center" mt="md">
                   <Text size="xs" c="dimmed">
                     {latestUpdateCommand
-                      ? `Latest: ${String((latestUpdateCommand.payload as any)?.op ?? latestUpdateCommand.type)}`
-                      : 'No patch command history yet.'}
+                      ? `Latest: ${commandKindLabel(latestUpdateCommand)}`
+                      : 'No update command history yet.'}
                   </Text>
                   <Button size="compact-sm" variant="light" onClick={() => setActiveTab('updates')}>
                     Open Updates
@@ -1571,7 +1599,7 @@ export default function DeviceDetailPage() {
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.utilityRailCard} ${classes.motionReveal}`}>
                 <Group justify="space-between" mb="sm">
-                  <Text className={classes.sectionTitle}>Recent patch activity</Text>
+                  <Text className={classes.sectionTitle}>Recent update activity</Text>
                   <Badge variant="light" color="gray">
                     {recentUpdateCommands.length}
                   </Badge>
@@ -1579,7 +1607,7 @@ export default function DeviceDetailPage() {
                 <Stack gap="xs">
                   {recentUpdateCommands.length === 0 ? (
                     <Text size="sm" c="dimmed">
-                      No patch commands have run on this device yet.
+                      No update commands have run on this device yet.
                     </Text>
                   ) : (
                     recentUpdateCommands.map((cmd) => (
@@ -1587,12 +1615,12 @@ export default function DeviceDetailPage() {
                         key={cmd.id}
                         type="button"
                         className={classes.patchEventRow}
-                        onClick={() => openCommandModal(cmd.id, 'Recent patch activity')}
+                        onClick={() => openCommandModal(cmd.id, 'Recent update activity')}
                       >
                         <Group justify="space-between" align="flex-start" wrap="nowrap">
                           <Stack gap={2}>
                             <Text size="sm" fw={700}>
-                              {String((cmd.payload as any)?.op ?? cmd.type).replace(/_/g, ' ')}
+                              {commandKindLabel(cmd)}
                             </Text>
                             <Text size="xs" c="dimmed">
                               {cmd.last_progress_message ||

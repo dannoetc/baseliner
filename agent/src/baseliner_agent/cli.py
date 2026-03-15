@@ -296,8 +296,25 @@ def main(argv: list[str] | None = None) -> int:
     p_broker.add_argument(
         "--method",
         default="Ping",
-        choices=["Ping", "GetSnapshot", "GetDiagnostics"],
+        choices=["Ping", "GetSnapshot", "GetDiagnostics", "CreateSupportBundle"],
         help="UI broker method (default: %(default)s)",
+    )
+    p_broker.add_argument(
+        "--since-hours",
+        type=int,
+        default=24,
+        help="Used by CreateSupportBundle to bound included logs/queue age (default: %(default)s)",
+    )
+    p_broker.add_argument(
+        "--max-run-logs",
+        type=int,
+        default=50,
+        help="Used by CreateSupportBundle to cap included run logs (default: %(default)s)",
+    )
+    p_broker.add_argument(
+        "--no-queue",
+        action="store_true",
+        help="Used by CreateSupportBundle to exclude queued reports from the bundle",
     )
     p_broker.add_argument(
         "--pipe-name",
@@ -402,8 +419,16 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "ui-broker":
             from .ui_broker_client import UI_BROKER_PIPE_NAME, request_ui_broker
 
+            params: dict[str, Any] | None = None
+            if str(args.method) == "CreateSupportBundle":
+                params = {
+                    "since_hours": int(args.since_hours),
+                    "max_run_logs": int(args.max_run_logs),
+                    "include_queue": not bool(args.no_queue),
+                }
             response = request_ui_broker(
                 method=str(args.method),
+                params=params,
                 pipe_name=str(args.pipe_name or UI_BROKER_PIPE_NAME),
                 timeout_ms=max(100, int(args.timeout_ms)),
             )

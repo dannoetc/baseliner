@@ -72,6 +72,7 @@ nav:
       - Terminology: product/terminology.md
       - Onboarding Plans: product/onboarding-plans.md
       - Object Lifecycle Map: product/object-lifecycle-map.md
+      - Agent Desktop App: product/agent-desktop-app.md
       - FAQ: user/faq.md
 
 extra:

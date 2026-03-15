@@ -6,6 +6,7 @@ repo_root="$(cd "${script_dir}/../.." && pwd)"
 
 payload_dir="${repo_root}/tmp/intune-src"
 manifest_path="${payload_dir}/manifest.txt"
+hash_manifest_path="${payload_dir}/manifest.sha256"
 updater_path="${repo_root}/scripts/agent/Update-BaselinerAgent.ps1"
 version_file="${repo_root}/agent/src/baseliner_agent/__init__.py"
 publish_dir="${BASELINER_AGENT_PUBLISH_DIR:-${repo_root}/feed-data/agent/latest}"
@@ -22,6 +23,10 @@ fi
 (
   cd "${payload_dir}"
   find . -type f ! -name "manifest.txt" -printf "%P\n" | LC_ALL=C sort > "${manifest_path}"
+  while IFS= read -r rel; do
+    [[ -n "${rel}" ]] || continue
+    sha256sum "${rel}"
+  done < "${manifest_path}" > "${hash_manifest_path}"
 )
 
 rm -rf "${publish_dir}"

@@ -2,9 +2,12 @@ import { describe, expect, test } from 'vitest'
 import {
   buildPolicyResultsEmptyState,
   buildDeviceDetailQueryStateParams,
+  commandKindLabel,
+  isUpdateHistoryCommand,
   parseCommandOutput,
   parseDeviceDetailQueryState,
   resolvePolicyResultsSource,
+  summarizeCommand,
 } from './DeviceDetailPage'
 
 describe('parseCommandOutput', () => {
@@ -145,5 +148,43 @@ describe('resolvePolicyResultsSource', () => {
       runStatus: 'succeeded',
       items: [{ policy_name: 'Windows Baseline', status: 'ok' }],
     })
+  })
+})
+
+describe('device update command helpers', () => {
+  test('treats agent upgrades as update history commands', () => {
+    const command = {
+      id: 'cmd-agent',
+      type: 'agent_update',
+      status: 'succeeded',
+      payload: { version: '0.18.3' },
+      created_at: '2026-03-15T17:00:00.000Z',
+    }
+
+    expect(isUpdateHistoryCommand(command)).toBe(true)
+    expect(commandKindLabel(command)).toBe('Agent upgrade')
+    expect(summarizeCommand(command)).toBe('Upgrade agent to 0.18.3')
+  })
+
+  test('limits update history helpers to patch ops for one-off commands', () => {
+    expect(
+      isUpdateHistoryCommand({
+        id: 'cmd-scan',
+        type: 'one_off',
+        status: 'succeeded',
+        payload: { op: 'update_scan' },
+        created_at: '2026-03-15T17:00:00.000Z',
+      })
+    ).toBe(true)
+
+    expect(
+      isUpdateHistoryCommand({
+        id: 'cmd-preflight',
+        type: 'one_off',
+        status: 'succeeded',
+        payload: { op: 'preflight_summary' },
+        created_at: '2026-03-15T17:00:00.000Z',
+      })
+    ).toBe(false)
   })
 })

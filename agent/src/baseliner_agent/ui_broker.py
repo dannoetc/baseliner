@@ -101,6 +101,131 @@ def _response_err(request_id: str | None, code: str, message: str) -> dict[str, 
     }
 
 
+def _redact_config_for_broker(cfg: Any) -> dict[str, Any]:
+    return {
+        "server_url": getattr(cfg, "server_url", None),
+        "enroll_token": "***redacted***" if getattr(cfg, "enroll_token", None) else None,
+        "bulk_token_id": getattr(cfg, "bulk_token_id", None),
+        "bulk_secret": "***redacted***" if getattr(cfg, "bulk_secret", None) else None,
+        "poll_interval_seconds": getattr(cfg, "poll_interval_seconds", None),
+        "heartbeat_interval_seconds": getattr(cfg, "heartbeat_interval_seconds", 0),
+        "drift_sweep_interval_seconds": getattr(cfg, "drift_sweep_interval_seconds", 86400),
+        "command_poll_interval_seconds": getattr(cfg, "command_poll_interval_seconds", 10),
+        "command_burst_repoll_limit": getattr(cfg, "command_burst_repoll_limit", 2),
+        "command_burst_repoll_delay_seconds": getattr(
+            cfg, "command_burst_repoll_delay_seconds", 1
+        ),
+        "jitter_seconds": getattr(cfg, "jitter_seconds", 0),
+        "log_level": getattr(cfg, "log_level", None),
+        "tags": getattr(cfg, "tags", {}) or {},
+        "state_dir": getattr(cfg, "state_dir", None),
+        "winget_path": getattr(cfg, "winget_path", None),
+        "winget_diagnostics_verbose": getattr(cfg, "winget_diagnostics_verbose", False),
+        "winget_bootstrap_mode": getattr(cfg, "winget_bootstrap_mode", "admin_approve"),
+        "winget_bootstrap_url": getattr(cfg, "winget_bootstrap_url", None),
+        "winget_bootstrap_sha256": getattr(cfg, "winget_bootstrap_sha256", None),
+        "winget_bootstrap_local_path": getattr(cfg, "winget_bootstrap_local_path", None),
+        "winget_bootstrap_allow_insecure": getattr(cfg, "winget_bootstrap_allow_insecure", False),
+        "eventlog_enabled": getattr(cfg, "eventlog_enabled", True),
+        "eventlog_level": getattr(cfg, "eventlog_level", "info"),
+        "eventlog_heartbeat_enabled": getattr(cfg, "eventlog_heartbeat_enabled", False),
+        "eventlog_min_run_summary_interval_seconds": getattr(
+            cfg, "eventlog_min_run_summary_interval_seconds", 300
+        ),
+        "allow_run_library_script_commands": getattr(
+            cfg, "allow_run_library_script_commands", False
+        ),
+        "allowed_server_urls": getattr(cfg, "allowed_server_urls", []),
+        "queue_warn_depth": getattr(cfg, "queue_warn_depth", 100),
+        "queue_warn_oldest_seconds": getattr(cfg, "queue_warn_oldest_seconds", 7200),
+    }
+
+
+def _coerce_int(
+    value: Any,
+    *,
+    default: int,
+    min_value: int,
+    max_value: int,
+) -> int:
+    try:
+        parsed = int(value)
+    except Exception:
+        return default
+    if parsed < min_value:
+        return min_value
+    if parsed > max_value:
+        return max_value
+    return parsed
+
+
+def _coerce_bool(value: Any, *, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _create_support_bundle_result(
+    *,
+    state_dir: str | Path,
+    config_path: str | Path,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    from .config import load_config
+    from .support_bundle import create_support_bundle, default_bundle_path
+    from .winget import configure_winget_diagnostics
+
+    cfg = load_config(Path(config_path).expanduser())
+    configure_winget_diagnostics(getattr(cfg, "winget_diagnostics_verbose", False))
+
+    out_path_raw = str(params.get("out_path") or "").strip()
+    out_path = Path(out_path_raw).expanduser() if out_path_raw else default_bundle_path(state_dir)
+    include_queue = _coerce_bool(params.get("include_queue"), default=True)
+    since_hours = _coerce_int(
+        params.get("since_hours"),
+        default=24,
+        min_value=0,
+        max_value=24 * 30,
+    )
+    max_run_logs = _coerce_int(
+        params.get("max_run_logs"),
+        default=50,
+        min_value=1,
+        max_value=500,
+    )
+
+    bundle = create_support_bundle(
+        state_dir=state_dir,
+        out_path=str(out_path),
+        since_hours=since_hours,
+        max_run_logs=max_run_logs,
+        include_queue=include_queue,
+        include_config_redacted=_redact_config_for_broker(cfg),
+        winget_path_hint=getattr(cfg, "winget_path", None),
+        config_path=Path(config_path).expanduser(),
+        extra_manifest={
+            "ui_broker": {
+                "protocol_version": UI_BROKER_PROTOCOL_VERSION,
+                "request_source": "named_pipe",
+            }
+        },
+    )
+    return {
+        "protocol_version": UI_BROKER_PROTOCOL_VERSION,
+        "generated_at": _utcnow_iso(),
+        "path": str(bundle),
+        "file_name": bundle.name,
+        "exists": bundle.exists(),
+    }
+
+
 def handle_ui_broker_request(
     request: dict[str, Any],
     *,
@@ -113,6 +238,9 @@ def handle_ui_broker_request(
     req_id_raw = request.get("request_id")
     request_id = str(req_id_raw).strip() if req_id_raw is not None else None
     method = str(request.get("method") or "").strip()
+    params = request.get("params")
+    if not isinstance(params, dict):
+        params = {}
 
     if not method:
         return _response_err(request_id, "invalid_request", "method is required")
@@ -123,6 +251,7 @@ def handle_ui_broker_request(
             {
                 "protocol_version": UI_BROKER_PROTOCOL_VERSION,
                 "pipe_name": UI_BROKER_PIPE_NAME,
+                "methods": ["Ping", "GetSnapshot", "GetDiagnostics", "CreateSupportBundle"],
                 "ts": _utcnow_iso(),
             },
         )
@@ -137,6 +266,14 @@ def handle_ui_broker_request(
     if method == "GetDiagnostics":
         diagnostics = collect_ui_diagnostics(state_dir=state_dir, config_path=config_path)
         return _response_ok(request_id, diagnostics)
+
+    if method == "CreateSupportBundle":
+        result = _create_support_bundle_result(
+            state_dir=state_dir,
+            config_path=config_path,
+            params=params,
+        )
+        return _response_ok(request_id, result)
 
     return _response_err(request_id, "unknown_method", f"unsupported method '{method}'")
 

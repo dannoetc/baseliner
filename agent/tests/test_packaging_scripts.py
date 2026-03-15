@@ -3,8 +3,14 @@ from __future__ import annotations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = ROOT.parent
 BUILD_SCRIPT = ROOT / "packaging" / "Build-Agent.ps1"
 INSTALL_SCRIPT = ROOT / "packaging" / "Install-BaselinerAgent.ps1"
+UNINSTALL_SCRIPT = ROOT / "packaging" / "Uninstall-BaselinerAgent.ps1"
+SMOKE_SCRIPT = ROOT / "scripts" / "smoke-agent-lifecycle.ps1"
+UPDATE_SCRIPT = REPO_ROOT / "scripts" / "agent" / "Update-BaselinerAgent.ps1"
+PREPARE_RELEASE_SCRIPT = REPO_ROOT / "scripts" / "agent" / "prepare-agent-release.sh"
+UPDATE_SMOKE_SCRIPT = ROOT / "scripts" / "smoke-agent-update.ps1"
 
 
 def test_build_agent_bootstraps_venv_without_ensurepip_creation() -> None:
@@ -13,6 +19,8 @@ def test_build_agent_bootstraps_venv_without_ensurepip_creation() -> None:
     assert "--without-pip" in text
     assert '"--python"' in text
     assert "Bootstrapping build venv pip via host pip" in text
+    assert ".dotnet\\dotnet.exe" in text
+    assert "dotnet publish" in text
 
 
 def test_install_script_stops_running_agent_before_copy() -> None:
@@ -24,3 +32,49 @@ def test_install_script_stops_running_agent_before_copy() -> None:
     assert stop_call in text
     assert copy_call in text
     assert text.index(stop_call) < text.index(copy_call)
+
+
+def test_install_and_uninstall_scripts_write_transcripts() -> None:
+    install_text = INSTALL_SCRIPT.read_text(encoding="utf-8")
+    uninstall_text = UNINSTALL_SCRIPT.read_text(encoding="utf-8")
+
+    assert "Start-InstallerTranscriptIfPossible" in install_text
+    assert "installer-" in install_text
+    assert "Transcript:" in install_text
+
+    assert "Start-UninstallTranscriptIfPossible" in uninstall_text
+    assert "uninstall-" in uninstall_text
+    assert "transcript:" in uninstall_text
+
+
+def test_smoke_script_checks_broker_and_support_bundle() -> None:
+    text = SMOKE_SCRIPT.read_text(encoding="utf-8")
+
+    assert "CreateSupportBundle" in text
+    assert "GetSnapshot" in text
+    assert "Get-Service -Name \"BaselinerAgent\"" in text
+    assert "Agent lifecycle smoke passed" in text
+
+
+def test_update_script_supports_local_payload_hashes_and_transcript() -> None:
+    text = UPDATE_SCRIPT.read_text(encoding="utf-8")
+
+    assert "LocalPayloadDir" in text
+    assert "manifest.sha256" in text
+    assert "Assert-ManifestHashes" in text
+    assert "Update transcript" in text
+
+
+def test_prepare_release_script_generates_hash_manifest() -> None:
+    text = PREPARE_RELEASE_SCRIPT.read_text(encoding="utf-8")
+
+    assert 'hash_manifest_path="${payload_dir}/manifest.sha256"' in text
+    assert 'sha256sum "${rel}"' in text
+
+
+def test_update_smoke_script_exercises_updater() -> None:
+    text = UPDATE_SMOKE_SCRIPT.read_text(encoding="utf-8")
+
+    assert "Update-BaselinerAgent.ps1" in text
+    assert "LocalPayloadDir" in text
+    assert "Agent update smoke passed" in text

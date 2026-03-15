@@ -214,6 +214,33 @@ try {
         }
     }
 
+    function Resolve-Dotnet {
+        $localDotnet = Join-Path $agentRoot ".dotnet\dotnet.exe"
+        if (Test-Path -LiteralPath $localDotnet) {
+            return $localDotnet
+        }
+
+        $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+        if ($dotnet) {
+            return $dotnet.Path
+        }
+
+        return ""
+    }
+
+    function Test-DotnetSdkAvailable([string]$DotnetExe) {
+        if (-not $DotnetExe) {
+            return $false
+        }
+
+        $sdks = & $DotnetExe --list-sdks 2>$null
+        if ($LASTEXITCODE -ne 0) {
+            return $false
+        }
+
+        return -not [string]::IsNullOrWhiteSpace(($sdks | Out-String).Trim())
+    }
+
     Ensure-BuildVenv -Py $py -VenvDir $venvDir -VenvPy $venvPy
 
     Write-Host "[INFO] Installing build deps (pyinstaller + agent)"
@@ -232,12 +259,32 @@ try {
 
     Write-Host "[OK] Built: $outExe"
 
-    Write-Host "[INFO] Building tray companion binary with PyInstaller"
-    & $venvPy -m PyInstaller --noconfirm --clean packaging/baseliner-tray.spec
-    if ($LASTEXITCODE -ne 0) { throw "Tray PyInstaller build failed (exit $LASTEXITCODE)" }
-
     $trayDir = Join-Path $agentRoot "dist\baseliner-tray"
     $trayExe = Join-Path $trayDir "baseliner-tray.exe"
+    $dotnetExe = Resolve-Dotnet
+    if (Test-Path -LiteralPath $trayDir) {
+        Remove-Item -Recurse -Force -LiteralPath $trayDir
+    }
+
+    if (Test-DotnetSdkAvailable -DotnetExe $dotnetExe) {
+        Write-Host "[INFO] Building native tray companion with dotnet publish"
+        & $dotnetExe publish `
+            "desktop\Baseliner.AgentTray\Baseliner.AgentTray.csproj" `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:DebugType=none `
+            -p:DebugSymbols=false `
+            -o $trayDir
+        if ($LASTEXITCODE -ne 0) { throw "Native tray publish failed (exit $LASTEXITCODE)" }
+    }
+    else {
+        Write-Host "[WARN] dotnet SDK not found; falling back to Python tray build"
+        & $venvPy -m PyInstaller --noconfirm --clean packaging/baseliner-tray.spec
+        if ($LASTEXITCODE -ne 0) { throw "Tray PyInstaller build failed (exit $LASTEXITCODE)" }
+    }
+
     if (-not (Test-Path -LiteralPath $trayExe)) {
         throw "Build succeeded but expected tray exe missing: $trayExe"
     }

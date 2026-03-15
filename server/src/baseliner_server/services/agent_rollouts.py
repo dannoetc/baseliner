@@ -19,6 +19,7 @@ from baseliner_server.db.models import (
     DeviceCommandType,
     DeviceGroupMembership,
 )
+from baseliner_server.services.device_commands import append_command_event
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +145,8 @@ def _lease_target_commands(db: Session, rollout: AgentReleaseRollout, release: A
             device_id=target.device_id,
             type=DeviceCommandType.agent_update,
             payload={
+                "source": "agent_rollout",
+                "rollout_id": str(rollout.id),
                 "release_id": str(release.id),
                 "version": release.version,
                 "download_url": release.artifact_storage_key,
@@ -159,6 +162,21 @@ def _lease_target_commands(db: Session, rollout: AgentReleaseRollout, release: A
         )
         db.add(cmd)
         db.flush()
+        append_command_event(
+            db,
+            tenant_id=rollout.tenant_id,
+            command_id=cmd.id,
+            device_id=target.device_id,
+            phase="enqueue",
+            level="info",
+            message="Command created (agent_update).",
+            data={
+                "source": "agent_rollout",
+                "rollout_id": str(rollout.id),
+                "release_id": str(release.id),
+                "version": release.version,
+            },
+        )
 
         target.command_id = cmd.id
         target.status = "leased"

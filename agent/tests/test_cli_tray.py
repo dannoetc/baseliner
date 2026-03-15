@@ -76,3 +76,44 @@ def test_cli_ui_broker_outputs_json(monkeypatch, capsys) -> None:
 
     assert rc == 0
     assert json.loads(out)["ok"] is True
+
+
+def test_cli_ui_broker_create_support_bundle_passes_params(monkeypatch, capsys) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_request_ui_broker(**kwargs):
+        captured.update(kwargs)
+        return {
+            "request_id": "x2",
+            "ok": True,
+            "result": {"path": r"C:\ProgramData\Baseliner\support-bundle.zip"},
+            "error": None,
+        }
+
+    monkeypatch.setattr(
+        "baseliner_agent.ui_broker_client.request_ui_broker",
+        _fake_request_ui_broker,
+    )
+
+    rc = cli_module.main(
+        [
+            "ui-broker",
+            "--method",
+            "CreateSupportBundle",
+            "--since-hours",
+            "6",
+            "--max-run-logs",
+            "12",
+            "--no-queue",
+        ]
+    )
+    out = capsys.readouterr().out
+
+    assert rc == 0
+    assert json.loads(out)["ok"] is True
+    assert captured["method"] == "CreateSupportBundle"
+    assert captured["params"] == {
+        "since_hours": 6,
+        "max_run_logs": 12,
+        "include_queue": False,
+    }

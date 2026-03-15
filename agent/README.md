@@ -79,6 +79,7 @@ python -m baseliner_agent tray-status
 # Query the local service UI broker directly
 python -m baseliner_agent ui-broker --method Ping
 python -m baseliner_agent ui-broker --method GetSnapshot
+python -m baseliner_agent ui-broker --method CreateSupportBundle
 ```
 
 ### Policy lifecycle + reporting smoketest
@@ -135,6 +136,7 @@ Stop-Service -Name BaselinerAgent
 
 - **Logs**: service logs are written to `%ProgramData%\Baseliner\logs\service.log`. The agent's run-loop runner (if used) continues to write `%ProgramData%\Baseliner\logs\run-loop.log`.
 - The service also hosts a local named-pipe UI broker at `\\.\pipe\BaselinerAgent.Ui.v1` for user-session UI clients.
+- The broker supports `Ping`, `GetSnapshot`, `GetDiagnostics`, and `CreateSupportBundle`.
 - Service-side tray launch is disabled by default; tray is expected to start in user context at logon.
 
 - **Uninstall**: use `agent/packaging/Uninstall-BaselinerAgent.ps1` (run elevated). The script will stop and delete `BaselinerAgent` service and remove the legacy Scheduled Task if present. Use `-PurgeData` to remove `%ProgramData%\Baseliner`.
@@ -143,13 +145,14 @@ Stop-Service -Name BaselinerAgent
   - Confirm the Scheduled Task `Baseliner Agent` is absent.
   - Confirm `BaselinerAgent` service exists and is set to `Automatic` and is `Running`.
   - Check `%ProgramData%\Baseliner\logs\service.log` and `%ProgramData%\Baseliner\logs\run-loop.log` for activity.
+  - Check `%ProgramData%\Baseliner\logs\installer-<timestamp>.log` for a full installer transcript.
 
 **Tray companion (opt-in)**
 
 - Tray mode is a separate interactive process and does not run inside the Windows service session.
+- Preferred build target is now a Windows-native `.NET 8` desktop client published as `baseliner-tray.exe`. If no `.NET` SDK is available on the build host, packaging falls back to the legacy Python tray build.
 - Installer-managed deployments register all-users startup for `baseliner-tray.exe` via `HKLM\Software\Microsoft\Windows\CurrentVersion\Run\BaselinerAgentTray`.
 - Tray enforces a single-instance mutex per user session to avoid duplicate icons.
-- Tray icon uses the shared Baseliner logo artwork; it switches to a greyscale variant when the agent is offline.
 - Tray mode is broker-first: it fetches data from the service UI broker and only falls back to local snapshot reads if broker access fails.
 - Start it manually from an interactive user shell:
 
@@ -166,7 +169,9 @@ Note: the service runs as `LocalSystem` by default; DPAPI-encrypted device token
 **Packaging / pywin32 notes**
 
 - Building the Windows service exe requires `pywin32` to be available at build time so PyInstaller can collect the necessary DLLs and modules. The PyInstaller spec includes hidden imports for service/eventlog modules and named-pipe broker modules (`win32pipe`, `win32file`, `win32security`, `win32api`) to ensure the frozen bundle contains the required pywin32 bits.
+- Building the native tray companion requires a `.NET 8 SDK`. `Build-Agent.ps1` will publish the native client when an SDK is present and fall back to the legacy Python tray build otherwise.
 - On the build host install `pywin32` in the build environment (e.g., `pip install pywin32`) before running the `Build-Agent.ps1` packaging script.
+- Use `agent/scripts/smoke-agent-lifecycle.ps1` for a local pilot-style install -> broker -> support-bundle -> uninstall verification pass.
 
 ## Observability for MSPs
 

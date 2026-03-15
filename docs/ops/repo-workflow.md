@@ -212,6 +212,32 @@ curl -sS -r 0-1 https://feed.baseliner.online/agent/latest/baseliner-agent.exe |
 ```
 Expected EXE signature bytes: `4d5a`.
 
+6) Windows lifecycle smoke (required before tenant pilot cutover):
+```powershell
+pwsh -File .\agent\scripts\smoke-agent-lifecycle.ps1 -ServerUrl https://api-<tenant-host> -Build
+```
+Pass criteria:
+- installer completes and writes `%ProgramData%\Baseliner\logs\installer-<timestamp>.log`
+- `BaselinerAgent` service reaches `Running`
+- broker `Ping` / `GetSnapshot` / `CreateSupportBundle` succeed
+- support bundle zip is created
+- uninstall succeeds and removes service/binaries unless `-KeepInstalled` is used
+
+7) Updater smoke (required before promoting a new latest pointer):
+```powershell
+pwsh -File .\agent\scripts\smoke-agent-update.ps1 -ServerUrl https://api-<tenant-host>
+```
+Pass criteria:
+- `Update-BaselinerAgent.ps1` completes successfully
+- `%ProgramData%\Baseliner\logs\update-<timestamp>.log` is written
+- service returns to `RUNNING`
+- broker `Ping` succeeds after update
+
+Rollback guidance:
+- Keep the previous feed payload published at a versioned path instead of relying only on `agent/latest`.
+- To roll back a host, run `Update-BaselinerAgent.ps1` with `-PayloadBaseUrl` or `-ManifestUrl` pointed at the previous known-good payload.
+- After rollback, verify service state, broker `Ping`, and collect a fresh support bundle for evidence.
+
 Reference: `internal-docs/operations/agent-release-publish.md`
 
 ## Versioning Discipline

@@ -8,6 +8,44 @@ param(
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+$script:UninstallTranscriptStarted = $false
+$script:UninstallTranscriptPath = ""
+
+function Start-UninstallTranscriptIfPossible {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        Start-Transcript -Path $Path -Force | Out-Null
+        $script:UninstallTranscriptStarted = $true
+        $script:UninstallTranscriptPath = $Path
+        Write-Host "[INFO] Uninstall transcript: $Path"
+    }
+    catch {
+        Write-Host "[WARN] Failed to start uninstall transcript: $_"
+    }
+}
+
+function Stop-UninstallTranscriptIfStarted {
+    if (-not $script:UninstallTranscriptStarted) {
+        return
+    }
+    try {
+        Stop-Transcript | Out-Null
+    }
+    catch {
+    }
+    finally {
+        $script:UninstallTranscriptStarted = $false
+    }
+}
+
+trap {
+    Stop-UninstallTranscriptIfStarted
+    throw
+}
 
 function Test-IsAdministrator {
     $current = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -18,6 +56,12 @@ function Test-IsAdministrator {
 if (-not (Test-IsAdministrator)) {
     throw "Uninstall must be run as Administrator."
 }
+
+$bootstrapProgramData = [Environment]::GetFolderPath("CommonApplicationData")
+if (-not $bootstrapProgramData) { $bootstrapProgramData = "C:\ProgramData" }
+$bootstrapLogsDir = Join-Path $bootstrapProgramData "Baseliner\logs"
+$bootstrapTranscriptPath = Join-Path $bootstrapLogsDir ("uninstall-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+Start-UninstallTranscriptIfPossible -Path $bootstrapTranscriptPath
 
 $programFiles = [Environment]::GetFolderPath("ProgramFiles")
 $programData = [Environment]::GetFolderPath("CommonApplicationData")
@@ -55,9 +99,13 @@ if (Test-Path -LiteralPath $InstallDir) {
 Write-Host "== removing tray startup registration =="
 try { Remove-ItemProperty -Path $trayRunKey -Name $trayRunValue -ErrorAction SilentlyContinue } catch { }
 
+if ($script:UninstallTranscriptPath) {
+    Write-Host "transcript: $script:UninstallTranscriptPath"
+}
+Write-Host "[OK] done"
+Stop-UninstallTranscriptIfStarted
+
 if ($PurgeData -and (Test-Path -LiteralPath $DataDir)) {
     Write-Host "== removing data =="
     try { Remove-Item -Recurse -Force -LiteralPath $DataDir } catch { }
 }
-
-Write-Host "[OK] done"

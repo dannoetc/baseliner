@@ -45,6 +45,44 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
+$script:InstallerTranscriptStarted = $false
+$script:InstallerTranscriptPath = ""
+
+function Start-InstallerTranscriptIfPossible {
+    param([Parameter(Mandatory)][string]$Path)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) {
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        }
+        Start-Transcript -Path $Path -Force | Out-Null
+        $script:InstallerTranscriptStarted = $true
+        $script:InstallerTranscriptPath = $Path
+        Write-Host "[INFO] Installer transcript: $Path"
+    }
+    catch {
+        Write-Host "[WARN] Failed to start installer transcript: $_"
+    }
+}
+
+function Stop-InstallerTranscriptIfStarted {
+    if (-not $script:InstallerTranscriptStarted) {
+        return
+    }
+    try {
+        Stop-Transcript | Out-Null
+    }
+    catch {
+    }
+    finally {
+        $script:InstallerTranscriptStarted = $false
+    }
+}
+
+trap {
+    Stop-InstallerTranscriptIfStarted
+    throw
+}
 
 function Test-IsAdministrator {
     $currentIdentity = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -319,6 +357,12 @@ function Set-TomlKey {
 if (-not (Test-IsAdministrator)) {
     throw "This installer must be run from an elevated (Administrator) PowerShell."
 }
+
+$bootstrapProgramData = $env:ProgramData
+if (-not $bootstrapProgramData) { $bootstrapProgramData = "C:\ProgramData" }
+$bootstrapLogsDir = Join-Path $bootstrapProgramData "Baseliner\logs"
+$bootstrapTranscriptPath = Join-Path $bootstrapLogsDir ("installer-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
+Start-InstallerTranscriptIfPossible -Path $bootstrapTranscriptPath
 
 if ($IntervalSeconds -lt 30) { throw "IntervalSeconds must be >= 30 (got $IntervalSeconds)" }
 if ($HeartbeatIntervalSeconds -lt 0) { throw "HeartbeatIntervalSeconds must be >= 0 (got $HeartbeatIntervalSeconds)" }
@@ -597,9 +641,14 @@ Write-Host "[OK] Install complete."
 Write-Host "    Config:       $configPath"
 Write-Host "    State:        $stateDir"
 Write-Host "    Run-loop log: $runLoopLog"
+if ($script:InstallerTranscriptPath) {
+    Write-Host "    Transcript:   $script:InstallerTranscriptPath"
+}
 if ($DisableTrayStartup) {
     Write-Host "    Tray startup: disabled"
 }
 else {
     Write-Host "    Tray startup: HKLM\\...\\Run\\$trayRunValueName"
 }
+
+Stop-InstallerTranscriptIfStarted

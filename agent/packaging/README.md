@@ -1,16 +1,16 @@
-# Agent Packaging (PyInstaller)
+# Agent Packaging
 
 This folder contains a pragmatic MVP packaging flow for the **Baseliner Windows agent**.
 
 Goals:
 - Produce a self-contained agent binary (`baseliner-agent.exe`) via PyInstaller.
-- Produce a separate user-session tray binary (`baseliner-tray.exe`) via PyInstaller (windowed/no console).
+- Produce a separate user-session tray binary (`baseliner-tray.exe`) with a preferred native `.NET 8` build and a Python fallback.
 - Provide install/uninstall PowerShell scripts suitable for:
   - RMM execution
   - Intune Win32 app install/uninstall command lines
 - Run the agent via a **Windows service** (`BaselinerAgent`).
 
-## Build (PyInstaller)
+## Build
 
 From `agent\`:
 
@@ -21,6 +21,12 @@ pwsh -File .\packaging\Build-Agent.ps1
 Outputs (onedir build):
 - `agent\dist\baseliner-agent\baseliner-agent.exe` (and supporting files)
 - `agent\dist\baseliner-agent\baseliner-tray.exe` (merged from tray build output)
+
+Build behavior:
+
+- Service/runtime payload: always built with PyInstaller.
+- Tray payload: published from `agent\desktop\Baseliner.AgentTray` when a `.NET 8 SDK` is available.
+- If no SDK is present, `Build-Agent.ps1` falls back to the legacy Python tray build so packaging is still possible on older build hosts.
 
 ### Build + Bundle
 
@@ -98,6 +104,7 @@ To change cadence:
 - The tray companion is a separate executable: `baseliner-tray.exe`.
 - Installer registers it for all users at logon via HKLM Run.
 - Service-side direct tray spawn is disabled by default; broker remains service-hosted.
+- The desktop app is broker-first and falls back to local `tray-status` reads if the broker is unavailable.
 
 ### Logs
 
@@ -107,6 +114,42 @@ There are two useful logs:
   - `C:\\ProgramData\\Baseliner\\logs\\run-loop.log`
 - Structured agent event log (used by support bundles):
   - `C:\\ProgramData\\Baseliner\\logs\\agent.log`
+- Installer transcripts:
+  - `C:\\ProgramData\\Baseliner\\logs\\installer-<timestamp>.log`
+- Uninstall transcripts:
+  - `C:\\ProgramData\\Baseliner\\logs\\uninstall-<timestamp>.log`
+
+## Lifecycle smoke
+
+Use the smoke harness on a Windows test box to verify the customer-pilot install path end to end:
+
+```powershell
+pwsh -File .\scripts\smoke-agent-lifecycle.ps1 -ServerUrl https://server.example -Build
+```
+
+What it checks:
+
+- payload build or reuse
+- install and service startup
+- broker `Ping`
+- broker `GetSnapshot`
+- broker `CreateSupportBundle`
+- tray startup registration
+- uninstall cleanup unless `-KeepInstalled` is set
+
+## Update smoke
+
+Use the updater smoke harness to verify `Update-BaselinerAgent.ps1` against a staged payload:
+
+```powershell
+pwsh -File .\scripts\smoke-agent-update.ps1 -ServerUrl https://server.example
+```
+
+The updater now supports:
+
+- deterministic update transcripts under `C:\\ProgramData\\Baseliner\\logs\\update-<timestamp>.log`
+- local payload validation with `-LocalPayloadDir`
+- optional hash verification through `manifest.sha256`
 
 ## Intune Win32 App
 
@@ -137,3 +180,7 @@ This is safe to run on top of an existing install without blowing away unrelated
 ### Running PyInstaller as admin
 
 PyInstaller prints a warning if you build as Administrator. Prefer running `Build-Agent.ps1` from a non-admin terminal.
+
+### Native tray prerequisite
+
+To publish the preferred tray build, install a `.NET 8 SDK` on the build host. A runtime-only install is not sufficient.

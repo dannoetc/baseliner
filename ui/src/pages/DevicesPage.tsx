@@ -102,6 +102,11 @@ type DevicesQueryState = {
   selectedDeviceId: string | null;
 };
 
+export const AGENT_UPGRADE_TABS = [
+  { value: "existing", label: "Use existing release" },
+  { value: "quick-release", label: "Quick add release" },
+] as const;
+
 const VALID_SORT_KEYS = new Set([
   "last_seen_desc",
   "last_seen_asc",
@@ -233,6 +238,9 @@ export default function DevicesPage() {
   const [addDeviceOpen, setAddDeviceOpen] = useState(false);
   const [runScriptOpen, setRunScriptOpen] = useState(false);
   const [agentUpgradeOpen, setAgentUpgradeOpen] = useState(false);
+  const [agentUpgradeTab, setAgentUpgradeTab] = useState<
+    "existing" | "quick-release"
+  >("existing");
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [confirmText, setConfirmText] = useState("");
   const [selectedReleaseId, setSelectedReleaseId] = useState<string | null>(
@@ -372,6 +380,10 @@ export default function DevicesPage() {
     enabled: !!tenantId && agentUpgradeOpen,
     refetchInterval: 10000,
   });
+  const agentReleaseItems = agentReleasesQuery.data?.items ?? [];
+  const selectedRelease =
+    agentReleaseItems.find((release) => release.id === selectedReleaseId) ??
+    null;
 
   useEffect(() => {
     const parsed = parseDevicesQueryState(
@@ -454,21 +466,24 @@ export default function DevicesPage() {
   }, [addDeviceOpen]);
 
   useEffect(() => {
+    if (agentUpgradeOpen) return;
+    setAgentUpgradeTab("existing");
+  }, [agentUpgradeOpen]);
+
+  useEffect(() => {
     if (!agentUpgradeOpen) return;
     if (selectedReleaseId) return;
-    const first = agentReleasesQuery.data?.items?.[0]?.id;
+    const first = agentReleaseItems[0]?.id;
     if (first) setSelectedReleaseId(first);
-  }, [agentUpgradeOpen, selectedReleaseId, agentReleasesQuery.data?.items]);
+  }, [agentUpgradeOpen, selectedReleaseId, agentReleaseItems]);
 
   useEffect(() => {
     if (!selectedReleaseId) return;
-    const knownIds = new Set(
-      (agentReleasesQuery.data?.items ?? []).map((row) => row.id),
-    );
+    const knownIds = new Set(agentReleaseItems.map((row) => row.id));
     if (knownIds.size > 0 && !knownIds.has(selectedReleaseId)) {
       setSelectedReleaseId(null);
     }
-  }, [selectedReleaseId, agentReleasesQuery.data?.items]);
+  }, [selectedReleaseId, agentReleaseItems]);
 
   const selectedDevice = useMemo(
     () => visibleItems.find((item) => item.id === selectedDeviceId) ?? null,
@@ -850,6 +865,7 @@ export default function DevicesPage() {
       setNewReleaseSha("");
       await agentReleasesQuery.refetch();
       setSelectedReleaseId(created.release.id);
+      setAgentUpgradeTab("existing");
     } catch (err: any) {
       notifications.show({
         title: "Create release failed",
@@ -1420,70 +1436,149 @@ export default function DevicesPage() {
         opened={agentUpgradeOpen}
         onClose={() => setAgentUpgradeOpen(false)}
         title="Upgrade Baseliner Agent"
-        size="lg"
+        size="xl"
         centered
       >
-        <Stack>
+        <Stack gap="lg">
           <Text size="sm" c="dimmed">
-            Launch a tracked rollout using a release artifact and verification
-            hash.
+            Queue a tracked agent rollout for the selected devices. Use an
+            existing release by default, or switch to Quick add when you need
+            to register a new artifact first.
           </Text>
-          <Select
-            label="Release"
-            placeholder="Select agent release"
-            value={selectedReleaseId}
-            onChange={setSelectedReleaseId}
-            data={(agentReleasesQuery.data?.items ?? []).map((release) => ({
-              value: release.id,
-              label: `${release.version} • ${release.channel} • ${release.installer_kind}`,
-            }))}
-            searchable
-            nothingFoundMessage="No releases found"
-          />
-          <Paper withBorder radius="md" p="sm">
-            <Stack gap="xs">
-              <Text size="sm" fw={600}>
-                Quick add release
+
+          <Tabs
+            value={agentUpgradeTab}
+            onChange={(value) =>
+              setAgentUpgradeTab(
+                (value as "existing" | "quick-release") ?? "existing",
+              )
+            }
+          >
+            <Tabs.List grow>
+              {AGENT_UPGRADE_TABS.map((tab) => (
+                <Tabs.Tab
+                  key={tab.value}
+                  value={tab.value}
+                  leftSection={
+                    tab.value === "existing" ? (
+                      <IconChecklist size={15} />
+                    ) : (
+                      <IconPlus size={15} />
+                    )
+                  }
+                >
+                  {tab.label}
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+
+            <Tabs.Panel value="existing" pt="md">
+              <Stack gap="sm">
+                <Select
+                  label="Release catalog"
+                  placeholder="Select agent release"
+                  value={selectedReleaseId}
+                  onChange={setSelectedReleaseId}
+                  data={agentReleaseItems.map((release) => ({
+                    value: release.id,
+                    label: `${release.version} • ${release.channel} • ${release.installer_kind}`,
+                  }))}
+                  searchable
+                  nothingFoundMessage="No releases found"
+                />
+                <Paper withBorder radius="md" p="sm">
+                  {selectedRelease ? (
+                    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+                      <div>
+                        <Text size="xs" c="dimmed">
+                          Selected release
+                        </Text>
+                        <Text fw={700}>{selectedRelease.version}</Text>
+                      </div>
+                      <div>
+                        <Text size="xs" c="dimmed">
+                          Channel
+                        </Text>
+                        <Text fw={600}>{selectedRelease.channel}</Text>
+                      </div>
+                      <div>
+                        <Text size="xs" c="dimmed">
+                          Installer
+                        </Text>
+                        <Text fw={600}>{selectedRelease.installer_kind}</Text>
+                      </div>
+                      <div>
+                        <Text size="xs" c="dimmed">
+                          SHA256
+                        </Text>
+                        <Text fw={600}>{selectedRelease.sha256.slice(0, 12)}...</Text>
+                      </div>
+                    </SimpleGrid>
+                  ) : (
+                    <Text size="sm" c="dimmed">
+                      Pick a release to review the rollout payload.
+                    </Text>
+                  )}
+                </Paper>
+              </Stack>
+            </Tabs.Panel>
+
+            <Tabs.Panel value="quick-release" pt="md">
+              <Paper withBorder radius="md" p="sm">
+                <Stack gap="xs">
+                  <Text size="sm" fw={600}>
+                    Register a release, then launch the rollout
+                  </Text>
+                  <Text size="xs" c="dimmed">
+                    This adds the artifact to the release catalog and selects it
+                    automatically when creation succeeds.
+                  </Text>
+                  <TextInput
+                    label="Version"
+                    placeholder="1.2.3"
+                    value={newReleaseVersion}
+                    onChange={(e) => setNewReleaseVersion(e.currentTarget.value)}
+                  />
+                  <TextInput
+                    label="Download URL"
+                    placeholder="https://storage.../baseliner-agent-1.2.3.ps1"
+                    value={newReleaseUrl}
+                    onChange={(e) => setNewReleaseUrl(e.currentTarget.value)}
+                  />
+                  <TextInput
+                    label="SHA256"
+                    placeholder="64-char hex digest"
+                    value={newReleaseSha}
+                    onChange={(e) => setNewReleaseSha(e.currentTarget.value)}
+                  />
+                  <Group justify="flex-end">
+                    <Button size="xs" variant="light" onClick={handleCreateRelease}>
+                      Create release
+                    </Button>
+                  </Group>
+                </Stack>
+              </Paper>
+            </Tabs.Panel>
+          </Tabs>
+
+          <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
+            <Paper withBorder radius="md" p="sm">
+              <Text size="xs" c="dimmed">
+                Selected devices
               </Text>
-              <TextInput
-                label="Version"
-                placeholder="1.2.3"
-                value={newReleaseVersion}
-                onChange={(e) => setNewReleaseVersion(e.currentTarget.value)}
-              />
-              <TextInput
-                label="Download URL"
-                placeholder="https://storage.../baseliner-agent-1.2.3.ps1"
-                value={newReleaseUrl}
-                onChange={(e) => setNewReleaseUrl(e.currentTarget.value)}
-              />
-              <TextInput
-                label="SHA256"
-                placeholder="64-char hex digest"
-                value={newReleaseSha}
-                onChange={(e) => setNewReleaseSha(e.currentTarget.value)}
-              />
-              <Group justify="flex-end">
-                <Button size="xs" variant="light" onClick={handleCreateRelease}>
-                  Create release
-                </Button>
-              </Group>
-            </Stack>
-          </Paper>
-          <NumberInput
-            label="Max parallel devices"
-            min={1}
-            max={500}
-            value={rolloutParallel}
-            onChange={(value) => setRolloutParallel(Number(value) || 1)}
-          />
-          <Paper withBorder radius="md" p="sm">
-            <Text size="xs" c="dimmed">
-              Selected devices
-            </Text>
-            <Text fw={700}>{selectedIds.length}</Text>
-          </Paper>
+              <Text fw={700}>{selectedIds.length}</Text>
+            </Paper>
+            <NumberInput
+              label="Max parallel devices"
+              min={1}
+              max={500}
+              value={rolloutParallel}
+              onChange={(value) => setRolloutParallel(Number(value) || 1)}
+            />
+          </SimpleGrid>
+
           <Divider />
+
           <Stack gap={6}>
             <Text fw={600} size="sm">
               Recent rollouts
@@ -1511,6 +1606,7 @@ export default function DevicesPage() {
               </Text>
             ) : null}
           </Stack>
+
           <Group justify="flex-end">
             <Button
               variant="default"

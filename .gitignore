@@ -45,6 +45,8 @@ venv/
 env/
 ENV/
 .venv-build/
+.dotnet/
+.tmp/
 
 # Match venvs anywhere in the monorepo
 **/.venv/
@@ -52,6 +54,8 @@ ENV/
 **/env/
 **/ENV/
 **/.venv-build/
+**/.dotnet/
+**/.tmp/
 
 # ------------------------------------------------------------
 # Tooling caches
@@ -153,6 +157,10 @@ desktop.ini
 
 .vs/
 .idea/
+bin/
+obj/
+**/bin/
+**/obj/
 *.iml
 *.swp
 *.swo
