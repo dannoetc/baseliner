@@ -51,6 +51,59 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260315-002
+
+- Status: `triaged`
+- Severity: `S2`
+- First seen: `2026-03-15 23:09 UTC`
+- Last updated: `2026-03-15 23:11 UTC`
+- Reported by: `live DB Check release attempt`
+- Owner: `codex`
+- Area: `control-plane instance sync / kubeconfig access`
+- Environment: `POST /instances/sync`, instance `inst-783131dc`
+
+#### Symptoms
+- `scripts/release_instance_images.sh` can build images, tag immutable releases, import them into k3s, and update rollout defaults, but the final control-plane sync request returns `500 Internal Server Error`.
+- DB Check does not move to the requested release through the normal control-plane sync path unless deployments are patched manually.
+
+#### Reproduction
+1. Run `scripts/release_instance_images.sh --instance-id inst-783131dc ...` from the host.
+2. Let the script complete the immutable image build, tag, and import phases successfully.
+3. Observe `PUT /settings/rollout` succeed.
+4. Observe `POST /instances/sync` return `500`.
+5. Inspect control-plane logs and find a `PermissionError` while trying to read `/etc/rancher/k3s/k3s.yaml`.
+
+#### Evidence
+- `2026-03-15 23:09 UTC` release attempt for `95f78eb5`:
+  - image build completed
+  - image import completed
+  - rollout defaults updated to:
+    - `baseliner-api:release-95f78eb5-20260315230548`
+    - `baseliner-ui:release-95f78eb5-20260315230548`
+  - `POST /instances/sync` returned `500`
+- `docker logs baseliner-control-plane` shows:
+  - `PermissionError: [Errno 13] Permission denied: '/etc/rancher/k3s/k3s.yaml'`
+  - stack path:
+    - `trigger_environment_sync(...)`
+    - `_apply_sync_request(...)`
+    - `_refresh_instance_images(...)`
+    - `refresh_instance_release(...)`
+    - `_rewrite_kubeconfig_server(...)`
+- Manual Kubernetes rollout was required to bring DB Check onto `release-95f78eb5-20260315230548`.
+
+#### Impact
+- Standard control-plane-driven tenant release sync is currently broken for DB Check.
+- Operators can update rollout defaults but cannot rely on the normal sync endpoint to reconcile live deployments.
+- This creates release drift risk between configured defaults and the actual running tenant version.
+
+#### Root Cause
+- The live control-plane process lacks permission to read the host kubeconfig path `/etc/rancher/k3s/k3s.yaml` during instance image refresh.
+- The release script can import images locally as root, but the in-container control-plane sync path cannot complete the Kubernetes reconciliation step.
+
+#### Next Step
+- Fix the live control-plane runtime so it can read the required kubeconfig during tenant sync, either by adjusting file permissions/ownership or by mounting an accessible kubeconfig path for the container user.
+- Re-run a plain `scripts/release_instance_images.sh --instance-id inst-783131dc ...` release and verify `POST /instances/sync` returns `200` and updates DB Check without manual `kubectl set image`.
+
 ### BUG-20260314-006
 
 - Status: `resolved`

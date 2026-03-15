@@ -45,6 +45,15 @@ Backlog for deferred engineering follow-ups.
 
 ## Hardening
 
+- [ ] Restore control-plane tenant sync kubeconfig access on the live host
+  - Scope:
+    - Fix the control-plane runtime permission path for `/etc/rancher/k3s/k3s.yaml` or mount an equivalent readable kubeconfig into the container.
+    - Re-verify `POST /instances/sync` for `inst-783131dc` returns `200` after rollout defaults are updated.
+    - Remove the need for manual `kubectl set image` fallback during normal DB Check releases.
+  - Acceptance:
+    - `scripts/release_instance_images.sh --instance-id inst-783131dc ...` completes with a successful sync.
+    - DB Check deployments advance to the requested immutable release without manual Kubernetes intervention.
+
 - [ ] Make control-plane release/sync automation fail closed and document operator recovery
   - Scope:
     - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.

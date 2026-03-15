@@ -215,3 +215,42 @@
 - Readiness note:
   - DB Check now sees a current valid feed bundle and the latest agent release
   - the underlying feed publish/export bug remains open because this repair was a manual bundle export, not a fixed control-plane publish path
+
+## Live DB Check Refresh (`95f78eb5`)
+
+- Pushed `main` commit `95f78eb5` (`Unify operator response loop surfaces`) and attempted a standard DB Check rollout on `2026-03-15 23:09 UTC`.
+- Release script outcome:
+  - image build completed locally
+  - immutable tags created:
+    - `baseliner-api:release-95f78eb5-20260315230548`
+    - `baseliner-ui:release-95f78eb5-20260315230548`
+  - image import into k3s succeeded only when rerun under `sudo`
+  - rollout defaults updated successfully
+  - final `POST /instances/sync` returned `500`
+- Live control-plane failure:
+  - `docker logs baseliner-control-plane` shows:
+    - `PermissionError: [Errno 13] Permission denied: '/etc/rancher/k3s/k3s.yaml'`
+  - failing path:
+    - `trigger_environment_sync(...)`
+    - `_apply_sync_request(...)`
+    - `_refresh_instance_images(...)`
+    - `refresh_instance_release(...)`
+    - `_rewrite_kubeconfig_server(...)`
+- Manual live recovery:
+  - patched these deployments directly with `kubectl set image`:
+    - `baseliner-dbcheck1771548489-api`
+    - `baseliner-dbcheck1771548489-ui`
+    - `baseliner-dbcheck1771548489-agent-rollout-worker`
+    - `baseliner-dbcheck1771548489-compliance-worker`
+    - `baseliner-dbcheck1771548489-integration-worker`
+    - `baseliner-dbcheck1771548489-remediation-worker`
+- Final live state after manual rollout:
+  - all six deployments are `ready 1/1`
+  - `api` image -> `baseliner-api:release-95f78eb5-20260315230548`
+  - `ui` image -> `baseliner-ui:release-95f78eb5-20260315230548`
+  - public checks:
+    - `https://dbcheck1771548489.baseliner.online/` -> `HTTP 200`
+    - `https://api-dbcheck1771548489.baseliner.online/healthz` -> `{"status":"ok"}`
+- Tracking:
+  - live control-plane sync failure is now `BUG-20260315-002`
+  - DB Check itself is updated successfully despite the broken sync path, via manual Kubernetes reconciliation
