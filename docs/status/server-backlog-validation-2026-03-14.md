@@ -189,3 +189,29 @@
   - first two bytes of `baseliner-agent.exe` -> `4d5a`
 - Operational note:
   - this restores the public agent feed, but the live nginx feed mount is currently pointed at the clean-worktree feed-data path; this is tracked as `BUG-20260315-001`
+
+## DB Check Feed + Agent Catch-Up (`2026-03-15`)
+
+- Tenant feed state before repair:
+  - `last_applied_revision: draft-20260227-210930`
+  - `last_error: 404 Not Found for https://feed.baseliner.online/feed/v1/stable/latest.json`
+- Built a fresh signed stable bundle from the DB Check API pod’s current global library state and published it into the live public path:
+  - `/tmp/baseliner-ci/feed-data/feed/v1/stable/manual-20260315-1710.json`
+  - `/tmp/baseliner-ci/feed-data/feed/v1/stable/latest.json`
+  - `/tmp/baseliner-ci/feed-data/feed/v1/stable/latest.meta`
+- Public verification:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.json` -> `200`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` -> `200`
+  - `latest.meta.feed_revision` -> `manual-20260315-1710`
+- Tenant feed sync:
+  - `POST /api/v1/admin/feed/sync-now` returned `applied: true`
+  - `GET /api/v1/admin/feed/status` now shows:
+    - `last_applied_revision: manual-20260315-1710`
+    - `last_error: null`
+- Tenant agent release state:
+  - created active release `0.18.3`
+  - deactivated prior active release `0.15.0`
+  - `GET /api/v1/admin/agent-releases` now shows only `0.18.3` as active
+- Readiness note:
+  - DB Check now sees a current valid feed bundle and the latest agent release
+  - the underlying feed publish/export bug remains open because this repair was a manual bundle export, not a fixed control-plane publish path

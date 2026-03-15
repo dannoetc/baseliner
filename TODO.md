@@ -52,7 +52,7 @@ Backlog for deferred engineering follow-ups.
     - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
     - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
     - Diagnose why `https://feed.baseliner.online/feed/v1/stable/latest.json` currently returns `404` during DB Check feed refresh.
-    - Wire feed publish/release to export signed bundle artifacts into `/opt/baseliner/feed-data/{channel}/` instead of only flipping control-plane DB status.
+    - Wire feed publish/release to export signed bundle artifacts into the actual public path `feed-data/feed/v1/{channel}/` instead of only flipping control-plane DB status.
     - Reconcile the live nginx feed mount so `feed.baseliner.online` serves the canonical host feed-data path rather than a transient clean-worktree bind mount.
     - Decide whether tenant `POST /api/v1/admin/feed/sync-now` should downgrade missing published bundles to a clearer operator-facing error instead of a raw `500`.
   - Acceptance:

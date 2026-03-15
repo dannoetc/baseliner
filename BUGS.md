@@ -174,7 +174,7 @@ Purpose:
 - Status: `triaged`
 - Severity: `S3`
 - First seen: `2026-03-14 22:19 UTC`
-- Last updated: `2026-03-14 22:29 UTC`
+- Last updated: `2026-03-15 17:17 UTC`
 - Reported by: `live DB Check release verification`
 - Owner: `codex`
 - Area: `tenant feed refresh / published feed routing`
@@ -199,6 +199,11 @@ Purpose:
 - Control-plane API still lists published feed revisions, including `draft-20260227-230803` on channel `stable`.
 - Code inspection showed `control-plane/src/baseliner_control_plane/data.py:publish_revision(...)` only marks `CPFeedRevision` rows as `published`; it does not emit signed bundle files into `feed-data`.
 - The only code that writes `latest.json` / `latest.meta` is `server/src/baseliner_server/feed/build_bundle.py`, which is not wired into the control-plane publish path.
+- Manual workaround on `2026-03-15 17:15 UTC`:
+  - built a signed stable bundle from the DB Check tenant’s current global library state
+  - published it under the live public path `/tmp/baseliner-ci/feed-data/feed/v1/stable/`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` now returns `200` with `feed_revision=manual-20260315-1710`
+  - DB Check `POST /api/v1/admin/feed/sync-now` succeeded and `GET /api/v1/admin/feed/status` now shows `last_applied_revision=manual-20260315-1710` and `last_error=null`
 
 #### Impact
 - Feed content does not refresh successfully on validation tenants.
@@ -206,11 +211,12 @@ Purpose:
 
 #### Root Cause
 - The tenant feed sync path expects the published bundle URL to exist at `https://feed.baseliner.online/feed/v1/stable/latest.json`.
-- The public feed host is serving `/opt/baseliner/feed-data`, but that directory does not contain the published bundle files for `stable` or `beta`.
+- The public feed host serves URL paths like `/feed/v1/stable/latest.json`, so nginx expects bundle artifacts under `feed-data/feed/v1/{channel}/`, not just `feed-data/{channel}/`.
+- The live feed host also currently serves the clean-worktree mount path tracked in `BUG-20260315-001`, which makes feed publishing even more fragile.
 - Control-plane publish state and public feed artifact export have drifted apart: revisions can be marked `published` in the control-plane database without any step that writes the signed bundle to disk for nginx to serve.
 
 #### Next Step
-- Wire the feed publish/release path to export signed bundle artifacts into `/opt/baseliner/feed-data/{channel}/`.
+- Wire the feed publish/release path to export signed bundle artifacts into the actual public path `feed-data/feed/v1/{channel}/`.
 - Add regression coverage that a published revision produces `latest.json` and `latest.meta`, not just a database status flip.
 - Decide whether `POST /api/v1/admin/feed/sync-now` should translate upstream bundle-not-found into a clearer operator-facing `4xx/5xx` response instead of a raw traceback-backed `500`.
 
