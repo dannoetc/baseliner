@@ -177,3 +177,15 @@
   - the remaining open issue is `BUG-20260314-008`: the public feed host is serving `/opt/baseliner/feed-data`, but that directory currently contains only `agent/latest` and `keys/`; there is no `stable/latest.json` or `beta/latest.json`
   - control-plane still lists published feed revisions, so the current publish path is updating database state without exporting the signed bundle artifacts that nginx serves
   - tenant feed refresh remains stale until the publish/export path writes `latest.json` and `latest.meta` into `feed-data`
+
+## Agent Feed Publish (`0.18.3`)
+
+- On `2026-03-15 17:00 UTC`, public agent feed URLs returned nginx `404` even though `/opt/baseliner/feed-data/agent/latest` still contained the agent payload.
+- Live container inspection showed `baseliner-nginx-1` was serving an empty `/var/www/feed_data` tree until payloads were written into `/tmp/baseliner-ci/feed-data/agent/latest`.
+- Published agent `0.18.3` into the currently mounted feed path with `scripts/agent/prepare-agent-release.sh`.
+- Public verification after publish:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> `200`
+  - `https://feed.baseliner.online/agent/latest/manifest.txt` -> `200`
+  - first two bytes of `baseliner-agent.exe` -> `4d5a`
+- Operational note:
+  - this restores the public agent feed, but the live nginx feed mount is currently pointed at the clean-worktree feed-data path; this is tracked as `BUG-20260315-001`

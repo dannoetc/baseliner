@@ -214,6 +214,45 @@ Purpose:
 - Add regression coverage that a published revision produces `latest.json` and `latest.meta`, not just a database status flip.
 - Decide whether `POST /api/v1/admin/feed/sync-now` should translate upstream bundle-not-found into a clearer operator-facing `4xx/5xx` response instead of a raw traceback-backed `500`.
 
+### BUG-20260315-001
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-15 17:00 UTC`
+- Last updated: `2026-03-15 17:03 UTC`
+- Reported by: `agent feed publish verification`
+- Owner: `codex`
+- Area: `nginx feed mount / host release state`
+- Environment: `feed.baseliner.online`
+
+#### Symptoms
+- Public agent feed URLs returned nginx `404` even though agent payload files existed under `/opt/baseliner/feed-data/agent/latest`.
+- The live nginx container was serving an empty `/var/www/feed_data` tree until the agent payload was republished into `/tmp/baseliner-ci/feed-data/agent/latest`.
+
+#### Reproduction
+1. Check host feed payload under `/opt/baseliner/feed-data/agent/latest`.
+2. Request `https://feed.baseliner.online/agent/latest/manifest.txt`.
+3. Inspect `/var/www/feed_data` inside `baseliner-nginx-1`.
+4. Observe that the live container feed mount is empty or sourced from the clean worktree path instead of the canonical host feed-data path.
+
+#### Evidence
+- `2026-03-15 17:00 UTC` direct request to `https://feed.baseliner.online/agent/latest/manifest.txt` returned nginx `404`.
+- Host filesystem still contained the payload in `/opt/baseliner/feed-data/agent/latest`.
+- Inside `baseliner-nginx-1`, `/var/www/feed_data` existed but did not contain `agent/latest` until the payload was republished into `/tmp/baseliner-ci/feed-data/agent/latest`.
+- After publishing `0.18.3` into `/tmp/baseliner-ci/feed-data/agent/latest`, public feed URLs immediately returned `200`.
+
+#### Impact
+- Feed content depends on the clean worktree path currently mounted into nginx, not the canonical `/opt/baseliner/feed-data` location.
+- Future feed publishes can silently miss the live public feed if operators update the wrong host directory.
+
+#### Root Cause
+- The live `baseliner-nginx-1` container is currently running with a bind mount sourced from the clean worktree feed-data path rather than the canonical host feed-data path.
+- As a result, publishing into `/opt/baseliner/feed-data` alone does not update the live public feed.
+
+#### Next Step
+- Reconcile the live nginx deployment so feed serving uses the intended canonical host feed-data path.
+- Document the canonical live feed content path after that correction so future agent/feed publishes do not depend on a transient worktree.
+
 ### BUG-20260314-003
 
 - Status: `resolved`
