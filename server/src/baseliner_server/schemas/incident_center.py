@@ -31,6 +31,9 @@ class IncidentCenterEvidence(ORMModel):
 class IncidentCenterWorkflow(ORMModel):
     status: str
     assignee: str | None = None
+    assignee_user_id: str | None = None
+    assignee_display_name: str | None = None
+    assignee_email: str | None = None
     silenced_until: datetime | None = None
     note: str | None = None
     last_action_by: str | None = None
@@ -118,7 +121,7 @@ class IncidentCenterActionRequest(ORMModel):
         "add_note",
         "execute_remediation",
     ]
-    assignee: str | None = None
+    assignee_user_id: str | None = None
     note: str | None = None
     suppress_until: datetime | None = None
     remediation_id: str | None = None

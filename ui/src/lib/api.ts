@@ -85,6 +85,9 @@ export type DashboardTriageIncident = {
   workflow: {
     status: DashboardTriageStatus
     assignee?: string | null
+    assignee_user_id?: string | null
+    assignee_display_name?: string | null
+    assignee_email?: string | null
     snoozed_until?: string | null
     note?: string | null
     last_action_by?: string | null
@@ -105,9 +108,38 @@ export type DashboardTriageListResponse = {
  */
 export type DashboardTriagePatchRequest = {
   action: 'acknowledge' | 'snooze' | 'assign' | 'resolve' | 'reopen'
-  assignee?: string
+  assignee_user_id?: string
   snoozed_until?: string
   note?: string
+}
+
+export type ResponseItemSummary = {
+  response_id: string
+  source_type: 'incident'
+  incident_id: string
+  title: string
+  detail: string
+  severity: string
+  status: string
+  assignee?: string | null
+  assignee_user_id?: string | null
+  assignee_display_name?: string | null
+  assignee_email?: string | null
+  device_id?: string | null
+  hostname?: string | null
+  route: string
+  updated_at?: string | null
+}
+
+export type ResponseTimelineEvent = {
+  event_id: string
+  incident_id?: string | null
+  event_type: string
+  title: string
+  detail?: string | null
+  route?: string | null
+  actor?: string | null
+  created_at: string
 }
 
 export type IncidentWorkflowStatus = 'open' | 'acknowledged' | 'silenced' | 'resolved' | 'all'
@@ -140,6 +172,9 @@ export type IncidentItem = {
   workflow: {
     status: Exclude<IncidentWorkflowStatus, 'all'>
     assignee?: string | null
+    assignee_user_id?: string | null
+    assignee_display_name?: string | null
+    assignee_email?: string | null
     silenced_until?: string | null
     note?: string | null
     last_action_by?: string | null
@@ -161,7 +196,7 @@ export type IncidentSummaryResponse = {
 
 export type IncidentPatchRequest = {
   action: 'acknowledge' | 'silence' | 'assign' | 'resolve' | 'reopen' | 'unsilence'
-  assignee?: string
+  assignee_user_id?: string
   silenced_until?: string
   note?: string
 }
@@ -205,6 +240,9 @@ export type IncidentCenterIncident = {
   workflow: {
     status: string
     assignee?: string | null
+    assignee_user_id?: string | null
+    assignee_display_name?: string | null
+    assignee_email?: string | null
     silenced_until?: string | null
     note?: string | null
     last_action_by?: string | null
@@ -294,7 +332,7 @@ export type IncidentCenterActionRequest = {
     | 'reopen'
     | 'add_note'
     | 'execute_remediation'
-  assignee?: string
+  assignee_user_id?: string
   note?: string
   suppress_until?: string
   remediation_id?: string
@@ -456,6 +494,36 @@ export type DashboardPulseResponse = {
   generated_at: string
   bands: DashboardPulseBand[]
   points: DashboardPulsePoint[]
+  response_items?: ResponseItemSummary[]
+}
+
+export type OperatorNotification = {
+  notification_id: string
+  event_type: string
+  title: string
+  message: string
+  level: 'info' | 'success' | 'warning' | 'error'
+  route?: string | null
+  actor?: string | null
+  created_at: string
+  data: Record<string, unknown>
+}
+
+export type OperatorNotificationListResponse = {
+  items: OperatorNotification[]
+  limit: number
+}
+
+export type DeviceDebugResponse = {
+  device: any
+  assignments: any[]
+  effective_policy: any
+  device_capabilities: Record<string, unknown>
+  unsupported_resource_types: string[]
+  last_run?: any | null
+  last_run_items: RunItemDetail[]
+  active_response_items: ResponseItemSummary[]
+  recent_response_timeline: ResponseTimelineEvent[]
 }
 
 export type RunItemDetail = {
@@ -1744,6 +1812,10 @@ export const api = {
     apiFetch<DashboardPulseResponse>(
       `/api/v1/admin/dashboard/pulse${buildQueryString({ window: params.window })}`
     ),
+  listOperatorNotifications: (params: { limit?: number } = {}) =>
+    apiFetch<OperatorNotificationListResponse>(
+      `/api/v1/admin/notifications${buildQueryString({ limit: params.limit })}`
+    ),
   listIncidents: (
     params: {
       window?: DashboardWindow
@@ -1944,7 +2016,8 @@ export const api = {
   ) => listRunLogs(runId, params),
   searchAdmin: (q: string) =>
     apiFetch<any>(`/api/v1/admin/search${buildQueryString({ q })}`),
-  deviceDebug: (deviceId: string) => apiFetch<any>(`/api/v1/admin/devices/${deviceId}/debug`),
+  deviceDebug: (deviceId: string) =>
+    apiFetch<DeviceDebugResponse>(`/api/v1/admin/devices/${deviceId}/debug`),
   listPolicies: (params: Record<string, any> = {}) => {
     return apiFetch<any>(`/api/v1/admin/policies${buildQueryString(params)}`)
   },

@@ -7,12 +7,14 @@ from baseliner_server.core.integration_secrets import decrypt_secret_with_metada
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     Device,
+    DeviceCommand,
     DeviceGroup,
     DeviceGroupMembership,
     DeviceGroupMembershipMode,
     Policy,
     PolicyAssignment,
     PolicyGroupAssignment,
+    SoftwareLibraryItem,
     TenantIntegrationConnection,
     TenantIntegrationFinding,
     TenantIntegrationInsight,
@@ -847,6 +849,98 @@ def test_defender_insight_recommended_policies_and_remediation(client, db):
     persisted = db.get(TenantIntegrationInsight, insight.id)
     assert persisted is not None
     assert persisted.status == "remediating"
+    followup_commands = db.scalars(
+        select(DeviceCommand).where(DeviceCommand.tenant_id == tenant_uuid)
+    ).all()
+    assert len(followup_commands) == 2
+    assert all(
+        getattr(command.type, "value", str(command.type)) == "force_full_sweep"
+        for command in followup_commands
+    )
+
+
+def test_defender_insight_recommended_policies_include_executable_software_library_policy(client, db):
+    tenant_id, admin_key = _create_tenant_and_key(client)
+    headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
+    tenant_uuid = uuid.UUID(tenant_id)
+
+    connection = TenantIntegrationConnection(
+        tenant_id=tenant_uuid,
+        provider="defender",
+        display_name="Defender",
+        enabled=True,
+        status="connected",
+        config={},
+        secrets_enc={},
+        updated_by="test",
+        updated_at=utcnow(),
+    )
+    library_item = SoftwareLibraryItem(
+        tenant_id=tenant_uuid,
+        scope="tenant",
+        name="Google Chrome Latest",
+        publisher="Google",
+        source_type="winget",
+        winget_id="Google.Chrome",
+        active=True,
+        created_by_actor_type="admin",
+        created_by_actor_id="test",
+    )
+    db.add_all([connection, library_item])
+    db.flush()
+    policy = Policy(
+        tenant_id=tenant_uuid,
+        name="Chrome Latest via Library",
+        description="test",
+        schema_version="1.0",
+        is_active=True,
+        document={
+            "resources": [
+                {
+                    "type": "software.library_item",
+                    "id": str(library_item.id),
+                    "ensure": "present",
+                }
+            ]
+        },
+        created_at=utcnow(),
+        updated_at=utcnow(),
+    )
+    insight = TenantIntegrationInsight(
+        tenant_id=tenant_uuid,
+        connection_id=connection.id,
+        provider="defender",
+        insight_key="defender:software-update:google:chrome:library",
+        category="software_update",
+        title="Google Chrome requires update on 1 device",
+        summary="Chrome is outdated.",
+        severity="high",
+        priority_score=90,
+        status="open",
+        affected_asset_count=1,
+        affected_finding_count=0,
+        software_vendor="Google",
+        software_name="Google Chrome",
+        software_version="132.0.0",
+        recommended_version="133.0.0",
+        recommended_action_type="assign_policy",
+        recommended_action_payload={"package_id": "Google.Chrome"},
+        evidence={"finding_ids": []},
+        first_seen_at=utcnow(),
+        last_seen_at=utcnow(),
+    )
+    db.add_all([policy, insight])
+    db.commit()
+
+    recommended = client.get(
+        f"/api/v1/admin/integrations/insights/{insight.id}/recommended-policies",
+        headers=headers,
+    )
+    assert recommended.status_code == 200, recommended.text
+    body = recommended.json()["items"]
+    assert body[0]["policy_id"] == str(policy.id)
+    assert body[0]["executable"] is True
+    assert "latest-version semantics" in body[0]["rationale"]
 
 
 def test_defender_insight_accept_and_dismiss(client, db):
@@ -1070,10 +1164,7 @@ def test_defender_insight_remediation_requires_matched_or_explicit_target_device
         json={"policy_id": str(policy.id), "mode": "enforce", "priority": 80},
     )
     assert remediation.status_code == 400, remediation.text
-    assert (
-        remediation.json()["detail"]
-        == "Insight has no matched devices; select target devices explicitly."
-    )
+    assert remediation.json()["detail"] == "Insight has no matched devices; select target devices explicitly."
 
     assignments = db.scalars(
         select(PolicyAssignment).where(

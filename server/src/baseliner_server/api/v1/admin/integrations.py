@@ -34,6 +34,9 @@ from baseliner_server.db.models import (
     AssignmentMode,
     Control,
     Device,
+    DeviceCommand,
+    DeviceCommandStatus,
+    DeviceCommandType,
     DeviceGroup,
     DeviceGroupMembership,
     DeviceStatus,
@@ -95,6 +98,7 @@ from baseliner_server.services.defender_client import (
 from baseliner_server.services.device_capabilities import (
     unsupported_policy_resource_types_for_device,
 )
+from baseliner_server.services.device_commands import append_command_event
 from baseliner_server.services.integration_providers import (
     create_provider_ticket,
     push_compliance_scorecard_remediation_status,
@@ -112,6 +116,10 @@ from baseliner_server.services.integration_sync import (
     process_claimed_sync_job,
 )
 from baseliner_server.services.m365_graph import M365ClientCredentials, MicrosoftGraphClient
+from baseliner_server.services.software_library_resolution import (
+    resolve_visible_software_library_item,
+    resolved_software_definition,
+)
 
 router = APIRouter(tags=["admin"])
 
@@ -728,22 +736,60 @@ def _insight_affected_assets(evidence: dict[str, Any]) -> list[IntegrationInsigh
     return items
 
 
-def _policy_matches_package(policy: Policy, *, package_id: str) -> bool:
+def _policy_matches_package(policy: Policy, *, package_id: str, tenant_id: uuid.UUID, db: TenantScopedSession) -> tuple[int, str] | None:
     if not package_id:
-        return False
+        return None
     document = policy.document if isinstance(policy.document, dict) else {}
     resources = document.get("resources")
     if not isinstance(resources, list):
-        return False
+        return None
     for item in resources:
         if not isinstance(item, dict):
             continue
-        if str(item.get("type") or "").strip() != "winget.package":
+        resource_type = str(item.get("type") or "").strip()
+        if resource_type == "winget.package":
+            current = str(item.get("package_id") or item.get("packageId") or "").strip()
+            if current.lower() == package_id.lower():
+                desired_version_mode = str(item.get("desired_version_mode") or "latest").strip().lower()
+                score = 20 if desired_version_mode == "latest" else 12
+                detail = (
+                    "Direct winget package match with latest-version semantics"
+                    if desired_version_mode == "latest"
+                    else "Direct winget package match"
+                )
+                return score, detail
             continue
-        current = str(item.get("package_id") or item.get("packageId") or "").strip()
-        if current.lower() == package_id.lower():
-            return True
-    return False
+        if resource_type != "software.library_item":
+            continue
+        raw_item_id = str(item.get("id") or "").strip()
+        if not raw_item_id:
+            continue
+        try:
+            item_uuid = uuid.UUID(raw_item_id)
+        except Exception:
+            continue
+        library_item = resolve_visible_software_library_item(db, tenant_id=tenant_id, item_id=item_uuid)
+        if library_item is None:
+            continue
+        try:
+            definition, _, _ = resolved_software_definition(db, item=library_item)
+        except Exception:
+            continue
+        winget = definition.get("winget") if isinstance(definition, dict) else None
+        if not isinstance(winget, dict):
+            continue
+        current = str(winget.get("package_id") or "").strip()
+        if current.lower() != package_id.lower():
+            continue
+        desired_version_mode = str(winget.get("desired_version_mode") or "latest").strip().lower()
+        score = 30 if desired_version_mode == "latest" else 16
+        detail = (
+            f"Software library item {library_item.name} resolves to the package with latest-version semantics"
+            if desired_version_mode == "latest"
+            else f"Software library item {library_item.name} resolves to the package"
+        )
+        return score, detail
+    return None
 
 
 def _recommended_policies_for_package(
@@ -762,17 +808,68 @@ def _recommended_policies_for_package(
     ).all()
     matches: list[IntegrationRemediationPolicySummary] = []
     for policy in policies:
-        if not _policy_matches_package(policy, package_id=package):
+        match = _policy_matches_package(policy, package_id=package, tenant_id=tenant_id, db=db)
+        if match is None:
             continue
+        score, rationale = match
         matches.append(
             IntegrationRemediationPolicySummary(
                 policy_id=str(policy.id),
                 policy_name=policy.name,
-                score=10,
-                rationale=f"Matches recommended package_id={package}",
+                score=score,
+                rationale=rationale,
+                action_kind="assign_policy",
+                executable=True,
+                execution_detail="Assign policy and trigger immediate sweep on affected devices.",
             )
         )
+    matches.sort(key=lambda item: (-item.score, item.policy_name.lower()))
     return matches[:20]
+
+
+def _queue_followup_sweeps(
+    db: TenantScopedSession,
+    *,
+    tenant: TenantContext,
+    actor: str,
+    device_ids: list[str],
+    source: str,
+    reason: str,
+) -> int:
+    queued = 0
+    for raw_device_id in device_ids:
+        try:
+            device_uuid = uuid.UUID(str(raw_device_id))
+        except Exception:
+            continue
+        device = db.scalar(
+            select(Device).where(Device.id == device_uuid, Device.tenant_id == tenant.id)
+        )
+        if device is None:
+            continue
+        command = DeviceCommand(
+            tenant_id=tenant.id,
+            device_id=device.id,
+            type=DeviceCommandType.force_full_sweep,
+            payload={"source": source[:128], "reason": reason[:512]},
+            priority=40,
+            status=DeviceCommandStatus.pending,
+            created_at=utcnow(),
+        )
+        db.add(command)
+        db.flush()
+        append_command_event(
+            db.db,
+            tenant_id=tenant.id,
+            command_id=command.id,
+            device_id=device.id,
+            phase="enqueue",
+            level="info",
+            message="Follow-up sweep queued after policy remediation.",
+            data={"source": source, "requested_by": actor},
+        )
+        queued += 1
+    return queued
 
 
 def _recommended_policies_for_finding(
@@ -2182,6 +2279,14 @@ def remediate_integration_finding(
         allow_all_devices_if_empty=True,
         empty_target_detail="No target devices available",
     )
+    queued_followup_sweeps = _queue_followup_sweeps(
+        db,
+        tenant=tenant,
+        actor=actor,
+        device_ids=list(remediation_result["affected_device_ids"]),
+        source="integration.finding.remediate",
+        reason=payload.reason or f"Follow-up sweep after policy remediation for finding {finding.finding_key}",
+    )
 
     remediation_started_at = utcnow()
     compliance_sync: dict[str, Any] | None = None
@@ -2253,6 +2358,7 @@ def remediate_integration_finding(
         "updated_count": remediation_result["updated_count"],
         "skipped_unsupported_count": remediation_result["skipped_unsupported_count"],
         "skipped_not_found_count": remediation_result["skipped_not_found_count"],
+        "queued_followup_sweeps": queued_followup_sweeps,
     }
     if compliance_sync is not None:
         remediation_event["compliancescorecard"] = compliance_sync
@@ -2282,6 +2388,7 @@ def remediate_integration_finding(
             "updated_count": remediation_result["updated_count"],
             "skipped_unsupported_count": remediation_result["skipped_unsupported_count"],
             "skipped_not_found_count": remediation_result["skipped_not_found_count"],
+            "queued_followup_sweeps": queued_followup_sweeps,
             "compliancescorecard_sync": compliance_sync,
         },
     )
@@ -2356,6 +2463,15 @@ def remediate_integration_insight(
         allow_all_devices_if_empty=False,
         empty_target_detail="Insight has no matched devices; select target devices explicitly.",
     )
+    queued_followup_sweeps = _queue_followup_sweeps(
+        db,
+        tenant=tenant,
+        actor=actor,
+        device_ids=list(remediation_result["affected_device_ids"]),
+        source="integration.insight.remediate",
+        reason=payload.reason
+        or f"Follow-up sweep after update remediation for insight {insight.insight_key}",
+    )
 
     remediation_started_at = utcnow()
     insight.status = "remediating"
@@ -2374,6 +2490,7 @@ def remediate_integration_insight(
             "updated_count": remediation_result["updated_count"],
             "skipped_unsupported_count": remediation_result["skipped_unsupported_count"],
             "skipped_not_found_count": remediation_result["skipped_not_found_count"],
+            "queued_followup_sweeps": queued_followup_sweeps,
         },
     }
     db.add(insight)
@@ -2422,6 +2539,7 @@ def remediate_integration_insight(
             "updated_count": remediation_result["updated_count"],
             "skipped_unsupported_count": remediation_result["skipped_unsupported_count"],
             "skipped_not_found_count": remediation_result["skipped_not_found_count"],
+            "queued_followup_sweeps": queued_followup_sweeps,
         },
     )
     db.commit()

@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
-from baseliner_server.db.models import Device, DeviceStatus, Run, RunStatus
+from baseliner_server.db.models import (
+    Device,
+    DeviceStatus,
+    MembershipRole,
+    Run,
+    RunStatus,
+    TenantMembership,
+    User,
+)
 
 
 def utcnow() -> datetime:
@@ -47,6 +56,21 @@ def _mk_failed_run(db, device_id, minutes_ago: int) -> None:
     db.add(row)
 
 
+def _mk_member(db, email: str) -> User:
+    user = User(id=uuid.uuid4(), email=email, display_name="Ops Member")
+    db.add(user)
+    db.flush()
+    db.add(
+        TenantMembership(
+            tenant_id=DEFAULT_TENANT_ID,
+            user_id=user.id,
+            role=MembershipRole.member,
+        )
+    )
+    db.flush()
+    return user
+
+
 def test_dashboard_triage_list_and_workflow_patch(client, db, admin_headers):
     device = _mk_device(db, "TRIAGE-1", seen_minutes_ago=180)
     _mk_failed_run(db, device.id, minutes_ago=10)
@@ -64,10 +88,17 @@ def test_dashboard_triage_list_and_workflow_patch(client, db, admin_headers):
 
     incident_id = first["incident_id"]
 
+    member = _mk_member(db, "ops@baseliner.local")
+    db.commit()
+
     assigned = client.patch(
         f"/api/v1/admin/dashboard/triage/{incident_id}",
         headers=admin_headers,
-        json={"action": "assign", "assignee": "ops@baseliner.local", "note": "Taking ownership"},
+        json={
+            "action": "assign",
+            "assignee_user_id": str(member.id),
+            "note": "Taking ownership",
+        },
     )
     assert assigned.status_code == 200, assigned.text
 
@@ -92,7 +123,9 @@ def test_dashboard_triage_list_and_workflow_patch(client, db, admin_headers):
     assert relisted.status_code == 200, relisted.text
     updated = next((i for i in relisted.json()["items"] if i["incident_id"] == incident_id), None)
     assert updated is not None
-    assert updated["workflow"]["assignee"] == "ops@baseliner.local"
+    assert updated["workflow"]["assignee"] == "Ops Member"
+    assert updated["workflow"]["assignee_user_id"] == str(member.id)
+    assert updated["workflow"]["assignee_email"] == "ops@baseliner.local"
 
 
 def test_dashboard_triage_bad_requests(client, db, admin_headers):
@@ -109,6 +142,13 @@ def test_dashboard_triage_bad_requests(client, db, admin_headers):
         json={"action": "assign"},
     )
     assert missing_assignee.status_code == 400
+
+    invalid_assignee = client.patch(
+        f"/api/v1/admin/dashboard/triage/{incident_id}",
+        headers=admin_headers,
+        json={"action": "assign", "assignee_user_id": str(uuid.uuid4())},
+    )
+    assert invalid_assignee.status_code == 400
 
     missing_snooze_until = client.patch(
         f"/api/v1/admin/dashboard/triage/{incident_id}",

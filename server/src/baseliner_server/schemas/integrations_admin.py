@@ -331,6 +331,9 @@ class IntegrationRemediationPolicySummary(BaseModel):
     policy_name: str
     score: int
     rationale: str
+    action_kind: Literal["assign_policy"] = "assign_policy"
+    executable: bool = True
+    execution_detail: str | None = None
 
 
 class IntegrationRemediationPolicyListResponse(BaseModel):

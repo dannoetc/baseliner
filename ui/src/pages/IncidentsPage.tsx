@@ -402,7 +402,12 @@ export default function IncidentsPage() {
                   size="xs"
                   variant="default"
                   loading={mutating}
-                  onClick={() => applyAction('assign', { assignee: assigneeInput, note: workflowNote })}
+                  onClick={() =>
+                    applyAction('assign', {
+                      assignee_user_id: assigneeInput,
+                      note: workflowNote,
+                    })
+                  }
                 >
                   Assign
                 </Button>

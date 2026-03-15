@@ -51,6 +51,8 @@ from baseliner_server.db.models import (
     DeviceGroupMembershipMode,
     DeviceStatus,
     EnrollToken,
+    IncidentAction,
+    IncidentRecord,
     LogEvent,
     LogLevel,
     PolicyAssignment,
@@ -124,7 +126,12 @@ from baseliner_server.services.device_capabilities import (
 )
 from baseliner_server.services.device_commands import append_command_event, command_progress_state
 from baseliner_server.services.device_tokens import revoke_device_tokens, rotate_device_token
+from baseliner_server.services.incidents import list_incidents
 from baseliner_server.services.log_streams import LogTailStreamLimitExceeded, LogTailStreamRegistry
+from baseliner_server.services.operator_assignments import (
+    annotate_workflow_assignee,
+    list_tenant_member_identities,
+)
 from baseliner_server.services.policy_compiler import compile_effective_policy
 from baseliner_server.services.script_library import (
     resolve_visible_script_library_item,
@@ -152,6 +159,63 @@ class DeviceSummaryWithGroup(DeviceSummary):
 
 class DevicesListResponseWithGroup(DevicesListResponse):
     items: list[DeviceSummaryWithGroup]
+
+
+def _build_device_response_items(
+    db: TenantScopedSession,
+    *,
+    tenant: TenantContext,
+    admin_actor: str,
+    device_id: uuid.UUID,
+) -> list[dict[str, Any]]:
+    payload = list_incidents(
+        db,
+        tenant_id=tenant.id,
+        window="7d",
+        status="all",
+        severity="all",
+        assignee="all",
+        silenced="all",
+        search="",
+        sort="priority_desc",
+        limit=50,
+        offset=0,
+        current_actor=admin_actor,
+    )
+    items = [
+        item
+        for item in list(payload.get("items") or [])
+        if str((item.get("entity") or {}).get("device_id") or "") == str(device_id)
+    ]
+    assignee_ids = {
+        str((item.get("workflow") or {}).get("assignee") or "").strip()
+        for item in items
+        if str((item.get("workflow") or {}).get("assignee") or "").strip()
+    }
+    identities = list_tenant_member_identities(db, tenant_id=tenant.id, user_ids=assignee_ids or None)
+    out: list[dict[str, Any]] = []
+    for item in items[:8]:
+        workflow = annotate_workflow_assignee(dict(item.get("workflow") or {}), identities=identities)
+        entity = dict(item.get("entity") or {})
+        out.append(
+            {
+                "response_id": str(item.get("incident_id") or item.get("incident_key") or ""),
+                "incident_id": str(item.get("incident_id") or item.get("incident_key") or ""),
+                "title": str(item.get("title") or ""),
+                "detail": str(item.get("detail") or ""),
+                "severity": str(item.get("severity") or "Info"),
+                "status": str(workflow.get("status") or "open"),
+                "assignee": workflow.get("assignee"),
+                "assignee_user_id": workflow.get("assignee_user_id"),
+                "assignee_display_name": workflow.get("assignee_display_name"),
+                "assignee_email": workflow.get("assignee_email"),
+                "device_id": entity.get("device_id"),
+                "hostname": entity.get("hostname"),
+                "route": f"/incident-center?incidentId={item.get('incident_id') or item.get('incident_key')}",
+                "updated_at": workflow.get("last_action_at") or (item.get("evidence") or {}).get("event_ts"),
+            }
+        )
+    return out
 
 
 router = APIRouter(tags=["admin"])
@@ -2451,6 +2515,7 @@ def debug_device_bundle(
     tenant: TenantContext = Depends(get_admin_tenant_context),
     device_id: uuid.UUID = Path(..., description="Device UUID"),
     db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
 ) -> DeviceDebugResponse:
     """First-class "debug this device" bundle for operator workflow.
 
@@ -2735,6 +2800,57 @@ def debug_device_bundle(
         health=health_obj,
     )
 
+    active_response_items = _build_device_response_items(
+        db,
+        tenant=tenant,
+        admin_actor=admin_actor,
+        device_id=device.id,
+    )
+
+    incident_rows = [
+        row
+        for row in db.scalars(
+            select(IncidentRecord)
+            .where(IncidentRecord.tenant_id == tenant.id)
+            .order_by(desc(IncidentRecord.updated_at), desc(IncidentRecord.last_seen_at))
+            .limit(50)
+        )
+        if str((row.entity_json or {}).get("device_id") or "") == str(device.id)
+    ][:12]
+    incident_row_ids = [row.id for row in incident_rows]
+    recent_response_timeline = []
+    if incident_row_ids:
+        action_rows = list(
+            db.scalars(
+                select(IncidentAction)
+                .where(
+                    IncidentAction.tenant_id == tenant.id,
+                    IncidentAction.incident_id.in_(incident_row_ids),
+                )
+                .order_by(desc(IncidentAction.created_at))
+                .limit(20)
+            )
+        )
+        incident_by_id = {row.id: row for row in incident_rows}
+        for action in action_rows:
+            incident = incident_by_id.get(action.incident_id)
+            recent_response_timeline.append(
+                {
+                    "event_id": str(action.id),
+                    "incident_id": str(action.incident_id),
+                    "event_type": action.action_type,
+                    "title": incident.title if incident is not None else action.action_type.replace("_", " "),
+                    "detail": action.note or action.reason,
+                    "route": (
+                        f"/incident-center?incidentId={incident.incident_key}"
+                        if incident is not None
+                        else None
+                    ),
+                    "actor": action.actor_id,
+                    "created_at": action.created_at,
+                }
+            )
+
     return DeviceDebugResponse(
         device=device_summary,
         assignments=assignments_out,
@@ -2749,6 +2865,8 @@ def debug_device_bundle(
         last_run_items=last_items_out,
         last_policy_run=last_policy_run_summary,
         last_policy_run_items=last_policy_items_out,
+        active_response_items=active_response_items,
+        recent_response_timeline=recent_response_timeline,
     )
 
 

@@ -32,11 +32,163 @@ from baseliner_server.db.models import (
 from baseliner_server.schemas.audit import AuditEvent, AuditListResponse
 from baseliner_server.schemas.feed import FeedFreezeRequest, FeedSyncRunResponse, FeedSyncStatus
 from baseliner_server.schemas.maintenance import PruneCounts, PruneRequest, PruneResponse
+from baseliner_server.schemas.operator_response import (
+    OperatorNotification,
+    OperatorNotificationListResponse,
+)
 from baseliner_server.schemas.tenancy_admin import WhoAmIResponse
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.feed_sync import get_feed_sync_state, sync_feed_once
+from baseliner_server.services.incidents import list_incidents
+from baseliner_server.services.operator_assignments import (
+    annotate_workflow_assignee,
+    list_tenant_member_identities,
+)
 
 router = APIRouter(tags=["admin"])
+
+
+def _notification_level_from_severity(value: str) -> str:
+    normalized = (value or "").strip().lower()
+    if normalized == "critical":
+        return "error"
+    if normalized == "warning":
+        return "warning"
+    return "info"
+
+
+@router.get(
+    "/admin/notifications",
+    response_model=OperatorNotificationListResponse,
+    dependencies=[Depends(require_admin)],
+)
+def list_operator_notifications(
+    tenant: TenantContext = Depends(get_admin_tenant_context),
+    db: TenantScopedSession = Depends(get_scoped_session),
+    admin_actor: str = Depends(require_admin_actor),
+    limit: int = Query(20, ge=1, le=100),
+) -> OperatorNotificationListResponse:
+    items: list[OperatorNotification] = []
+
+    incidents_payload = list_incidents(
+        db,
+        tenant_id=tenant.id,
+        window="24h",
+        status="active",
+        severity="all",
+        assignee="all",
+        silenced="all",
+        search="",
+        sort="event_desc",
+        limit=min(limit, 20),
+        offset=0,
+        current_actor=admin_actor,
+    )
+    incident_items = list(incidents_payload.get("items") or [])
+    assignee_ids = {
+        str((item.get("workflow") or {}).get("assignee") or "").strip()
+        for item in incident_items
+        if str((item.get("workflow") or {}).get("assignee") or "").strip()
+    }
+    identities = list_tenant_member_identities(db, tenant_id=tenant.id, user_ids=assignee_ids or None)
+    for item in incident_items:
+        workflow = annotate_workflow_assignee(dict(item.get("workflow") or {}), identities=identities)
+        incident_id = str(item.get("incident_id") or item.get("incident_key") or "")
+        items.append(
+            OperatorNotification(
+                notification_id=f"incident:{incident_id}",
+                event_type="incident.created",
+                title=str(item.get("title") or "New incident"),
+                message=str(item.get("detail") or ""),
+                level=_notification_level_from_severity(str(item.get("severity") or "Info")),  # type: ignore[arg-type]
+                route=f"/incident-center?incidentId={incident_id}",
+                actor=workflow.get("assignee_display_name") or workflow.get("assignee_email"),
+                created_at=(item.get("evidence") or {}).get("event_ts") or utcnow(),
+                data={
+                    "incident_id": incident_id,
+                    "severity": item.get("severity"),
+                    "status": workflow.get("status"),
+                    "device_id": (item.get("entity") or {}).get("device_id"),
+                },
+            )
+        )
+
+    audit_rows = list(
+        db.scalars(
+            select(AuditLog)
+            .where(
+                AuditLog.tenant_id == tenant.id,
+                AuditLog.action.in_(
+                    [
+                        "incident_center.action",
+                        "integration.finding.remediate",
+                        "integration.insight.remediate",
+                    ]
+                ),
+            )
+            .order_by(desc(AuditLog.ts), desc(AuditLog.id))
+            .limit(limit * 2)
+        )
+    )
+    for row in audit_rows:
+        data = dict(row.data or {})
+        action_type = str(data.get("action_type") or "").strip().lower()
+        if row.action == "incident_center.action" and action_type == "assign":
+            items.append(
+                OperatorNotification(
+                    notification_id=f"audit:{row.id}",
+                    event_type="incident.assigned",
+                    title="Incident assigned",
+                    message=data.get("assignee_display_name")
+                    or data.get("assignee_email")
+                    or "Incident ownership changed.",
+                    level="info",
+                    route=f"/incident-center?incidentId={row.target_id}",
+                    actor=row.actor_id,
+                    created_at=row.ts,
+                    data=data,
+                )
+            )
+        elif row.action == "incident_center.action" and action_type == "execute_remediation":
+            items.append(
+                OperatorNotification(
+                    notification_id=f"audit:{row.id}",
+                    event_type="incident.remediation_queued",
+                    title="Incident remediation queued",
+                    message="A remediation run was queued from Incident Center.",
+                    level="warning",
+                    route=f"/incident-center?incidentId={row.target_id}",
+                    actor=row.actor_id,
+                    created_at=row.ts,
+                    data=data,
+                )
+            )
+        elif row.action in {"integration.finding.remediate", "integration.insight.remediate"}:
+            items.append(
+                OperatorNotification(
+                    notification_id=f"audit:{row.id}",
+                    event_type="incident.remediation_queued",
+                    title="Policy remediation queued",
+                    message=str(data.get("policy_name") or "Policy remediation queued."),
+                    level="warning",
+                    route="/incident-center",
+                    actor=row.actor_id,
+                    created_at=row.ts,
+                    data=data,
+                )
+            )
+
+    items.sort(key=lambda item: item.created_at, reverse=True)
+    deduped: list[OperatorNotification] = []
+    seen_ids: set[str] = set()
+    for item in items:
+        if item.notification_id in seen_ids:
+            continue
+        seen_ids.add(item.notification_id)
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return OperatorNotificationListResponse(items=deduped, limit=limit)
 
 
 @router.get(

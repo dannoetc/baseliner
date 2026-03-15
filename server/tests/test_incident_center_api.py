@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 from baseliner_server.core.tenancy import DEFAULT_TENANT_ID
@@ -7,11 +8,14 @@ from baseliner_server.db.models import (
     Device,
     DeviceStatus,
     IncidentRecord,
+    MembershipRole,
     RemediationPlaybook,
     Run,
     RunItem,
     RunStatus,
     StepStatus,
+    TenantMembership,
+    User,
 )
 from sqlalchemy import func, select
 
@@ -83,6 +87,21 @@ def _mk_failed_run(
     return row
 
 
+def _mk_member(db, *, email: str, display_name: str = "Ops Member") -> User:
+    user = User(id=uuid.uuid4(), email=email, display_name=display_name)
+    db.add(user)
+    db.flush()
+    db.add(
+        TenantMembership(
+            tenant_id=DEFAULT_TENANT_ID,
+            user_id=user.id,
+            role=MembershipRole.member,
+        )
+    )
+    db.flush()
+    return user
+
+
 def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers):
     device = _mk_device(db, "C1", seen_minutes_ago=120)
     _mk_failed_run(db, device_id=device.id, minutes_ago=10)
@@ -125,13 +144,22 @@ def test_incident_center_list_detail_actions_and_queue(client, db, admin_headers
     assert timeline.status_code == 200, timeline.text
     assert "items" in timeline.json()
 
+    member = _mk_member(db, email="ops@baseliner.local")
+    db.commit()
+
     assigned = client.post(
         f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
         headers=admin_headers,
-        json={"action_type": "assign", "assignee": "ops@baseliner.local", "note": "Taking this"},
+        json={
+            "action_type": "assign",
+            "assignee_user_id": str(member.id),
+            "note": "Taking this",
+        },
     )
     assert assigned.status_code == 200, assigned.text
-    assert assigned.json()["incident"]["workflow"]["assignee"] == "ops@baseliner.local"
+    assert assigned.json()["incident"]["workflow"]["assignee_user_id"] == str(member.id)
+    assert assigned.json()["incident"]["workflow"]["assignee"] == "Ops Member"
+    assert assigned.json()["incident"]["workflow"]["assignee_email"] == "ops@baseliner.local"
     assert assigned.json()["incident"]["workflow"]["status"] == "acknowledged"
 
     noted = client.post(
@@ -234,7 +262,29 @@ def test_incident_center_does_not_recommend_unrelated_recent_playbooks(client, d
     assert detail.status_code == 200, detail.text
     assert detail.json()["recommendations"] == []
 
+def test_incident_center_assignment_requires_tenant_member(client, db, admin_headers):
+    device = _mk_device(db, "C3", seen_minutes_ago=120)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=10)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=20)
+    _mk_failed_run(db, device_id=device.id, minutes_ago=30)
+    db.commit()
 
+    listed = client.get(
+        "/api/v1/admin/incident-center/incidents?window=24h&limit=50", headers=admin_headers
+    )
+    incident_id = listed.json()["items"][0]["incident_id"]
+
+    rejected = client.post(
+        f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
+        headers=admin_headers,
+        json={
+            "action_type": "assign",
+            "assignee_user_id": str(uuid.uuid4()),
+            "note": "Should fail",
+        },
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert "tenant member" in rejected.json()["detail"]
 def test_incident_center_get_routes_do_not_materialize_incident_records(client, db, admin_headers):
     device = _mk_device(db, "READ-ONLY", seen_minutes_ago=90)
     _mk_failed_run(db, device_id=device.id, minutes_ago=10)
@@ -364,11 +414,13 @@ def test_incident_center_filters_support_assignee_silenced_and_sort(client, db, 
     listed = client.get("/api/v1/admin/incident-center/incidents?window=24h", headers=admin_headers)
     assert listed.status_code == 200, listed.text
     incident_id = listed.json()["items"][0]["incident_id"]
+    member = _mk_member(db, email="ops2@baseliner.local", display_name="Ops Two")
+    db.commit()
 
     assigned = client.post(
         f"/api/v1/admin/incident-center/incidents/{incident_id}/actions",
         headers=admin_headers,
-        json={"action_type": "assign", "assignee": "ops2@baseliner.local"},
+        json={"action_type": "assign", "assignee_user_id": str(member.id)},
     )
     assert assigned.status_code == 200, assigned.text
 
@@ -383,7 +435,7 @@ def test_incident_center_filters_support_assignee_silenced_and_sort(client, db, 
     assert suppressed.status_code == 200, suppressed.text
 
     by_assignee = client.get(
-        "/api/v1/admin/incident-center/incidents?window=24h&assignee=ops2%40baseliner.local&sort=event_desc",
+        f"/api/v1/admin/incident-center/incidents?window=24h&assignee={member.id}&sort=event_desc",
         headers=admin_headers,
     )
     assert by_assignee.status_code == 200, by_assignee.text

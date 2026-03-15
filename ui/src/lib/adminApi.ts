@@ -637,6 +637,9 @@ export interface IntegrationRemediationPolicySummary {
   policy_name: string;
   score: number;
   rationale: string;
+  action_kind?: "assign_policy";
+  executable?: boolean;
+  execution_detail?: string | null;
 }
 
 export interface RemediateIntegrationFindingRequest {

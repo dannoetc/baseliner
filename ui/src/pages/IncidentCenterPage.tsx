@@ -242,6 +242,7 @@ export default function IncidentCenterPage() {
   const [catalogItems, setCatalogItems] = useState<RemediationCatalogItem[]>([])
   const [activeTab, setActiveTab] = useState<string>(queryState.tab)
   const [assigneeInput, setAssigneeInput] = useState('')
+  const [memberOptions, setMemberOptions] = useState<Array<{ value: string; label: string }>>([])
   const [noteInput, setNoteInput] = useState('')
   const [suppressHours, setSuppressHours] = useState('4')
   const [creatingResourceType, setCreatingResourceType] = useState('device.health')
@@ -448,6 +449,35 @@ export default function IncidentCenterPage() {
     loadCore()
   }, [loadCore])
 
+  useEffect(() => {
+    if (!tenantId) {
+      setMemberOptions([])
+      return
+    }
+    let cancelled = false
+    adminApi
+      .listTenantMembers(tenantId)
+      .then((members) => {
+        if (cancelled) return
+        setMemberOptions(
+          members.map((member) => ({
+            value: member.user_id,
+            label:
+              member.display_name?.trim() ||
+              member.email ||
+              member.user_id,
+          }))
+        )
+      })
+      .catch((err) => {
+        console.error('Failed to load tenant members for incident assignment', err)
+        if (!cancelled) setMemberOptions([])
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [tenantId])
+
   const selectedIncident = useMemo(
     () => items.find((item) => item.incident_id === selectedIncidentId) || items[0] || null,
     [items, selectedIncidentId]
@@ -479,7 +509,7 @@ export default function IncidentCenterPage() {
       setNoteInput('')
       return
     }
-    setAssigneeInput(selectedIncident.workflow.assignee || '')
+    setAssigneeInput(selectedIncident.workflow.assignee_user_id || '')
     setNoteInput(selectedIncident.workflow.note || '')
     ;(async () => {
       try {
@@ -541,7 +571,7 @@ export default function IncidentCenterPage() {
       extra: Record<string, unknown> = {}
     ) => {
       if (!selectedIncident) return
-      if (actionType === 'assign' && !String(extra.assignee || '').trim()) {
+      if (actionType === 'assign' && !String(extra.assignee_user_id || '').trim()) {
         setError('Assignee is required.')
         return
       }
@@ -1162,21 +1192,25 @@ export default function IncidentCenterPage() {
 
                       <div className={classes.workflowUtilityGrid}>
                         <div className={classes.workflowSecondaryRow}>
-                          <TextInput
-                            placeholder="Assign to..."
+                          <Select
+                            placeholder="Assign to team member"
                             size="sm"
                             value={assigneeInput}
-                            onChange={(event) => setAssigneeInput(event.currentTarget.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') applyIncidentAction('assign', { assignee: assigneeInput })
-                            }}
+                            data={memberOptions}
+                            searchable
+                            clearable
+                            onChange={(value) => setAssigneeInput(value || '')}
                           />
                           <ActionIcon
                             variant="light"
                             size="lg"
                             loading={mutating}
                             title="Assign"
-                            onClick={() => applyIncidentAction('assign', { assignee: assigneeInput })}
+                            onClick={() =>
+                              applyIncidentAction('assign', {
+                                assignee_user_id: assigneeInput,
+                              })
+                            }
                           >
                             <IconSend size={14} />
                           </ActionIcon>

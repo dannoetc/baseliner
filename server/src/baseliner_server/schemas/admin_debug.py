@@ -6,6 +6,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from baseliner_server.schemas.admin_list import DeviceSummary
+from baseliner_server.schemas.operator_response import ResponseItemSummary, ResponseTimelineEvent
 from baseliner_server.schemas.policy import EffectivePolicyResponse
 from baseliner_server.schemas.run_detail import RunItemDetail
 
@@ -54,3 +55,5 @@ class DeviceDebugResponse(BaseModel):
     last_run_items: list[RunItemDetail] = Field(default_factory=list)
     last_policy_run: RunDebugSummary | None = None
     last_policy_run_items: list[RunItemDetail] = Field(default_factory=list)
+    active_response_items: list[ResponseItemSummary] = Field(default_factory=list)
+    recent_response_timeline: list[ResponseTimelineEvent] = Field(default_factory=list)

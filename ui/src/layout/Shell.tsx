@@ -26,7 +26,6 @@ import {
   IconAdjustmentsHorizontal,
   IconBell,
   IconChartBar,
-  IconCheck,
   IconChevronDown,
   IconAlertTriangle,
   IconDeviceDesktop,
@@ -39,18 +38,10 @@ import {
   IconPlus,
   IconShieldCheck,
   IconSearch,
-  IconTrash,
 } from '@tabler/icons-react'
-import { api, type ApiError, type TenantSummary } from '../lib/api'
+import { api, type ApiError, type OperatorNotification, type TenantSummary } from '../lib/api'
 import { clearSession, loadSession, saveSession } from '../lib/auth'
 import { prefetchUiRoute } from '../routes/lazyPages'
-import {
-  clearNotifications,
-  listAppNotifications,
-  markAllNotificationsRead,
-  subscribeNotificationCenter,
-  type AppNotification,
-} from '../lib/notificationCenter'
 import SkipLink from '../components/layout/SkipLink'
 
 const HEADER_H = 64
@@ -208,7 +199,7 @@ function scoreSearchResult(result: SearchResult, query: string) {
   return 3
 }
 
-function notificationColor(level: AppNotification['level']): string {
+function notificationColor(level: 'info' | 'success' | 'warning' | 'error'): string {
   if (level === 'success') return 'green'
   if (level === 'warning') return 'yellow'
   if (level === 'error') return 'red'
@@ -226,9 +217,7 @@ export default function Shell() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
-  const [appNotifications, setAppNotifications] = useState<AppNotification[]>(() =>
-    listAppNotifications()
-  )
+  const [appNotifications, setAppNotifications] = useState<OperatorNotification[]>([])
   const [creatingTenant, setCreatingTenant] = useState(false)
   const reqIdRef = useRef(0)
   const navBg = makeNavBackground(-HEADER_H)
@@ -339,10 +328,7 @@ export default function Shell() {
     () => navItems.filter((item) => !item.adminOnly || hasOpsAccess),
     [hasOpsAccess]
   )
-  const unreadNotifications = useMemo(
-    () => appNotifications.filter((item) => !item.readAt).length,
-    [appNotifications]
-  )
+  const unreadNotifications = useMemo(() => appNotifications.length, [appNotifications])
 
   const selectedTenantId = isOidc
     ? whoami?.user?.selected_tenant_id || whoami?.admin?.effective_tenant_id || session?.tenantId
@@ -354,10 +340,27 @@ export default function Shell() {
     : 'Select tenant'
 
   useEffect(() => {
-    setAppNotifications(listAppNotifications())
-    return subscribeNotificationCenter(() => {
-      setAppNotifications(listAppNotifications())
-    })
+    let active = true
+    let timer: number | null = null
+
+    const loadNotifications = async () => {
+      try {
+        const resp = await api.listOperatorNotifications({ limit: 25 })
+        if (active) setAppNotifications(resp.items || [])
+      } catch (err) {
+        console.error('Failed to load operator notifications', err)
+      } finally {
+        if (active) {
+          timer = window.setTimeout(loadNotifications, 20_000)
+        }
+      }
+    }
+
+    void loadNotifications()
+    return () => {
+      active = false
+      if (timer != null) window.clearTimeout(timer)
+    }
   }, [])
 
   useEffect(() => {
@@ -615,28 +618,9 @@ export default function Shell() {
           </ActionIcon>
         </Indicator>
       </Menu.Target>
-      <Menu.Dropdown>
+        <Menu.Dropdown>
         <Group justify="space-between" px="xs" pb={4}>
           <Text fw={700} size="sm">Notifications</Text>
-          <Group gap={4}>
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              aria-label="Mark all read"
-              onClick={() => markAllNotificationsRead()}
-            >
-              <IconCheck size={14} />
-            </ActionIcon>
-            <ActionIcon
-              size="sm"
-              variant="subtle"
-              color="red"
-              aria-label="Clear notifications"
-              onClick={() => clearNotifications()}
-            >
-              <IconTrash size={14} />
-            </ActionIcon>
-          </Group>
         </Group>
         <Menu.Divider />
         <ScrollArea type="auto" h={260}>
@@ -646,22 +630,33 @@ export default function Shell() {
             ) : (
               appNotifications.slice(0, 25).map((item) => (
                 <Paper
-                  key={item.id}
+                  key={item.notification_id}
                   withBorder
                   p="xs"
+                  onClick={() => {
+                    if (item.route) navigate(item.route)
+                  }}
                   style={{
-                    background: item.readAt ? 'var(--mantine-color-gray-0)' : 'rgba(125, 148, 95, 0.08)',
+                    background: 'rgba(125, 148, 95, 0.08)',
+                    textDecoration: 'none',
+                    color: 'inherit',
+                    cursor: item.route ? 'pointer' : 'default',
                   }}
                 >
                   <Group justify="space-between" align="flex-start" wrap="nowrap">
                     <Text fw={600} size="sm">{item.title}</Text>
-                    <Text size="xs" c="dimmed">{new Date(item.createdAt).toLocaleTimeString()}</Text>
+                    <Text size="xs" c="dimmed">{new Date(item.created_at).toLocaleTimeString()}</Text>
                   </Group>
                   <Text size="xs" mt={2}>{item.message}</Text>
                   <Group mt={6}>
                     <Text size="xs" c={notificationColor(item.level)} fw={700} tt="uppercase">
                       {item.level}
                     </Text>
+                    {item.actor ? (
+                      <Text size="xs" c="dimmed">
+                        {item.actor}
+                      </Text>
+                    ) : null}
                   </Group>
                 </Paper>
               ))

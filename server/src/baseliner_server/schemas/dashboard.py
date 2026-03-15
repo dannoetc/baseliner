@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from baseliner_server.schemas.operator_response import ResponseItemSummary
+
 
 class ORMModel(BaseModel):
     model_config = ConfigDict(from_attributes=True, extra="ignore")
@@ -25,6 +27,9 @@ class DashboardIncidentEvidence(ORMModel):
 class DashboardIncidentWorkflow(ORMModel):
     status: str = "open"
     assignee: str | None = None
+    assignee_user_id: str | None = None
+    assignee_display_name: str | None = None
+    assignee_email: str | None = None
     snoozed_until: datetime | None = None
     note: str | None = None
     last_action_by: str | None = None
@@ -54,7 +59,7 @@ class DashboardTriageListResponse(ORMModel):
 
 class DashboardTriagePatchRequest(ORMModel):
     action: Literal["acknowledge", "snooze", "assign", "resolve", "reopen"]
-    assignee: str | None = None
+    assignee_user_id: str | None = None
     snoozed_until: datetime | None = None
     note: str | None = None
 
@@ -81,3 +86,4 @@ class DashboardPulseResponse(ORMModel):
     generated_at: datetime
     bands: list[DashboardPulseBand]
     points: list[DashboardPulsePoint]
+    response_items: list[ResponseItemSummary] = Field(default_factory=list)

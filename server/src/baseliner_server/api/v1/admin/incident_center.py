@@ -57,6 +57,7 @@ from baseliner_server.schemas.incident_center import (
 from baseliner_server.schemas.incident_center import (
     RemediationBinding as RemediationBindingOut,
 )
+from baseliner_server.schemas.operator_response import ResponseItemSummary
 from baseliner_server.services.audit import emit_admin_audit
 from baseliner_server.services.incident_center import (
     _confidence_score,
@@ -72,6 +73,11 @@ from baseliner_server.services.incident_center import (
     resolve_incident_workflow,
 )
 from baseliner_server.services.incidents import get_incident, list_incidents, patch_incident_state
+from baseliner_server.services.operator_assignments import (
+    annotate_workflow_assignee,
+    list_tenant_member_identities,
+    require_tenant_member_identity,
+)
 from baseliner_server.services.proof_of_control import (
     current_device_exposures,
     list_proof_records,
@@ -98,6 +104,41 @@ def _workflow_for_incident(db: TenantScopedSession, *, incident: IncidentRecord)
         )
     )
     return resolve_incident_workflow(row=incident, state=state)
+
+
+def _assignee_identities_for_workflows(
+    db: TenantScopedSession,
+    *,
+    tenant_id: uuid.UUID,
+    workflows: list[dict[str, Any]],
+) -> dict[str, dict[str, str | None]]:
+    user_ids = {
+        str(workflow.get("assignee") or "").strip()
+        for workflow in workflows
+        if str(workflow.get("assignee") or "").strip()
+    }
+    if not user_ids:
+        return {}
+    return list_tenant_member_identities(db, tenant_id=tenant_id, user_ids=user_ids)
+
+
+def _to_response_item(incident: IncidentCenterIncident) -> ResponseItemSummary:
+    return ResponseItemSummary(
+        response_id=incident.incident_id,
+        incident_id=incident.incident_id,
+        title=incident.title,
+        detail=incident.detail,
+        severity=incident.severity,
+        status=incident.workflow.status,
+        assignee=incident.workflow.assignee,
+        assignee_user_id=incident.workflow.assignee_user_id,
+        assignee_display_name=incident.workflow.assignee_display_name,
+        assignee_email=incident.workflow.assignee_email,
+        device_id=incident.entity.device_id,
+        hostname=incident.entity.hostname,
+        route=f"/incident-center?incidentId={incident.incident_id}",
+        updated_at=incident.workflow.last_action_at or incident.evidence.event_ts,
+    )
 
 
 def _proof_evidence_for_incident(db: TenantScopedSession, *, row: IncidentRecord) -> dict[str, Any]:
@@ -143,6 +184,10 @@ def _proof_evidence_for_entity(
 def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenterIncident:
     evidence_payload = dict(row.evidence_json or {})
     evidence_payload.update(_proof_evidence_for_incident(db, row=row))
+    workflow = _workflow_for_incident(db, incident=row)
+    identities = _assignee_identities_for_workflows(
+        db, tenant_id=row.tenant_id, workflows=[workflow]
+    )
     return IncidentCenterIncident(
         incident_id=row.incident_key,
         incident_key=row.incident_key,
@@ -156,7 +201,7 @@ def _to_incident(db: TenantScopedSession, row: IncidentRecord) -> IncidentCenter
         detail=row.detail or "",
         entity=IncidentCenterEntity.model_validate(row.entity_json or {}),
         evidence=IncidentCenterEvidence.model_validate(evidence_payload),
-        workflow=_workflow_for_incident(db, incident=row),
+        workflow=annotate_workflow_assignee(workflow, identities=identities),
     )
 
 
@@ -219,6 +264,7 @@ def _to_incident_from_item(
     evidence_payload = dict(item.get("evidence") or {})
     evidence_payload.update(_proof_evidence_for_entity(db, tenant_id=tenant_id, entity=entity))
     workflow = dict(item.get("workflow") or {})
+    identities = _assignee_identities_for_workflows(db, tenant_id=tenant_id, workflows=[workflow])
     return IncidentCenterIncident(
         incident_id=incident_id or str(item.get("incident_key") or item.get("incident_id") or ""),
         incident_key=str(item.get("incident_key") or item.get("incident_id") or ""),
@@ -234,14 +280,17 @@ def _to_incident_from_item(
         detail=str(item.get("detail") or ""),
         entity=IncidentCenterEntity.model_validate(entity),
         evidence=IncidentCenterEvidence.model_validate(evidence_payload),
-        workflow={
-            "status": str(workflow.get("status") or "open"),
-            "assignee": workflow.get("assignee"),
-            "silenced_until": workflow.get("silenced_until"),
-            "note": workflow.get("note"),
-            "last_action_by": workflow.get("last_action_by"),
-            "last_action_at": workflow.get("last_action_at"),
-        },
+        workflow=annotate_workflow_assignee(
+            {
+                "status": str(workflow.get("status") or "open"),
+                "assignee": workflow.get("assignee"),
+                "silenced_until": workflow.get("silenced_until"),
+                "note": workflow.get("note"),
+                "last_action_by": workflow.get("last_action_by"),
+                "last_action_at": workflow.get("last_action_at"),
+            },
+            identities=identities,
+        ),
     )
 
 
@@ -313,6 +362,16 @@ def _to_queue_item(
         pb = db.get(RemediationPlaybookRun, row.playbook_run_id)
         if pb:
             device_id = str(pb.device_id)
+    assignee = (row.assignee or "").strip()
+    if assignee:
+        identity = list_tenant_member_identities(
+            db, tenant_id=row.tenant_id, user_ids={assignee}
+        ).get(assignee)
+        assignee = (
+            (identity.get("display_name") if identity else None)
+            or (identity.get("email") if identity else None)
+            or assignee
+        )
     return IncidentCenterActionQueueItem(
         item_id=str(row.id),
         item_type=row.queue_type,  # type: ignore[arg-type]
@@ -323,7 +382,7 @@ def _to_queue_item(
         remediation_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         playbook_run_id=str(row.playbook_run_id) if row.playbook_run_id else None,
         device_id=device_id,
-        assignee=row.assignee,
+        assignee=assignee or None,
         created_at=row.created_at,
         updated_at=row.updated_at,
         reason=row.reason,
@@ -715,6 +774,7 @@ def post_incident_center_action(
     workflow = _workflow_for_incident(db, incident=row)
     current_status = str(workflow.get("status") or "open").strip().lower()
     queued_remediation_run_id: str | None = None
+    member_identity: dict[str, str | None] | None = None
     now = _utcnow()
 
     if (
@@ -728,15 +788,23 @@ def post_incident_center_action(
         raise HTTPException(status_code=409, detail="Incident is already resolved.")
 
     if payload.action_type == "assign":
-        if not payload.assignee:
-            raise HTTPException(status_code=400, detail="assignee is required for assign")
+        if not payload.assignee_user_id:
+            raise HTTPException(status_code=400, detail="assignee_user_id is required for assign")
+        try:
+            member_identity = require_tenant_member_identity(
+                db, tenant_id=tenant.id, assignee_user_id=payload.assignee_user_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except LookupError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         patch_incident_state(
             db,
             tenant_id=tenant.id,
             incident_id=row.incident_key,
             action="assign",
             actor=admin_actor,
-            assignee=payload.assignee,
+            assignee=payload.assignee_user_id,
             silenced_until=None,
             note=payload.note,
         )
@@ -884,7 +952,7 @@ def post_incident_center_action(
             title=row.title,
             incident_id=row.id,
             reason=row.detail,
-            assignee=payload.assignee,
+            assignee=payload.assignee_user_id,
             requested_by=admin_actor,
         )
 
@@ -900,6 +968,11 @@ def post_incident_center_action(
             "action_type": payload.action_type,
             "queued_remediation_run_id": queued_remediation_run_id,
             "action_id": str(action_row.id),
+            "assignee_user_id": payload.assignee_user_id,
+            "assignee_display_name": member_identity.get("display_name")
+            if member_identity is not None
+            else None,
+            "assignee_email": member_identity.get("email") if member_identity is not None else None,
         },
     )
     db.commit()

@@ -1343,7 +1343,7 @@ export default function TenantIntegrationsPanel({ tenantId }: { tenantId: string
             data={[
               ...remediationRecommendations.map((item) => ({
                 value: item.policy_id,
-                label: `${item.policy_name} (${item.rationale})`,
+                label: `${item.policy_name} (${item.execution_detail || item.rationale})`,
               })),
               ...((tenantPoliciesQ.data?.items ?? []) as Array<{ id: string; name?: string | null }>)
                 .filter((item) =>

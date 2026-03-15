@@ -96,6 +96,12 @@ type ActionQueueItem = {
   runId?: string
 }
 
+function severityColor(severity: string) {
+  if (severity === 'Critical') return 'red'
+  if (severity === 'Warning') return 'yellow'
+  return 'blue'
+}
+
 const resolveCssColor = (name: string, fallback: string) => {
   if (typeof window === 'undefined') return fallback
   const value = getComputedStyle(document.documentElement).getPropertyValue(name)
@@ -1265,6 +1271,50 @@ export default function DashboardPage() {
                     ))}
                   </Stack>
                 </Box>
+                {pulseData.response_items?.length ? (
+                  <Stack gap="xs">
+                    <Group justify="space-between" align="center">
+                      <Text fw={700} size="sm">Shared response queue</Text>
+                      <ViewAllButton to="/incident-center">View all ›</ViewAllButton>
+                    </Group>
+                    {pulseData.response_items.slice(0, 4).map((item) => (
+                      <Box
+                        key={item.response_id}
+                        component={Link}
+                        to={item.route}
+                        style={{
+                          padding: rem(10),
+                          borderRadius: rem(10),
+                          border: '1px solid var(--mantine-color-gray-4)',
+                          textDecoration: 'none',
+                          color: 'inherit',
+                          background: 'var(--mantine-color-gray-0)',
+                        }}
+                      >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={2} style={{ minWidth: 0 }}>
+                            <Group gap={6} wrap="wrap">
+                              <Badge color={severityColor(item.severity)} variant="light">
+                                {item.severity}
+                              </Badge>
+                              <Badge variant="light" color="gray">
+                                {item.status.replace(/_/g, ' ')}
+                              </Badge>
+                            </Group>
+                            <Text fw={700} size="sm">{item.title}</Text>
+                            <Text size="xs" c="gray.6">
+                              {item.assignee ? `Owner ${item.assignee} • ` : ''}
+                              {item.hostname || item.device_id || 'Unmapped asset'}
+                            </Text>
+                          </Stack>
+                          <Text size="xs" c="gray.6">
+                            {item.updated_at ? new Date(item.updated_at).toLocaleString() : ''}
+                          </Text>
+                        </Group>
+                      </Box>
+                    ))}
+                  </Stack>
+                ) : null}
               </Stack>
             ) : (
               <Text size="sm" c="dimmed">Pulse data unavailable.</Text>

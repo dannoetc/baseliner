@@ -199,6 +199,19 @@ function policyStatusColor(status: string) {
   return 'gray'
 }
 
+function responseStatusColor(status?: string | null) {
+  const value = String(status || '').toLowerCase()
+  if (value === 'critical') return 'red'
+  if (value === 'warning') return 'yellow'
+  if (value === 'info') return 'blue'
+  if (value === 'resolved') return 'olive'
+  if (value === 'acknowledged') return 'yellow'
+  if (value === 'silenced' || value === 'suppressed') return 'blue'
+  if (value === 'in_progress' || value === 'running') return 'orange'
+  if (value === 'open' || value === 'new') return 'red'
+  return 'gray'
+}
+
 function durationLabel(start?: string | null, end?: string | null, durationMs?: number | null): string {
   if (typeof durationMs === 'number') {
     if (durationMs < 1000) return `${durationMs} ms`
@@ -526,6 +539,8 @@ export default function DeviceDetailPage() {
   const assignments = asArray<DeviceAssignment>((data as any)?.assignments)
   const policyResultsSource = resolvePolicyResultsSource(data as any)
   const lastRunItems = policyResultsSource.items
+  const activeResponseItems = asArray<any>((data as any)?.active_response_items)
+  const recentResponseTimeline = asArray<any>((data as any)?.recent_response_timeline)
   const pendingCommandCount = commands.filter(
     (c) => c.status === 'pending' || c.status === 'leased'
   ).length
@@ -1182,6 +1197,89 @@ export default function DeviceDetailPage() {
                     )}
                   </Table.Tbody>
                 </Table>
+              </Card>
+
+              <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>
+                <Group justify="space-between" mb="sm" align="flex-start">
+                  <Stack gap={2}>
+                    <Text className={classes.sectionTitle}>Incident response</Text>
+                    <Text size="xs" c="dimmed">
+                      The same incident and remediation state surfaced in Incident Center.
+                    </Text>
+                  </Stack>
+                  <Button
+                    size="compact-xs"
+                    variant="subtle"
+                    component={Link}
+                    to={activeResponseItems[0]?.route ?? '/incident-center'}
+                  >
+                    Open Incident Center
+                  </Button>
+                </Group>
+                <Stack gap="xs">
+                  {activeResponseItems.length === 0 ? (
+                    <Text size="sm" c="dimmed">
+                      No active incident response items are linked to this device.
+                    </Text>
+                  ) : (
+                    activeResponseItems.map((item) => (
+                      <Box
+                        key={item.response_id}
+                        className={classes.activityListRow}
+                        component={Link}
+                        to={item.route}
+                        style={{ textDecoration: 'none', color: 'inherit' }}
+                      >
+                        <Group justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={2} style={{ minWidth: 0 }}>
+                            <Group gap={8} wrap="wrap">
+                              <Badge variant="light" color={responseStatusColor(item.status)}>
+                                {item.status.replace(/_/g, ' ')}
+                              </Badge>
+                              <Badge variant="light" color={responseStatusColor(item.severity)}>
+                                {item.severity}
+                              </Badge>
+                            </Group>
+                            <Text size="sm" fw={700}>
+                              {item.title}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {item.assignee ? `Owner ${item.assignee} • ` : ''}
+                              {item.updated_at ? relativeTimeLabel(item.updated_at) : 'Awaiting operator action'}
+                            </Text>
+                          </Stack>
+                          <Text size="xs" c="dimmed" ta="right">
+                            {item.hostname || item.device_id || ''}
+                          </Text>
+                        </Group>
+                      </Box>
+                    ))
+                  )}
+                  {recentResponseTimeline.length > 0 ? (
+                    <Stack gap={6} mt="xs">
+                      <Text size="xs" fw={700} c="gray.7" tt="uppercase">
+                        Recent response actions
+                      </Text>
+                      {recentResponseTimeline.slice(0, 4).map((event) => (
+                        <Group key={event.event_id} justify="space-between" align="flex-start" wrap="nowrap">
+                          <Stack gap={1}>
+                            <Text size="sm" fw={600}>
+                              {event.title}
+                            </Text>
+                            <Text size="xs" c="dimmed">
+                              {event.event_type.replace(/_/g, ' ')}
+                              {event.actor ? ` • ${event.actor}` : ''}
+                              {event.detail ? ` • ${event.detail}` : ''}
+                            </Text>
+                          </Stack>
+                          <Text size="xs" c="dimmed">
+                            {relativeTimeLabel(event.created_at)}
+                          </Text>
+                        </Group>
+                      ))}
+                    </Stack>
+                  ) : null}
+                </Stack>
               </Card>
 
               <Card withBorder radius="lg" className={`${classes.surfaceCard} ${workspaceClasses.panelCard} ${classes.motionReveal}`}>

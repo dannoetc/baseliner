@@ -382,6 +382,16 @@ Backlog for deferred engineering follow-ups.
     - Incident Center remains usable on narrow/mobile widths without layout traps
     - key triage/detail interactions are keyboard-usable and regression-covered
 
+- [ ] Finish operator-notification parity on top of the shared response model
+  - Scope:
+    - persist server-side read/unread state for `/api/v1/admin/notifications`
+    - emit webhook events for the same operator notifications the shell now shows in-app
+    - extend the notification feed beyond incident/audit transitions to cover no-match insight/action-required cases explicitly
+  - Acceptance:
+    - notification state survives browser refreshes and device changes
+    - webhook consumers can subscribe to the same operator events shown in-app
+    - insight/remediation edge cases produce explicit tenant-visible notifications instead of silent absence
+
 - [ ] Continue ingesting Melissa UX notes into `.interface-design/melissa-notes.md`
   - Scope:
     - add dated notes as they come in from Melissa
