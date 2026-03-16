@@ -14,7 +14,7 @@ vi.mock('react-chartjs-2', () => ({
 }))
 
 vi.mock('./PulseTrendChart', () => ({
-  default: ({ title = 'Trend canvas' }: { title?: string }) => <div>{title}</div>,
+  default: ({ label = 'Trend' }: { label?: string }) => <div>{label}</div>,
 }))
 
 afterEach(() => {
@@ -97,11 +97,9 @@ describe('OperationalPulseModal', () => {
     renderModal()
 
     expect(await screen.findByText('Command Center')).toBeInTheDocument()
-    expect(screen.getByText('Pulse Snapshot')).toBeInTheDocument()
-    expect(screen.getByText('Trend canvas')).toBeInTheDocument()
+    expect(screen.getByText('Trend')).toBeInTheDocument()
     expect(screen.getByText('Drivers')).toBeInTheDocument()
     expect(screen.getByText('Hotspots')).toBeInTheDocument()
-    expect(screen.getByText('Recommended Actions')).toBeInTheDocument()
   })
 
   test('fires refresh and triage callbacks from footer actions', async () => {

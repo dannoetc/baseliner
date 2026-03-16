@@ -1,9 +1,9 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import {
-  Accordion,
   Badge,
   Box,
   Button,
+  Collapse,
   Group,
   Modal,
   Progress,
@@ -19,12 +19,19 @@ import {
   IconCircleCheck,
   IconMinus,
   IconRefresh,
-  IconRadar,
 } from '@tabler/icons-react'
 import { Link } from 'react-router-dom'
+import {
+  Chart as ChartJS,
+  ArcElement,
+  DoughnutController,
+} from 'chart.js'
+import { Doughnut } from 'react-chartjs-2'
 import type { DashboardPulseBand, DashboardPulseResponse } from '../../lib/api'
 import classes from './OperationalPulseModal.module.css'
 import PulseTrendChart from './PulseTrendChart'
+
+ChartJS.register(ArcElement, DoughnutController)
 
 type PulseWindow = '24h' | '7d'
 type HealthState = 'stable' | 'elevated' | 'critical'
@@ -102,6 +109,12 @@ const toneColor = (tone: PulseTone) => {
   if (tone === 'critical') return 'red.6'
   if (tone === 'elevated') return 'orange.6'
   return 'olive.6'
+}
+
+const resolveCssColor = (name: string, fallback: string) => {
+  if (typeof window === 'undefined') return fallback
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name)
+  return value ? value.trim() : fallback
 }
 
 const formatRelativeTime = (value?: string | null) => {
@@ -336,6 +349,40 @@ export default function OperationalPulseModal({
 }: OperationalPulseModalProps) {
   const model = useMemo(() => buildOperationalPulseViewModel(pulseData), [pulseData])
   const hasData = Boolean((pulseData?.bands?.length || 0) + (pulseData?.points?.length || 0))
+  const [rawOpen, setRawOpen] = useState(false)
+
+  const ringColor = resolveCssColor(
+    model.healthState === 'critical'
+      ? '--mantine-color-red-6'
+      : model.healthState === 'elevated'
+        ? '--mantine-color-orange-6'
+        : '--mantine-color-olive-6',
+    model.healthState === 'critical'
+      ? '#e03131'
+      : model.healthState === 'elevated'
+        ? '#e8590c'
+        : '#5c940d',
+  )
+  const ringBg = resolveCssColor('--mantine-color-gray-3', '#dee2e6')
+
+  const ringData = {
+    labels: ['health', 'remaining'],
+    datasets: [{
+      data: [model.healthGauge, 100 - model.healthGauge],
+      backgroundColor: [ringColor, ringBg],
+      borderWidth: 0,
+      cutout: '72%',
+    }],
+  }
+
+  const ringOptions = {
+    responsive: true,
+    maintainAspectRatio: false,
+    plugins: { legend: { display: false }, tooltip: { enabled: false } },
+  } as const
+
+  const heroMetric = model.snapshot[0]
+  const secondaryMetrics = model.snapshot.slice(1)
 
   return (
     <Modal
@@ -410,43 +457,63 @@ export default function OperationalPulseModal({
           ) : null}
 
           {hasData ? (
-            <Stack gap="lg">
+            <Stack gap="md">
               <Box className={classes.healthPanel}>
-                <Group justify="space-between" align="center" mb="xs">
-                  <Group gap="xs">
-                    <IconRadar size={18} />
-                    <Text fw={700}>Pulse Snapshot</Text>
-                  </Group>
-                  <Text size="sm" c="gray.6">{model.healthDetail}</Text>
+                <Group align="flex-start" gap="md" wrap="wrap">
+                  <Box className={classes.pulseRing}>
+                    <Doughnut data={ringData} options={ringOptions} />
+                    <Text
+                      fw={600}
+                      ta="center"
+                      fz={18}
+                      c="gray.8"
+                      style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}
+                    >
+                      {model.healthGauge}%
+                    </Text>
+                  </Box>
+
+                  <Stack gap="xs" style={{ flex: 1, minWidth: 0 }}>
+                    <Stack gap={2}>
+                      <Text size="xs" c="gray.6">{heroMetric.label}</Text>
+                      <Text className={classes.heroValue} c={toneColor(heroMetric.tone)}>{heroMetric.value}</Text>
+                      <Text size="xs" c="gray.6">{heroMetric.caption}</Text>
+                    </Stack>
+                    <SimpleGrid cols={3} spacing="xs">
+                      {secondaryMetrics.map((item) => (
+                        <Box key={item.label} className={classes.secondaryMetric} data-tone={item.tone}>
+                          <Text size="xs" c="gray.6">{item.label}</Text>
+                          <Text fw={700}>{item.value}</Text>
+                          <Text size="xs" c="gray.6">{item.caption}</Text>
+                        </Box>
+                      ))}
+                    </SimpleGrid>
+                  </Stack>
+
+                  <Stack gap="xs" style={{ minWidth: 140, maxWidth: 220 }}>
+                    <Text size="xs" fw={600} c="gray.6">Actions</Text>
+                    {model.actions.map((action) => (
+                      <Button
+                        key={action.id}
+                        component={Link}
+                        to={action.route}
+                        variant="light"
+                        size="compact-xs"
+                        fullWidth
+                      >
+                        {action.cta}
+                      </Button>
+                    ))}
+                  </Stack>
                 </Group>
-                <Progress value={model.healthGauge} size={10} radius="xl" color={toneColor(model.healthState)} />
               </Box>
 
               <PulseTrendChart
                 points={pulseData?.points ?? []}
                 window={pulseData?.window ?? pulseWindow}
-                title="Trend canvas"
-                caption="Use the graph to spot burst windows before diving into drivers and hotspots."
-                height={244}
+                label="Trend"
+                height={200}
               />
-
-              <SimpleGrid cols={{ base: 1, sm: 2, lg: 4 }} spacing="md">
-                {model.snapshot.map((item) => (
-                  <Box key={item.label} className={classes.metricCard}>
-                    <Text size="xs" className={classes.metricLabel}>{item.label}</Text>
-                    <Group justify="space-between" align="flex-end" wrap="nowrap">
-                      <Text className={classes.metricValue}>{item.value}</Text>
-                      {typeof item.trend === 'number' ? (
-                        <Text size="xs" c={item.trend > 0 ? 'red.7' : 'olive.7'}>
-                          {formatDelta(item.trend, '%')}
-                        </Text>
-                      ) : null}
-                    </Group>
-                    <Progress value={item.gauge} size={6} radius="xl" color={toneColor(item.tone)} mt={8} />
-                    <Text size="xs" c="gray.6" mt={8}>{item.caption}</Text>
-                  </Box>
-                ))}
-              </SimpleGrid>
 
               <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="md">
                 <Box className={classes.sectionCard}>
@@ -530,27 +597,17 @@ export default function OperationalPulseModal({
                 </Box>
               </SimpleGrid>
 
-              <Box className={classes.sectionCard}>
-                <Text fw={700} mb="sm">Recommended Actions</Text>
-                <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
-                  {model.actions.map((action) => (
-                    <Box key={action.id} className={classes.actionCard}>
-                      <Stack gap={4}>
-                        <Text fw={700}>{action.title}</Text>
-                        <Text size="sm" c="gray.6">{action.detail}</Text>
-                      </Stack>
-                      <Button component={Link} to={action.route} variant="light" size="xs">
-                        {action.cta}
-                      </Button>
-                    </Box>
-                  ))}
-                </SimpleGrid>
-              </Box>
-
-              <Accordion variant="separated" className={classes.rawPanel}>
-                <Accordion.Item value="raw">
-                  <Accordion.Control>Raw Detail</Accordion.Control>
-                  <Accordion.Panel>
+              <Box className={classes.rawPanel}>
+                <Button
+                  variant="subtle"
+                  size="compact-sm"
+                  className={classes.rawToggle}
+                  onClick={() => setRawOpen((o) => !o)}
+                >
+                  {rawOpen ? 'Hide' : 'Show'} raw detail
+                </Button>
+                <Collapse in={rawOpen}>
+                  <Box mt="xs" px="xs" pb="xs">
                     <Text size="xs" c="gray.6" mb="xs">
                       Generated: {model.generatedAtLabel} ({model.generatedRelativeLabel})
                     </Text>
@@ -565,16 +622,16 @@ export default function OperationalPulseModal({
                         2,
                       )}
                     </Text>
-                  </Accordion.Panel>
-                </Accordion.Item>
-              </Accordion>
+                  </Box>
+                </Collapse>
+              </Box>
             </Stack>
           ) : null}
         </Box>
 
         <Group justify="space-between" className={classes.footer} wrap="nowrap">
           <Text size="sm" c="gray.5">
-            Operational summary with direct drilldowns.
+            {model.generatedRelativeLabel} • {pulseWindow} window
           </Text>
           <Group gap="xs">
             <Button size="xs" variant="default" onClick={onClose}>

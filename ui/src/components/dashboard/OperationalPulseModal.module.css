@@ -41,6 +41,13 @@
   --pulse-raw-dump-text: var(--mantine-color-gray-8);
   --pulse-footer-border: rgba(81, 87, 81, 0.1);
   --pulse-footer-bg: rgba(248, 247, 247, 0.94);
+  --pulse-chart-fail-line: rgba(209, 49, 36, 0.92);
+  --pulse-chart-fail-fill: rgba(209, 49, 36, 0.14);
+  --pulse-chart-fail-point: #ffffff;
+  --pulse-chart-bar-bg: rgba(116, 129, 92, 0.22);
+  --pulse-chart-bar-border: rgba(116, 129, 92, 0.48);
+  --pulse-chart-tick: rgba(81, 87, 81, 0.72);
+  --pulse-chart-grid: rgba(81, 87, 81, 0.08);
 
   background: var(--pulse-bg);
   border: 1px solid var(--pulse-border);
@@ -188,10 +195,6 @@
   background: var(--pulse-raw-bg);
 }
 
-.rawPanel :global(.mantine-Accordion-control) {
-  color: var(--pulse-raw-control);
-}
-
 .rawDump {
   margin: 0;
   border-radius: 0.7rem;
@@ -209,6 +212,63 @@
   border-top: 1px solid var(--pulse-footer-border);
   padding: 0.88rem 1.2rem;
   background: var(--pulse-footer-bg);
+}
+
+.heroValue {
+  font-size: 2rem;
+  font-weight: 800;
+  line-height: 1.1;
+}
+
+.secondaryMetric {
+  border-radius: 0.6rem;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--pulse-metric-border);
+  background: var(--pulse-metric-bg);
+}
+
+.secondaryMetric[data-tone='stable'] {
+  border-color: var(--pulse-stable-border);
+  background: var(--pulse-stable-bg);
+}
+
+.secondaryMetric[data-tone='elevated'] {
+  border-color: var(--pulse-elevated-border);
+  background: var(--pulse-elevated-bg);
+}
+
+.secondaryMetric[data-tone='critical'] {
+  border-color: var(--pulse-critical-border);
+  background: var(--pulse-critical-bg);
+}
+
+.trendWrapper {
+  border: 1px solid var(--pulse-section-border, rgba(81, 87, 81, 0.1));
+  border-radius: 1rem;
+  padding: 0.88rem 0.92rem 0.72rem;
+  background: var(--pulse-section-bg, rgba(255, 255, 255, 0.96));
+}
+
+.trendEmpty {
+  display: grid;
+  place-items: center;
+  border-radius: 0.75rem;
+  background: var(--pulse-state-bg, rgba(248, 247, 247, 0.82));
+  border: 1px dashed var(--pulse-state-border, rgba(81, 87, 81, 0.14));
+}
+
+.rawToggle {
+  color: var(--pulse-raw-control, var(--mantine-color-gray-8));
+  font-weight: 600;
+}
+
+.pulseRing {
+  width: 100%;
+  max-width: 96px;
+  min-width: 72px;
+  aspect-ratio: 1 / 1;
+  position: relative;
+  flex-shrink: 0;
 }
 
 @media (max-width: 64em) {
@@ -279,4 +339,11 @@
   --pulse-raw-dump-text: #bce5f5;
   --pulse-footer-border: rgba(148, 163, 184, 0.24);
   --pulse-footer-bg: rgba(6, 23, 31, 0.92);
+  --pulse-chart-fail-line: rgba(248, 113, 113, 0.92);
+  --pulse-chart-fail-fill: rgba(248, 113, 113, 0.18);
+  --pulse-chart-fail-point: rgba(15, 28, 33, 0.96);
+  --pulse-chart-bar-bg: rgba(20, 184, 166, 0.28);
+  --pulse-chart-bar-border: rgba(20, 184, 166, 0.52);
+  --pulse-chart-tick: rgba(226, 242, 247, 0.64);
+  --pulse-chart-grid: rgba(148, 163, 184, 0.12);
 }

@@ -1233,8 +1233,7 @@ export default function DashboardPage() {
                     points={pulseData.points}
                     window={pulseData.window}
                     height={210}
-                    title="Pulse pattern"
-                    caption="Failure rate and throughput in one view so burst windows stand out immediately."
+                    label="Pulse pattern"
                   />
                   <Stack gap={0} className={classes.pulseMetricRail}>
                     {pulseViewModel.snapshot.map((item) => (
