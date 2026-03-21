@@ -186,7 +186,7 @@ if (-not $LocalPayloadDir -and -not $PayloadBaseUrl) {
     if ($feed) {
         $PayloadBaseUrl = $feed
     } else {
-        $PayloadBaseUrl = "https://raw.githubusercontent.com/$Repository/$CommitRef/tmp/intune-src"
+        throw "PayloadBaseUrl or FeedBaseUrl is required when the feed cannot be derived from ServerUrl."
     }
 }
 

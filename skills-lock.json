@@ -1,10 +1,70 @@
 {
   "version": 1,
   "skills": {
+    "color-system": {
+      "source": "sanky369/vibe-building-skills",
+      "sourceType": "github",
+      "computedHash": "170dba16df79746a849ffab7a05346232ca3d0816f8df36acc92ecec0b60d032"
+    },
+    "color-theory-palette-harmony-expert": {
+      "source": "erichowens/some_claude_skills",
+      "sourceType": "github",
+      "computedHash": "2291395477ce9df4a0cc1b46a7fa5c762b73b72ae72c3d59880f0ff36935ee27"
+    },
+    "design-thinking": {
+      "source": "melodic-software/claude-code-plugins",
+      "sourceType": "github",
+      "computedHash": "db6da12611becc566c177d863a1218fe93f98aba3d05f3aa6d4c2ef0bb4c6c69"
+    },
+    "fastapi-async-patterns": {
+      "source": "thebushidocollective/han",
+      "sourceType": "github",
+      "computedHash": "cd39488c82cb6f9db2a91489a57eb1f99f8333072fb4db5386a45d343fd07908"
+    },
+    "fastapi-python": {
+      "source": "mindrally/skills",
+      "sourceType": "github",
+      "computedHash": "1d7346210a6690d2faeb089f074c0dc20a7056c2c83ac1062a11c1b73158be72"
+    },
     "frontend-design": {
       "source": "anthropics/skills",
       "sourceType": "github",
       "computedHash": "516bd2154eb843a8240e43d5b285229129853114ad7075a5e141e1c08e408c84"
+    },
+    "k3s-backup": {
+      "source": "stakpak/community-paks",
+      "sourceType": "github",
+      "computedHash": "733b5a0252b9b97cd3ebf02f483a538d6f08a328c3ae446dfe350cf9eb5403ad"
+    },
+    "security-compliance": {
+      "source": "davila7/claude-code-templates",
+      "sourceType": "github",
+      "computedHash": "8f3539d7698b6bff355eaeb17dac7e5f5c04c43e91efc65c40c4dab13d727942"
+    },
+    "security-compliance-audit": {
+      "source": "aj-geddes/useful-ai-prompts",
+      "sourceType": "github",
+      "computedHash": "2613baf02bee912bbccacfa9cc8644dbfed31419c23df4dfa67cf8fb8abfe343"
+    },
+    "sqlalchemy-orm": {
+      "source": "bobmatnyc/claude-mpm-skills",
+      "sourceType": "github",
+      "computedHash": "b3e79184c5ac53544551e38ee2906cb1e7d62d6ed9debbbf6f30f86f17e8dfa1"
+    },
+    "typescript-react-patterns": {
+      "source": "asyrafhussin/agent-skills",
+      "sourceType": "github",
+      "computedHash": "650048e53310097d1e9029a668c0b39e5738ce70fbe3b23f35cd875fc05b48e5"
+    },
+    "typescript-react-reviewer": {
+      "source": "dotneet/claude-code-marketplace",
+      "sourceType": "github",
+      "computedHash": "7f86cd28e11d2b4b120b635d18814b82cd655a2b9d9ba8a105b3ee06c478cf38"
+    },
+    "ui-ux-pro-max": {
+      "source": "nextlevelbuilder/ui-ux-pro-max-skill",
+      "sourceType": "github",
+      "computedHash": "0a413bf988d06481f69bb81df2070741c3ba12dd9f1be2706d57f259c905992d"
     },
     "web-design-guidelines": {
       "source": "vercel-labs/agent-skills",

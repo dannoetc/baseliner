@@ -170,7 +170,7 @@ services:
     working_dir: /app/control-plane
     volumes:
       - ./control-plane:/app/control-plane
-      - /etc/rancher/k3s/k3s.yaml:/etc/rancher/k3s/k3s.yaml:ro
+      - ${CONTROL_K8S_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:${CONTROL_K8S_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:ro
     command: [ "bash", "-lc", "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --host 0.0.0.0 --port 8100 ${CONTROL_PLANE_UVICORN_RELOAD_FLAG:-}" ]
 
   control-node-agent:
@@ -194,7 +194,7 @@ services:
       CONTROL_NODE_INSTANCE_NAMESPACE_PREFIX: ${CONTROL_NODE_INSTANCE_NAMESPACE_PREFIX:-baseliner-}
     volumes:
       - ./scripts:/workspace/scripts:ro
-      - /etc/rancher/k3s/k3s.yaml:/etc/rancher/k3s/k3s.yaml:ro
+      - ${CONTROL_NODE_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:${CONTROL_NODE_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:ro
     command:
       - /bin/sh
       - -lc

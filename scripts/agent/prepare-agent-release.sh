@@ -4,12 +4,11 @@ set -euo pipefail
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/../.." && pwd)"
 
-payload_dir="${repo_root}/tmp/intune-src"
+payload_dir="${BASELINER_AGENT_PAYLOAD_DIR:-${repo_root}/tmp/intune-src}"
 manifest_path="${payload_dir}/manifest.txt"
 hash_manifest_path="${payload_dir}/manifest.sha256"
-updater_path="${repo_root}/scripts/agent/Update-BaselinerAgent.ps1"
-version_file="${repo_root}/agent/src/baseliner_agent/__init__.py"
-publish_dir="${BASELINER_AGENT_PUBLISH_DIR:-${repo_root}/feed-data/agent/latest}"
+updater_path="${BASELINER_AGENT_UPDATER_PATH:-${repo_root}/scripts/agent/Update-BaselinerAgent.ps1}"
+version_file="${BASELINER_AGENT_VERSION_FILE:-${repo_root}/agent/src/baseliner_agent/__init__.py}"
 
 if [[ ! -d "${payload_dir}" ]]; then
   echo "missing payload directory: ${payload_dir}" >&2
@@ -29,11 +28,6 @@ fi
   done < "${manifest_path}" > "${hash_manifest_path}"
 )
 
-rm -rf "${publish_dir}"
-mkdir -p "${publish_dir}"
-cp -a "${payload_dir}/." "${publish_dir}/"
-cp -f "${updater_path}" "${publish_dir}/Update-BaselinerAgent.ps1"
-
 agent_version="$(awk -F'"' '/^__version__ = "/ { print $2; exit }' "${version_file}")"
 if [[ -z "${agent_version}" ]]; then
   echo "unable to parse agent version from ${version_file}" >&2
@@ -41,9 +35,34 @@ if [[ -z "${agent_version}" ]]; then
 fi
 release_version="${BASELINER_AGENT_RELEASE_VERSION:-${agent_version}}"
 
-feed_domain="${BASELINER_AGENT_FEED_DOMAIN:-baselinerops.com}"
-artifact_path="${BASELINER_AGENT_ARTIFACT_PATH:-agent/latest/Update-BaselinerAgent.ps1}"
-download_url="${BASELINER_AGENT_ARTIFACT_URL:-https://${feed_domain}/${artifact_path}}"
+publish_root="${BASELINER_AGENT_PUBLISH_ROOT:-${repo_root}/feed-data/agent}"
+latest_dir="${BASELINER_AGENT_LATEST_DIR:-${publish_root}/latest}"
+versioned_dir="${BASELINER_AGENT_VERSIONED_DIR:-${publish_root}/releases/${release_version}}"
+latest_stage_dir="${publish_root}/.latest-stage-${release_version}-$$"
+latest_backup_dir="${publish_root}/.latest-backup-${release_version}-$$"
+
+rm -rf "${versioned_dir}"
+mkdir -p "${versioned_dir}"
+cp -a "${payload_dir}/." "${versioned_dir}/"
+cp -f "${updater_path}" "${versioned_dir}/Update-BaselinerAgent.ps1"
+
+rm -rf "${latest_stage_dir}" "${latest_backup_dir}"
+mkdir -p "${latest_stage_dir}"
+cp -a "${payload_dir}/." "${latest_stage_dir}/"
+cp -f "${updater_path}" "${latest_stage_dir}/Update-BaselinerAgent.ps1"
+mkdir -p "$(dirname "${latest_dir}")"
+if [[ -d "${latest_dir}" ]]; then
+  mv "${latest_dir}" "${latest_backup_dir}"
+fi
+mv "${latest_stage_dir}" "${latest_dir}"
+rm -rf "${latest_backup_dir}"
+
+feed_base_url="${BASELINER_AGENT_FEED_BASE_URL:-https://feed.baseliner.online/agent}"
+latest_payload_base_url="${BASELINER_AGENT_LATEST_BASE_URL:-${feed_base_url}/latest}"
+versioned_payload_base_url="${BASELINER_AGENT_VERSIONED_BASE_URL:-${feed_base_url}/releases/${release_version}}"
+latest_artifact_url="${latest_payload_base_url}/Update-BaselinerAgent.ps1"
+versioned_artifact_url="${versioned_payload_base_url}/Update-BaselinerAgent.ps1"
+download_url="${BASELINER_AGENT_ARTIFACT_URL:-${versioned_artifact_url}}"
 sha256="$(sha256sum "${updater_path}" | awk '{print $1}')"
 size_bytes="$(wc -c < "${updater_path}" | tr -d ' ')"
 
@@ -55,6 +74,19 @@ cat <<EOF
   "sha256": "${sha256}",
   "size_bytes": ${size_bytes},
   "installer_kind": "powershell_installer",
+  "metadata": {
+    "payload_base_url": "${versioned_payload_base_url}",
+    "manifest_url": "${versioned_payload_base_url}/manifest.txt",
+    "hash_manifest_url": "${versioned_payload_base_url}/manifest.sha256",
+    "versioned_payload_base_url": "${versioned_payload_base_url}",
+    "versioned_manifest_url": "${versioned_payload_base_url}/manifest.txt",
+    "versioned_hash_manifest_url": "${versioned_payload_base_url}/manifest.sha256",
+    "latest_payload_base_url": "${latest_payload_base_url}",
+    "latest_manifest_url": "${latest_payload_base_url}/manifest.txt",
+    "latest_hash_manifest_url": "${latest_payload_base_url}/manifest.sha256",
+    "latest_artifact_url": "${latest_artifact_url}",
+    "versioned_artifact_url": "${versioned_artifact_url}"
+  },
   "active": true
 }
 EOF

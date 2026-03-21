@@ -4,10 +4,12 @@ import logging
 import uuid
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from baseliner_server.core.config import settings
 from baseliner_server.core.time import utcnow
 from baseliner_server.db.models import (
     AgentRelease,
@@ -22,6 +24,104 @@ from baseliner_server.db.models import (
 from baseliner_server.services.device_commands import append_command_event
 
 logger = logging.getLogger(__name__)
+
+
+def _normalize_release_url(raw: str, *, label: str, allow_base_url: bool = False) -> str:
+    value = str(raw or "").strip()
+    if not value:
+        raise ValueError(f"{label} is required")
+    parsed = urlparse(value)
+    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
+        raise ValueError(f"{label} must be an absolute http(s) URL")
+    if parsed.scheme != "https" and parsed.hostname not in {"127.0.0.1", "localhost"}:
+        raise ValueError(f"{label} must use https (localhost allowed for testing)")
+    if allow_base_url:
+        return value.rstrip("/")
+    return value
+
+
+def _derive_payload_base_url(download_url: str) -> str | None:
+    trimmed = download_url.rstrip("/")
+    if trimmed.lower().endswith("/update-baselineragent.ps1"):
+        return trimmed.rsplit("/", 1)[0]
+    return None
+
+
+def build_agent_update_command_payload(
+    release: AgentRelease,
+    *,
+    rollout_id: uuid.UUID,
+) -> dict[str, Any]:
+    download_url = _normalize_release_url(release.artifact_storage_key, label="download_url")
+    metadata = dict(release.metadata_json or {})
+    payload: dict[str, Any] = {
+        "source": "agent_rollout",
+        "rollout_id": str(rollout_id),
+        "release_id": str(release.id),
+        "version": release.version,
+        "download_url": download_url,
+        "sha256": release.sha256,
+        "installer_kind": release.installer_kind,
+        "install_args": [],
+        "timeout_seconds": 900,
+    }
+
+    if release.installer_kind != "powershell_installer":
+        return payload
+
+    payload_base_url = (
+        str(metadata.get("payload_base_url") or "").strip()
+        or str(metadata.get("versioned_payload_base_url") or "").strip()
+        or _derive_payload_base_url(download_url)
+        or ""
+    )
+    if not payload_base_url:
+        raise ValueError(
+            "powershell_installer release requires payload_base_url metadata or an updater-script artifact URL"
+        )
+    payload_base_url = _normalize_release_url(
+        payload_base_url, label="payload_base_url", allow_base_url=True
+    )
+
+    manifest_url = (
+        str(metadata.get("manifest_url") or "").strip()
+        or str(metadata.get("versioned_manifest_url") or "").strip()
+        or f"{payload_base_url}/manifest.txt"
+    )
+    manifest_url = _normalize_release_url(manifest_url, label="manifest_url")
+
+    hash_manifest_url = (
+        str(metadata.get("hash_manifest_url") or "").strip()
+        or str(metadata.get("versioned_hash_manifest_url") or "").strip()
+    )
+    if hash_manifest_url:
+        hash_manifest_url = _normalize_release_url(hash_manifest_url, label="hash_manifest_url")
+
+    server_url = str(metadata.get("server_url") or settings.public_base_url or "").strip()
+    if not server_url:
+        raise ValueError(
+            "powershell_installer release requires metadata.server_url or PUBLIC_BASE_URL"
+        )
+    server_url = _normalize_release_url(server_url, label="server_url", allow_base_url=True)
+
+    install_args = [
+        "-ServerUrl",
+        server_url,
+        "-PayloadBaseUrl",
+        payload_base_url,
+        "-ManifestUrl",
+        manifest_url,
+    ]
+    if hash_manifest_url:
+        install_args.extend(["-HashManifestUrl", hash_manifest_url])
+
+    payload["install_args"] = install_args
+    payload["payload_base_url"] = payload_base_url
+    payload["manifest_url"] = manifest_url
+    if hash_manifest_url:
+        payload["hash_manifest_url"] = hash_manifest_url
+    payload["server_url"] = server_url
+    return payload
 
 
 def _refresh_target_status_from_command(
@@ -140,21 +240,12 @@ def _lease_target_commands(db: Session, rollout: AgentReleaseRollout, release: A
 
     queued = 0
     for target in candidates:
+        command_payload = build_agent_update_command_payload(release, rollout_id=rollout.id)
         cmd = DeviceCommand(
             tenant_id=rollout.tenant_id,
             device_id=target.device_id,
             type=DeviceCommandType.agent_update,
-            payload={
-                "source": "agent_rollout",
-                "rollout_id": str(rollout.id),
-                "release_id": str(release.id),
-                "version": release.version,
-                "download_url": release.artifact_storage_key,
-                "sha256": release.sha256,
-                "installer_kind": release.installer_kind,
-                "install_args": [],
-                "timeout_seconds": 900,
-            },
+            payload=command_payload,
             priority=40,
             status=DeviceCommandStatus.pending,
             created_at=utcnow(),
@@ -200,6 +291,21 @@ def process_agent_rollout_batch(db: Session, *, max_rollouts: int = 10) -> int:
             rollout.status = "failed"
             rollout.pause_reason = "release_missing_or_inactive"
             rollout.ended_at = now
+            processed += 1
+            continue
+        try:
+            build_agent_update_command_payload(release, rollout_id=rollout.id)
+        except ValueError as exc:
+            rollout.status = "failed"
+            rollout.pause_reason = str(exc)
+            rollout.ended_at = now
+            rollout.summary_json = {
+                "total": int((rollout.summary_json or {}).get("total") or 0),
+                "pending": 0,
+                "running": 0,
+                "succeeded": int((rollout.summary_json or {}).get("succeeded") or 0),
+                "failed": int((rollout.summary_json or {}).get("total") or 0),
+            }
             processed += 1
             continue
 

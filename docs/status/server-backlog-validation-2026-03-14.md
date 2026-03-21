@@ -254,3 +254,23 @@
 - Tracking:
   - live control-plane sync failure is now `BUG-20260315-002`
   - DB Check itself is updated successfully despite the broken sync path, via manual Kubernetes reconciliation
+
+## Live Control-Plane Sync Recovery (`2026-03-16`)
+
+- Reproduced the root cause directly inside `baseliner-control-plane`:
+  - container runs as `uid/gid 10001`
+  - bind-mounted `/etc/rancher/k3s/k3s.yaml` was `600 root:root`
+  - in-container read failed with `PermissionError: [Errno 13] Permission denied`
+- Live fix:
+  - changed the host kubeconfig to `640 root:baseliner`
+  - verified the running control-plane container could read `/etc/rancher/k3s/k3s.yaml`
+- Live verification:
+  - `POST https://baseliner.online/api/instances/sync`
+  - payload targeted only `inst-783131dc`
+  - response:
+    - `updated: 1`
+    - `failed: 0`
+    - `updatedInstanceIds: ["inst-783131dc"]`
+- Repo hardening landed alongside the live fix:
+  - `docker-compose.yml` now mounts `${CONTROL_K8S_KUBECONFIG}` and `${CONTROL_NODE_KUBECONFIG}` instead of hardcoding `/etc/rancher/k3s/k3s.yaml`
+  - control-plane docs now state that the configured kubeconfig path must be readable by container `uid/gid 10001`, or point at a readable shadow copy

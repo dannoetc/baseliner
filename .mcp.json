@@ -1,20 +1,16 @@
 {
   "mcpServers": {
     "github": {
-      "type": "http",
-      "url": "${BASELINER_MCP_GITHUB_URL:-https://mcp-github.baseliner.internal/mcp}"
+      "command": "/home/flyinghat/.codex/bin/github-mcp.sh"
     },
     "kubernetes": {
-      "type": "http",
-      "url": "${BASELINER_MCP_KUBERNETES_URL:-https://mcp-k8s.baseliner.internal/mcp}"
+      "command": "/home/flyinghat/.codex/bin/kubernetes-mcp.sh"
     },
     "postgres_ro": {
-      "type": "http",
-      "url": "${BASELINER_MCP_POSTGRES_RO_URL:-https://mcp-postgres-ro.baseliner.internal/mcp}"
+      "command": "/home/flyinghat/.codex/bin/postgres-ro-mcp.sh"
     },
     "logs": {
-      "type": "http",
-      "url": "${BASELINER_MCP_LOGS_URL:-https://mcp-logs.baseliner.internal/mcp}"
+      "command": "/home/flyinghat/.codex/bin/logs-mcp.sh"
     }
   }
 }

@@ -116,6 +116,8 @@ Kubernetes backend config:
 
 - `CONTROL_K8S_KUBECTL_PATH=kubectl`
 - `CONTROL_K8S_KUBECONFIG=/path/to/kubeconfig` (optional)
+  - When running under the repo `docker-compose.yml`, the configured path is also the bind-mounted path for the container.
+  - The file must be readable by the control-plane container user (`uid/gid 10001`) or point at a readable shadow copy.
 - `CONTROL_K8S_API_SERVER=https://<reachable-k8s-api-host>:6443` (optional kubeconfig server override)
 - `CONTROL_K8S_DATABASE_URL_TEMPLATE=postgresql+psycopg://.../{slug}` (required)
 - `CONTROL_K8S_NAMESPACE_PREFIX=baseliner`

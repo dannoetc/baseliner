@@ -178,9 +178,33 @@ Use this process when publishing a newer endpoint agent payload and registering 
 
 1) Publish payload + generate release JSON:
 ```bash
-BASELINER_AGENT_ARTIFACT_URL="https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1" \
+BASELINER_AGENT_FEED_BASE_URL="https://feed.baseliner.online/agent" \
   ./scripts/agent/prepare-agent-release.sh > /tmp/agent-release.json
 ```
+
+Live host note:
+- Until `BUG-20260315-001` is fixed, `feed.baseliner.online` is served from the bind-mounted path `/tmp/baseliner-ci/feed-data`.
+- On this host, publish with:
+```bash
+sudo env BASELINER_AGENT_PUBLISH_ROOT=/tmp/baseliner-ci/feed-data/agent \
+  BASELINER_AGENT_FEED_BASE_URL="https://feed.baseliner.online/agent" \
+  ./scripts/agent/prepare-agent-release.sh > /tmp/agent-release.json
+```
+- Verify the active mount before publishing if there is any doubt:
+```bash
+docker inspect baseliner-nginx-1 --format '{{json .Mounts}}'
+```
+
+Output contract:
+- payload is published to both:
+  - `https://feed.baseliner.online/agent/releases/<version>/...`
+  - `https://feed.baseliner.online/agent/latest/...`
+- generated release JSON points `artifact_storage_key` at the versioned updater script
+- generated metadata includes:
+  - `payload_base_url`
+  - `manifest_url`
+  - `hash_manifest_url`
+  - latest and versioned payload/artifact URLs for rollback and audit
 
 2) Resolve `CONTROL_ADMIN_KEY` (Bitwarden):
 ```bash
@@ -203,6 +227,7 @@ curl -sS -H "X-Admin-Key: ${CONTROL_ADMIN_KEY}" \
 ```
 
 4) Ensure previous version is set inactive after cutover.
+The server now deactivates any previous active release on the same channel when a newer release is created or promoted with `active: true`.
 
 5) Accessibility check (required):
 ```bash
@@ -235,7 +260,7 @@ Pass criteria:
 
 Rollback guidance:
 - Keep the previous feed payload published at a versioned path instead of relying only on `agent/latest`.
-- To roll back a host, run `Update-BaselinerAgent.ps1` with `-PayloadBaseUrl` or `-ManifestUrl` pointed at the previous known-good payload.
+- To roll back a host, run `Update-BaselinerAgent.ps1` with `-PayloadBaseUrl` or `-ManifestUrl` pointed at the previous known-good versioned payload.
 - After rollback, verify service state, broker `Ping`, and collect a fresh support bundle for evidence.
 
 Reference: `internal-docs/operations/agent-release-publish.md`

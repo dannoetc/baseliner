@@ -21,4 +21,6 @@ For endpoint agent releases:
 
 - publish and retain a versioned payload alongside `agent/latest`
 - validate `Update-BaselinerAgent.ps1` before moving the latest pointer
+- register tenant release records against the versioned updater URL, not the mutable `agent/latest` pointer
+- include explicit server/feed metadata so rollout-created `agent_update` commands do not rely on local fallback discovery
 - record the previous payload URL so rollback can be executed with an explicit `-PayloadBaseUrl` or `-ManifestUrl`

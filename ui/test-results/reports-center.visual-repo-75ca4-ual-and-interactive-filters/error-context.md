@@ -1,0 +1,223 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e2]:
+  - link "Skip to main content" [ref=e3] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=e4]:
+    - navigation [ref=e5]:
+      - generic [ref=e6]:
+        - generic [ref=e7]:
+          - link "Dashboard" [ref=e8] [cursor=pointer]:
+            - /url: /dashboard
+            - generic [ref=e9]:
+              - img [ref=e10]
+              - paragraph [ref=e15]: Dashboard
+          - link "Devices" [ref=e16] [cursor=pointer]:
+            - /url: /devices
+            - generic [ref=e17]:
+              - img [ref=e18]
+              - paragraph [ref=e20]: Devices
+          - link "Incident Center" [ref=e21] [cursor=pointer]:
+            - /url: /incident-center
+            - generic [ref=e22]:
+              - img [ref=e23]
+              - paragraph [ref=e25]: Incident Center
+          - link "Policies" [ref=e26] [cursor=pointer]:
+            - /url: /policies
+            - generic [ref=e27]:
+              - img [ref=e28]
+              - paragraph [ref=e31]: Policies
+          - link "Runs & Logs" [ref=e32] [cursor=pointer]:
+            - /url: /logs
+            - generic [ref=e33]:
+              - img [ref=e34]
+              - paragraph [ref=e37]: Runs & Logs
+          - link "Compliance" [ref=e38] [cursor=pointer]:
+            - /url: /compliance
+            - generic [ref=e39]:
+              - img [ref=e40]
+              - paragraph [ref=e43]: Compliance
+          - link "Reports" [ref=e44] [cursor=pointer]:
+            - /url: /reports
+            - generic [ref=e45]:
+              - img [ref=e46]
+              - paragraph [ref=e50]: Reports
+          - link "Library" [ref=e51] [cursor=pointer]:
+            - /url: /library
+            - generic [ref=e52]:
+              - img [ref=e53]
+              - paragraph [ref=e56]: Library
+          - link "Ops" [ref=e57] [cursor=pointer]:
+            - /url: /ops
+            - generic [ref=e58]:
+              - img [ref=e59]
+              - paragraph [ref=e63]: Ops
+        - generic [ref=e64]:
+          - separator [ref=e65]
+          - button "DB Check" [ref=e66] [cursor=pointer]:
+            - generic [ref=e67]:
+              - paragraph [ref=e70]: DB Check
+              - img [ref=e71]
+    - banner [ref=e73]:
+      - generic [ref=e74]:
+        - generic [ref=e75]:
+          - button "Toggle navigation" [ref=e76] [cursor=pointer]:
+            - img [ref=e78]
+          - link "Baseliner Baseliner" [ref=e79] [cursor=pointer]:
+            - /url: /dashboard
+            - generic [ref=e80]:
+              - img "Baseliner" [ref=e81]
+              - img "Baseliner" [ref=e82]
+        - generic [ref=e83]:
+          - generic [ref=e87]:
+            - generic:
+              - img
+            - textbox "Search devices, policies, reports..." [ref=e88]
+          - button "Notifications" [ref=e90] [cursor=pointer]:
+            - img [ref=e92]
+          - button "Help" [ref=e95] [cursor=pointer]:
+            - img [ref=e97]
+          - button "A" [ref=e100] [cursor=pointer]:
+            - generic [ref=e102]: A
+            - img [ref=e103]
+    - main [ref=e105]:
+      - generic [ref=e107]:
+        - generic [ref=e108]:
+          - generic [ref=e109]:
+            - generic [ref=e110]:
+              - heading "Reports" [level=2] [ref=e111]
+              - paragraph [ref=e112]: Operational intelligence, compliance posture, and secure export delivery from a unified workspace.
+            - generic [ref=e113]:
+              - generic [ref=e114]: Window
+              - generic [ref=e115]:
+                - textbox "Window" [ref=e116] [cursor=pointer]: Last 30 days
+                - generic:
+                  - img
+          - generic [ref=e117]:
+            - generic [ref=e118]:
+              - generic [ref=e119]: Baseline pack
+              - generic [ref=e120]:
+                - textbox "Baseline pack" [ref=e121]:
+                  - /placeholder: Select baseline
+                  - text: CIS Level 1 Workstations (1.0)
+                - generic:
+                  - img
+            - generic [ref=e122]:
+              - generic [ref=e123]: Framework
+              - generic [ref=e124]:
+                - textbox "Framework" [ref=e125] [cursor=pointer]
+                - generic:
+                  - img
+            - generic [ref=e126]:
+              - generic [ref=e127]: Severity
+              - generic [ref=e128]:
+                - textbox "Severity" [ref=e129] [cursor=pointer]
+                - generic:
+                  - img
+            - generic [ref=e130]:
+              - generic [ref=e131]: Search
+              - textbox "Search" [ref=e133]:
+                - /placeholder: Resource, endpoint, control
+          - generic [ref=e135]:
+            - generic [ref=e136]:
+              - generic [ref=e137]: Saved preset
+              - generic [ref=e138]:
+                - textbox "Saved preset" [ref=e139] [cursor=pointer]:
+                  - /placeholder: Select preset
+                - generic:
+                  - img
+            - generic [ref=e140]:
+              - generic [ref=e141]: Preset name
+              - textbox "Preset name" [ref=e143]:
+                - /placeholder: New preset name
+            - generic [ref=e145]:
+              - switch "Default"
+              - generic [ref=e150]: Default
+            - button "Save preset" [disabled] [ref=e151]:
+              - generic [ref=e153]: Save preset
+            - generic [ref=e154]:
+              - button "Update" [disabled] [ref=e155]:
+                - generic [ref=e157]: Update
+              - button "Delete" [disabled] [ref=e158]:
+                - generic [ref=e160]: Delete
+        - generic [ref=e161]:
+          - generic [ref=e162]:
+            - paragraph [ref=e163]: Report Navigator
+            - generic [ref=e164]:
+              - button "Ops Health 0" [ref=e165]:
+                - generic [ref=e166]:
+                  - generic [ref=e167]:
+                    - img [ref=e168]
+                    - paragraph [ref=e172]: Ops Health
+                  - generic [ref=e174]: "0"
+              - button "Software Failures 0" [active] [ref=e175]:
+                - generic [ref=e176]:
+                  - generic [ref=e177]:
+                    - img [ref=e178]
+                    - paragraph [ref=e182]: Software Failures
+                  - generic [ref=e184]: "0"
+              - button "Drift Hotspots 0" [ref=e185]:
+                - generic [ref=e186]:
+                  - generic [ref=e187]:
+                    - img [ref=e188]
+                    - paragraph [ref=e190]: Drift Hotspots
+                  - generic [ref=e192]: "0"
+              - button "Endpoint Instability 0" [ref=e193]:
+                - generic [ref=e194]:
+                  - generic [ref=e195]:
+                    - img [ref=e196]
+                    - paragraph [ref=e198]: Endpoint Instability
+                  - generic [ref=e200]: "0"
+              - button "Inventory & Coverage 0" [ref=e201]:
+                - generic [ref=e202]:
+                  - generic [ref=e203]:
+                    - img [ref=e204]
+                    - paragraph [ref=e214]: Inventory & Coverage
+                  - generic [ref=e216]: "0"
+              - button "Compliance Posture 0" [ref=e217]:
+                - generic [ref=e218]:
+                  - generic [ref=e219]:
+                    - img [ref=e220]
+                    - paragraph [ref=e223]: Compliance Posture
+                  - generic [ref=e225]: "0"
+              - button "Exports 1" [ref=e226]:
+                - generic [ref=e227]:
+                  - generic [ref=e228]:
+                    - img [ref=e229]
+                    - paragraph [ref=e232]: Exports
+                  - generic [ref=e234]: "1"
+          - generic [ref=e238]:
+            - generic [ref=e239]:
+              - paragraph [ref=e240]: Action Rail
+              - generic [ref=e242]: "3"
+            - generic [ref=e243]:
+              - generic [ref=e244]:
+                - paragraph [ref=e245]: Selected export
+                - generic [ref=e247]: completed
+              - paragraph [ref=e248]: compliance-posture • CIS-Controls-v8 • 30d
+              - paragraph [ref=e249]: Created 2/28/2026, 1:15:00 AM
+            - separator [ref=e250]
+            - generic [ref=e251]:
+              - link "Download Selected Export" [ref=e252] [cursor=pointer]:
+                - /url: /api/v1/tenants/tenant-1/reports/compliance/exports/export-1/download
+                - generic [ref=e253]:
+                  - generic [ref=e254]: Download Selected Export
+                  - img [ref=e256]
+              - link "Open Incident Center" [ref=e260] [cursor=pointer]:
+                - /url: /incident-center
+                - generic [ref=e261]:
+                  - generic [ref=e262]: Open Incident Center
+                  - img [ref=e264]
+              - link "Open Failed Runs" [ref=e268] [cursor=pointer]:
+                - /url: /logs?tab=runs&run_status=failed&run_time_range=24h
+                - generic [ref=e269]:
+                  - generic [ref=e270]: Open Failed Runs
+                  - img [ref=e272]
+            - separator [ref=e276]
+            - generic [ref=e277]:
+              - paragraph [ref=e278]: Report context
+              - generic [ref=e279]:
+                - generic [ref=e281]: software-failures
+                - generic [ref=e283]: 30d
+```

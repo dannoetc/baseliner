@@ -1,0 +1,128 @@
+# Page snapshot
+
+```yaml
+- generic [ref=e2]:
+  - link "Skip to main content" [ref=e3] [cursor=pointer]:
+    - /url: "#main-content"
+  - generic [ref=e4]:
+    - navigation [ref=e5]:
+      - generic [ref=e6]:
+        - generic [ref=e7]:
+          - link "Dashboard" [ref=e8] [cursor=pointer]:
+            - /url: /dashboard
+            - generic [ref=e9]:
+              - img [ref=e10]
+              - paragraph [ref=e15]: Dashboard
+          - link "Devices" [ref=e16] [cursor=pointer]:
+            - /url: /devices
+            - generic [ref=e17]:
+              - img [ref=e18]
+              - paragraph [ref=e20]: Devices
+          - link "Incident Center" [ref=e21] [cursor=pointer]:
+            - /url: /incident-center
+            - generic [ref=e22]:
+              - img [ref=e23]
+              - paragraph [ref=e25]: Incident Center
+          - link "Policies" [ref=e26] [cursor=pointer]:
+            - /url: /policies
+            - generic [ref=e27]:
+              - img [ref=e28]
+              - paragraph [ref=e31]: Policies
+          - link "Runs & Logs" [ref=e32] [cursor=pointer]:
+            - /url: /logs
+            - generic [ref=e33]:
+              - img [ref=e34]
+              - paragraph [ref=e37]: Runs & Logs
+          - link "Compliance" [ref=e38] [cursor=pointer]:
+            - /url: /compliance
+            - generic [ref=e39]:
+              - img [ref=e40]
+              - paragraph [ref=e43]: Compliance
+          - link "Reports" [ref=e44] [cursor=pointer]:
+            - /url: /reports
+            - generic [ref=e45]:
+              - img [ref=e46]
+              - paragraph [ref=e50]: Reports
+          - link "Library" [ref=e51] [cursor=pointer]:
+            - /url: /library
+            - generic [ref=e52]:
+              - img [ref=e53]
+              - paragraph [ref=e56]: Library
+        - generic [ref=e57]:
+          - separator [ref=e58]
+          - button "Unnamed tenant" [ref=e59] [cursor=pointer]:
+            - generic [ref=e60]:
+              - paragraph [ref=e63]: Unnamed tenant
+              - img [ref=e64]
+    - banner [ref=e66]:
+      - generic [ref=e67]:
+        - generic [ref=e68]:
+          - button "Toggle navigation" [ref=e69] [cursor=pointer]:
+            - img [ref=e71]
+          - link "Baseliner Baseliner" [ref=e72] [cursor=pointer]:
+            - /url: /dashboard
+            - generic [ref=e73]:
+              - img "Baseliner" [ref=e74]
+              - img "Baseliner" [ref=e75]
+        - generic [ref=e76]:
+          - generic [ref=e80]:
+            - generic:
+              - img
+            - textbox "Search devices, policies, reports..." [ref=e81]
+          - button "Notifications" [ref=e83] [cursor=pointer]:
+            - img [ref=e85]
+          - button "Help" [ref=e88] [cursor=pointer]:
+            - img [ref=e90]
+          - button "A" [ref=e93] [cursor=pointer]:
+            - generic [ref=e95]: A
+            - img [ref=e96]
+    - main [ref=e98]:
+      - generic [ref=e100]:
+        - generic [ref=e101]:
+          - generic [ref=e102]:
+            - generic [ref=e103]:
+              - paragraph [ref=e104]:
+                - heading "Policies" [level=2] [ref=e105]
+              - paragraph [ref=e106]: "Build endpoint policy outcomes from one workspace: policy authoring, baseline packs, rollout plans, and assignment visibility."
+            - generic [ref=e108]: Policy Center
+          - generic [ref=e110]:
+            - generic [ref=e112]:
+              - generic [ref=e113]:
+                - img [ref=e115]
+                - paragraph [ref=e118]: Step 1
+              - paragraph [ref=e119]: Compose policies
+              - paragraph [ref=e120]: Define resources and targets in the builder.
+            - generic [ref=e122]:
+              - generic [ref=e123]:
+                - img [ref=e125]
+                - paragraph [ref=e128]: Step 2
+              - paragraph [ref=e129]: Validate baseline packs
+              - paragraph [ref=e130]: Track framework mapping and export readiness.
+            - generic [ref=e132]:
+              - generic [ref=e133]:
+                - img [ref=e135]
+                - paragraph [ref=e139]: Step 3
+              - paragraph [ref=e140]: Stage onboarding plans
+              - paragraph [ref=e141]: Roll out safely with canary and audit-first flows.
+            - generic [ref=e143]:
+              - generic [ref=e144]:
+                - img [ref=e146]
+                - paragraph [ref=e149]: Step 4
+              - paragraph [ref=e150]: Verify assignment coverage
+              - paragraph [ref=e151]: Confirm each target has the expected policy posture.
+        - generic [ref=e152]:
+          - tablist [ref=e153]:
+            - tab "Policies" [selected] [ref=e154] [cursor=pointer]:
+              - generic [ref=e155]: Policies
+            - tab "Baseline Packs" [active] [ref=e156] [cursor=pointer]:
+              - generic [ref=e157]: Baseline Packs
+            - tab "Onboarding Plans" [ref=e158] [cursor=pointer]:
+              - generic [ref=e159]: Onboarding Plans
+            - tab "Assignments" [ref=e160] [cursor=pointer]:
+              - generic [ref=e161]: Assignments
+          - tabpanel "Policies" [ref=e162]:
+            - generic [ref=e165]:
+              - paragraph [ref=e166]:
+                - heading "Policies" [level=2] [ref=e167]
+              - paragraph [ref=e168]: Compose and manage operational policies. Baseline packs are listed in the Baseline Packs tab.
+```

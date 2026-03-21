@@ -1,5 +1,19 @@
 {
   "experimental": {
     "plan": true
+  },
+  "mcpServers": {
+    "github": {
+      "command": "/home/flyinghat/.codex/bin/github-mcp.sh"
+    },
+    "kubernetes": {
+      "command": "/home/flyinghat/.codex/bin/kubernetes-mcp.sh"
+    },
+    "postgres_ro": {
+      "command": "/home/flyinghat/.codex/bin/postgres-ro-mcp.sh"
+    },
+    "logs": {
+      "command": "/home/flyinghat/.codex/bin/logs-mcp.sh"
+    }
   }
 }

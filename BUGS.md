@@ -51,12 +51,82 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260316-002
+
+- Status: `resolved`
+- Severity: `S3`
+- First seen: `2026-03-16 00:27 UTC`
+- Last updated: `2026-03-16 05:39 UTC`
+- Reported by: `agent managed rollout readiness review`
+- Owner: `codex`
+- Area: `agent feed publishing / versioned payload availability`
+- Environment: `feed.baseliner.online`
+
+#### Symptoms
+- `agent/latest` is live, but the public versioned agent payload path is still missing.
+- Direct probes of the intended versioned rollout paths return `404`, so a release can still be registered against a versioned URL before that URL actually exists on the feed host.
+
+#### Reproduction
+1. Request `https://feed.baseliner.online/agent/latest/manifest.txt`.
+2. Observe it returns `200`.
+3. Request `https://feed.baseliner.online/agent/releases/0.18.3/manifest.txt`.
+4. Request `https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1`.
+5. Observe both versioned paths return `404`.
+
+#### Evidence
+- `2026-03-16 00:18 UTC`:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> `200`
+  - `https://feed.baseliner.online/agent/latest/manifest.txt` -> `200`
+- `2026-03-16 00:27 UTC`:
+  - `https://feed.baseliner.online/agent/releases/0.18.3/manifest.txt` -> `404`
+  - `https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1` -> `404`
+- `2026-03-16 05:38 UTC`:
+  - republished agent `0.18.3` into the live mounted feed path with:
+    - `sudo env BASELINER_AGENT_PUBLISH_ROOT=/tmp/baseliner-ci/feed-data/agent BASELINER_AGENT_FEED_BASE_URL=https://feed.baseliner.online/agent bash scripts/agent/prepare-agent-release.sh`
+  - `https://feed.baseliner.online/agent/releases/0.18.3/manifest.txt` -> `200`
+  - `https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1` -> `200`
+- `2026-03-16 05:39 UTC`:
+  - patched active DB Check release `6670bd31-9464-4986-84cd-82903b9190b5` through `PATCH /api/v1/admin/agent-releases/{id}`
+  - active `0.18.3` release now points at `https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1`
+  - metadata now includes:
+    - `server_url`
+    - `payload_base_url`
+    - `manifest_url`
+    - `hash_manifest_url`
+    - latest/versioned artifact metadata
+
+#### Impact
+- Managed rollouts cannot yet rely on an immutable versioned payload path on the live feed.
+- Operators can still create release records that look version-safe in the database while the backing versioned feed artifacts do not exist publicly.
+
+#### Root Cause
+- Previous agent publish flow only wrote `agent/latest`.
+- The live feed content had not yet been republished with the new versioned layout.
+
+#### Resolution
+- Republished the live agent payload into the mounted public feed path so both:
+  - `agent/releases/0.18.3/...`
+  - `agent/latest/...`
+  exist simultaneously.
+- Patched the active DB Check tenant release record to use the immutable versioned updater URL and explicit rollout metadata instead of the mutable `agent/latest` pointer.
+
+#### Verification
+- Public probes:
+  - `https://feed.baseliner.online/agent/latest/Update-BaselinerAgent.ps1` -> `200`
+  - `https://feed.baseliner.online/agent/latest/manifest.txt` -> `200`
+  - `https://feed.baseliner.online/agent/releases/0.18.3/manifest.txt` -> `200`
+  - `https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1` -> `200`
+- DB Check tenant admin API:
+  - active release `6670bd31-9464-4986-84cd-82903b9190b5`
+  - `artifact_storage_key=https://feed.baseliner.online/agent/releases/0.18.3/Update-BaselinerAgent.ps1`
+  - explicit `server_url`, `payload_base_url`, `manifest_url`, and `hash_manifest_url` metadata present
+
 ### BUG-20260315-002
 
-- Status: `triaged`
+- Status: `resolved`
 - Severity: `S2`
 - First seen: `2026-03-15 23:09 UTC`
-- Last updated: `2026-03-15 23:11 UTC`
+- Last updated: `2026-03-16 05:44 UTC`
 - Reported by: `live DB Check release attempt`
 - Owner: `codex`
 - Area: `control-plane instance sync / kubeconfig access`
@@ -90,19 +160,33 @@ Purpose:
     - `refresh_instance_release(...)`
     - `_rewrite_kubeconfig_server(...)`
 - Manual Kubernetes rollout was required to bring DB Check onto `release-95f78eb5-20260315230548`.
+- `2026-03-16 05:44 UTC` live remediation:
+  - changed host kubeconfig permissions to `640 root:baseliner` so container `uid/gid 10001` can read `/etc/rancher/k3s/k3s.yaml`
+  - verified inside `baseliner-control-plane` that the kubeconfig file is readable
+  - `POST https://baseliner.online/api/instances/sync` for `inst-783131dc` returned:
+    - `updated: 1`
+    - `failed: 0`
+    - `updatedInstanceIds: ["inst-783131dc"]`
 
 #### Impact
-- Standard control-plane-driven tenant release sync is currently broken for DB Check.
-- Operators can update rollout defaults but cannot rely on the normal sync endpoint to reconcile live deployments.
-- This creates release drift risk between configured defaults and the actual running tenant version.
+- Standard control-plane-driven tenant release sync was broken for DB Check until the kubeconfig permission fix was applied.
+- Operators could update rollout defaults but could not rely on the normal sync endpoint to reconcile live deployments.
+- This created release drift risk between configured defaults and the actual running tenant version.
 
 #### Root Cause
 - The live control-plane process lacks permission to read the host kubeconfig path `/etc/rancher/k3s/k3s.yaml` during instance image refresh.
 - The release script can import images locally as root, but the in-container control-plane sync path cannot complete the Kubernetes reconciliation step.
 
-#### Next Step
-- Fix the live control-plane runtime so it can read the required kubeconfig during tenant sync, either by adjusting file permissions/ownership or by mounting an accessible kubeconfig path for the container user.
-- Re-run a plain `scripts/release_instance_images.sh --instance-id inst-783131dc ...` release and verify `POST /instances/sync` returns `200` and updates DB Check without manual `kubectl set image`.
+#### Resolution
+- Adjusted the host kubeconfig permissions so the running control-plane container user (`uid/gid 10001`) can read `/etc/rancher/k3s/k3s.yaml`.
+- Updated repo compose/docs so `CONTROL_K8S_KUBECONFIG` and `CONTROL_NODE_KUBECONFIG` drive the bind-mounted path too, allowing an operator to point the containers at a readable shadow kubeconfig path instead of the hardcoded default.
+
+#### Verification
+- Live container check:
+  - `docker exec baseliner-control-plane ... Path(\"/etc/rancher/k3s/k3s.yaml\").read_text()` succeeded
+- Live control-plane API:
+  - `POST /api/instances/sync` for `inst-783131dc` -> `HTTP 200`
+  - response: `updated=1`, `failed=0`
 
 ### BUG-20260314-006
 
@@ -3294,6 +3378,71 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260316-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-16 00:05 UTC`
+- Last updated: `2026-03-16 00:24 UTC`
+- Reported by: `agent managed rollout readiness review`
+- Owner: `codex`
+- Area: `agent release activation + rollout command contract`
+- Environment: `tenant agent release API + rollout worker + updater script`
+
+#### Symptoms
+- Agent publish only maintained `agent/latest`, not a versioned payload path.
+- Release creation allowed multiple active releases on the same channel with no automatic deactivation of the previous release.
+- Rollout-created `agent_update` commands omitted explicit `-ServerUrl` / `-PayloadBaseUrl` / manifest arguments and relied on updater fallback behavior.
+- `Update-BaselinerAgent.ps1` still silently fell back to a GitHub raw-content URL when it could not derive a feed URL from `ServerUrl`.
+
+#### Reproduction
+1. Inspect `scripts/agent/prepare-agent-release.sh` before the fix.
+2. Observe it only publishes to `feed-data/agent/latest` and emits a release JSON pointing at a mutable latest URL.
+3. Inspect `server/src/baseliner_server/api/v1/admin/agent_releases.py` before the fix.
+4. Observe release activation simply stores `active=true` without deactivating earlier active releases on the same channel.
+5. Inspect `server/src/baseliner_server/services/agent_rollouts.py` before the fix.
+6. Observe rollout-created `agent_update` payloads hardcode `install_args: []`.
+7. Inspect `scripts/agent/Update-BaselinerAgent.ps1` before the fix.
+8. Observe it falls back to `raw.githubusercontent.com/.../tmp/intune-src` when feed discovery fails.
+
+#### Impact
+- Managed rollout behavior was not deterministic enough for Intune/RMM validation.
+- Release records could point at mutable payloads or require local updater fallback behavior that was not operator-visible.
+- Promotion semantics were ambiguous because more than one release could remain active on the same channel.
+
+#### Root Cause
+- Agent publish, agent release activation, and rollout-generated updater payloads had evolved separately instead of being treated as one managed-release contract.
+- The updater retained a compatibility fallback path that hid feed misconfiguration instead of failing explicitly.
+
+#### Resolution
+- Updated `scripts/agent/prepare-agent-release.sh` to publish both:
+  - `agent/releases/<version>/...`
+  - `agent/latest/...`
+  and emit release JSON metadata for versioned/latest payload and manifest URLs.
+- Updated `server/src/baseliner_server/api/v1/admin/agent_releases.py` to:
+  - validate release URLs
+  - normalize payload/manifest metadata
+  - deactivate earlier active releases on the same channel when a newer release is activated
+- Updated `server/src/baseliner_server/services/agent_rollouts.py` to:
+  - validate that a powershell installer release is supportable for managed rollout
+  - emit explicit `agent_update` install args with `-ServerUrl`, `-PayloadBaseUrl`, `-ManifestUrl`, and `-HashManifestUrl`
+  - fail the rollout explicitly if the release metadata cannot support managed update execution
+- Updated `scripts/agent/Update-BaselinerAgent.ps1` to fail closed instead of silently falling back to GitHub raw content.
+- Added regression coverage for:
+  - active release deactivation
+  - rollout rejection when release metadata cannot support managed update execution
+  - rollout-created command payload contents
+  - publish script versioned/latest output layout
+
+#### Verification
+- Automated:
+  - `ENV=test PYTHONPATH=/opt/baseliner/server/src /opt/baseliner/.venv/bin/pytest -q server/tests/test_agent_release_rollouts_api.py server/tests/test_agent_installer_endpoint.py server/tests/test_prepare_agent_release_script.py`
+  - `/opt/baseliner/.venv/bin/ruff check server/src/baseliner_server/api/v1/admin/agent_releases.py server/src/baseliner_server/services/agent_rollouts.py server/tests/test_agent_release_rollouts_api.py server/tests/test_prepare_agent_release_script.py`
+  - `python3 -m py_compile server/src/baseliner_server/api/v1/admin/agent_releases.py server/src/baseliner_server/services/agent_rollouts.py server/tests/test_agent_release_rollouts_api.py server/tests/test_prepare_agent_release_script.py`
+  - `git diff --check`
+- Result:
+  - `9 passed, 8 warnings`
 
 ### BUG-20260313-007
 

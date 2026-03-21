@@ -274,6 +274,7 @@ function KpiCard({
   subtitleAccent,
   tone = 'default',
   actionTo,
+  className,
 }: {
   title: string
   value: string
@@ -282,30 +283,27 @@ function KpiCard({
   subtitleAccent?: ReactNode
   tone?: 'default' | 'devices'
   actionTo: string
+  className?: string
 }) {
-  const isDevices = tone === 'devices'
-
   return (
     <Card
-      radius="md"
-      shadow="sm"
-      withBorder
+      radius="lg"
+      className={`${classes.glassCard} ${className || ''}`}
       style={{
         minHeight: 132,
-        background: isDevices ? 'var(--mantine-color-olive-0)' : 'var(--mantine-color-gray-0)',
-        borderColor: isDevices ? 'var(--mantine-color-olive-3)' : 'var(--mantine-color-gray-4)',
+        padding: 'var(--mantine-spacing-lg)',
       }}
     >
-      <Group justify="space-between" align="stretch" wrap="nowrap" gap="sm">
+      <Group justify="space-between" align="center" wrap="nowrap" gap="md" style={{ height: '100%' }}>
         <Stack gap="xs" style={{ minWidth: 0, flex: 1 }}>
           <Group gap="xs" align="baseline" wrap="wrap">
-            <Text fw={800} lh={1} style={{ fontSize: 'clamp(1.75rem, 2.6vw, 2rem)' }}>
+            <Text fw={800} lh={1} style={{ fontSize: 'clamp(2rem, 3.5vw, 2.5rem)' }}>
               {value}
             </Text>
             <Text
-              c="gray.8"
-              fw={600}
-              style={{ fontSize: 'clamp(1rem, 1.4vw, 1.125rem)', overflowWrap: 'anywhere' }}
+              c="gray.9"
+              fw={700}
+              style={{ fontSize: 'clamp(1.125rem, 1.8vw, 1.25rem)', overflowWrap: 'anywhere' }}
             >
               {title}
             </Text>
@@ -314,7 +312,7 @@ function KpiCard({
           {subtitle && (
             <Group gap={6} wrap="wrap" align="center">
               {subtitleAccent}
-              <Text fz={14} c="gray.7" style={{ overflowWrap: 'anywhere' }}>
+              <Text fz={14} c="gray.8" style={{ overflowWrap: 'anywhere' }}>
                 {subtitle}
               </Text>
             </Group>
@@ -324,13 +322,12 @@ function KpiCard({
             component={Link}
             to={actionTo}
             variant="subtle"
-            color="olive"
             size="xs"
-            radius="md"
+            color="olive"
             px={0}
             style={{ marginTop: 'auto', alignSelf: 'flex-start' }}
           >
-            View all
+            Review detail ›
           </Button>
         </Stack>
 
@@ -997,29 +994,10 @@ export default function DashboardPage() {
   const pulseViewModel = useMemo(() => buildOperationalPulseViewModel(pulseData), [pulseData])
 
   return (
-    <Stack gap="lg">
-      <SimpleGrid
-        cols={{ base: 1, sm: 2, md: 4 }}
-        spacing={{ base: 'md', sm: 'lg' }}
-        verticalSpacing={{ base: 'md', sm: 'lg' }}
-        styles={{ root: { alignItems: 'stretch' } }}
-      >
+    <div className={classes.dashboardRoot}>
+      <div className={classes.bentoGrid}>
         <KpiCard
-          tone="devices"
-          title="Devices"
-          value={loading ? '—' : String(deviceHealthSummary.total)}
-          subtitle={
-            loading
-              ? 'Loading device health...'
-              : hasHealthData
-                ? `${deviceHealthSummary.online} online, ${deviceHealthSummary.stale} stale`
-                : 'Health data unavailable'
-          }
-          actionTo="/devices"
-          right={<SparkArea dataPoints={sparkMetrics.total} />}
-        />
-
-        <KpiCard
+          className={classes.span2x2}
           title="Compliance"
           value={complianceValue}
           subtitle={
@@ -1029,10 +1007,11 @@ export default function DashboardPage() {
           }
           subtitleAccent={<Text fw={700} c="olive.6" fz={14}>+</Text>}
           actionTo="/compliance"
-          right={<MiniRing labelValue={complianceValue} values={[compliancePercent || 0, 100 - (compliancePercent || 0)]} />}
+          right={<MiniRing labelValue={complianceValue} values={[compliancePercent || 0, 100 - (compliancePercent || 0)]} maxSize={160} />}
         />
 
         <KpiCard
+          className={classes.span2x1}
           title="Failures"
           value={String(failuresValue)}
           subtitle={runs.length ? `${runs.length} runs tracked` : 'No runs yet'}
@@ -1042,20 +1021,37 @@ export default function DashboardPage() {
         />
 
         <KpiCard
+          className={classes.span1x1}
+          tone="devices"
+          title="Devices"
+          value={loading ? '—' : String(deviceHealthSummary.total)}
+          subtitle={
+            loading
+              ? 'Loading...'
+              : hasHealthData
+                ? `${deviceHealthSummary.online} online`
+                : 'Offline'
+          }
+          actionTo="/devices"
+          right={<SparkArea dataPoints={sparkMetrics.total} />}
+        />
+
+        <KpiCard
+          className={classes.span1x1}
           title="Drift"
           value={String(driftValue)}
           subtitle={
             hasHealthData
               ? deviceHealthSummary.stale
-                ? `${deviceHealthSummary.stale} stale devices`
-                : 'No drift reported'
-              : 'No health data available'
+                ? `${deviceHealthSummary.stale} stale`
+                : 'No drift'
+              : 'No data'
           }
           subtitleAccent={<Text fw={700} c="orange.5" fz={14}>+</Text>}
           actionTo="/devices?quick=needs-attention"
-          right={<MiniRing labelValue={driftPercent === null ? '—' : `${driftPercent}%`} values={[driftPercent || 0, 100 - (driftPercent || 0)]} />}
+          right={<MiniRing labelValue={driftPercent === null ? '—' : `${driftPercent}%`} values={[driftPercent || 0, 100 - (driftPercent || 0)]} maxSize={82} />}
         />
-      </SimpleGrid>
+      </div>
 
       <SimpleGrid
         cols={{ base: 1, lg: 2 }}
@@ -1417,6 +1413,6 @@ export default function DashboardPage() {
         onClose={() => setSelectedRunId(null)}
         deviceNameById={deviceNameByIdObject}
       />
-    </Stack>
+    </div>
   )
 }
