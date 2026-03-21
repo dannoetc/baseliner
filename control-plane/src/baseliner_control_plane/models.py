@@ -66,7 +66,7 @@ class InstanceEvent(BaseModel):
     id: str
     message: str
     timestamp: str
-    type: Literal["sync", "freeze", "alert", "heartbeat"]
+    type: Literal["sync", "freeze", "alert", "heartbeat", "recovery"]
 
 
 class InstanceMetrics(BaseModel):

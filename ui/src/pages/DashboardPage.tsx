@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useRef } from 'react'
 import {
   Badge,
   Box,
@@ -294,7 +294,8 @@ function KpiCard({
         padding: 'var(--mantine-spacing-lg)',
       }}
     >
-      <Group justify="space-between" align="center" wrap="nowrap" gap="md" style={{ height: '100%' }}>
+      <div className={classes.grain} />
+      <Group justify="space-between" align="center" wrap="nowrap" gap="md" style={{ height: '100%', position: 'relative', zIndex: 20 }}>
         <Stack gap="xs" style={{ minWidth: 0, flex: 1 }}>
           <Group gap="xs" align="baseline" wrap="wrap">
             <Text fw={800} lh={1} style={{ fontSize: 'clamp(2rem, 3.5vw, 2.5rem)' }}>
@@ -627,7 +628,17 @@ const ACTION_QUEUE_WEIGHTS = {
 
 export default function DashboardPage() {
   const navigate = useNavigate()
+  const rootRef = useRef<HTMLDivElement>(null)
   const [devices, setDevices] = useState<any[]>([])
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!rootRef.current) return
+    const rect = rootRef.current.getBoundingClientRect()
+    const x = ((e.clientX - rect.left) / rect.width) * 100
+    const y = ((e.clientY - rect.top) / rect.height) * 100
+    rootRef.current.style.setProperty('--mouse-x', `${x}%`)
+    rootRef.current.style.setProperty('--mouse-y', `${y}%`)
+  }
   const [runs, setRuns] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -994,7 +1005,7 @@ export default function DashboardPage() {
   const pulseViewModel = useMemo(() => buildOperationalPulseViewModel(pulseData), [pulseData])
 
   return (
-    <div className={classes.dashboardRoot}>
+    <div className={classes.dashboardRoot} ref={rootRef} onMouseMove={handleMouseMove}>
       <div className={classes.bentoGrid}>
         <KpiCard
           className={classes.span2x2}
