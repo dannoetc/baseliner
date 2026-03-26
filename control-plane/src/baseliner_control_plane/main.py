@@ -377,6 +377,15 @@ def create_app() -> FastAPI:
         control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
         control_tenant_api_origin=app.state.settings.control_tenant_api_origin,
         control_integrations_stub_mode=app.state.settings.control_integrations_stub_mode,
+        feed_public_base_url=app.state.settings.control_feed_public_base_url,
+        feed_local_export_dir=app.state.settings.control_feed_local_export_dir,
+        feed_private_key=app.state.settings.control_feed_private_key,
+        feed_gcs_bucket=app.state.settings.control_feed_gcs_bucket,
+        feed_gcs_prefix=app.state.settings.control_feed_gcs_prefix,
+        feed_gcs_project=app.state.settings.control_feed_gcs_project,
+        feed_gcs_impersonate_service_account=(
+            app.state.settings.control_feed_gcs_impersonate_service_account
+        ),
     )
     app.state.cp_state.provisioning.startup_preflight()
 

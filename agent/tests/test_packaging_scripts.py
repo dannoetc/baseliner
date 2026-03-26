@@ -52,7 +52,7 @@ def test_smoke_script_checks_broker_and_support_bundle() -> None:
 
     assert "CreateSupportBundle" in text
     assert "GetSnapshot" in text
-    assert "Get-Service -Name \"BaselinerAgent\"" in text
+    assert 'Get-Service -Name "BaselinerAgent"' in text
     assert "Agent lifecycle smoke passed" in text
 
 

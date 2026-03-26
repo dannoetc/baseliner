@@ -125,6 +125,7 @@ If scripted releases return `401`, stop and verify:
 - the live control-plane still accepts `CONTROL_ADMIN_KEY`
 - `CONTROL_ACTION_MODE` matches the intended release/sync path
 - `CONTROL_TENANT_ADMIN_KEY` is present when tenant-admin fanout is required
+- `CONTROL_INTEGRATIONS_STUB_MODE` still matches the expected environment semantics
 - the release script now exits non-zero on control-plane HTTP failures, so a failed run must be treated as a no-op until verified otherwise
 
 Tenant provisioning and tenant-side feed sync also require:
@@ -172,6 +173,13 @@ Verification criteria:
 - release output reports `failed: 0`
 - tenant namespace shows `api`, `ui`, and `integration-worker` deployments available when dedicated workers are enabled
 
+Failure handling:
+- `scripts/release_instance_images.sh` must be treated as failed if:
+  - control-plane rollout update returns non-2xx
+  - control-plane environment sync returns non-2xx
+  - control-plane sync returns `failed > 0` in the response body
+- Do not treat a partially failed sync payload as a successful release.
+
 ## Agent Release Publish Process (Tenant)
 
 Use this process when publishing a newer endpoint agent payload and registering it in a tenant (for example DB Check).
@@ -183,17 +191,27 @@ BASELINER_AGENT_FEED_BASE_URL="https://feed.baseliner.online/agent" \
 ```
 
 Live host note:
-- Until `BUG-20260315-001` is fixed, `feed.baseliner.online` is served from the bind-mounted path `/tmp/baseliner-ci/feed-data`.
-- On this host, publish with:
+- `feed.baseliner.online/feed/...` is now served from GCS through nginx.
+- `feed.baseliner.online/agent/...` is still served from the canonical local path `/opt/baseliner/feed-data/agent`.
+- On this host, publish agent artifacts with:
 ```bash
-sudo env BASELINER_AGENT_PUBLISH_ROOT=/tmp/baseliner-ci/feed-data/agent \
+sudo env BASELINER_AGENT_PUBLISH_ROOT=/opt/baseliner/feed-data/agent \
   BASELINER_AGENT_FEED_BASE_URL="https://feed.baseliner.online/agent" \
   ./scripts/agent/prepare-agent-release.sh > /tmp/agent-release.json
 ```
-- Verify the active mount before publishing if there is any doubt:
+
+Canonical path note:
+- The durable host path is `/opt/baseliner/feed-data`.
+- The nginx/certbot compose stack should be launched with:
 ```bash
-docker inspect baseliner-nginx-1 --format '{{json .Mounts}}'
+export BASELINER_FEED_DATA_ROOT=/opt/baseliner/feed-data
 ```
+- If the stack is launched from an alternate worktree without that env var, nginx can silently serve a different `./feed-data` tree.
+- Control-plane feed publishing should also set:
+  - `CONTROL_FEED_GCS_BUCKET`
+  - `CONTROL_FEED_GCS_PROJECT`
+  - `CONTROL_FEED_GCS_IMPERSONATE_SERVICE_ACCOUNT`
+  - `CONTROL_FEED_PRIVATE_KEY_FILE`
 
 Output contract:
 - payload is published to both:

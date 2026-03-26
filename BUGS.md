@@ -51,6 +51,65 @@ Purpose:
 
 ## Open Bugs
 
+### BUG-20260321-001
+
+- Status: `triaged`
+- Severity: `S3`
+- First seen: `2026-03-21 04:34 UTC`
+- Last updated: `2026-03-21 04:34 UTC`
+- Reported by: `live DB Check rollout verification`
+- Owner: `codex`
+- Area: `tenant UI deploy verification / browser SPA shell cache`
+- Environment: `DB Check UI`, instance `inst-783131dc`
+
+#### Symptoms
+- The tenant UI deployment rolls to the new image successfully, but an operator can still see the previous UI in an already-open browser tab.
+- The stale tab requests old hashed route chunks after the deploy, which can make the rollout look incomplete or broken even though the new pod is serving the new bundle.
+
+#### Reproduction
+1. Open the tenant UI in a browser tab and keep the session active.
+2. Deploy a new tenant UI image with `scripts/release_instance_images.sh` or an equivalent Kubernetes image update.
+3. Return to the already-open tab and navigate within the SPA.
+4. Observe requests for old `/assets/*.js` chunk hashes and stale or partially broken UI behavior until a full reload is performed.
+
+#### Evidence
+- Kubernetes deployment state for `baseliner-dbcheck1771548489-ui` shows the new image:
+  - `baseliner-ui:release-ade35f7e-20260321043032`
+  - pod start time: `2026-03-21T04:33:10Z`
+- Live UI pod logs at `2026-03-21 04:34:13 UTC` showed requests for old chunk hashes returning `404`, including:
+  - `/assets/LibraryCenterPage-FBSP050W.js`
+  - `/assets/ReportsPage-CCK83T1w.js`
+  - `/assets/PolicyCenterPage-DGchs5qD.js`
+  - `/assets/IncidentCenterPage-DtFAL0AS.js`
+- The same UI pod then served the new shell successfully at `2026-03-21 04:34:15 UTC`, including:
+  - `/dashboard` -> `200`
+  - `/assets/index-DFyJ7NtG.js` -> `200`
+  - `/assets/index-b9-0Pwq7.css` -> `200`
+- Ingress logs from the same window also show the new UI assets being served successfully through the live route, which confirms the rollout itself was correct.
+
+#### Impact
+- Operators can misdiagnose a successful rollout as failed because the browser session remains on the previous SPA shell.
+- Existing tabs may show stale UI or broken lazy-loaded routes until a hard refresh occurs.
+
+#### Root Cause
+- The browser keeps running the pre-deploy SPA shell and its old hashed chunk map until the page is fully reloaded.
+- After the rollout, the old chunk filenames no longer exist in the pod, so stale sessions continue to request assets from the previous build.
+
+#### Resolution
+- Not yet fixed in product behavior.
+- Current operator workaround:
+  - hard refresh the tenant tab
+  - or open the tenant UI in a fresh incognito/private window
+  - or clear site data for the tenant origin if the tab remains pinned to stale assets
+- Product follow-up to evaluate:
+  - `Cache-Control: no-store` for the HTML shell
+  - app-version detection with a forced reload or update banner when a new build is deployed
+
+#### Verification
+- Live Kubernetes deployment inspection for `baseliner-dbcheck1771548489-ui`
+- Live UI pod logs for `deployment/baseliner-dbcheck1771548489-ui`
+- Live ingress logs for `deployment/ingress-nginx-controller`
+
 ### BUG-20260316-002
 
 - Status: `resolved`
@@ -308,10 +367,10 @@ Purpose:
 
 ### BUG-20260314-008
 
-- Status: `triaged`
+- Status: `resolved`
 - Severity: `S3`
 - First seen: `2026-03-14 22:19 UTC`
-- Last updated: `2026-03-15 17:17 UTC`
+- Last updated: `2026-03-26 16:15 UTC`
 - Reported by: `live DB Check release verification`
 - Owner: `codex`
 - Area: `tenant feed refresh / published feed routing`
@@ -341,10 +400,14 @@ Purpose:
   - published it under the live public path `/tmp/baseliner-ci/feed-data/feed/v1/stable/`
   - `https://feed.baseliner.online/feed/v1/stable/latest.meta` now returns `200` with `feed_revision=manual-20260315-1710`
   - DB Check `POST /api/v1/admin/feed/sync-now` succeeded and `GET /api/v1/admin/feed/status` now shows `last_applied_revision=manual-20260315-1710` and `last_error=null`
+- `2026-03-26 16:15 UTC` live verification:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.json` -> `200`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` -> `200`
+  - `feed_revision=draft-20260315-210224`
 
 #### Impact
-- Feed content does not refresh successfully on validation tenants.
-- Operators can complete image rollouts, but the library/feed state remains stale until the published feed route is restored.
+- Feed content could not refresh successfully on validation tenants until the published route was restored.
+- Operators could complete image rollouts, but the library/feed state remained stale until the published feed route was restored.
 
 #### Root Cause
 - The tenant feed sync path expects the published bundle URL to exist at `https://feed.baseliner.online/feed/v1/stable/latest.json`.
@@ -352,17 +415,24 @@ Purpose:
 - The live feed host also currently serves the clean-worktree mount path tracked in `BUG-20260315-001`, which makes feed publishing even more fragile.
 - Control-plane publish state and public feed artifact export have drifted apart: revisions can be marked `published` in the control-plane database without any step that writes the signed bundle to disk for nginx to serve.
 
-#### Next Step
-- Wire the feed publish/release path to export signed bundle artifacts into the actual public path `feed-data/feed/v1/{channel}/`.
-- Add regression coverage that a published revision produces `latest.json` and `latest.meta`, not just a database status flip.
-- Decide whether `POST /api/v1/admin/feed/sync-now` should translate upstream bundle-not-found into a clearer operator-facing `4xx/5xx` response instead of a raw traceback-backed `500`.
+#### Resolution
+- Wired the control-plane publish/release path to export signed bundle artifacts into the actual public path `feed-data/feed/v1/{channel}/`.
+- Added regression coverage so published revisions are verified against `latest.json` / `latest.meta`, not only database status.
+- Manually repaired the live stable bundle first, then verified the published route is serving a control-plane-generated revision.
+
+#### Verification
+- Live feed probes on `2026-03-26 16:15 UTC`:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.json` -> `200`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` -> `200`
+  - `feed_revision=draft-20260315-210224`
+- DB Check feed sync had previously recovered to `applied: true` once the published route was restored.
 
 ### BUG-20260315-001
 
-- Status: `triaged`
+- Status: `resolved`
 - Severity: `S3`
 - First seen: `2026-03-15 17:00 UTC`
-- Last updated: `2026-03-15 17:03 UTC`
+- Last updated: `2026-03-26 17:56 UTC`
 - Reported by: `agent feed publish verification`
 - Owner: `codex`
 - Area: `nginx feed mount / host release state`
@@ -383,6 +453,13 @@ Purpose:
 - Host filesystem still contained the payload in `/opt/baseliner/feed-data/agent/latest`.
 - Inside `baseliner-nginx-1`, `/var/www/feed_data` existed but did not contain `agent/latest` until the payload was republished into `/tmp/baseliner-ci/feed-data/agent/latest`.
 - After publishing `0.18.3` into `/tmp/baseliner-ci/feed-data/agent/latest`, public feed URLs immediately returned `200`.
+- `2026-03-26 17:49-17:56 UTC` live recovery shows:
+  - bucket `gs://baseliner_bucket-1` now grants `roles/storage.objectViewer` to `allUsers`
+  - direct probes to `https://storage.googleapis.com/baseliner_bucket-1/feed/v1/stable/latest.json` and `latest.meta` return `200`
+  - `baseliner-nginx-1` compose labels now point only at `/opt/baseliner/...`
+  - `baseliner-nginx-1` bind source is now `/opt/baseliner/feed-data`
+  - rendered nginx config proxies `/feed/` to `https://storage.googleapis.com/baseliner_bucket-1/feed/`
+  - public probes to `https://feed.baseliner.online/feed/v1/stable/latest.json` and `latest.meta` return `200`
 
 #### Impact
 - Feed content depends on the clean worktree path currently mounted into nginx, not the canonical `/opt/baseliner/feed-data` location.
@@ -392,9 +469,65 @@ Purpose:
 - The live `baseliner-nginx-1` container is currently running with a bind mount sourced from the clean worktree feed-data path rather than the canonical host feed-data path.
 - As a result, publishing into `/opt/baseliner/feed-data` alone does not update the live public feed.
 
-#### Next Step
-- Reconcile the live nginx deployment so feed serving uses the intended canonical host feed-data path.
-- Document the canonical live feed content path after that correction so future agent/feed publishes do not depend on a transient worktree.
+#### Resolution
+- Rebuilt and relaunched the live nginx stack from `/opt/baseliner` instead of the transient clean worktree.
+- Restored the canonical host bind mount at `/opt/baseliner/feed-data`.
+- Moved public `/feed/...` delivery onto the GCS-backed origin via nginx proxy, so feed bundle serving no longer depends on the host filesystem mount at all.
+- Updated compose/docs to make `BASELINER_FEED_DATA_ROOT=/opt/baseliner/feed-data` the supported host path and documented that `/agent/...` remains local until a separate migration is completed.
+
+#### Verification
+- `docker inspect baseliner-nginx-1 --format '{{json .Config.Labels}}'`
+- `docker inspect baseliner-nginx-1 --format '{{json .Mounts}}'`
+- `docker exec baseliner-nginx-1 grep -n 'proxy_pass https://storage.googleapis.com/baseliner_bucket-1/feed/;' /etc/nginx/conf.d/baseliner.conf`
+- `curl -sk -D - https://feed.baseliner.online/feed/v1/stable/latest.json`
+- `curl -sk -D - https://feed.baseliner.online/feed/v1/stable/latest.meta`
+
+### BUG-20260326-002
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-26 17:52 UTC`
+- Last updated: `2026-03-26 17:56 UTC`
+- Reported by: `live control-plane rollout`
+- Owner: `codex`
+- Area: `control-plane feed exporter packaging`
+- Environment: `baseliner.online control-plane runtime`
+
+#### Symptoms
+- `https://baseliner.online/api/healthz` returned `502` immediately after rolling the control-plane exporter changes live.
+- The `baseliner-control-plane` container restarted continuously.
+
+#### Reproduction
+1. Build and deploy the control-plane image with the new `feed_export.py` module.
+2. Start the control-plane container.
+3. Observe repeated startup crashes before the API becomes healthy.
+
+#### Evidence
+- `docker logs baseliner-control-plane` showed:
+  - `ModuleNotFoundError: No module named 'google'`
+- `control-plane/requirements.txt` in `/opt/baseliner` did not include:
+  - `google-auth`
+  - `cryptography`
+  - `requests`
+- The clean-worktree exporter implementation had those runtime dependencies pinned, but the checked-in repo did not.
+
+#### Impact
+- The control-plane API was unavailable until the container image was rebuilt with the missing dependencies.
+- Feed publishing could not be exercised live from the checked-in runtime even though the code was present.
+
+#### Root Cause
+- The checked-in repo gained a new control-plane module that imports Google auth and Ed25519 signing libraries, but the container requirements were not updated to include those packages.
+
+#### Resolution
+- Added `cryptography==46.0.5`, `google-auth==2.41.1`, and `requests==2.32.5` to `control-plane/requirements.txt`.
+- Rebuilt and relaunched the live control-plane container.
+- Confirmed the runtime now loads feed exporter settings and can mint impersonated GCS credentials from inside the container.
+
+#### Verification
+- `docker logs --tail=80 baseliner-control-plane`
+- `curl -sk -D - https://baseliner.online/api/healthz`
+- `docker exec baseliner-control-plane python - <<'PY' ... load_settings() ... PY`
+- `docker exec baseliner-control-plane python - <<'PY' ... _build_gcs_credentials(...) ... PY`
 
 ### BUG-20260314-003
 
@@ -3378,6 +3511,59 @@ Use this template for each new bug:
 ## Resolved Bugs
 
 Move completed entries here without deleting context.
+
+### BUG-20260326-001
+
+- Status: `resolved`
+- Severity: `S2`
+- First seen: `2026-03-26 15:41 UTC`
+- Last updated: `2026-03-26 15:44 UTC`
+- Reported by: `operator login failure`
+- Owner: `codex`
+- Area: `control-plane OIDC / Keycloak runtime`
+- Environment: `baseliner.online control-plane login`
+
+#### Symptoms
+- Control-plane login failed before redirecting to the identity provider.
+- `GET /api/auth/login` returned `503` with `{"detail":"oidc discovery failed (502)"}`.
+- The OIDC discovery URL `https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` returned `502`.
+
+#### Reproduction
+1. Visit the control-plane UI and attempt to log in.
+2. Trigger `GET /api/auth/login?next=%2Fdashboard`.
+3. Observe `503 oidc discovery failed (502)`.
+4. Probe the Keycloak discovery URL directly.
+5. Observe `502`.
+
+#### Evidence
+- `docker ps` showed:
+  - `baseliner-control-plane` running
+  - no `baseliner-keycloak` container present
+- Live failure:
+  - `GET https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` -> `502`
+  - `GET https://baseliner.online/api/auth/login?next=%2Fdashboard` -> `503`
+- Live recovery:
+  - ran `docker compose --profile oidc up -d keycloak`
+  - Keycloak pulled image `quay.io/keycloak/keycloak:24.0.5` and started successfully
+  - `GET https://keycloak.baseliner.online/realms/baseliner-control/.well-known/openid-configuration` -> `200`
+  - `GET https://baseliner.online/api/auth/login?next=%2Fdashboard` -> `302` redirect to the Keycloak auth endpoint
+
+#### Impact
+- Control-plane OIDC login was unavailable.
+- Operators could not sign in through the normal UI flow until Keycloak was restored.
+
+#### Root Cause
+- Control-plane OIDC was enabled, but the profile-gated Keycloak compose service was not running.
+- The repo stack keeps Keycloak under the optional `oidc` profile, so a compose boot without that profile leaves control-plane pointing at a dead discovery endpoint.
+
+#### Resolution
+- Started Keycloak with `docker compose --profile oidc up -d keycloak`.
+- Documented the compose requirement in `control-plane/README.md`.
+
+#### Verification
+- `docker ps` now shows `baseliner-keycloak Up`
+- Discovery endpoint returns `200`
+- Control-plane `/api/auth/login` now returns `302` to the Keycloak authorization URL
 
 ### BUG-20260316-001
 

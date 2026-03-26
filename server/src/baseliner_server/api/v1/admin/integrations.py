@@ -736,7 +736,9 @@ def _insight_affected_assets(evidence: dict[str, Any]) -> list[IntegrationInsigh
     return items
 
 
-def _policy_matches_package(policy: Policy, *, package_id: str, tenant_id: uuid.UUID, db: TenantScopedSession) -> tuple[int, str] | None:
+def _policy_matches_package(
+    policy: Policy, *, package_id: str, tenant_id: uuid.UUID, db: TenantScopedSession
+) -> tuple[int, str] | None:
     if not package_id:
         return None
     document = policy.document if isinstance(policy.document, dict) else {}
@@ -750,7 +752,9 @@ def _policy_matches_package(policy: Policy, *, package_id: str, tenant_id: uuid.
         if resource_type == "winget.package":
             current = str(item.get("package_id") or item.get("packageId") or "").strip()
             if current.lower() == package_id.lower():
-                desired_version_mode = str(item.get("desired_version_mode") or "latest").strip().lower()
+                desired_version_mode = (
+                    str(item.get("desired_version_mode") or "latest").strip().lower()
+                )
                 score = 20 if desired_version_mode == "latest" else 12
                 detail = (
                     "Direct winget package match with latest-version semantics"
@@ -768,7 +772,9 @@ def _policy_matches_package(policy: Policy, *, package_id: str, tenant_id: uuid.
             item_uuid = uuid.UUID(raw_item_id)
         except Exception:
             continue
-        library_item = resolve_visible_software_library_item(db, tenant_id=tenant_id, item_id=item_uuid)
+        library_item = resolve_visible_software_library_item(
+            db, tenant_id=tenant_id, item_id=item_uuid
+        )
         if library_item is None:
             continue
         try:
@@ -2285,7 +2291,8 @@ def remediate_integration_finding(
         actor=actor,
         device_ids=list(remediation_result["affected_device_ids"]),
         source="integration.finding.remediate",
-        reason=payload.reason or f"Follow-up sweep after policy remediation for finding {finding.finding_key}",
+        reason=payload.reason
+        or f"Follow-up sweep after policy remediation for finding {finding.finding_key}",
     )
 
     remediation_started_at = utcnow()

@@ -169,7 +169,10 @@ def test_rollout_batch_creates_agent_update_command_history(client, db, admin_he
     assert command.payload["rollout_id"] == rollout_id
     assert command.payload["release_id"] == release_id
     assert command.payload["payload_base_url"] == "https://feed.example.com/agent/releases/1.2.5"
-    assert command.payload["manifest_url"] == "https://feed.example.com/agent/releases/1.2.5/manifest.txt"
+    assert (
+        command.payload["manifest_url"]
+        == "https://feed.example.com/agent/releases/1.2.5/manifest.txt"
+    )
     assert command.payload["server_url"] == "https://api.example.com"
     assert command.payload["install_args"] == [
         "-ServerUrl",
@@ -182,11 +185,15 @@ def test_rollout_batch_creates_agent_update_command_history(client, db, admin_he
         "https://feed.example.com/agent/releases/1.2.5/manifest.sha256",
     ]
 
-    events = db.execute(
-        select(DeviceCommandEvent)
-        .where(DeviceCommandEvent.command_id == command.id)
-        .order_by(DeviceCommandEvent.sequence.asc())
-    ).scalars().all()
+    events = (
+        db.execute(
+            select(DeviceCommandEvent)
+            .where(DeviceCommandEvent.command_id == command.id)
+            .order_by(DeviceCommandEvent.sequence.asc())
+        )
+        .scalars()
+        .all()
+    )
     assert len(events) == 1
     assert events[0].phase == "enqueue"
     assert events[0].data["source"] == "agent_rollout"
@@ -233,10 +240,14 @@ def test_create_active_release_deactivates_prior_active_same_channel(client, db,
     assert [row.version for row in rows] == ["1.2.6", "1.2.7"]
     assert rows[0].active is False
     assert rows[1].active is True
-    assert rows[1].metadata_json["payload_base_url"] == "https://feed.example.com/agent/releases/1.2.7"
+    assert (
+        rows[1].metadata_json["payload_base_url"] == "https://feed.example.com/agent/releases/1.2.7"
+    )
 
 
-def test_rollout_rejects_powershell_release_without_server_url(client, db, admin_headers, monkeypatch):
+def test_rollout_rejects_powershell_release_without_server_url(
+    client, db, admin_headers, monkeypatch
+):
     device = _create_device(db, token="tok-rollout-reject")
     monkeypatch.setattr(settings, "public_base_url", None)
 

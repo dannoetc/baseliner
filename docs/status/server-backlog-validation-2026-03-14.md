@@ -274,3 +274,21 @@
 - Repo hardening landed alongside the live fix:
   - `docker-compose.yml` now mounts `${CONTROL_K8S_KUBECONFIG}` and `${CONTROL_NODE_KUBECONFIG}` instead of hardcoding `/etc/rancher/k3s/k3s.yaml`
   - control-plane docs now state that the configured kubeconfig path must be readable by container `uid/gid 10001`, or point at a readable shadow copy
+
+## Release/Feed Hardening Follow-Up (`2026-03-26`)
+
+- `scripts/release_instance_images.sh` now fails closed when:
+  - control-plane rollout update returns non-2xx
+  - control-plane environment sync returns non-2xx
+  - control-plane sync returns `failed > 0`
+- Added regression coverage in `control-plane/tests/test_release_instance_images_script.py` for:
+  - HTTP error from control-plane curl path
+  - `failed: 1` sync payload despite HTTP `200`
+- Live feed status on `2026-03-26 16:15 UTC`:
+  - `https://feed.baseliner.online/feed/v1/stable/latest.json` -> `200`
+  - `https://feed.baseliner.online/feed/v1/stable/latest.meta` -> `200`
+  - `feed_revision=draft-20260315-210224`
+- Remaining live ops gap:
+  - `baseliner-nginx-1` is still mounted from `/tmp/baseliner-ci/feed-data`
+  - compose labels confirm the running stack mixes `/opt/baseliner/*.yml` with `/tmp/baseliner-ci/*.yml`
+  - repo hardening now makes nginx use `BASELINER_FEED_DATA_ROOT` instead of relative `./feed-data`, but the live stack still needs a controlled restart onto the canonical host path

@@ -11,6 +11,8 @@ services:
       BASELINER_DOCS_DOMAIN: ${BASELINER_DOCS_DOMAIN:-docs.invalid}
       KEYCLOAK_DOMAIN: ${KEYCLOAK_DOMAIN}
       FEED_DOMAIN: ${FEED_DOMAIN:-feed.baseliner.online}
+      FEED_GCS_PUBLIC_BUCKET: ${FEED_GCS_PUBLIC_BUCKET:-baseliner_bucket-1}
+      FEED_GCS_PUBLIC_ORIGIN_HOST: ${FEED_GCS_PUBLIC_ORIGIN_HOST:-storage.googleapis.com}
       BASELINER_API_UPSTREAM: ${BASELINER_API_UPSTREAM:-api:8000}
       BASELINER_UI_UPSTREAM: ${BASELINER_UI_UPSTREAM:-ui:8080}
       BASELINER_TENANT_UPSTREAM: ${BASELINER_TENANT_UPSTREAM:-ui:8080}
@@ -32,7 +34,7 @@ services:
     volumes:
       - certbot-www:/var/www/certbot
       - certbot-etc:/etc/letsencrypt
-      - ./feed-data:/var/www/feed_data:ro
+      - ${BASELINER_FEED_DATA_ROOT:-/opt/baseliner/feed-data}:/var/www/feed_data:ro
 
   certbot:
     image: certbot/certbot:latest

@@ -1,5 +1,5 @@
 version: 1
-last_updated_utc: "2026-03-16T05:40:00Z"
+last_updated_utc: "2026-03-26T17:56:00Z"
 owner: "engineering"
 purpose: "Machine-readable source of truth for environments, tenants, and verification paths."
 
@@ -11,7 +11,9 @@ global:
     - "This host also contains one dev instance (inst-783131dc)."
     - "Another server hosts the other control plane."
     - "Prefer releasing tenant updates through control-plane or k3s deployment workflows."
-    - "Public feed traffic is currently served by docker container baseliner-nginx-1 from bind mount /tmp/baseliner-ci/feed-data, not /opt/baseliner/feed-data."
+    - "Public /feed/ traffic is served by baseliner-nginx-1 as a reverse proxy to storage.googleapis.com/baseliner_bucket-1/feed/."
+    - "Public /agent/ traffic is still served from the canonical host bind mount /opt/baseliner/feed-data/agent."
+    - "Control-plane feed publishing uses ADC plus impersonation of baseliner-feed-105@baseliner-489523.iam.gserviceaccount.com for GCS writes."
     - "Control-plane compose containers run as uid/gid 10001; any host kubeconfig path mounted into those containers must be readable by that uid/gid or use a readable shadow copy."
 
 environments:

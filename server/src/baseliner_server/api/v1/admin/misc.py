@@ -90,9 +90,13 @@ def list_operator_notifications(
         for item in incident_items
         if str((item.get("workflow") or {}).get("assignee") or "").strip()
     }
-    identities = list_tenant_member_identities(db, tenant_id=tenant.id, user_ids=assignee_ids or None)
+    identities = list_tenant_member_identities(
+        db, tenant_id=tenant.id, user_ids=assignee_ids or None
+    )
     for item in incident_items:
-        workflow = annotate_workflow_assignee(dict(item.get("workflow") or {}), identities=identities)
+        workflow = annotate_workflow_assignee(
+            dict(item.get("workflow") or {}), identities=identities
+        )
         incident_id = str(item.get("incident_id") or item.get("incident_key") or "")
         items.append(
             OperatorNotification(

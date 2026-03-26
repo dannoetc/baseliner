@@ -59,6 +59,38 @@ json_array_from_lines() {
   printf '%s\n' "$@" | jq -R . | jq -s .
 }
 
+control_api_request() {
+  local method="$1"
+  local path="$2"
+  local payload="$3"
+  local label="$4"
+  local body_file
+  local http_code
+  body_file="$(mktemp)"
+
+  if ! http_code="$(
+    curl -sS -o "${body_file}" -w "%{http_code}" -X "${method}" \
+      -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
+      -H "Content-Type: application/json" \
+      "${CONTROL_URL}${path}" \
+      -d "${payload}"
+  )"; then
+    cat "${body_file}" >&2 || true
+    rm -f "${body_file}"
+    return 1
+  fi
+
+  if [[ ! "${http_code}" =~ ^2[0-9][0-9]$ ]]; then
+    echo "${label} failed (http ${http_code})" >&2
+    cat "${body_file}" >&2 || true
+    rm -f "${body_file}"
+    return 1
+  fi
+
+  cat "${body_file}"
+  rm -f "${body_file}"
+}
+
 k3s_image_present() {
   local image="$1"
   k3s ctr images ls -q | grep -Fx "${image}" >/dev/null 2>&1 \
@@ -288,21 +320,18 @@ else
 fi
 
 echo "[4/5] Updating rollout defaults (stable + beta)"
-rollout_resp="$(curl -fsS -X PUT \
-  -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
-  -H "Content-Type: application/json" \
-  "${CONTROL_URL}/settings/rollout" \
-  -d "${rollout_payload}")"
+rollout_resp="$(control_api_request "PUT" "/settings/rollout" "${rollout_payload}" "rollout defaults update")"
 echo "${rollout_resp}" | jq .
 
 if [[ "${SKIP_SYNC}" == "false" ]]; then
   echo "[5/5] Triggering environment sync"
-  sync_resp="$(curl -fsS -X POST \
-    -H "X-Control-Admin-Key: ${ADMIN_KEY}" \
-    -H "Content-Type: application/json" \
-    "${CONTROL_URL}/instances/sync" \
-    -d "${sync_payload}")"
+  sync_resp="$(control_api_request "POST" "/instances/sync" "${sync_payload}" "environment sync")"
   echo "${sync_resp}" | jq .
+  sync_failed="$(printf '%s\n' "${sync_resp}" | jq -r '.failed // 0')"
+  if [[ "${sync_failed}" != "0" ]]; then
+    echo "environment sync reported failed=${sync_failed}" >&2
+    exit 1
+  fi
 else
   echo "[5/5] Skipping sync trigger"
 fi

@@ -57,6 +57,40 @@ Secret file env support:
   - `CONTROL_K8S_REGISTRY_EMAIL_FILE`
   - `CONTROL_DNS_CLOUDFLARE_API_TOKEN_FILE`
 
+OIDC compose note:
+
+- When `CONTROL_OIDC_ENABLED=true` in the repo docker-compose stack, Keycloak must be running under the `oidc` profile.
+- Bring it up with:
+  - `docker compose --profile oidc up -d keycloak`
+- If Keycloak is down, control-plane login will fail with `oidc discovery failed`.
+
+Feed mount note:
+
+- The nginx/certbot compose stack should mount the public feed from `BASELINER_FEED_DATA_ROOT`.
+- Set it to the canonical host path:
+  - `BASELINER_FEED_DATA_ROOT=/opt/baseliner/feed-data`
+- Do not rely on relative `./feed-data` paths when launching from alternate worktrees; that can make `feed.baseliner.online` serve stale or incomplete artifacts from the wrong directory.
+- `feed.baseliner.online/feed/...` is now served from GCS through nginx, while `/agent/...` still reads from the local host path.
+
+Feed publish note:
+
+- Control-plane feed publishing requires:
+  - `CONTROL_FEED_BASE_URL`
+  - `CONTROL_FEED_LOCAL_EXPORT_DIR`
+  - `CONTROL_FEED_PRIVATE_KEY_FILE`
+  - `CONTROL_FEED_GCS_BUCKET`
+  - `CONTROL_FEED_GCS_PROJECT`
+  - `CONTROL_FEED_GCS_IMPERSONATE_SERVICE_ACCOUNT`
+- On this host, the supported publish identity is ADC plus service-account impersonation for `baseliner-feed-105@baseliner-489523.iam.gserviceaccount.com`.
+- The public GCS bucket origin must remain readable for published `/feed/v1/...` objects because nginx proxies that path directly to `storage.googleapis.com`.
+
+Operator env note:
+
+- `CONTROL_ACTION_MODE` controls whether release/sync flows stop at control-plane state changes or also fan out to tenant APIs.
+- `CONTROL_TENANT_ADMIN_KEY` must be present when tenant-admin fanout is expected.
+- `CONTROL_INTEGRATIONS_STUB_MODE` must match the intended environment semantics; do not leave it enabled in production-like integration validation unless synthetic behavior is explicitly desired.
+- If Cloudflare DNS automation is enabled, `CONTROL_DNS_CLOUDFLARE_API_TOKEN` must be set alongside the configured zone values.
+
 Metrics endpoint:
 
 - `GET /metrics` (Prometheus text format, no auth)

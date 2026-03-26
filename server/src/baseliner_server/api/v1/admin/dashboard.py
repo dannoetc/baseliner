@@ -46,9 +46,7 @@ def _annotate_incidents_with_members(
         for item in items
         if str((item.get("workflow") or {}).get("assignee") or "").strip()
     }
-    identities = list_tenant_member_identities(
-        db, tenant_id=tenant_id, user_ids=user_ids or None
-    )
+    identities = list_tenant_member_identities(db, tenant_id=tenant_id, user_ids=user_ids or None)
     out: list[dict] = []
     for item in items:
         workflow = dict(item.get("workflow") or {})

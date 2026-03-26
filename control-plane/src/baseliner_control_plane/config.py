@@ -46,6 +46,13 @@ class Settings:
     control_tenant_api_verify_tls: bool
     control_tenant_api_origin: str
     control_integrations_stub_mode: bool
+    control_feed_public_base_url: str
+    control_feed_local_export_dir: str
+    control_feed_private_key: str
+    control_feed_gcs_bucket: str
+    control_feed_gcs_prefix: str
+    control_feed_gcs_project: str
+    control_feed_gcs_impersonate_service_account: str
 
 
 def _as_bool(value: str | None, default: bool = False) -> bool:
@@ -96,6 +103,13 @@ def load_settings() -> Settings:
         os.getenv("CONTROL_PUBLIC_API_BASE_URL")
         or ((os.getenv("BASE_URL", f"https://{control_ui_domain}").rstrip("/")) + "/api")
     ).strip()
+    control_feed_public_base_url = os.getenv(
+        "CONTROL_FEED_BASE_URL", "https://feed.baseliner.online/feed/v1"
+    ).strip()
+    control_feed_local_export_dir = os.getenv(
+        "CONTROL_FEED_LOCAL_EXPORT_DIR", "/app/feed-data"
+    ).strip()
+    control_feed_private_key = _read_secret_env("CONTROL_FEED_PRIVATE_KEY", "")
     control_admin_key = _read_secret_env("CONTROL_ADMIN_KEY", "change-me-control")
     control_session_secret = _read_secret_env("CONTROL_SESSION_SECRET", "")
     control_oidc_client_secret = _read_secret_env("CONTROL_OIDC_CLIENT_SECRET", "")
@@ -177,4 +191,13 @@ def load_settings() -> Settings:
         control_integrations_stub_mode=_as_bool(
             os.getenv("CONTROL_INTEGRATIONS_STUB_MODE", "true"), default=True
         ),
+        control_feed_public_base_url=control_feed_public_base_url,
+        control_feed_local_export_dir=control_feed_local_export_dir,
+        control_feed_private_key=control_feed_private_key,
+        control_feed_gcs_bucket=os.getenv("CONTROL_FEED_GCS_BUCKET", "").strip(),
+        control_feed_gcs_prefix=os.getenv("CONTROL_FEED_GCS_PREFIX", "").strip(),
+        control_feed_gcs_project=os.getenv("CONTROL_FEED_GCS_PROJECT", "").strip(),
+        control_feed_gcs_impersonate_service_account=os.getenv(
+            "CONTROL_FEED_GCS_IMPERSONATE_SERVICE_ACCOUNT", ""
+        ).strip(),
     )

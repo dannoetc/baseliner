@@ -14,13 +14,14 @@ Usage:
 import argparse
 import csv
 from dataclasses import dataclass
-from typing import List, Dict
 from datetime import datetime, timedelta
+from typing import Dict, List
 
 
 @dataclass
 class Vulnerability:
     """Vulnerability data class"""
+
     cve_id: str
     title: str
     cvss_score: float
@@ -37,23 +38,19 @@ class Vulnerability:
 class VulnerabilityPrioritizer:
     """Vulnerability prioritization engine"""
 
-    EXPOSURE_WEIGHT = {
-        "internet_facing": 3,
-        "internal": 2,
-        "isolated": 1
-    }
+    EXPOSURE_WEIGHT = {"internet_facing": 3, "internal": 2, "isolated": 1}
 
     DATA_SENSITIVITY_WEIGHT = {
         "highly_confidential": 3,  # PII, PHI, financial
         "confidential": 2,
-        "public": 1
+        "public": 1,
     }
 
     SLA_MAPPING = {
-        "P0": 1,   # Critical - patch within 24-48 hours
-        "P1": 7,   # High - patch within 7 days
+        "P0": 1,  # Critical - patch within 24-48 hours
+        "P1": 7,  # High - patch within 7 days
         "P2": 30,  # Medium - patch within 30 days
-        "P3": 90   # Low - patch within 90 days
+        "P3": 90,  # Low - patch within 90 days
     }
 
     def __init__(self):
@@ -88,13 +85,13 @@ class VulnerabilityPrioritizer:
 
         # Calculate final priority score
         priority_score = (
-            cvss_score *
-            exploit_available_mult *
-            exploit_in_wild_mult *
-            asset_mult *
-            exposure_mult *
-            data_sens_mult *
-            controls_mult
+            cvss_score
+            * exploit_available_mult
+            * exploit_in_wild_mult
+            * asset_mult
+            * exposure_mult
+            * data_sens_mult
+            * controls_mult
         )
 
         return priority_score
@@ -160,24 +157,26 @@ class VulnerabilityPrioritizer:
             due_date = self.calculate_due_date(vuln, priority_level)
             rationale = self.generate_rationale(vuln, priority_score)
 
-            report.append({
-                "CVE ID": vuln.cve_id,
-                "Title": vuln.title,
-                "Affected System": vuln.affected_system,
-                "CVSS Score": f"{vuln.cvss_score:.1f}",
-                "Priority Score": f"{priority_score:.2f}",
-                "Priority Level": priority_level,
-                "SLA Days": self.SLA_MAPPING[priority_level],
-                "Discovered": vuln.discovered_date,
-                "Due Date": due_date,
-                "Exploit Available": "Yes" if vuln.exploit_available else "No",
-                "Active Exploitation": "Yes" if vuln.exploit_in_wild else "No",
-                "Asset Criticality": vuln.asset_criticality,
-                "Exposure": vuln.exposure,
-                "Data Sensitivity": vuln.data_sensitivity,
-                "Compensating Controls": "Yes" if vuln.compensating_controls else "No",
-                "Rationale": rationale
-            })
+            report.append(
+                {
+                    "CVE ID": vuln.cve_id,
+                    "Title": vuln.title,
+                    "Affected System": vuln.affected_system,
+                    "CVSS Score": f"{vuln.cvss_score:.1f}",
+                    "Priority Score": f"{priority_score:.2f}",
+                    "Priority Level": priority_level,
+                    "SLA Days": self.SLA_MAPPING[priority_level],
+                    "Discovered": vuln.discovered_date,
+                    "Due Date": due_date,
+                    "Exploit Available": "Yes" if vuln.exploit_available else "No",
+                    "Active Exploitation": "Yes" if vuln.exploit_in_wild else "No",
+                    "Asset Criticality": vuln.asset_criticality,
+                    "Exposure": vuln.exposure,
+                    "Data Sensitivity": vuln.data_sensitivity,
+                    "Compensating Controls": "Yes" if vuln.compensating_controls else "No",
+                    "Rationale": rationale,
+                }
+            )
 
         # Sort by priority score (descending)
         report.sort(key=lambda x: float(x["Priority Score"]), reverse=True)
@@ -208,7 +207,7 @@ class VulnerabilityPrioritizer:
             "priority_distribution": priority_counts,
             "exploitable_count": exploitable,
             "actively_exploited_count": actively_exploited,
-            "internet_facing_count": internet_facing
+            "internet_facing_count": internet_facing,
         }
 
 
@@ -216,21 +215,21 @@ def load_vulnerabilities_from_csv(filename: str) -> List[Vulnerability]:
     """Load vulnerabilities from CSV file"""
     vulnerabilities = []
 
-    with open(filename, 'r') as f:
+    with open(filename, "r") as f:
         reader = csv.DictReader(f)
         for row in reader:
             vuln = Vulnerability(
-                cve_id=row['cve_id'],
-                title=row['title'],
-                cvss_score=float(row['cvss_score']),
-                affected_system=row['affected_system'],
-                asset_criticality=int(row['asset_criticality']),
-                exposure=row['exposure'],
-                data_sensitivity=row['data_sensitivity'],
-                exploit_available=row['exploit_available'].lower() == 'true',
-                exploit_in_wild=row['exploit_in_wild'].lower() == 'true',
-                compensating_controls=row['compensating_controls'].lower() == 'true',
-                discovered_date=row['discovered_date']
+                cve_id=row["cve_id"],
+                title=row["title"],
+                cvss_score=float(row["cvss_score"]),
+                affected_system=row["affected_system"],
+                asset_criticality=int(row["asset_criticality"]),
+                exposure=row["exposure"],
+                data_sensitivity=row["data_sensitivity"],
+                exploit_available=row["exploit_available"].lower() == "true",
+                exploit_in_wild=row["exploit_in_wild"].lower() == "true",
+                compensating_controls=row["compensating_controls"].lower() == "true",
+                discovered_date=row["discovered_date"],
             )
             vulnerabilities.append(vuln)
 
@@ -243,7 +242,7 @@ def save_report_to_csv(report: List[Dict], filename: str):
         print("No data to save")
         return
 
-    with open(filename, 'w', newline='') as f:
+    with open(filename, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=report[0].keys())
         writer.writeheader()
         writer.writerows(report)
@@ -294,13 +293,23 @@ def interactive_mode():
 
             exploit_available = input("Public exploit available? (yes/no): ").lower() == "yes"
             exploit_in_wild = input("Active exploitation in wild? (yes/no): ").lower() == "yes"
-            compensating_controls = input("Compensating controls in place? (yes/no): ").lower() == "yes"
+            compensating_controls = (
+                input("Compensating controls in place? (yes/no): ").lower() == "yes"
+            )
             discovered_date = input("Discovered date (YYYY-MM-DD): ").strip()
 
             vuln = Vulnerability(
-                cve_id, title, cvss_score, affected_system, asset_criticality,
-                exposure, data_sensitivity, exploit_available, exploit_in_wild,
-                compensating_controls, discovered_date
+                cve_id,
+                title,
+                cvss_score,
+                affected_system,
+                asset_criticality,
+                exposure,
+                data_sensitivity,
+                exploit_available,
+                exploit_in_wild,
+                compensating_controls,
+                discovered_date,
             )
             prioritizer.add_vulnerability(vuln)
 
@@ -310,7 +319,7 @@ def interactive_mode():
             due_date = prioritizer.calculate_due_date(vuln, priority_level)
             rationale = prioritizer.generate_rationale(vuln, priority_score)
 
-            print(f"\n✓ Vulnerability added successfully!")
+            print("\n✓ Vulnerability added successfully!")
             print(f"  Priority Score: {priority_score:.2f}")
             print(f"  Priority Level: {priority_level}")
             print(f"  SLA: Patch within {prioritizer.SLA_MAPPING[priority_level]} days")
@@ -327,17 +336,21 @@ def interactive_mode():
             print("\n" + "=" * 150)
             print("Vulnerability Prioritization Report")
             print("=" * 150)
-            print(f"{'CVE ID':<20} {'System':<25} {'CVSS':<6} {'Priority':<10} {'Level':<7} {'Due Date':<12} {'Rationale':<50}")
+            print(
+                f"{'CVE ID':<20} {'System':<25} {'CVSS':<6} {'Priority':<10} {'Level':<7} {'Due Date':<12} {'Rationale':<50}"
+            )
             print("-" * 150)
 
             for row in report:
-                print(f"{row['CVE ID']:<20} "
-                      f"{row['Affected System']:<25} "
-                      f"{row['CVSS Score']:<6} "
-                      f"{row['Priority Score']:<10} "
-                      f"{row['Priority Level']:<7} "
-                      f"{row['Due Date']:<12} "
-                      f"{row['Rationale']:<50}")
+                print(
+                    f"{row['CVE ID']:<20} "
+                    f"{row['Affected System']:<25} "
+                    f"{row['CVSS Score']:<6} "
+                    f"{row['Priority Score']:<10} "
+                    f"{row['Priority Level']:<7} "
+                    f"{row['Due Date']:<12} "
+                    f"{row['Rationale']:<50}"
+                )
 
         elif choice == "3":
             summary = prioritizer.generate_summary()
@@ -349,13 +362,13 @@ def interactive_mode():
             print("Vulnerability Summary")
             print("=" * 60)
             print(f"Total Vulnerabilities: {summary['total_vulnerabilities']}")
-            print(f"\nPriority Distribution:")
-            for level, count in summary['priority_distribution'].items():
+            print("\nPriority Distribution:")
+            for level, count in summary["priority_distribution"].items():
                 print(f"  {level}: {count}")
-            print(f"\nExploitability:")
+            print("\nExploitability:")
             print(f"  Public exploits available: {summary['exploitable_count']}")
             print(f"  Active exploitation: {summary['actively_exploited_count']}")
-            print(f"\nExposure:")
+            print("\nExposure:")
             print(f"  Internet-facing systems: {summary['internet_facing_count']}")
 
         elif choice == "4":
@@ -368,12 +381,14 @@ def interactive_mode():
 
 def main():
     parser = argparse.ArgumentParser(description="Vulnerability Prioritization Tool")
-    parser.add_argument('input_file', nargs='?', help='CSV file containing vulnerability data')
-    parser.add_argument('--output', '-o', help='Output CSV file for prioritized report')
-    parser.add_argument('--interactive', '-i', action='store_true',
-                       help='Run in interactive mode')
-    parser.add_argument('--filter-level', choices=['P0', 'P1', 'P2', 'P3'],
-                       help='Filter to show only specified priority level')
+    parser.add_argument("input_file", nargs="?", help="CSV file containing vulnerability data")
+    parser.add_argument("--output", "-o", help="Output CSV file for prioritized report")
+    parser.add_argument("--interactive", "-i", action="store_true", help="Run in interactive mode")
+    parser.add_argument(
+        "--filter-level",
+        choices=["P0", "P1", "P2", "P3"],
+        help="Filter to show only specified priority level",
+    )
 
     args = parser.parse_args()
 
@@ -400,7 +415,7 @@ def main():
 
         # Filter if requested
         if args.filter_level:
-            report = [r for r in report if r['Priority Level'] == args.filter_level]
+            report = [r for r in report if r["Priority Level"] == args.filter_level]
 
         # Display summary
         summary = prioritizer.generate_summary()
@@ -408,10 +423,10 @@ def main():
         print("Vulnerability Summary")
         print("=" * 60)
         print(f"Total Vulnerabilities: {summary['total_vulnerabilities']}")
-        print(f"\nPriority Distribution:")
-        for level, count in summary['priority_distribution'].items():
+        print("\nPriority Distribution:")
+        for level, count in summary["priority_distribution"].items():
             print(f"  {level}: {count}")
-        print(f"\nExploitability:")
+        print("\nExploitability:")
         print(f"  Public exploits available: {summary['exploitable_count']}")
         print(f"  Active exploitation: {summary['actively_exploited_count']}")
 
@@ -419,16 +434,20 @@ def main():
         print("\n" + "=" * 150)
         print("Top Prioritized Vulnerabilities")
         print("=" * 150)
-        print(f"{'CVE ID':<20} {'System':<30} {'CVSS':<6} {'Priority':<10} {'Level':<7} {'Due Date':<12}")
+        print(
+            f"{'CVE ID':<20} {'System':<30} {'CVSS':<6} {'Priority':<10} {'Level':<7} {'Due Date':<12}"
+        )
         print("-" * 150)
 
         for row in report[:15]:  # Show top 15
-            print(f"{row['CVE ID']:<20} "
-                  f"{row['Affected System']:<30} "
-                  f"{row['CVSS Score']:<6} "
-                  f"{row['Priority Score']:<10} "
-                  f"{row['Priority Level']:<7} "
-                  f"{row['Due Date']:<12}")
+            print(
+                f"{row['CVE ID']:<20} "
+                f"{row['Affected System']:<30} "
+                f"{row['CVSS Score']:<6} "
+                f"{row['Priority Score']:<10} "
+                f"{row['Priority Level']:<7} "
+                f"{row['Due Date']:<12}"
+            )
 
         # Save report if output file specified
         if args.output:

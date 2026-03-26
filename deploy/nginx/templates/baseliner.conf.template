@@ -417,6 +417,17 @@ server {
         try_files $uri =404;
     }
 
+    location ^~ /feed/ {
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${FEED_GCS_PUBLIC_ORIGIN_HOST};
+        proxy_set_header Connection "";
+        proxy_hide_header x-goog-generation;
+        proxy_hide_header x-goog-hash;
+        proxy_hide_header x-goog-metageneration;
+        proxy_pass https://${FEED_GCS_PUBLIC_ORIGIN_HOST}/${FEED_GCS_PUBLIC_BUCKET}/feed/;
+    }
+
     location / {
         root /var/www/feed_data;
         default_type "application/json";

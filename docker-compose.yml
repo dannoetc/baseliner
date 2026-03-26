@@ -164,12 +164,23 @@ services:
       CONTROL_DNS_TARGET_CNAME: ${CONTROL_DNS_TARGET_CNAME:-}
       CONTROL_DNS_PROXIED: ${CONTROL_DNS_PROXIED:-false}
       CONTROL_DNS_TTL: ${CONTROL_DNS_TTL:-120}
+      CONTROL_FEED_BASE_URL: ${CONTROL_FEED_BASE_URL:-https://feed.baseliner.online/feed/v1}
+      CONTROL_FEED_LOCAL_EXPORT_DIR: ${CONTROL_FEED_LOCAL_EXPORT_DIR:-/app/feed-data}
+      CONTROL_FEED_PRIVATE_KEY_FILE: ${CONTROL_FEED_PRIVATE_KEY_FILE:-/var/run/baseliner/feed_ed25519_private.b64}
+      CONTROL_FEED_GCS_BUCKET: ${CONTROL_FEED_GCS_BUCKET:-}
+      CONTROL_FEED_GCS_PREFIX: ${CONTROL_FEED_GCS_PREFIX:-}
+      CONTROL_FEED_GCS_PROJECT: ${CONTROL_FEED_GCS_PROJECT:-}
+      CONTROL_FEED_GCS_IMPERSONATE_SERVICE_ACCOUNT: ${CONTROL_FEED_GCS_IMPERSONATE_SERVICE_ACCOUNT:-}
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-/var/run/google/application_default_credentials.json}
       PYTHONPATH: /app/control-plane/src
     ports:
       - "8100:8100"
     working_dir: /app/control-plane
     volumes:
       - ./control-plane:/app/control-plane
+      - ${BASELINER_FEED_DATA_ROOT:-/opt/baseliner/feed-data}:/app/feed-data
+      - /opt/baseliner/feed-data/keys/feed_ed25519_private.b64:/var/run/baseliner/feed_ed25519_private.b64:ro
+      - ${HOME}/.config/gcloud/application_default_credentials.json:/var/run/google/application_default_credentials.json:ro
       - ${CONTROL_K8S_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:${CONTROL_K8S_KUBECONFIG:-/etc/rancher/k3s/k3s.yaml}:ro
     command: [ "bash", "-lc", "alembic -c alembic.ini upgrade head && uvicorn baseliner_control_plane.main:app --host 0.0.0.0 --port 8100 ${CONTROL_PLANE_UVICORN_RELOAD_FLAG:-}" ]
 

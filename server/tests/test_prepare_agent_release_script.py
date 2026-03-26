@@ -44,7 +44,9 @@ def test_prepare_agent_release_publishes_versioned_and_latest(tmp_path):
     assert payload["artifact_storage_key"] == (
         "https://feed.example.com/agent/releases/9.9.9/Update-BaselinerAgent.ps1"
     )
-    assert payload["metadata"]["payload_base_url"] == "https://feed.example.com/agent/releases/9.9.9"
+    assert (
+        payload["metadata"]["payload_base_url"] == "https://feed.example.com/agent/releases/9.9.9"
+    )
     assert payload["metadata"]["latest_payload_base_url"] == "https://feed.example.com/agent/latest"
     assert payload["metadata"]["versioned_artifact_url"] == (
         "https://feed.example.com/agent/releases/9.9.9/Update-BaselinerAgent.ps1"

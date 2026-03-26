@@ -48,17 +48,26 @@ Backlog for deferred engineering follow-ups.
 - [ ] Make control-plane release/sync automation fail closed and document operator recovery
   - Scope:
     - Patch `scripts/release_instance_images.sh` to fail on non-2xx responses from control-plane rollout/sync API calls.
-    - Add a shell-level regression or smoke harness for auth failure on the release script.
-    - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
-    - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
-    - Diagnose why `https://feed.baseliner.online/feed/v1/stable/latest.json` currently returns `404` during DB Check feed refresh.
-    - Wire feed publish/release to export signed bundle artifacts into the actual public path `feed-data/feed/v1/{channel}/` instead of only flipping control-plane DB status.
-    - Reconcile the live nginx feed mount so `feed.baseliner.online` serves the canonical host feed-data path rather than a transient clean-worktree bind mount.
-    - Decide whether tenant `POST /api/v1/admin/feed/sync-now` should downgrade missing published bundles to a clearer operator-facing error instead of a raw `500`.
+    - Treat `failed > 0` in `/instances/sync` responses as a release failure, not a successful rollout.
+  - Add a shell-level regression or smoke harness for auth failure on the release script.
+  - Document release auth recovery for `BUG-20260306-010` class failures, including how to verify the live `CONTROL_ADMIN_KEY`, `CONTROL_TENANT_ADMIN_KEY`, and `CONTROL_ACTION_MODE`.
+  - Document `CONTROL_INTEGRATIONS_STUB_MODE`, `CONTROL_TENANT_ADMIN_KEY`, `CONTROL_ACTION_MODE`, and Cloudflare DNS token requirements in control-plane operator docs.
+  - Decide whether tenant `POST /api/v1/admin/feed/sync-now` should downgrade missing published bundles to a clearer operator-facing error instead of a raw `500`.
   - Acceptance:
     - Release automation exits non-zero on control-plane auth failures.
+    - Release automation exits non-zero when sync returns `failed > 0`.
     - Operators have a runbook for recovering scripted release/sync auth failures without falling back to guesswork.
     - Control-plane docs match supported auth, release, sync, and provisioning behavior.
+
+- [ ] Move public agent artifact delivery onto the object-storage-backed feed origin
+  - Scope:
+    - Publish `/agent/releases/<version>/...` and `/agent/latest/...` into GCS alongside the existing feed bundle exports.
+    - Switch `feed.baseliner.online/agent/...` away from the host bind mount and onto the same object-storage-backed public origin model as `/feed/...`.
+    - Preserve versioned and latest agent URLs without changing updater expectations.
+  - Acceptance:
+    - Public agent artifact delivery no longer depends on `/opt/baseliner/feed-data`.
+    - Versioned and latest agent URLs still return the expected payloads.
+    - Publish docs match the new agent artifact flow.
 
 - [ ] Run backup/restore drill for control-plane and one validation tenant before launch
   - Scope:

@@ -29,10 +29,7 @@ def test_force_sync_tenant_api_mode_records_warning_when_admin_key_missing(
 
     detail = cp_state.get_instance(target.id)
     assert detail.syncStatus == "synced"
-    assert (
-        detail.feedStatus.lastError
-        == "feed sync failed: missing CONTROL_TENANT_ADMIN_KEY"
-    )
+    assert detail.feedStatus.lastError == "feed sync failed: missing CONTROL_TENANT_ADMIN_KEY"
     assert any(
         "Sync completed with warnings (test tenant sync): feed sync failed: missing CONTROL_TENANT_ADMIN_KEY"
         in event.message

@@ -52,6 +52,7 @@ from .db import (
     CPSupportGrant,
     CPUser,
 )
+from .feed_export import FeedExportConfig, publish_feed_revision_artifacts
 from .models import (
     ActivityItem,
     AlertItem,
@@ -218,6 +219,13 @@ class ControlPlaneState:
     control_tenant_api_verify_tls: bool = True
     control_tenant_api_origin: str = ""
     control_integrations_stub_mode: bool = True
+    feed_public_base_url: str = "https://feed.baseliner.online/feed/v1"
+    feed_local_export_dir: str = ""
+    feed_private_key: str = ""
+    feed_gcs_bucket: str = ""
+    feed_gcs_prefix: str = ""
+    feed_gcs_project: str = ""
+    feed_gcs_impersonate_service_account: str = ""
     lock: Lock = field(default_factory=Lock)
     _job_queue: deque[str] = field(default_factory=deque, init=False, repr=False)
     _worker_running: bool = field(default=False, init=False, repr=False)
@@ -257,6 +265,13 @@ class ControlPlaneState:
         control_tenant_api_verify_tls: bool = True,
         control_tenant_api_origin: str = "",
         control_integrations_stub_mode: bool = True,
+        feed_public_base_url: str = "https://feed.baseliner.online/feed/v1",
+        feed_local_export_dir: str = "",
+        feed_private_key: str = "",
+        feed_gcs_bucket: str = "",
+        feed_gcs_prefix: str = "",
+        feed_gcs_project: str = "",
+        feed_gcs_impersonate_service_account: str = "",
     ) -> "ControlPlaneState":
         state = cls(
             db=db,
@@ -280,6 +295,13 @@ class ControlPlaneState:
             control_tenant_api_verify_tls=control_tenant_api_verify_tls,
             control_tenant_api_origin=control_tenant_api_origin.strip().rstrip("/"),
             control_integrations_stub_mode=control_integrations_stub_mode,
+            feed_public_base_url=feed_public_base_url.strip().rstrip("/"),
+            feed_local_export_dir=feed_local_export_dir.strip(),
+            feed_private_key=feed_private_key.strip(),
+            feed_gcs_bucket=feed_gcs_bucket.strip(),
+            feed_gcs_prefix=feed_gcs_prefix.strip(),
+            feed_gcs_project=feed_gcs_project.strip(),
+            feed_gcs_impersonate_service_account=feed_gcs_impersonate_service_account.strip(),
         )
         if seed_fixtures:
             state.seed_if_empty()
@@ -4998,9 +5020,19 @@ class ControlPlaneState:
                             },
                         )
                     )
+                row.published_at = _now()
+                export_config = self._feed_export_config()
+                if not export_config.private_key.strip():
+                    raise RuntimeError(
+                        "CONTROL_FEED_PRIVATE_KEY must be configured to publish feed revisions"
+                    )
+                signature, download_url = publish_feed_revision_artifacts(
+                    row,
+                    config=export_config,
+                )
                 row.status = "published"
-                row.signature = "ed25519:generated"
-                row.download_url = f"/feed/revisions/{row.channel}/{row.revision}"
+                row.signature = f"ed25519:{signature}"
+                row.download_url = download_url
                 session.add(
                     CPAuditEvent(
                         id=str(uuid4()),
@@ -5026,10 +5058,17 @@ class ControlPlaneState:
                 return preflight
 
     def _feed_base_url(self) -> str:
-        return (
-            os.getenv("CONTROL_FEED_BASE_URL", "https://feed.baseliner.online/feed/v1")
-            .strip()
-            .rstrip("/")
+        return self.feed_public_base_url.strip().rstrip("/")
+
+    def _feed_export_config(self) -> FeedExportConfig:
+        return FeedExportConfig(
+            public_base_url=self._feed_base_url(),
+            local_export_dir=self.feed_local_export_dir,
+            private_key=self.feed_private_key,
+            gcs_bucket=self.feed_gcs_bucket,
+            gcs_prefix=self.feed_gcs_prefix,
+            gcs_project=self.feed_gcs_project,
+            gcs_impersonate_service_account=self.feed_gcs_impersonate_service_account,
         )
 
     def _verify_published_revision(

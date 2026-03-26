@@ -112,9 +112,7 @@ def _redact_config_for_broker(cfg: Any) -> dict[str, Any]:
         "drift_sweep_interval_seconds": getattr(cfg, "drift_sweep_interval_seconds", 86400),
         "command_poll_interval_seconds": getattr(cfg, "command_poll_interval_seconds", 10),
         "command_burst_repoll_limit": getattr(cfg, "command_burst_repoll_limit", 2),
-        "command_burst_repoll_delay_seconds": getattr(
-            cfg, "command_burst_repoll_delay_seconds", 1
-        ),
+        "command_burst_repoll_delay_seconds": getattr(cfg, "command_burst_repoll_delay_seconds", 1),
         "jitter_seconds": getattr(cfg, "jitter_seconds", 0),
         "log_level": getattr(cfg, "log_level", None),
         "tags": getattr(cfg, "tags", {}) or {},

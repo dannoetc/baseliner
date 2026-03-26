@@ -80,7 +80,9 @@ def _derive_payload_base_url(artifact_url: str) -> str | None:
     return None
 
 
-def _normalize_release_metadata(metadata: dict[str, object], *, artifact_url: str) -> dict[str, object]:
+def _normalize_release_metadata(
+    metadata: dict[str, object], *, artifact_url: str
+) -> dict[str, object]:
     normalized = dict(metadata or {})
     for key in _RELEASE_URL_METADATA_KEYS:
         raw = normalized.get(key)
@@ -247,7 +249,9 @@ def create_agent_release(
     if existing is not None:
         raise HTTPException(status_code=409, detail="Agent release version already exists")
 
-    metadata_json = _normalize_release_metadata(dict(payload.metadata or {}), artifact_url=artifact_storage_key)
+    metadata_json = _normalize_release_metadata(
+        dict(payload.metadata or {}), artifact_url=artifact_storage_key
+    )
     row = AgentRelease(
         tenant_id=tenant_ctx.id,
         version=version,

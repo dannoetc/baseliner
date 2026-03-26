@@ -192,10 +192,14 @@ def _build_device_response_items(
         for item in items
         if str((item.get("workflow") or {}).get("assignee") or "").strip()
     }
-    identities = list_tenant_member_identities(db, tenant_id=tenant.id, user_ids=assignee_ids or None)
+    identities = list_tenant_member_identities(
+        db, tenant_id=tenant.id, user_ids=assignee_ids or None
+    )
     out: list[dict[str, Any]] = []
     for item in items[:8]:
-        workflow = annotate_workflow_assignee(dict(item.get("workflow") or {}), identities=identities)
+        workflow = annotate_workflow_assignee(
+            dict(item.get("workflow") or {}), identities=identities
+        )
         entity = dict(item.get("entity") or {})
         out.append(
             {
@@ -212,7 +216,8 @@ def _build_device_response_items(
                 "device_id": entity.get("device_id"),
                 "hostname": entity.get("hostname"),
                 "route": f"/incident-center?incidentId={item.get('incident_id') or item.get('incident_key')}",
-                "updated_at": workflow.get("last_action_at") or (item.get("evidence") or {}).get("event_ts"),
+                "updated_at": workflow.get("last_action_at")
+                or (item.get("evidence") or {}).get("event_ts"),
             }
         )
     return out
@@ -2571,7 +2576,9 @@ def debug_device_bundle(
         .limit(1)
     )
 
-    def _serialize_run_detail(run: Run | None) -> tuple[RunDebugSummary | None, list[RunItemDetail]]:
+    def _serialize_run_detail(
+        run: Run | None,
+    ) -> tuple[RunDebugSummary | None, list[RunItemDetail]]:
         if run is None:
             return None, []
 
@@ -2839,7 +2846,9 @@ def debug_device_bundle(
                     "event_id": str(action.id),
                     "incident_id": str(action.incident_id),
                     "event_type": action.action_type,
-                    "title": incident.title if incident is not None else action.action_type.replace("_", " "),
+                    "title": incident.title
+                    if incident is not None
+                    else action.action_type.replace("_", " "),
                     "detail": action.note or action.reason,
                     "route": (
                         f"/incident-center?incidentId={incident.incident_key}"

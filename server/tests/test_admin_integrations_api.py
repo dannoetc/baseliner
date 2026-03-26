@@ -859,7 +859,9 @@ def test_defender_insight_recommended_policies_and_remediation(client, db):
     )
 
 
-def test_defender_insight_recommended_policies_include_executable_software_library_policy(client, db):
+def test_defender_insight_recommended_policies_include_executable_software_library_policy(
+    client, db
+):
     tenant_id, admin_key = _create_tenant_and_key(client)
     headers = {"X-Admin-Key": admin_key, "X-Tenant-ID": tenant_id}
     tenant_uuid = uuid.UUID(tenant_id)
@@ -1164,7 +1166,10 @@ def test_defender_insight_remediation_requires_matched_or_explicit_target_device
         json={"policy_id": str(policy.id), "mode": "enforce", "priority": 80},
     )
     assert remediation.status_code == 400, remediation.text
-    assert remediation.json()["detail"] == "Insight has no matched devices; select target devices explicitly."
+    assert (
+        remediation.json()["detail"]
+        == "Insight has no matched devices; select target devices explicitly."
+    )
 
     assignments = db.scalars(
         select(PolicyAssignment).where(

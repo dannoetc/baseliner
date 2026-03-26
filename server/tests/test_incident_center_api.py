@@ -262,6 +262,7 @@ def test_incident_center_does_not_recommend_unrelated_recent_playbooks(client, d
     assert detail.status_code == 200, detail.text
     assert detail.json()["recommendations"] == []
 
+
 def test_incident_center_assignment_requires_tenant_member(client, db, admin_headers):
     device = _mk_device(db, "C3", seen_minutes_ago=120)
     _mk_failed_run(db, device_id=device.id, minutes_ago=10)
@@ -285,6 +286,8 @@ def test_incident_center_assignment_requires_tenant_member(client, db, admin_hea
     )
     assert rejected.status_code == 400, rejected.text
     assert "tenant member" in rejected.json()["detail"]
+
+
 def test_incident_center_get_routes_do_not_materialize_incident_records(client, db, admin_headers):
     device = _mk_device(db, "READ-ONLY", seen_minutes_ago=90)
     _mk_failed_run(db, device_id=device.id, minutes_ago=10)

@@ -19,6 +19,19 @@ def test_load_settings_reads_admin_key_from_file(monkeypatch: pytest.MonkeyPatch
     assert settings.control_session_secret == "secret-admin-key"
 
 
+def test_load_settings_reads_feed_private_key_from_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    secret_path = tmp_path / "feed_private_key"
+    secret_path.write_text("feed-private-key\n", encoding="utf-8")
+    monkeypatch.delenv("CONTROL_FEED_PRIVATE_KEY", raising=False)
+    monkeypatch.setenv("CONTROL_FEED_PRIVATE_KEY_FILE", str(secret_path))
+
+    settings = load_settings()
+
+    assert settings.control_feed_private_key == "feed-private-key"
+
+
 def test_load_settings_rejects_secret_env_and_file_both_set(
     monkeypatch: pytest.MonkeyPatch, tmp_path
 ) -> None:

@@ -13,15 +13,14 @@ Usage:
 
 import argparse
 import csv
-import json
 from dataclasses import dataclass
-from typing import List, Dict, Optional
-from datetime import datetime
+from typing import Dict, List
 
 
 @dataclass
 class Risk:
     """Risk assessment data class"""
+
     id: str
     name: str
     asset_value: float
@@ -38,19 +37,34 @@ class RiskCalculator:
 
     # Risk matrix: (likelihood, impact) -> risk_level
     RISK_MATRIX = {
-        (1, 1): "Low", (1, 2): "Low", (1, 3): "Low", (1, 4): "Medium", (1, 5): "Medium",
-        (2, 1): "Low", (2, 2): "Low", (2, 3): "Medium", (2, 4): "High", (2, 5): "High",
-        (3, 1): "Low", (3, 2): "Medium", (3, 3): "Medium", (3, 4): "High", (3, 5): "Critical",
-        (4, 1): "Medium", (4, 2): "High", (4, 3): "High", (4, 4): "Critical", (4, 5): "Critical",
-        (5, 1): "Medium", (5, 2): "High", (5, 3): "Critical", (5, 4): "Critical", (5, 5): "Critical"
+        (1, 1): "Low",
+        (1, 2): "Low",
+        (1, 3): "Low",
+        (1, 4): "Medium",
+        (1, 5): "Medium",
+        (2, 1): "Low",
+        (2, 2): "Low",
+        (2, 3): "Medium",
+        (2, 4): "High",
+        (2, 5): "High",
+        (3, 1): "Low",
+        (3, 2): "Medium",
+        (3, 3): "Medium",
+        (3, 4): "High",
+        (3, 5): "Critical",
+        (4, 1): "Medium",
+        (4, 2): "High",
+        (4, 3): "High",
+        (4, 4): "Critical",
+        (4, 5): "Critical",
+        (5, 1): "Medium",
+        (5, 2): "High",
+        (5, 3): "Critical",
+        (5, 4): "Critical",
+        (5, 5): "Critical",
     }
 
-    SLA_DAYS = {
-        "Critical": 1,
-        "High": 7,
-        "Medium": 30,
-        "Low": 90
-    }
+    SLA_DAYS = {"Critical": 1, "High": 7, "Medium": 30, "Low": 90}
 
     def __init__(self):
         self.risks: List[Risk] = []
@@ -60,25 +74,17 @@ class RiskCalculator:
         sle = risk.asset_value * risk.exposure_factor
         ale = sle * risk.aro
 
-        return {
-            "sle": round(sle, 2),
-            "ale": round(ale, 2)
-        }
+        return {"sle": round(sle, 2), "ale": round(ale, 2)}
 
     def calculate_qualitative(self, risk: Risk) -> Dict:
         """Calculate qualitative risk metrics"""
         risk_score = risk.likelihood_qualitative * risk.impact_qualitative
         risk_level = self.RISK_MATRIX.get(
-            (risk.likelihood_qualitative, risk.impact_qualitative),
-            "Unknown"
+            (risk.likelihood_qualitative, risk.impact_qualitative), "Unknown"
         )
         sla_days = self.SLA_DAYS.get(risk_level, 90)
 
-        return {
-            "risk_score": risk_score,
-            "risk_level": risk_level,
-            "sla_days": sla_days
-        }
+        return {"risk_score": risk_score, "risk_level": risk_level, "sla_days": sla_days}
 
     def cost_benefit_analysis(self, risk: Risk, control_cost: float, new_aro: float) -> Dict:
         """Perform cost-benefit analysis for a security control"""
@@ -101,7 +107,9 @@ class RiskCalculator:
             "net_benefit": round(net_benefit, 2),
             "roi_percent": round(roi, 2),
             "recommendation": "Implement" if net_benefit > 0 else "Do not implement",
-            "payback_period_years": round(control_cost / annual_savings, 2) if annual_savings > 0 else float('inf')
+            "payback_period_years": round(control_cost / annual_savings, 2)
+            if annual_savings > 0
+            else float("inf"),
         }
 
     def add_risk(self, risk: Risk):
@@ -116,22 +124,24 @@ class RiskCalculator:
             quant = self.calculate_quantitative(risk)
             qual = self.calculate_qualitative(risk)
 
-            report.append({
-                "Risk ID": risk.id,
-                "Risk Name": risk.name,
-                "Category": risk.category,
-                "Owner": risk.owner,
-                "Asset Value": f"${risk.asset_value:,.0f}",
-                "Exposure Factor": f"{risk.exposure_factor:.0%}",
-                "ARO": f"{risk.aro:.2f}",
-                "SLE": f"${quant['sle']:,.0f}",
-                "ALE": f"${quant['ale']:,.0f}",
-                "Likelihood": risk.likelihood_qualitative,
-                "Impact": risk.impact_qualitative,
-                "Risk Score": qual["risk_score"],
-                "Risk Level": qual["risk_level"],
-                "Remediation SLA": f"{qual['sla_days']} days"
-            })
+            report.append(
+                {
+                    "Risk ID": risk.id,
+                    "Risk Name": risk.name,
+                    "Category": risk.category,
+                    "Owner": risk.owner,
+                    "Asset Value": f"${risk.asset_value:,.0f}",
+                    "Exposure Factor": f"{risk.exposure_factor:.0%}",
+                    "ARO": f"{risk.aro:.2f}",
+                    "SLE": f"${quant['sle']:,.0f}",
+                    "ALE": f"${quant['ale']:,.0f}",
+                    "Likelihood": risk.likelihood_qualitative,
+                    "Impact": risk.impact_qualitative,
+                    "Risk Score": qual["risk_score"],
+                    "Risk Level": qual["risk_level"],
+                    "Remediation SLA": f"{qual['sla_days']} days",
+                }
+            )
 
         # Sort by ALE (descending)
         report.sort(key=lambda x: float(x["ALE"].replace("$", "").replace(",", "")), reverse=True)
@@ -153,14 +163,14 @@ class RiskCalculator:
         top_risks = sorted(
             [(r, self.calculate_quantitative(r)["ale"]) for r in self.risks],
             key=lambda x: x[1],
-            reverse=True
+            reverse=True,
         )[:5]
 
         return {
             "total_risks": len(self.risks),
             "total_ale": round(total_ale, 2),
             "risk_levels": risk_levels,
-            "top_5_risks": [(r.name, round(ale, 2)) for r, ale in top_risks]
+            "top_5_risks": [(r.name, round(ale, 2)) for r, ale in top_risks],
         }
 
 
@@ -168,19 +178,19 @@ def load_risks_from_csv(filename: str) -> List[Risk]:
     """Load risks from CSV file"""
     risks = []
 
-    with open(filename, 'r') as f:
+    with open(filename, "r") as f:
         reader = csv.DictReader(f)
         for row in reader:
             risk = Risk(
-                id=row['id'],
-                name=row['name'],
-                asset_value=float(row['asset_value']),
-                exposure_factor=float(row['exposure_factor']),
-                aro=float(row['aro']),
-                likelihood_qualitative=int(row['likelihood']),
-                impact_qualitative=int(row['impact']),
-                category=row['category'],
-                owner=row['owner']
+                id=row["id"],
+                name=row["name"],
+                asset_value=float(row["asset_value"]),
+                exposure_factor=float(row["exposure_factor"]),
+                aro=float(row["aro"]),
+                likelihood_qualitative=int(row["likelihood"]),
+                impact_qualitative=int(row["impact"]),
+                category=row["category"],
+                owner=row["owner"],
             )
             risks.append(risk)
 
@@ -193,7 +203,7 @@ def save_report_to_csv(report: List[Dict], filename: str):
         print("No data to save")
         return
 
-    with open(filename, 'w', newline='') as f:
+    with open(filename, "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=report[0].keys())
         writer.writeheader()
         writer.writerows(report)
@@ -231,14 +241,23 @@ def interactive_mode():
             category = input("Category: ").strip()
             owner = input("Owner: ").strip()
 
-            risk = Risk(risk_id, name, asset_value, exposure_factor, aro,
-                       likelihood, impact, category, owner)
+            risk = Risk(
+                risk_id,
+                name,
+                asset_value,
+                exposure_factor,
+                aro,
+                likelihood,
+                impact,
+                category,
+                owner,
+            )
             calculator.add_risk(risk)
 
             quant = calculator.calculate_quantitative(risk)
             qual = calculator.calculate_qualitative(risk)
 
-            print(f"\n✓ Risk added successfully!")
+            print("\n✓ Risk added successfully!")
             print(f"  SLE: ${quant['sle']:,.0f}")
             print(f"  ALE: ${quant['ale']:,.0f}")
             print(f"  Risk Level: {qual['risk_level']}")
@@ -265,7 +284,7 @@ def interactive_mode():
 
             cba = calculator.cost_benefit_analysis(risk, control_cost, new_aro)
 
-            print(f"\n--- Cost-Benefit Analysis Results ---")
+            print("\n--- Cost-Benefit Analysis Results ---")
             print(f"ALE Before Control: ${cba['ale_before']:,.0f}")
             print(f"ALE After Control: ${cba['ale_after']:,.0f}")
             print(f"Annual Savings: ${cba['annual_savings']:,.0f}")
@@ -305,11 +324,11 @@ def interactive_mode():
             print("=" * 60)
             print(f"Total Risks: {summary['total_risks']}")
             print(f"Total ALE: ${summary['total_ale']:,.0f}")
-            print(f"\nRisk Level Distribution:")
-            for level, count in summary['risk_levels'].items():
+            print("\nRisk Level Distribution:")
+            for level, count in summary["risk_levels"].items():
                 print(f"  {level}: {count}")
-            print(f"\nTop 5 Risks by ALE:")
-            for name, ale in summary['top_5_risks']:
+            print("\nTop 5 Risks by ALE:")
+            for name, ale in summary["top_5_risks"]:
                 print(f"  {name}: ${ale:,.0f}")
 
         elif choice == "5":
@@ -322,14 +341,13 @@ def interactive_mode():
 
 def main():
     parser = argparse.ArgumentParser(description="Risk Assessment Calculator")
-    parser.add_argument('input_file', nargs='?', help='CSV file containing risk data')
-    parser.add_argument('--output', '-o', help='Output CSV file for risk report')
-    parser.add_argument('--interactive', '-i', action='store_true',
-                       help='Run in interactive mode')
-    parser.add_argument('--control-cost', type=float,
-                       help='Cost of control for cost-benefit analysis')
-    parser.add_argument('--new-aro', type=float,
-                       help='New ARO after control implementation')
+    parser.add_argument("input_file", nargs="?", help="CSV file containing risk data")
+    parser.add_argument("--output", "-o", help="Output CSV file for risk report")
+    parser.add_argument("--interactive", "-i", action="store_true", help="Run in interactive mode")
+    parser.add_argument(
+        "--control-cost", type=float, help="Cost of control for cost-benefit analysis"
+    )
+    parser.add_argument("--new-aro", type=float, help="New ARO after control implementation")
 
     args = parser.parse_args()
 
@@ -362,13 +380,13 @@ def main():
         print("=" * 60)
         print(f"Total Risks: {summary['total_risks']}")
         print(f"Total ALE: ${summary['total_ale']:,.0f}")
-        print(f"\nRisk Level Distribution:")
-        for level, count in summary['risk_levels'].items():
+        print("\nRisk Level Distribution:")
+        for level, count in summary["risk_levels"].items():
             if count > 0:
                 print(f"  {level}: {count}")
 
-        print(f"\nTop 5 Risks by ALE:")
-        for name, ale in summary['top_5_risks']:
+        print("\nTop 5 Risks by ALE:")
+        for name, ale in summary["top_5_risks"]:
             print(f"  {name}: ${ale:,.0f}")
 
         # Save report if output file specified
@@ -379,8 +397,10 @@ def main():
         print("-" * 120)
         for risk_data in report[:10]:  # Show top 10
             print(f"{risk_data['Risk ID']}: {risk_data['Risk Name']}")
-            print(f"  ALE: {risk_data['ALE']} | Risk Level: {risk_data['Risk Level']} | "
-                  f"SLA: {risk_data['Remediation SLA']}")
+            print(
+                f"  ALE: {risk_data['ALE']} | Risk Level: {risk_data['Risk Level']} | "
+                f"SLA: {risk_data['Remediation SLA']}"
+            )
 
     except FileNotFoundError:
         print(f"Error: File '{args.input_file}' not found")

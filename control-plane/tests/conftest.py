@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,18 @@ from baseliner_control_plane.data import ControlPlaneState
 from baseliner_control_plane.db import ControlPlaneDatabase
 from baseliner_control_plane.main import create_app
 from baseliner_control_plane.provisioning import ProvisioningExecutor
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+
+def _test_feed_private_key() -> str:
+    private_key = Ed25519PrivateKey.generate()
+    raw_key = private_key.private_bytes(
+        encoding=serialization.Encoding.Raw,
+        format=serialization.PrivateFormat.Raw,
+        encryption_algorithm=serialization.NoEncryption(),
+    )
+    return base64.b64encode(raw_key).decode("utf-8")
 
 
 @pytest.fixture
@@ -55,6 +68,13 @@ def cp_app(tmp_path: Path):
         control_tenant_api_verify_tls=False,
         control_tenant_api_origin="",
         control_integrations_stub_mode=True,
+        control_feed_public_base_url="https://feed.baseliner.online/feed/v1",
+        control_feed_local_export_dir=str(tmp_path / "feed-export"),
+        control_feed_private_key=_test_feed_private_key(),
+        control_feed_gcs_bucket="",
+        control_feed_gcs_prefix="",
+        control_feed_gcs_project="",
+        control_feed_gcs_impersonate_service_account="",
     )
     app.state.cp_db = ControlPlaneDatabase(db_url)
     app.state.cp_db.create_schema()
@@ -81,6 +101,15 @@ def cp_app(tmp_path: Path):
         control_tenant_api_verify_tls=app.state.settings.control_tenant_api_verify_tls,
         control_tenant_api_origin=app.state.settings.control_tenant_api_origin,
         control_integrations_stub_mode=app.state.settings.control_integrations_stub_mode,
+        feed_public_base_url=app.state.settings.control_feed_public_base_url,
+        feed_local_export_dir=app.state.settings.control_feed_local_export_dir,
+        feed_private_key=app.state.settings.control_feed_private_key,
+        feed_gcs_bucket=app.state.settings.control_feed_gcs_bucket,
+        feed_gcs_prefix=app.state.settings.control_feed_gcs_prefix,
+        feed_gcs_project=app.state.settings.control_feed_gcs_project,
+        feed_gcs_impersonate_service_account=(
+            app.state.settings.control_feed_gcs_impersonate_service_account
+        ),
     )
     return app
 
